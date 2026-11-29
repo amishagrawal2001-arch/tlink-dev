@@ -363,6 +363,8 @@ export class TlinkLicenseService implements OnDestroy {
     /** Health probe used by testServerConnection — short so UI feedback is fast. */
     private static readonly FETCH_TIMEOUT_HEALTH_MS = 5_000
 
+    // label + url + init + timeout: every license call passes all four.
+    // eslint-disable-next-line @typescript-eslint/max-params
     private async loggedFetch (
         label: string,
         url: string,
@@ -1011,7 +1013,7 @@ export class TlinkLicenseService implements OnDestroy {
             return { success: false, message: 'Email and password are required' }
         }
 
-        let fp: string
+        let fp = ''
         try {
             fp = await this.fingerprint.get()
         } catch (e) {
@@ -1292,6 +1294,9 @@ export class TlinkLicenseService implements OnDestroy {
             if (code === 'DEVICE_LIMIT_REACHED') {
                 return 'Device limit reached — deactivate another device to open new sessions.'
             }
+            if (code === 'DEVICE_MISMATCH') {
+                return 'Your license is now in use on another computer — sign in again to use it here.'
+            }
             return 'License is invalid — reactivate to open new sessions.'
         }
         if (this.licenseStatus === 'unauthenticated') {
@@ -1484,7 +1489,7 @@ export class TlinkLicenseService implements OnDestroy {
         // either the admin bypassed the normal mint flow or the blob was
         // crafted by hand, neither of which should resolve to an active
         // session.
-        let fp: string
+        let fp = ''
         try {
             fp = await this.fingerprint.get()
         } catch (e) {
@@ -2106,7 +2111,7 @@ export class TlinkLicenseService implements OnDestroy {
             case 'APP_VERSION_BLOCKED': return 'This app version is blocked. Please update.'
             case 'TOO_MANY_ATTEMPTS': return 'Too many failed attempts. Try again in a few minutes.'
             case 'SIGNATURE_INVALID': return 'Session is invalid. Please sign in again.'
-            case 'DEVICE_MISMATCH': return 'Device mismatch. Please sign in again.'
+            case 'DEVICE_MISMATCH': return 'Your license is now in use on another computer. Sign in again to use it here.'
             case 'INVALID_REQUEST': return 'Invalid request.'
             default: return 'Activation failed.'
         }
