@@ -142,6 +142,14 @@ const PROVIDERS = [
     },
 ]
 
+// License server used until the user saves one in Settings › License.
+// TLINK_LICENSE_SERVER_URL overrides it; dev builds (TLINK_DEV) default to a
+// locally running tyllink-be, release builds to the legacy license server.
+const LICENSE_SERVER_URL_OVERRIDE = process.env.TLINK_LICENSE_SERVER_URL?.trim()
+const DEFAULT_LICENSE_SERVER_URL = LICENSE_SERVER_URL_OVERRIDE
+    ? LICENSE_SERVER_URL_OVERRIDE
+    : process.env.TLINK_DEV ? 'http://127.0.0.1:8000/api/v1' : 'http://localhost:4000'
+
 /** @hidden */
 @NgModule({
     imports: [
@@ -154,7 +162,7 @@ const PROVIDERS = [
             productCode: 'tyllink_terminal',
             appName: 'NexTerm',
             appVersion: '1.0.1',
-            serverUrl: 'http://localhost:4000',
+            serverUrl: DEFAULT_LICENSE_SERVER_URL,
             purchaseUrl: 'https://nexterm.io/buy',
             splashDurationMs: 2000,
             gracePeriodHours: 48,
@@ -226,6 +234,8 @@ const PROVIDERS = [
     ],
 })
 export default class AppModule { // eslint-disable-line @typescript-eslint/no-extraneous-class
+    // Angular injects each service as its own constructor parameter.
+    // eslint-disable-next-line @typescript-eslint/max-params
     constructor (
         app: AppService,
         config: ConfigService,
@@ -371,15 +381,11 @@ export * from './api'
 export { AppHotkeyProvider }
 export { ColorPickerModalComponent } from './components/colorPickerModal.component'
 export { ShareSessionModalComponent } from './components/shareSessionModal.component'
-export { WorkspaceService } from './services/workspace.service'
+// WorkspaceService, Workspace, SplitLayout and TabLayout come from './api'
+// (api/index.ts re-exports them); the services below via their export *.
 export { SessionSharingService, ParsedShareSessionLink, ParsedShareSessionBundleLink } from './services/sessionSharing.service'
 export { BackupService, Backup, BackupConfig } from './services/backup.service'
-export { TerminalContextService } from './services/terminalContext.service'
-export { TerminalOutputAnalyzerService } from './services/terminalOutputAnalyzer.service'
-export { CommandSuggestionEngineService } from './services/commandSuggestionEngine.service'
-export { ScriptGeneratorService } from './services/scriptGenerator.service'
 export { CodeEditorTabComponent } from './components/codeEditorTab.component'
-export * from './api/workspace'
 export * from './services/terminalContext.service'
 export * from './services/terminalOutputAnalyzer.service'
 export * from './services/commandSuggestionEngine.service'

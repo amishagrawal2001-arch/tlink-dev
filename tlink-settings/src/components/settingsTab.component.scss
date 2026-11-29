@@ -539,9 +539,14 @@ textarea {
         letter-spacing: 0.3px;
         line-height: 1.5;
         word-break: break-all;
-        background: var(--bs-tertiary-bg, rgba(128, 128, 128, 0.12)) !important;
-        border: 1.5px solid var(--bs-border-color, rgba(128, 128, 128, 0.3)) !important;
-        color: var(--bs-body-color, currentColor) !important;
+        // Fixed translucent grey, not the theme's --bs-* variables: some
+        // light themes set those to the page colour, which made the box
+        // invisible (white on white). Grey reads on light and dark themes.
+        display: block;
+        text-align: left;
+        background: rgba(128, 128, 128, 0.08) !important;
+        border: 1.5px solid rgba(128, 128, 128, 0.5) !important;
+        color: inherit !important;
         padding: 10px 12px;
         border-radius: 6px;
         resize: vertical;
@@ -559,6 +564,35 @@ textarea {
             box-shadow: 0 0 0 2px rgba(102, 126, 234, 0.25) !important;
             outline: none;
         }
+    }
+}
+
+// ─── License heading row ───────────────────────────────────────────────
+//
+// "License Management" on the left, Sign out + Buy License on the right,
+// so the account actions are visible without scrolling the long panel.
+// Wraps under the heading on narrow windows.
+.license-header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 16px;
+
+    h3 {
+        margin: 0;
+    }
+
+    .license-top-actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        margin-left: auto;
+    }
+
+    .btn {
+        font-weight: 500;
     }
 }
 

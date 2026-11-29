@@ -170,7 +170,22 @@
                 span(translate) License
             ng-template(ngbNavContent)
                 .content-box.license-content
-                    h3(translate) License Management
+                    //- Heading row with the account actions people look for
+                    //- first — Sign out and Buy License — at the top right,
+                    //- instead of below the long settings list.
+                    .license-header
+                        h3(translate) License Management
+                        .license-top-actions
+                            //- Always visible so users can reset local
+                            //- state even when there's no active session
+                            //- (useful when the bundle is stale or the
+                            //- trial is stuck).
+                            button.btn.btn-outline-danger((click)='deactivateLicense()')
+                                i.fas.fa-sign-out-alt.me-2
+                                | Sign out
+                            a.btn.btn-primary(href='https://tlink.io/buy', target='_blank')
+                                i.fas.fa-shopping-cart.me-2
+                                | Buy License
 
                     .license-status-card.mb-4(
                         [class.card-trial]='licenseSvc.billingType === "TRIAL" && licenseSvc.licenseStatus === "active"',
@@ -501,11 +516,10 @@
                                     [attr.points]='heartbeatSparklinePoints()'
                                 )
 
-                    //- Action footer. Two groups: secondary actions left,
-                    //- primary CTAs right. Top divider visually breaks the
-                    //- panel from the form rows above so the buttons read
-                    //- as a "what next" toolbar rather than another row.
-                    .license-actions-footer.mt-4
+                    //- Action footer — Refresh from server, next to the
+                    //- Heartbeat stats it relates to. Sign out and Buy
+                    //- License live in the heading row at the top.
+                    .license-actions-footer.mt-4(*ngIf='licenseSvc.licenseStatus === "active" && !licenseSvc.isLocalTrial')
                         .actions-group.actions-secondary
                             //- Manual refresh — hits /api/licenses/refresh
                             //- right now instead of waiting for the ~13-min
@@ -532,21 +546,6 @@
                                 )
                                 | {{ licenseRefreshing ? 'Refreshing…' : (licenseSvc.heartbeatDisabled ? 'Refresh unavailable' : 'Refresh from server') }}
 
-                            //- Always visible so users can reset local
-                            //- state even when there's no active session
-                            //- (useful when the bundle is stale or the
-                            //- trial is stuck).
-                            button.btn.btn-outline-danger((click)='deactivateLicense()')
-                                i.fas.fa-sign-out-alt.me-2
-                                | Sign out
-
-                        .actions-group.actions-primary
-                            //- Primary CTA — sits at the far right where the
-                            //- eye lands last. Outline-style avoids fighting
-                            //- with form's own submit affordances above.
-                            a.btn.btn-primary(href='https://tlink.io/buy', target='_blank')
-                                i.fas.fa-shopping-cart.me-2
-                                | Buy License
 
         li(ngbNavItem='config-file', *ngIf='showStaticTab("config-file")')
             a.d-flex.align-items-center(ngbNavLink)
