@@ -495,111 +495,62 @@ export class TlinkLicenseService implements OnDestroy {
     }
 
     /**
-     * Derive the API root + URL shape from the configured server URL.
+     * Derive the Tyllink API root (`…/api/v1`) from whatever the user
+     * pasted into Settings › License server. Every URL builder hangs off
+     * that root: licenses are `${apiRoot}/licenses/<action>`, health is
+     * `${apiRoot}/health` (NOT under `/licenses`).
      *
-     * The AWS deployment puts the licenses resource under the API root
-     * (`${apiRoot}/licenses/<action>`) but the health probe at the API
-     * root itself (`${apiRoot}/health`, NOT under `/licenses`). The
-     * local Express server keeps both under `/api/...`. So we need a
-     * single "API root" anchor that the rest of the URL builders hang
-     * off, regardless of which form the user pasted.
+     * Accepted base-URL shapes (trailing slashes ignored):
      *
-     * Three base-URL shapes:
+     *   1. **Bare host** — `http://127.0.0.1:8000`, `https://api.example.com`.
+     *      No path: the Tyllink backend's routes live under `/api/v1`, so
+     *      that is appended. (The old local Express license server's
+     *      `/api/licenses/...` shape is no longer supported.)
      *
-     *   1. **Bare host / legacy** — `http://localhost:4000`,
-     *      `https://license.example.com`. No path or just `/`. The
-     *      whole URL is the API root; license + health paths are
-     *      prefixed with `/api/...` to match the local Express server.
+     *   2. **`/api` only** — `http://host:8000/api`. Treated as `/api/v1`.
      *
-     *   2. **API root** — `https://…/dev/api/v1`. Path present but no
-     *      `/licenses` segment. The base IS the API root; license is
-     *      `${base}/licenses/<action>`, health is `${base}/health`.
+     *   3. **API root** — `https://…/dev/api/v1`. Any other path without a
+     *      `/licenses` segment is used as-is (gateways may add a stage
+     *      prefix such as `/dev`).
      *
-     *   3. **Licenses-rooted** — `https://…/dev/api/v1/licenses` (with
-     *      or without trailing slash). The user pasted past the API
-     *      root, so we strip `/licenses` to get back to it. Final URLs
-     *      match case 2.
+     *   4. **Licenses-rooted** — `https://…/api/v1/licenses`. The user
+     *      pasted past the API root; `/licenses` is stripped.
      */
-    private classifyBase (base: string): 'bare' | 'versioned' | 'licenses' {
+    private apiRootFromBase (rawBase: string): string {
+        const base = rawBase.trim().replace(/\/+$/, '')
         // Pull the path component without depending on `URL` (which
         // throws on invalid inputs). Strip scheme + authority.
         const m = /^(?:[a-z][a-z0-9+.\-]*:\/\/)?[^/]*(\/.*)?$/i.exec(base)
-        const path = (m?.[1] ?? '').replace(/\/+$/, '')
-        if (/\/licenses(\/|$)/i.test(path)) {return 'licenses'}
-        if (path && path !== '/') {return 'versioned'}
-        return 'bare'
-    }
-
-    /**
-     * Strip a trailing `/licenses` segment so cases (2) and (3) collapse
-     * to the same API root. For case (1) the base IS the API root.
-     */
-    private apiRootFromBase (base: string): string {
-        const kind = this.classifyBase(base)
-        if (kind === 'licenses') {return base.replace(/\/licenses$/i, '')}
+        const path = m?.[1] ?? ''
+        if (/\/licenses(\/.*)?$/i.test(path)) {return base.replace(/\/licenses(\/.*)?$/i, '')}
+        if (!path) {return `${base}/api/v1`}
+        if (/\/api$/i.test(path)) {return `${base}/v1`}
         return base
-    }
-
-    private trimmedServerUrl (): string {
-        return this.serverUrl.trim().replace(/\/+$/, '')
     }
 
     /**
      * Build the URL for a license action (`activate`, `deactivate`,
      * `refresh`, `heartbeat`, `validate`, `public-key`).
      *
-     * Action-name translation for cloud bases: the AWS API-Gateway
-     * server exposes a single `/validate` endpoint that handles both
-     * the initial activate-with-credentials call AND the token-refresh
-     * call (the request body distinguishes them — credentials vs
-     * refresh_token). The local Express server splits these into
-     * separate `/activate` and `/refresh` paths.
-     *
-     * Map both `activate` and `refresh` → `validate` when the base is
-     * anything other than a bare host so callers stay shape-agnostic.
-     * The response is the same `LicenseEnvelope` shape either way.
-     *
-     * `heartbeat` and `deactivate` aren't aliased because we don't
-     * know yet whether AWS exposes them; if they 404 / 405 we'll
-     * extend this map then.
+     * The Tyllink backend exposes a single `/licenses/validate` endpoint
+     * that handles both the initial activate-with-credentials call AND
+     * the token-refresh call (the request body distinguishes them —
+     * password vs refresh_token), so `activate` and `refresh` are both
+     * mapped to `validate`. `heartbeat` and `deactivate` have their own
+     * routes.
      */
-    private translateActionForBase (action: string, kind: 'bare' | 'versioned' | 'licenses'): string {
-        // Cloud has a dedicated /licenses/heartbeat route now (slim 4-
-        // field body — see buildHeartbeatBody). It used to be aliased
-        // to /validate because the old AWS API-Gateway didn't have a
-        // heartbeat route; that reroute is gone. /activate and /refresh
-        // still alias to /validate because the cloud server still
-        // distinguishes them by body shape on that single endpoint.
-        if (kind !== 'bare' && (action === 'refresh' || action === 'activate')) {
-            return 'validate'
-        }
-        return action
-    }
-
     licenseEndpoint (action: string): string {
-        const base = this.trimmedServerUrl()
-        const kind = this.classifyBase(base)
-        const apiRoot = this.apiRootFromBase(base)
-        const cleanAction = this.translateActionForBase(
-            String(action).replace(/^\/+/, ''),
-            kind,
-        )
-        if (kind === 'bare') {return `${apiRoot}/api/licenses/${cleanAction}`}
+        const apiRoot = this.apiRootFromBase(this.serverUrl)
+        let cleanAction = String(action).replace(/^\/+/, '')
+        if (cleanAction === 'refresh' || cleanAction === 'activate') {
+            cleanAction = 'validate'
+        }
         return `${apiRoot}/licenses/${cleanAction}`
     }
 
-    /**
-     * Build the URL for the server health probe. AWS exposes health at
-     * the API root (`${apiRoot}/health`, NOT under `/licenses`); local
-     * Express server exposes `/api/health` directly off the host. Both
-     * collapse via apiRootFromBase().
-     */
+    /** Build the URL for the server health probe: `${apiRoot}/health`. */
     healthEndpoint (overrideBase?: string): string {
-        const raw = (overrideBase ?? this.serverUrl).trim().replace(/\/+$/, '')
-        const kind = this.classifyBase(raw)
-        const apiRoot = this.apiRootFromBase(raw)
-        if (kind === 'bare') {return `${apiRoot}/api/health`}
-        return `${apiRoot}/health`
+        return `${this.apiRootFromBase(overrideBase ?? this.serverUrl)}/health`
     }
 
     // ─── Bootstrap (call from app startup) ────────────────────────────────
@@ -1087,81 +1038,35 @@ export class TlinkLicenseService implements OnDestroy {
      * refresh, and reports the outcome for the caller to toast.
      */
     /**
-     * Self-service: lists the signed-in user's own devices (all products).
-     * Uses the license access token — not the admin token — so a regular
-     * end-user can see their own seats without admin help.
-     * On 401 we try one inline refresh; if still 401, the session is truly
-     * dead and we drop to unauthenticated so the user is prompted to re-sign-in.
+     * Whether the app can list / remove the user's other devices itself.
+     *
+     * Always false against the Tyllink backend: its self-service routes
+     * (`GET /devices/mine`, `DELETE /devices/mine/{id}`) require a website
+     * sign-in (access) token plus an `X-Tenant-ID` header, and the desktop
+     * license token is refused there. Users manage devices on the website
+     * (My Entitlements › Your devices). Hosts should hide any device-list UI
+     * when this is false.
+     */
+    readonly selfServiceDevicesSupported = false
+
+    /**
+     * Self-service device list. Not available to the desktop client (see
+     * `selfServiceDevicesSupported`); returns [] without a network call.
      */
     async listMyDevices (): Promise<any[]> {
         if (this.proxy) {return this.proxy.listMyDevices()}
-        if (!this.accessToken) {return []}
-        const res = await this.authedFetch('/api/licenses/devices', { method: 'GET' }, TlinkLicenseService.FETCH_TIMEOUT_HEARTBEAT_MS)
-        if (!res || !res.ok) {return []}
-        try {
-            const body = await res.json()
-            return (body?.devices) || []
-        } catch {
-            return []
-        }
+        return []
     }
 
     /**
-     * Self-service: deactivate one of the user's own devices.
-     * Returns true on success. Not reversible. Same 401-then-refresh-then-drop
-     * behaviour as listMyDevices().
+     * Self-service device removal. Not available to the desktop client (see
+     * `selfServiceDevicesSupported`); returns false without a network call.
+     * To release *this* device's seat, use `deactivateLicense()`.
      */
-    async deactivateMyDevice (activationId: string): Promise<boolean> {
-        if (this.proxy) {return this.proxy.deactivateMyDevice(activationId)}
-        if (!this.accessToken) {return false}
-        const res = await this.authedFetch(`/api/licenses/devices/${activationId}/deactivate`, {
-            method: 'POST',
-        }, TlinkLicenseService.FETCH_TIMEOUT_DEACTIVATE_MS)
-        return !!res?.ok
-    }
-
-    /**
-     * Wraps loggedFetch with "one retry after token refresh" semantics for
-     * access-token-only endpoints. If the call returns 401 we attempt a
-     * refresh; if the refresh succeeds we retry once with the new token. If
-     * it still fails, we treat the session as dead and call handleInvalid()
-     * so the UI bounces back to sign-in. Network errors return null.
-     */
-    private async authedFetch (
-        path: string,
-        init: any,
-        timeoutMs: number = TlinkLicenseService.DEFAULT_FETCH_TIMEOUT_MS,
-    ): Promise<Response | null> {
-        const doCall = async () => {
-            const headers = { ...(init.headers || {}), Authorization: `Bearer ${this.accessToken ?? ''}` }
-            // Map legacy `/api/licenses/<action>` paths through licenseEndpoint
-            // so a pre-rooted serverUrl (e.g. AWS API Gateway base ending in
-            // `/api/v1/licenses/`) doesn't double the `/api/licenses/` segment.
-            // Anything that doesn't match falls back to raw concatenation,
-            // which preserves behavior for non-licenses paths if any are
-            // added later.
-            const m = /^\/api\/licenses\/(.+)$/.exec(path)
-            const url = m
-                ? this.licenseEndpoint(m[1])
-                : `${this.trimmedServerUrl()}${path.startsWith('/') ? path : `/${path}`}`
-            return this.loggedFetch(path, url, { ...init, headers }, timeoutMs)
-        }
-        try {
-            let res = await doCall()
-            if (res.status !== 401) {return res}
-            const refreshed = await this.callRefresh()
-            if (refreshed?.license_status === 'VALID') {
-                this.applyEnvelope(refreshed)
-                await this.persist()
-                res = await doCall()
-                if (res.status !== 401) {return res}
-            }
-            // Still 401 after refresh (or refresh itself failed). Session is dead.
-            await this.handleInvalid(refreshed?.reason_code ?? 'INVALID_CREDENTIALS')
-            return null
-        } catch {
-            return null
-        }
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars
+    async deactivateMyDevice (_activationId: string): Promise<boolean> {
+        if (this.proxy) {return this.proxy.deactivateMyDevice(_activationId)}
+        return false
     }
 
     async refreshLicense (): Promise<ActivationResult> {
@@ -1324,15 +1229,52 @@ export class TlinkLicenseService implements OnDestroy {
 
     async testServerConnection (url?: string): Promise<ServerTestResult> {
         if (this.proxy) {return this.proxy.testServerConnection(url)}
-        const healthUrl = this.healthEndpoint(url)
+        const raw = (url ?? this.serverUrl).trim()
+        if (!/^https?:\/\/[^/\s]+/i.test(raw)) {
+            return { reachable: false, message: 'URL must start with http:// or https:// (e.g. http://127.0.0.1:8000/api/v1)' }
+        }
+        const healthUrl = this.healthEndpoint(raw)
+        // A CSP block surfaces from fetch() as a bare "Failed to fetch",
+        // indistinguishable from a refused connection. The browser does
+        // fire a `securitypolicyviolation` event for it, so listen while
+        // the probe runs to report the real cause.
+        const csp = { blocked: false }
+        const onCsp = (ev: any) => {
+            const blocked = String(ev?.blockedURI ?? '')
+            if (ev?.effectiveDirective === 'connect-src' && blocked && healthUrl.startsWith(blocked.replace(/\/+$/, ''))) {
+                csp.blocked = true
+            }
+        }
+        const doc: any = typeof document !== 'undefined' ? document : null
+        doc?.addEventListener('securitypolicyviolation', onCsp)
         const t0 = Date.now()
         try {
             const res = await this.loggedFetch('health', healthUrl, { method: 'GET' }, TlinkLicenseService.FETCH_TIMEOUT_HEALTH_MS)
             const latencyMs = Date.now() - t0
             if (res.ok) {return { reachable: true, message: 'Server reachable', latencyMs }}
-            return { reachable: false, message: `HTTP ${res.status}` }
+            if (res.status === 404) {
+                return { reachable: false, message: `HTTP 404 at ${healthUrl} — wrong path; the server URL should end in /api/v1` }
+            }
+            return { reachable: false, message: `HTTP ${res.status} from ${healthUrl}` }
         } catch (e: any) {
-            return { reachable: false, message: e?.message || 'Connection failed' }
+            // The violation event is dispatched asynchronously; give it a tick.
+            await new Promise(r => setTimeout(r, 0))
+            if (csp.blocked) {
+                return {
+                    reachable: false,
+                    message: `blocked by this app build's Content-Security-Policy (connect-src) — ${new URL(healthUrl).origin} isn't allowed. Use an https URL or a newer build.`,
+                }
+            }
+            if (e?.code === 'TIMEOUT') {
+                return { reachable: false, message: `no response from ${healthUrl} within ${TlinkLicenseService.FETCH_TIMEOUT_HEALTH_MS / 1000}s` }
+            }
+            const detail = e?.message && e.message !== 'Failed to fetch' ? ` (${e.message})` : ''
+            return {
+                reachable: false,
+                message: `could not connect to ${healthUrl}${detail} — server not running, wrong host/port, or TLS/certificate error`,
+            }
+        } finally {
+            doc?.removeEventListener('securitypolicyviolation', onCsp)
         }
     }
 
@@ -1628,10 +1570,8 @@ export class TlinkLicenseService implements OnDestroy {
     // ─── Internal server calls ────────────────────────────────────────────
 
     /**
-     * Build the refresh / heartbeat request body. On bare-host (local
-     * Express server) the slim `{ refresh_token, device_fingerprint_hash }`
-     * shape is accepted. On cloud bases (AWS /validate) the same endpoint
-     * that handles activation strictly validates a richer body — server
+     * Build the refresh request body. The Tyllink /licenses/validate
+     * endpoint that handles activation strictly validates a rich body — server
      * still uses `refresh_token` for identity, but won't dispatch the
      * route until email/product_code/etc. parse cleanly. We have all of
      * those except password (deliberately never persisted), and the
@@ -1659,10 +1599,6 @@ export class TlinkLicenseService implements OnDestroy {
 
     private async buildTokenAuthBody (): Promise<Record<string, any>> {
         const fp = await this.fingerprint.get()
-        const cloud = this.classifyBase(this.trimmedServerUrl()) !== 'bare'
-        if (!cloud) {
-            return { refresh_token: this.refreshToken, device_fingerprint_hash: fp }
-        }
         return {
             email: this.userEmail ?? '',
             refresh_token: this.refreshToken,
@@ -1755,21 +1691,11 @@ export class TlinkLicenseService implements OnDestroy {
             // shape (email, product_code, fingerprint, platform, app
             // version, MAC) is no longer required — the server is
             // self-sufficient with the IDs + tokens.
-            //
-            // On bare-host the legacy shape stays (no auth tokens at
-            // all by default; refresh_token attached only when the
-            // access token has expired so the server can rotate).
-            const cloudBase = this.classifyBase(this.trimmedServerUrl()) !== 'bare'
-            const body: any = cloudBase
-                ? this.buildHeartbeatBody()
-                : { device_id: this.deviceId, license_id: this.licenseId }
-            if (!cloudBase && this.isAccessExpired()) {
-                body.refresh_token = this.refreshToken
-            }
+            const body: any = this.buildHeartbeatBody()
             // eslint-disable-next-line no-console
             console.info('%c[license:heartbeat] sending',
                 'color:#3b82f6;font-weight:600',
-                { url, accessExpired: this.isAccessExpired(), inlineRefresh: !!body.refresh_token, cloudBase })
+                { url, accessExpired: this.isAccessExpired(), inlineRefresh: !!body.refresh_token })
             const res = await this.loggedFetch('licenses/heartbeat', url, {
                 method: 'POST',
                 headers: {

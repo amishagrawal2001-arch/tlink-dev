@@ -422,14 +422,14 @@
                     .form-line
                         .header
                             .title(translate) Server URL
-                            .description(translate) Host, API root, or licenses-rooted URL — endpoints derived automatically.
+                            .description(translate) Tyllink API root, ending in /api/v1 (e.g. http://127.0.0.1:8000/api/v1). A bare host gets /api/v1 added automatically.
                         .license-input-row
                             .input-with-icon
                                 i.fas.fa-link.input-icon
                                 input.form-control(
                                     type='text',
                                     [(ngModel)]='serverUrl',
-                                    placeholder='http://localhost:4000 or https://…/api/v1'
+                                    placeholder='https://…/api/v1'
                                 )
                             button.btn.btn-secondary.license-btn((click)='testServerConnection()') Test
                             button.btn.btn-primary.license-btn((click)='saveServerUrl()') Save
@@ -521,7 +521,7 @@
                     //- License live in the heading row at the top.
                     .license-actions-footer.mt-4(*ngIf='licenseSvc.licenseStatus === "active" && !licenseSvc.isLocalTrial')
                         .actions-group.actions-secondary
-                            //- Manual refresh — hits /api/licenses/refresh
+                            //- Manual refresh — hits /api/v1/licenses/validate
                             //- right now instead of waiting for the ~13-min
                             //- preemptive timer. This re-applies the full
                             //- license envelope (billingType, endDate,
