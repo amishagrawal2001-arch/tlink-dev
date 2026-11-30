@@ -1,6 +1,6 @@
 import * as keytar from 'keytar'
 import { Injectable } from '@angular/core'
-import { VaultService } from 'tlink-core'
+import { VaultService, LogService, Logger, ConfigService } from 'tlink-core'
 import { SSHProfile } from '../api'
 
 export const VAULT_SECRET_TYPE_PASSWORD = 'ssh:password'
@@ -10,42 +10,158 @@ type SavedPasswordRecord = { password: string, username?: string }
 
 @Injectable({ providedIn: 'root' })
 export class PasswordStorageService {
-    constructor (private vault: VaultService) { }
+    private logger: Logger
+
+    constructor (
+        private vault: VaultService,
+        private configService: ConfigService,
+        log: LogService,
+    ) {
+        this.logger = log.create('password-storage')
+    }
+
+    /**
+     * Helper for keytar operations used only by migrateAllToVault().
+     * Not used for normal password save/load flows.
+     */
+    private async tryKeytarRead<T> (op: () => Promise<T>): Promise<T | null> {
+        try {
+            return await op()
+        } catch (e) {
+            this.logger.warn('Keychain access failed', e)
+            return null
+        }
+    }
+
+    private async tryKeytarWrite (op: () => Promise<void>): Promise<boolean> {
+        try {
+            await op()
+            return true
+        } catch (e) {
+            this.logger.warn('Keychain write failed', e)
+            return false
+        }
+    }
 
     async savePassword (profile: SSHProfile, password: string, username?: string): Promise<void> {
         const account = this.normalizeAccount(username ?? profile.options.user)
+
+        // 1. Always set password on the in-memory profile object
+        if (profile.options) {
+            profile.options.password = password
+        }
+
+        // 2. Persist to config store (primary, reliable storage)
+        this.persistPasswordToConfig(profile, password)
+
+        // 3. Also save to vault if enabled (vault is user-opted-in secure storage)
         if (this.vault.isEnabled()) {
             for (const key of this.getVaultKeysForConnection(profile, account)) {
-                await this.vault.addSecret({ type: VAULT_SECRET_TYPE_PASSWORD, key, value: password })
+                try {
+                    await this.vault.addSecret({ type: VAULT_SECRET_TYPE_PASSWORD, key, value: password })
+                } catch (e) {
+                    this.logger.warn('Vault save failed (non-critical)', e)
+                }
             }
-        } else {
-            if (!account) {
-                return
+        }
+        // Note: keytar (macOS Keychain) is no longer used for SSH passwords.
+        // Config store is the primary storage; vault is optional secondary.
+    }
+
+    /**
+     * Persist password directly into the config store's profile entry and flush to disk.
+     * This is the primary persistence mechanism that survives app restarts regardless
+     * of keytar/vault availability.
+     */
+    private persistPasswordToConfig (profile: SSHProfile, password: string): void {
+        if (!profile.id) {
+            // New profile — password is already set on the in-memory object.
+            // It will be persisted when the profile is saved via newProfile() + config.save().
+            return
+        }
+        try {
+            // Find the profile in the config store's raw profiles array and set the password
+            const profiles = this.configService.store?.profiles
+            if (!profiles) { return }
+            for (const p of profiles) {
+                if (p?.id === profile.id) {
+                    if (!p.options) { p.options = {} }
+                    p.options.password = password
+                    this.logger.info(`Password set in config store for profile ${profile.id}`)
+                    // Flush to disk
+                    this.configService.save().catch(e => {
+                        this.logger.warn('Failed to flush config after password save', e)
+                    })
+                    return
+                }
             }
-            for (const key of this.getKeytarKeysForConnection(profile)) {
-                await keytar.setPassword(key, account, password)
-            }
+            this.logger.debug(`Profile ${profile.id} not found in config store (may be ephemeral)`)
+        } catch (e) {
+            this.logger.warn('Failed to persist password to config', e)
         }
     }
 
     async deletePassword (profile: SSHProfile, username?: string): Promise<void> {
         const account = this.normalizeAccount(username ?? profile.options.user)
+
+        // Clear from config store
+        if (profile.options) {
+            profile.options.password = undefined
+        }
+        if (profile.id) {
+            try {
+                const profiles = this.configService.store?.profiles
+                if (profiles) {
+                    for (const p of profiles) {
+                        if (p?.id === profile.id && p.options) {
+                            delete p.options.password
+                            this.configService.save().catch(() => {})
+                            break
+                        }
+                    }
+                }
+            } catch (e) {
+                this.logger.warn('Failed to clear password from config', e)
+            }
+        }
+
+        // Clear from vault if enabled
         if (this.vault.isEnabled()) {
             for (const key of this.getVaultKeysForConnection(profile, account)) {
                 await this.vault.removeSecret(VAULT_SECRET_TYPE_PASSWORD, key)
-            }
-        } else {
-            if (!account) {
-                return
-            }
-            for (const key of this.getKeytarKeysForConnection(profile)) {
-                await keytar.deletePassword(key, account)
             }
         }
     }
 
     async loadPassword (profile: SSHProfile, username?: string): Promise<string|null> {
         const account = this.normalizeAccount(username ?? profile.options.user)
+
+        // Check profile object first (in-memory)
+        if (profile.options?.password) {
+            return profile.options.password
+        }
+
+        // Check config store (the profile object might be a stale copy from tab recovery)
+        if (profile.id) {
+            try {
+                const profiles = this.configService.store?.profiles
+                if (profiles) {
+                    for (const p of profiles) {
+                        if (p?.id === profile.id && p.options?.password) {
+                            // Sync back to the in-memory profile so future lookups are fast
+                            if (profile.options) {
+                                profile.options.password = p.options.password
+                            }
+                            return p.options.password
+                        }
+                    }
+                }
+            } catch (e) {
+                this.logger.warn('Failed to load password from config store', e)
+            }
+        }
+
+        // Check vault if enabled (secondary storage)
         if (this.vault.isEnabled()) {
             for (const key of this.getVaultKeysForConnection(profile, account)) {
                 const password = (await this.vault.getSecret(VAULT_SECRET_TYPE_PASSWORD, key))?.value
@@ -53,19 +169,9 @@ export class PasswordStorageService {
                     return password
                 }
             }
-            return null
-        } else {
-            if (!account) {
-                return null
-            }
-            for (const key of this.getKeytarKeysForConnection(profile)) {
-                const password = await keytar.getPassword(key, account)
-                if (password) {
-                    return password
-                }
-            }
-            return null
         }
+
+        return null
     }
 
     async loadAnyPassword (profile: SSHProfile): Promise<SavedPasswordRecord|null> {
@@ -77,6 +183,7 @@ export class PasswordStorageService {
             }
         }
 
+        // Check vault if enabled
         if (this.vault.isEnabled()) {
             const vault = await this.vault.load()
             if (!vault) {
@@ -108,41 +215,22 @@ export class PasswordStorageService {
                     username: this.normalizeAccount(typeof key.user === 'string' ? key.user : undefined),
                 }
             }
-            return null
         }
 
-        for (const key of this.getKeytarKeysForConnection(profile)) {
-            const credentials = await keytar.findCredentials(key)
-            for (const credential of credentials) {
-                if (!credential.password) {
-                    continue
-                }
-                return {
-                    password: credential.password,
-                    username: this.normalizeAccount(credential.account),
-                }
-            }
-        }
         return null
     }
 
     async savePrivateKeyPassword (id: string, password: string): Promise<void> {
         if (this.vault.isEnabled()) {
             const key = this.getVaultKeyForPrivateKey(id)
-            this.vault.addSecret({ type: VAULT_SECRET_TYPE_PASSPHRASE, key, value: password })
-        } else {
-            const key = this.getKeytarKeyForPrivateKey(id)
-            return keytar.setPassword(key, 'user', password)
+            await this.vault.addSecret({ type: VAULT_SECRET_TYPE_PASSPHRASE, key, value: password })
         }
     }
 
     async deletePrivateKeyPassword (id: string): Promise<void> {
         if (this.vault.isEnabled()) {
             const key = this.getVaultKeyForPrivateKey(id)
-            this.vault.removeSecret(VAULT_SECRET_TYPE_PASSPHRASE, key)
-        } else {
-            const key = this.getKeytarKeyForPrivateKey(id)
-            await keytar.deletePassword(key, 'user')
+            await this.vault.removeSecret(VAULT_SECRET_TYPE_PASSPHRASE, key)
         }
     }
 
@@ -151,31 +239,64 @@ export class PasswordStorageService {
             const key = this.getVaultKeyForPrivateKey(id)
             return (await this.vault.getSecret(VAULT_SECRET_TYPE_PASSPHRASE, key))?.value ?? null
         } else {
-            const key = this.getKeytarKeyForPrivateKey(id)
-            return keytar.getPassword(key, 'user')
+            return null
         }
     }
 
-    private getKeytarKeysForConnection (profile: SSHProfile): string[] {
-        const keys = new Set<string>()
-        const hosts = this.getHostCandidates(profile.options.host)
-        const ports = this.getPortCandidates(profile.options.port)
-
-        for (const host of hosts) {
-            for (const port of ports) {
-                if (port === undefined || port === null || port === '') {
-                    keys.add(`ssh@${host}`)
-                } else {
-                    keys.add(`ssh@${host}:${port}`)
+    async migrateAllToVault (): Promise<number> {
+        if (!this.vault.isEnabled()) {
+            throw new Error('Vault is not enabled')
+        }
+        let migrated = 0
+        // Find all ssh@* keytar entries
+        for (const serviceName of await this.getAllKeytarServiceNames()) {
+            const credentials = await this.tryKeytarRead(() => keytar.findCredentials(serviceName))
+            if (!credentials) {
+                continue
+            }
+            for (const cred of credentials) {
+                if (!cred.password) {
+                    continue
+                }
+                const vaultKey = this.parseKeytarServiceToVaultKey(serviceName, cred.account)
+                if (vaultKey) {
+                    await this.vault.addSecret({ type: VAULT_SECRET_TYPE_PASSWORD, key: vaultKey, value: cred.password })
+                    await this.tryKeytarWrite(() => keytar.deletePassword(serviceName, cred.account).then(() => undefined))
+                    migrated++
                 }
             }
         }
-
-        return [...keys]
+        return migrated
     }
 
-    private getKeytarKeyForPrivateKey (id: string): string {
-        return `ssh-private-key:${id}`
+    private async getAllKeytarServiceNames (): Promise<string[]> {
+        // keytar doesn't have a "list all services" API, so we probe known patterns
+        const services: string[] = []
+        // Try common ssh@ patterns - this is best-effort
+        const testServices = ['ssh']
+        for (const svc of testServices) {
+            const creds = await this.tryKeytarRead(() => keytar.findCredentials(svc))
+            if (creds && creds.length > 0) {
+                services.push(svc)
+            }
+        }
+        return services
+    }
+
+    private parseKeytarServiceToVaultKey (service: string, account: string): { user?: string, host?: string, port?: PortValue } | null {
+        // keytar keys are in format "ssh@host" or "ssh@host:port"
+        const match = service.match(/^ssh@(.+?)(?::(\d+))?$/)
+        if (match) {
+            return {
+                user: account || undefined,
+                host: match[1],
+                port: match[2] ? parseInt(match[2]) : undefined,
+            }
+        }
+        if (service === 'ssh') {
+            return { user: account || undefined }
+        }
+        return null
     }
 
     private getVaultKeysForConnection (profile: SSHProfile, username?: string) {

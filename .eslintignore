@@ -1,2 +1,5 @@
 # Subproject has its own tooling; exclude from root lint
 /tlink-ai-assistant/
+
+# Staged plugin snapshot used by electron-builder; not linted as source.
+/build/builtin-plugins/

@@ -1,3 +1,5 @@
+tlink-splash-screen
+
 title-bar(
   *ngIf='ready && !isCodeEditorOnlyWindow && !hostWindow.isFullscreen && config.store.appearance.dock == "off" && isTitleBarNeeded()',
   (dblclick)='toggleMaximize()',
@@ -100,6 +102,18 @@ title-bar(
                 )
                     ng-container(*ngTemplateOutlet='leftDockIcon; context: { item: chunk.items[0] }')
         .left-dock-section.left-dock-bottom
+            button.left-dock-button(
+                type='button',
+                (click)='openAPIClient()',
+                ngbTooltip='API Client'
+            )
+                i.fas.fa-globe
+            button.left-dock-button(
+                type='button',
+                (click)='openHelpGuide()',
+                ngbTooltip='Help & User Guide'
+            )
+                i.fas.fa-question-circle
             button.left-dock-button(
                 type='button',
                 (click)='openSettingsFromDock()',
@@ -261,7 +275,136 @@ title-bar(
                         line(x1='1.5', y1='7', x2='14.5', y2='7', stroke='currentColor', stroke-width='1.2')
                         rect(x='3.5', y='8.5', width='3', height='2.5', rx='0.5', fill='currentColor')
                         rect(x='8', y='8.5', width='3', height='2.5', rx='0.5', fill='currentColor')
+
+                //- Tools launcher. Groups sibling protocol/endpoint tabs
+                //- (API client, gNMI, Prometheus, Telegraf) under one
+                //- entry point so the shortcut bar doesn't grow one
+                //- icon per plugin. Uses ngbDropdown to match the
+                //- Individual-badge dropdown pattern in the spacer.
+                .shortcut-tools-dropdown(
+                    ngbDropdown,
+                    container='body',
+                    placement='top-start'
+                )
+                    button.btn.btn-sm.btn-icon.shortcut-icon-button(
+                        type='button',
+                        ngbDropdownToggle,
+                        ngbTooltip='Tools'
+                    )
+                        svg(width='14', height='14', viewBox='0 0 16 16', aria-hidden='true', focusable='false')
+                            path(
+                                d='M11 1.5l3.5 3.5-1.4 1.4-1.1-1.1-6.5 6.5-2.4.5.5-2.4 6.5-6.5-1.1-1.1z',
+                                fill='none', stroke='currentColor', stroke-width='1.2', stroke-linejoin='round'
+                            )
+                    div(ngbDropdownMenu, style='min-width:200px;padding:4px 0')
+                        button.dropdown-item(type='button', (click)='openAPIClient()')
+                            i.fas.fa-fw.fa-paper-plane.me-2
+                            | API Client
+                        button.dropdown-item(type='button', (click)='openGnmi()')
+                            i.fas.fa-fw.fa-satellite-dish.me-2
+                            | gNMI
+                        button.dropdown-item(type='button', (click)='openPrometheus()')
+                            i.fas.fa-fw.fa-fire.me-2
+                            | Prometheus
+                        button.dropdown-item(type='button', (click)='openTelegraf()')
+                            i.fas.fa-fw.fa-satellite.me-2
+                            | Telegraf endpoint
             .shortcut-spacer
+                //- "Upgrade" pill — surfaced during a healthy local trial
+                //- so users see a conversion CTA from day 1 instead of
+                //- only at expiry. Opens the pricing page externally;
+                //- in-app activation stays available via "Sign in to
+                //- activate" inside the dropdown below.
+                .license-dock-banner.license-dock-upgrade(
+                    *ngIf='licenseSvc.isLocalTrial && licenseSvc.licenseStatus === "active"',
+                    (click)='openUpgradePurchase()',
+                    title='Keep Tlink after your trial — view pricing'
+                )
+                    span.license-dock-badge.dock-upgrade
+                        i.fas.fa-arrow-up-right-from-square.me-1
+                        | Upgrade
+
+                //- "Reactivate" banner — shown when the license is in
+                //- read-only mode (expired or invalid). Soft fail: the
+                //- app keeps working, existing tabs stay viewable, only
+                //- new sessions are blocked (gated in profiles.service
+                //- openNewTabForProfile). Clicking the pill opens the
+                //- activation modal in non-blocking mode so users can
+                //- Clear local session / Have an activation code paths
+                //- stay reachable without a hard wall.
+                .license-dock-banner.license-dock-reactivate(
+                    *ngIf='licenseSvc.isReadOnly',
+                    (click)='showLicenseActivation = true',
+                    [title]='licenseSvc.dockPillTooltip'
+                )
+                    span.license-dock-badge.dock-expired
+                        i.fas.fa-triangle-exclamation.me-1
+                        | Reactivate
+
+                //- "Sign in" pill — unauthenticated / seat-revoked /
+                //- device-limit state (NOT the local-trial or expired
+                //- cases, which have their own pills above). Opens the
+                //- in-app activation modal.
+                .license-dock-banner.license-dock-signin(
+                    *ngIf='licenseSvc.licenseStatus !== "active" && !licenseSvc.isReadOnly',
+                    (click)='showLicenseActivation = true',
+                    [title]='licenseSvc.dockPillTooltip'
+                )
+                    span.license-dock-badge.dock-signin
+                        i.fas.fa-sign-in-alt.me-1
+                        | {{ licenseSvc.dockPillLabel }}
+
+                //- Signed-in dropdown: badge + sign-out + settings.
+                .license-dock-dropdown(
+                    *ngIf='licenseSvc.licenseStatus === "active"',
+                    ngbDropdown,
+                    container='body',
+                    placement='bottom-end'
+                )
+                    .license-dock-banner(ngbDropdownToggle)
+                        span.license-dock-badge(
+                            [class.dock-trial]='licenseSvc.billingType === "TRIAL"',
+                            [class.dock-pro]='licenseSvc.licenseType === "INDIVIDUAL" && licenseSvc.billingType === "PAID"',
+                            [class.dock-enterprise]='licenseSvc.licenseType === "TEAM"'
+                        )
+                            ng-container(*ngIf='licenseSvc.isLocalTrial') Trial: {{ licenseSvc.trialDaysRemaining }}d
+                            ng-container(*ngIf='!licenseSvc.isLocalTrial && licenseSvc.billingType === "TRIAL"') Trial
+                            ng-container(*ngIf='!licenseSvc.isLocalTrial && licenseSvc.licenseType === "TEAM"') Team
+                            ng-container(*ngIf='!licenseSvc.isLocalTrial && licenseSvc.licenseType === "INDIVIDUAL" && licenseSvc.billingType === "PAID"') Individual
+
+                    div(ngbDropdownMenu, style='min-width:220px;padding:4px 0')
+                        //- Account header
+                        .px-3.py-2(*ngIf='licenseSvc.userEmail', style='border-bottom:1px solid var(--theme-bg-more-2)')
+                            .small.text-muted(style='font-size:10px;text-transform:uppercase;letter-spacing:0.5px') Signed in as
+                            .text-truncate(style='font-weight:600;font-size:12px') {{ licenseSvc.userEmail }}
+                        .px-3.py-2(*ngIf='!licenseSvc.userEmail && licenseSvc.isLocalTrial', style='border-bottom:1px solid var(--theme-bg-more-2)')
+                            .small.text-muted Local trial
+                            .small(style='font-size:11px') {{ licenseSvc.trialDaysRemaining }} days remaining
+                        .px-3.py-2(*ngIf='!licenseSvc.userEmail && !licenseSvc.isLocalTrial', style='border-bottom:1px solid var(--theme-bg-more-2)')
+                            .small.text-muted Active session
+
+                        //- Sign in (shown during local trial) or Switch account
+                        button.dropdown-item(
+                            *ngIf='licenseSvc.isLocalTrial || !licenseSvc.userEmail',
+                            (click)='showLicenseActivation = true'
+                        )
+                            i.fas.fa-fw.fa-sign-in-alt.me-2
+                            | Sign in to activate
+
+                        //- Sign out — frees the seat server-side
+                        button.dropdown-item.text-danger(
+                            *ngIf='licenseSvc.deviceId || (licenseSvc.licenseStatus === "active" && !licenseSvc.isLocalTrial)',
+                            (click)='signOutOfLicense()'
+                        )
+                            i.fas.fa-fw.fa-sign-out-alt.me-2
+                            | Sign out of this device
+
+                        .dropdown-divider
+                        button.dropdown-item(
+                            (click)='openLicenseSettings()'
+                        )
+                            i.fas.fa-fw.fa-cog.me-2
+                            | License settings…
             .shortcut-toolbar(*ngIf='rightToolbarButtons?.length || updatesAvailable')
                 button.btn.btn-sm.btn-icon.shortcut-icon-button.toolbar-icon-button(
                     *ngFor='let button of rightToolbarButtons',
@@ -276,4 +419,18 @@ title-bar(
                     [ngbTooltip]='"Update available - Click to install"|translate',
                     (click)='updater.update()'
                 ) !{require('../icons/gift.svg')}
+//- Activation dialog is NO LONGER blocking on expired/invalid — those
+//- states run in soft read-only mode so paying users whose card just
+//- failed can still look at existing tabs while they fix billing. The
+//- dialog opens non-blocking when the user clicks the Reactivate pill
+//- in the dock; the dialog's own close + "Clear local session" paths
+//- stay reachable, no wall-of-app.
+tlink-activation-dialog(
+    [visible]='showLicenseActivation',
+    [blocking]='false',
+    (activated)='showLicenseActivation = false',
+    (closed)='showLicenseActivation = false'
+)
+tlink-admin-panel([visible]='showLicenseAdmin', (closed)='showLicenseAdmin = false')
+tlink-server-settings([visible]='showServerSettings', (closed)='showServerSettings = false')
 ng-template(ngbModalContainer)

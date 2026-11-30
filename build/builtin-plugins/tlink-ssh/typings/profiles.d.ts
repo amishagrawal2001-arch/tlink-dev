@@ -45,6 +45,8 @@ export declare class SSHProfilesService extends QuickConnectProfileProvider<SSHP
             httpProxyHost: null;
             httpProxyPort: null;
             reuseSession: boolean;
+            authMethodOrder: string[];
+            sftpBookmarks: never[];
             input: {
                 backspace: string;
             };

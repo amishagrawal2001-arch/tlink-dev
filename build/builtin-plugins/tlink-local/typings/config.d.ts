@@ -10,23 +10,7 @@ export declare class TerminalConfigProvider extends ConfigProvider {
         };
     };
     platformDefaults: {
-        macOS: {
-            terminal: {
-                profile: string;
-            };
-            hotkeys: {
-                'new-tab': string[];
-            };
-        };
-        Windows: {
-            terminal: {
-                profile: string;
-            };
-            hotkeys: {
-                'new-tab': string[];
-            };
-        };
-        Linux: {
+        [x: number]: {
             terminal: {
                 profile: string;
             };

@@ -34,15 +34,18 @@ export declare class SSHSession {
     get serviceMessage$(): Observable<string>;
     get keyboardInteractivePrompt$(): Observable<KeyboardInteractivePrompt>;
     get willDestroy$(): Observable<void>;
+    get banner$(): Observable<string>;
     activePrivateKey: russh.KeyPair | null;
     authUsername: string | null;
     open: boolean;
+    private destroyed;
     private logger;
     private refCount;
     private allAuthMethods;
     private serviceMessage;
     private keyboardInteractivePrompt;
     private willDestroy;
+    private bannerSubject;
     private passwordStorage;
     private ngbModal;
     private hostApp;
@@ -79,6 +82,7 @@ export declare class SSHSession {
     private _handleAuth;
     addPortForward(fw: ForwardedPort): Promise<void>;
     removePortForward(fw: ForwardedPort): Promise<void>;
+    private safeDisconnect;
     destroy(): Promise<void>;
     openShellChannel(options: {
         x11: boolean;

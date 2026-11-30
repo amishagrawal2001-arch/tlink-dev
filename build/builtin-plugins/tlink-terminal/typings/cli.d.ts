@@ -1,5 +1,5 @@
-import { CLIHandler as CoreCLIHandler, CLIEvent, AppService, HostWindowService, SessionSharingService } from 'tlink-core';
-declare const CLIHandlerRuntime: typeof CoreCLIHandler;
+import { CLIEvent, AppService, HostWindowService, SessionSharingService } from 'tlink-core';
+declare const CLIHandlerRuntime: any;
 export declare class TerminalCLIHandler extends CLIHandlerRuntime {
     private app;
     private hostWindow;

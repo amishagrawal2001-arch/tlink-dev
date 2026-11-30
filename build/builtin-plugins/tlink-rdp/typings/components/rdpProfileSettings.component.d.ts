@@ -1,5 +1,5 @@
 import { OnInit } from '@angular/core';
-import { ProfileSettingsComponent, NotificationsService } from 'tlink-core';
+import { ProfileSettingsComponent, NotificationsService, HostAppService, Platform, PlatformService } from 'tlink-core';
 import { RDPProfile } from '../api';
 import { RDPService } from '../services/rdp.service';
 import { RDPPasswordStorageService } from '../services/passwordStorage.service';
@@ -8,6 +8,8 @@ export declare class RDPProfileSettingsComponent implements ProfileSettingsCompo
     private rdpService;
     private passwordStorage;
     private notifications;
+    private hostApp;
+    private platform;
     profile: RDPProfile;
     showPassword: boolean;
     testing: boolean;
@@ -18,8 +20,13 @@ export declare class RDPProfileSettingsComponent implements ProfileSettingsCompo
     } | null;
     sessionLogEnabled: boolean;
     sessionLogInputEvents: boolean;
-    constructor(rdpService: RDPService, passwordStorage: RDPPasswordStorageService, notifications: NotificationsService);
+    rdpHandlerInstalled: boolean;
+    xquartzInstalled: boolean;
+    currentPlatform: Platform;
+    constructor(rdpService: RDPService, passwordStorage: RDPPasswordStorageService, notifications: NotificationsService, hostApp: HostAppService, platform: PlatformService);
     ngOnInit(): void;
+    installXQuartz(): void;
+    installRDPClient(): void;
     testConnection(): Promise<void>;
     saveToKeychain(): Promise<void>;
     clearFromKeychain(): Promise<void>;

@@ -1,10 +1,9 @@
 import { Injector } from '@angular/core';
-import { Platform } from 'tlink-core';
 import { ConnectableTerminalTabComponent } from 'tlink-terminal';
 import { TelnetProfile, TelnetSession } from '../session';
 /** @hidden */
 export declare class TelnetTabComponent extends ConnectableTerminalTabComponent<TelnetProfile> {
-    Platform: typeof Platform;
+    Platform: any;
     session: TelnetSession | null;
     constructor(injector: Injector);
     ngOnInit(): void;

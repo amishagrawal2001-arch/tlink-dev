@@ -1,5 +1,5 @@
 import { EventEmitter, ElementRef, OnDestroy, AfterViewChecked } from '@angular/core';
-import { FileUpload, DirectoryUpload, MenuItemOptions, NotificationsService, PlatformService } from 'tlink-core';
+import { FileUpload, DirectoryUpload, FileTransfer, MenuItemOptions, NotificationsService, PlatformService, ConfigService } from 'tlink-core';
 import { SFTPSession, SFTPFile } from '../session/sftp';
 import { SSHSession } from '../session/ssh';
 import { SFTPContextMenuItemProvider } from '../api';
@@ -13,6 +13,7 @@ export declare class SFTPPanelComponent implements OnDestroy, AfterViewChecked {
     private notifications;
     platform: PlatformService;
     private host;
+    private config;
     protected contextMenuProviders: SFTPContextMenuItemProvider[];
     pathInput?: ElementRef<HTMLInputElement>;
     session: SSHSession;
@@ -39,7 +40,14 @@ export declare class SFTPPanelComponent implements OnDestroy, AfterViewChecked {
     private navigationToken;
     private hardTimeoutId;
     private pendingPathFocus;
-    constructor(ngbModal: NgbModal, notifications: NotificationsService, platform: PlatformService, host: ElementRef<HTMLElement>, contextMenuProviders: SFTPContextMenuItemProvider[]);
+    activeTransfers: FileTransfer[];
+    private transferPollTimer;
+    constructor(ngbModal: NgbModal, notifications: NotificationsService, platform: PlatformService, host: ElementRef<HTMLElement>, config: ConfigService, contextMenuProviders: SFTPContextMenuItemProvider[]);
+    get bookmarks(): string[];
+    get isBookmarked(): boolean;
+    toggleBookmark(): void;
+    navigateToBookmark(bm: string): void;
+    removeBookmark(bm: string, event: Event): void;
     ngOnInit(): Promise<void>;
     ngOnDestroy(): void;
     navigate(newPath: string, fallbackOnError?: boolean): Promise<void>;
@@ -59,6 +67,10 @@ export declare class SFTPPanelComponent implements OnDestroy, AfterViewChecked {
     uploadOneFolder(transfer: DirectoryUpload, accumPath?: string): Promise<void>;
     uploadOne(transfer: FileUpload): Promise<void>;
     download(itemPath: string, mode: number, size: number): Promise<void>;
+    onDoubleClick(item: SFTPFile, event: Event): void;
+    cancelTransfer(transfer: FileTransfer): void;
+    private trackTransfer;
+    private untrackTransfer;
     downloadFolder(folder: SFTPFile): Promise<void>;
     private calculateFolderSizeAndUpdate;
     private downloadFolderRecursive;
