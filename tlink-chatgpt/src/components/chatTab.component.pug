@@ -100,20 +100,49 @@
                         option(*ngFor='let provider of providers', [value]='provider.id') {{ provider.label }}
                 .field
                     label.form-label API key
-                    input.form-control(type='password', [(ngModel)]='profileForm.apiKey', [placeholder]='envApiKeyPlaceholder')
+                    input.form-control(
+                        type='password',
+                        [(ngModel)]='profileForm.apiKey',
+                        [placeholder]='envApiKeyPlaceholder',
+                        (blur)='onApiKeyBlur()')
                     .form-text {{ apiKeyHint }}
                 .field
-                    label.form-label Model
+                    label.form-label
+                        | Model
+                        //- Manual refresh — shown for every provider that
+                            exposes a /models endpoint. Ollama uses its own
+                            installed-models probe.
+                        i.fa.ml-2(
+                            *ngIf="profileForm.provider !== 'ollama' && profileForm.provider !== 'gemini'",
+                            role='button',
+                            tabindex='0',
+                            [ngClass]="currentProviderModelsLoading ? 'fa-spinner fa-spin' : 'fa-refresh'",
+                            (click)='!currentProviderModelsLoading && refreshModelsForCurrentProvider()',
+                            title='Refresh models',
+                            style='cursor: pointer; margin-left: 6px;')
                     input.form-control(
                         type='text',
                         [(ngModel)]='profileForm.model',
                         [placeholder]='envModel || providerDefaultsModel',
-                        [attr.list]="profileForm.provider === 'ollama' && ollamaInstalledModels.length ? 'chatgpt-ollama-models' : null")
+                        [attr.list]="profileForm.provider === 'ollama' && ollamaInstalledModels.length ? 'chatgpt-ollama-models' : (currentProviderRemoteModels.length ? 'chatgpt-remote-models' : null)")
                     datalist#chatgpt-ollama-models(*ngIf="profileForm.provider === 'ollama' && ollamaInstalledModels.length")
                         option(*ngFor='let name of ollamaInstalledModels', [value]='name')
-                    // Model-not-installed warning for Ollama. Fires only when
-                    // /api/tags returned something (the list is populated) so
-                    // we don't false-warn on a cold ollama probe.
+                    //- Cloud-provider model datalist, populated by
+                        refreshModelsForCurrentProvider(). Rebinds whenever
+                        the active provider changes.
+                    datalist#chatgpt-remote-models(*ngIf='currentProviderRemoteModels.length')
+                        option(*ngFor='let name of currentProviderRemoteModels', [value]='name')
+                    //- Inline error: surfaces when a /models probe fails so
+                        the user knows why no suggestions appear (instead of
+                        silently typing the wrong model id).
+                    .model-missing-warning(*ngIf='currentProviderModelsError')
+                        span
+                            i.fas.fa-exclamation-circle(aria-hidden='true')
+                            |
+                            | Could not load models: {{ currentProviderModelsError }}
+                    //- Model-not-installed warning for Ollama. Fires only when
+                        /api/tags returned something (the list is populated) so
+                        we don't false-warn on a cold ollama probe.
                     .model-missing-warning(*ngIf='shouldShowOllamaModelMissing()')
                         span
                             i.fas.fa-exclamation-triangle(aria-hidden='true')
