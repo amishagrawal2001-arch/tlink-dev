@@ -852,6 +852,7 @@ export class ChatTabComponent extends BaseTabComponent {
     @HostBinding('style.--chat-panel-bg') chatPanelBg = 'var(--theme-bg-more-2)'
     @HostBinding('style.--chat-input-bg') chatInputBg = 'var(--theme-bg)'
     @HostBinding('style.--chat-input-fg') chatInputFg = 'var(--chat-fg)'
+    @HostBinding('style.--chat-accent') chatAccent = 'var(--theme-primary)'
     @HostBinding('style.--chat-user-bg') chatUserBg = 'var(--theme-primary)'
     @HostBinding('style.--chat-user-fg') chatUserFg = 'var(--theme-primary-fg)'
     @HostBinding('style.--chat-assistant-bg') chatAssistantBg = 'var(--theme-bg-more)'
@@ -868,6 +869,10 @@ export class ChatTabComponent extends BaseTabComponent {
     draft = ''
     sending = false
     showSettings = false
+    // Which tab the settings drawer shows. Lets the three cards
+    // (AI Provider / Network Context / Quick Questions) coexist without
+    // the user scrolling through all of them to find the one they want.
+    activeSettingsTab: 'provider' | 'context' | 'shortcuts' = 'provider'
 
     profiles: ChatProfile[] = []
     activeProfileId = ''

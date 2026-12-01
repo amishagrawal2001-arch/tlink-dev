@@ -317,21 +317,10 @@
 // Dimmed backdrop over the chat when settings are open. Click-through
 // closes the drawer, matching the macOS sheet / Bootstrap modal
 // convention. z-index sits between messages (1) and drawer (3).
-.chat-settings-backdrop {
-    position: absolute;
-    inset: 0;
-    background: rgba(0, 0, 0, 0.32);
-    backdrop-filter: blur(1px);
-    z-index: 2;
-    animation: chat-settings-fade 0.15s ease-out;
-    cursor: pointer;
-}
-
-@keyframes chat-settings-fade {
-    from { opacity: 0; }
-    to { opacity: 1; }
-}
-
+// Backdrop removed: chat stays visible + interactive while the drawer
+// is open. The drawer anchors to the right edge of the chat column and
+// its box-shadow is enough to signal the layering without dimming the
+// conversation.
 @keyframes chat-settings-slide-in {
     from { transform: translateX(16px); opacity: 0; }
     to { transform: translateX(0); opacity: 1; }
@@ -339,8 +328,9 @@
 
 .chat-settings {
     // Right-anchored drawer: covers the right edge of the chat column
-    // and scrolls on its own. Chat stays visible underneath the backdrop
-    // so the user keeps their conversation context while editing.
+    // and scrolls on its own. The chat stays visible + interactive to
+    // the left (no backdrop), so the user keeps their conversation
+    // context while editing.
     position: absolute;
     top: 0;
     right: 0;
@@ -348,7 +338,7 @@
     width: min(480px, 100%);
     padding: 0;
     border: 0;
-    border-left: 1px solid var(--chat-border);
+    border-left: 1px solid color-mix(in srgb, var(--chat-fg) 12%, transparent);
     border-radius: 0;
     margin: 0;
     background: var(--chat-panel-bg);
@@ -356,7 +346,7 @@
     overflow: hidden;
     display: flex;
     flex-direction: column;
-    box-shadow: -8px 0 32px rgba(0, 0, 0, 0.18);
+    box-shadow: -6px 0 18px rgba(0, 0, 0, 0.10);
     z-index: 3;
     animation: chat-settings-slide-in 0.18s ease-out;
 
@@ -390,6 +380,49 @@
         &:hover {
             background: var(--chat-panel-bg);
             color: var(--chat-fg);
+        }
+    }
+
+    // Tab bar: three text tabs beneath the drawer header. Active tab is
+    // carried by a thin accent underline, inactive tabs stay muted.
+    // Matches the enterprise device-settings pattern (Info | Ports |
+    // VLANs | ...) where each pane is its own tab, not one long scroll.
+    .chat-settings-tabs {
+        display: flex;
+        gap: 4px;
+        padding: 0 16px;
+        background: var(--chat-header-bg);
+        border-bottom: 1px solid color-mix(in srgb, var(--chat-fg) 10%, transparent);
+        flex-shrink: 0;
+    }
+
+    .chat-settings-tab {
+        background: transparent;
+        border: 0;
+        border-bottom: 2px solid transparent;
+        color: var(--chat-muted);
+        padding: 10px 10px 8px;
+        font-size: 12.5px;
+        font-weight: 500;
+        letter-spacing: 0;
+        cursor: pointer;
+        margin-bottom: -1px;
+        transition: color 0.12s ease, border-color 0.12s ease;
+
+        &:hover:not(.active) {
+            color: var(--chat-fg);
+        }
+
+        &.active {
+            color: var(--chat-accent, #0b5fff);
+            border-bottom-color: var(--chat-accent, #0b5fff);
+            font-weight: 600;
+        }
+
+        &:focus-visible {
+            outline: 2px solid color-mix(in srgb, var(--chat-accent, #0b5fff) 40%, transparent);
+            outline-offset: 2px;
+            border-radius: 4px;
         }
     }
 
