@@ -396,8 +396,8 @@
     .settings-columns {
         display: flex;
         flex-direction: column;
-        gap: 20px;
-        padding: 16px 20px 20px;
+        gap: 16px;
+        padding: 14px 16px 18px;
         overflow-y: auto;
         flex: 1;
         min-height: 0;
@@ -416,7 +416,7 @@
         box-shadow: none;
         display: flex;
         flex-direction: column;
-        gap: 12px;
+        gap: 10px;
     }
 
     .settings-card.full-width {
@@ -472,23 +472,23 @@
     .subgroup {
         + .subgroup, + .settings-actions {
             border-top: 1px solid color-mix(in srgb, var(--chat-fg) 10%, transparent);
-            margin-top: 14px;
-            padding-top: 14px;
+            margin-top: 10px;
+            padding-top: 10px;
         }
 
         .settings-grid {
-            margin-top: 4px;
+            margin-top: 2px;
         }
     }
 
     .subgroup-label,
     .subgroup-label-with-switch .subgroup-label-text {
-        font-size: 11px;
+        font-size: 10.5px;
         font-weight: 600;
         letter-spacing: 0.08em;
         text-transform: uppercase;
         color: var(--chat-fg);
-        margin-bottom: 8px;
+        margin-bottom: 6px;
         display: block;
     }
 
@@ -497,7 +497,7 @@
         align-items: center;
         justify-content: space-between;
         gap: 12px;
-        margin-bottom: 8px;
+        margin-bottom: 6px;
 
         .subgroup-label-text { margin-bottom: 0; }
     }
@@ -602,28 +602,27 @@
         color: var(--chat-muted);
     }
 
-    // Reference style: uppercase muted labels that sit ~6px above a tall
-    // white input. Matches "NAME / ROLE / MGMT IP / HOST".
+    // Uppercase muted labels sit ~4px above the input. Enterprise look
+    // without wasting drawer vertical space.
     .form-label {
         color: var(--chat-muted);
         font-weight: 600;
         font-size: 10.5px;
         letter-spacing: 0.06em;
         text-transform: uppercase;
-        margin-bottom: 6px;
+        margin-bottom: 4px;
     }
 
     .form-control {
-        // Reference-style input: white fill, soft 8px radius, 1px tinted
-        // border, generous 36px tap-target. Reads as a real input the way
-        // enterprise device-settings panels do, not a Bootstrap default.
+        // White fill, soft radius, 1px tinted border. 32px keeps the
+        // input legibly tall without wasting drawer vertical space.
         background: var(--chat-bg);
         color: var(--chat-input-fg, var(--chat-fg));
         border: 1px solid color-mix(in srgb, var(--chat-fg) 18%, transparent);
         box-shadow: none;
-        border-radius: 8px;
-        padding: 8px 12px;
-        min-height: 36px;
+        border-radius: 6px;
+        padding: 6px 10px;
+        min-height: 32px;
         font-size: 13px;
         line-height: 1.3;
     }
@@ -669,8 +668,8 @@
 
     .settings-grid {
         display: grid;
-        grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
-        gap: 14px 12px;
+        grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+        gap: 10px 10px;
     }
 
     .field.full {
@@ -683,15 +682,27 @@
         gap: 8px;
     }
 
+    // Stack label + prompt vertically so a long prompt never gets clipped
+    // and the Remove button never overflows a narrow drawer. One row
+    // reads as one quick question top-to-bottom.
     .quick-question-row {
         display: grid;
-        grid-template-columns: minmax(140px, 1fr) minmax(240px, 2fr) auto;
-        gap: 8px;
+        grid-template-columns: 1fr auto;
+        grid-template-areas:
+            'label   remove'
+            'prompt  remove';
+        column-gap: 8px;
+        row-gap: 6px;
         align-items: center;
     }
 
+    .quick-question-row .quick-question-input:nth-of-type(1) { grid-area: label; }
+    .quick-question-row .quick-question-input:nth-of-type(2) { grid-area: prompt; }
+    .quick-question-row > button { grid-area: remove; align-self: stretch; }
+
     .quick-question-input {
         font-size: 12px;
+        min-height: 32px;
     }
 
     .form-text {
