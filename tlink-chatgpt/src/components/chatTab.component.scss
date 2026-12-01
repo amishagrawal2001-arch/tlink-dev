@@ -418,26 +418,32 @@
         background: transparent;
         border: 0;
         color: var(--chat-muted);
-        width: 28px;
-        height: 28px;
+        // Larger hit target (was 28x28) so the X is forgiving to click,
+        // and hoisted above anything in the header with a defensive
+        // z-index in case another drawer element overlaps it.
+        width: 36px;
+        height: 36px;
+        padding: 0;
         border-radius: 6px;
         cursor: pointer;
         display: inline-flex;
         align-items: center;
         justify-content: center;
-        // Guarantee the click lands on the button, not the SVG icon
-        // inside it — SVG child elements can swallow pointer events in
-        // some browsers.
         position: relative;
-        z-index: 1;
+        z-index: 10;
+        pointer-events: auto;
 
         > svg {
             pointer-events: none;
         }
 
         &:hover {
-            background: var(--chat-panel-bg);
+            background: color-mix(in srgb, var(--chat-fg) 8%, transparent);
             color: var(--chat-fg);
+        }
+
+        &:active {
+            background: color-mix(in srgb, var(--chat-fg) 14%, transparent);
         }
     }
 

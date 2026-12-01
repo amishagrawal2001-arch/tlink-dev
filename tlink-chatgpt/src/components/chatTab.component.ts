@@ -1631,6 +1631,12 @@ export class ChatTabComponent extends BaseTabComponent {
         this.settingsCollapsed = !this.settingsCollapsed
     }
 
+    // Dedicated close — the drawer's X calls this instead of
+    // toggleSettings so a stray double-fire can't reopen it.
+    closeSettings (): void {
+        this.showSettings = false
+    }
+
     // Arrow-key tab navigation per WAI-ARIA tabs pattern.
     onTabKeydown (event: KeyboardEvent): void {
         const order: Array<'provider' | 'context' | 'shortcuts'> = ['provider', 'context', 'shortcuts']

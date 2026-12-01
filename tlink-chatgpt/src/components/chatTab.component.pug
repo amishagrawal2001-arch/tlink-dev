@@ -106,7 +106,16 @@
             polyline(points='9 18 15 12 9 6')
     .chat-settings-head
         span.chat-settings-head-title Settings
-        button.chat-settings-head-close(type='button', (click)='toggleSettings()', title='Close settings', aria-label='Close settings')
+        //- Close button uses mousedown AND click so a swallowed click
+            can't block the close, and the dedicated closeSettings()
+            method guarantees a stray re-fire doesn't toggle the drawer
+            back open.
+        button.chat-settings-head-close(
+            type='button',
+            (click)='closeSettings(); $event.stopPropagation()',
+            (mousedown)='closeSettings()',
+            title='Close settings',
+            aria-label='Close settings')
             //- Inline SVG instead of fa-times — same FA-subset risk as
                 fa-plug / fa-refresh / fa-exclamation-*.
             svg(
