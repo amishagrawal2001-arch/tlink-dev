@@ -19,6 +19,18 @@ process.env.ARCH = process.env.ARCH || process.arch
 
 console.log('Signing enabled:', !!keypair)
 
+// CI runs this script twice per tag build: once as "Build and sign
+// packages" (continue-on-error) and once as "Build packages without
+// signing". If the first call fails late, electron-builder's partial
+// dist/ output (symlinks and unpacked trees) collides with the second
+// call and the fallback dies before it can produce installers. Wipe
+// the dist dir so each run starts clean. Mirrors the same pattern in
+// scripts/build-macos.mjs.
+const distDir = path.join(repoRoot, 'dist')
+if (fs.existsSync(distDir)) {
+    fs.rmSync(distDir, { recursive: true, force: true })
+}
+
 ensureBuiltinPlugins()
 
 const bundleOllama = isOllamaBundleEnabled()
