@@ -352,7 +352,10 @@
                         <div class="form-row">
                             <div class="form-group">
                                 <label>{{ t.providers.displayName }}</label>
-                                <input type="text" class="form-control" [(ngModel)]="configs[providerName].displayName" *ngIf="configs[providerName]">
+                                <input type="text" class="form-control"
+                                    [(ngModel)]="configs[providerName].displayName"
+                                    (input)="onProfileNameInput(providerName)"
+                                    *ngIf="configs[providerName]">
                             </div>
                             <div class="form-group">
                                 <label>{{ t.providers.status }}</label>
@@ -496,7 +499,8 @@
                                 <select
                                     class="form-control"
                                     [class]="getInputValidationClass(providerName, field.key)"
-                                    [(ngModel)]="configs[providerName][field.key]">
+                                    [(ngModel)]="configs[providerName][field.key]"
+                                    (ngModelChange)="onProfileFieldChange(providerName, field.key)">
                                     <option *ngFor="let m of openAiModels" [value]="m">{{ m }}</option>
                                     <option *ngIf="configs[providerName][field.key] && !openAiModels.includes(configs[providerName][field.key])"
                                             [value]="configs[providerName][field.key]">
@@ -511,7 +515,8 @@
                                 <select
                                     class="form-control"
                                     [class]="getInputValidationClass(providerName, field.key)"
-                                    [(ngModel)]="configs[providerName][field.key]">
+                                    [(ngModel)]="configs[providerName][field.key]"
+                                    (ngModelChange)="onProfileFieldChange(providerName, field.key)">
                                     <option *ngFor="let m of groqModels" [value]="m.id">{{ m.ownedBy ? (m.ownedBy + ' • ' + m.id) : m.id }}</option>
                                     <option *ngIf="configs[providerName][field.key] && !isGroqModelKnown(configs[providerName][field.key])"
                                             [value]="configs[providerName][field.key]">
@@ -526,7 +531,8 @@
                                 <select
                                     class="form-control"
                                     [class]="getInputValidationClass(providerName, field.key)"
-                                    [(ngModel)]="configs[providerName][field.key]">
+                                    [(ngModel)]="configs[providerName][field.key]"
+                                    (ngModelChange)="onProfileFieldChange(providerName, field.key)">
                                     <option *ngFor="let m of deepseekModels" [value]="m.id">{{ m.ownedBy ? (m.ownedBy + ' • ' + m.id) : m.id }}</option>
                                     <option *ngIf="configs[providerName][field.key] && !isDeepseekModelKnown(configs[providerName][field.key])"
                                             [value]="configs[providerName][field.key]">
@@ -541,7 +547,8 @@
                                 <select
                                     class="form-control"
                                     [class]="getInputValidationClass(providerName, field.key)"
-                                    [(ngModel)]="configs[providerName][field.key]">
+                                    [(ngModel)]="configs[providerName][field.key]"
+                                    (ngModelChange)="onProfileFieldChange(providerName, field.key)">
                                     <option *ngFor="let m of tabbyModels" [value]="m.id">{{ m.ownedBy ? (m.ownedBy + ' • ' + m.id) : m.id }}</option>
                                     <option *ngIf="configs[providerName][field.key] && !isTabbyModelKnown(configs[providerName][field.key])"
                                             [value]="configs[providerName][field.key]">
@@ -557,6 +564,7 @@
                                     class="form-control"
                                     [class]="getInputValidationClass(providerName, field.key)"
                                     [(ngModel)]="configs[providerName][field.key]"
+                                    (ngModelChange)="onProfileFieldChange(providerName, field.key)"
                                     [disabled]="isProxyModelAuto()">
                                     <option *ngIf="isProxyModelAuto()" value="auto">Auto (proxy selects)</option>
                                     <option *ngFor="let m of proxyModels" [value]="m.id">
@@ -584,7 +592,8 @@
                                     [class]="getInputValidationClass(providerName, field.key)"
                                     [placeholder]="field.placeholder || ''"
                                     [attr.list]="(providerName === 'openai' && field.key === 'model') ? 'openai-models-list' : (providerName === 'groq' && field.key === 'model') ? 'groq-models-list' : (providerName === 'minimax' && field.key === 'model') ? 'deepseek-models-list' : (providerName === 'tabby' && field.key === 'model') ? 'tabby-models-list' : (isAgentic(providerName) && field.key === 'model') ? 'agentic-models-list' : null"
-                                    [(ngModel)]="configs[providerName][field.key]">
+                                    [(ngModel)]="configs[providerName][field.key]"
+                                    (ngModelChange)="onProfileFieldChange(providerName, field.key)">
                                 <button *ngIf="isPasswordField(field)"
                                         type="button"
                                         class="btn-toggle-visibility"
@@ -716,7 +725,10 @@
                         <div class="form-row">
                             <div class="form-group">
                                 <label>{{ t.providers.displayName }}</label>
-                                <input type="text" class="form-control" [(ngModel)]="configs[providerName].displayName" *ngIf="configs[providerName]">
+                                <input type="text" class="form-control"
+                                    [(ngModel)]="configs[providerName].displayName"
+                                    (input)="onProfileNameInput(providerName)"
+                                    *ngIf="configs[providerName]">
                             </div>
                             <div class="form-group">
                                 <label>{{ t.providers.status }}</label>
@@ -756,7 +768,8 @@
                                     class="form-control"
                                     [class]="getInputValidationClass(providerName, field.key)"
                                     [placeholder]="field.placeholder || ''"
-                                    [(ngModel)]="configs[providerName][field.key]">
+                                    [(ngModel)]="configs[providerName][field.key]"
+                                    (ngModelChange)="onProfileFieldChange(providerName, field.key)">
                                 <button *ngIf="isPasswordField(field)"
                                         type="button"
                                         class="btn-toggle-visibility"
@@ -767,7 +780,8 @@
                             <div *ngIf="providerName === 'ollama' && field.key === 'model' && configs[providerName] && ollamaModels.length > 0">
                                 <select class="form-control"
                                         [class]="getInputValidationClass(providerName, field.key)"
-                                        [(ngModel)]="configs[providerName][field.key]">
+                                        [(ngModel)]="configs[providerName][field.key]"
+                                        (ngModelChange)="onProfileFieldChange(providerName, field.key)">
                                     <option *ngFor="let model of ollamaModels" [value]="model.name">
                                         {{ model.name }}
                                     </option>
