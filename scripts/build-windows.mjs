@@ -91,6 +91,12 @@ builder({
         forceCodeSigning: false,
         win: {
             artifactName: `tlink-\${version}-portable-\${arch}${artifactSuffix}.\${ext}`,
+            // No SM_KEYPAIR_ALIAS → no real signing creds. electron-builder
+            // still tries ad-hoc signtool.exe calls on every .exe, which
+            // triggers Defender scans and locks files; concurrent copyfile
+            // of unrelated resources (e.g. monaco workers, fish/mac/fish)
+            // then dies with EBUSY and no installers ship. A no-op sign
+            // function skips the signtool invocation entirely.
             signtoolOptions: keypair ? {
                 certificateSha1: process.env.SM_CODE_SIGNING_CERT_SHA1_HASH,
                 publisherName: process.env.SM_PUBLISHER_NAME,
@@ -119,7 +125,9 @@ builder({
                         }
                     }
                 },
-            } : undefined,
+            } : {
+                sign: async () => { /* unsigned build: no-op */ },
+            },
         },
         nsis: {
             artifactName: `tlink-\${version}-setup-\${arch}${artifactSuffix}.\${ext}`,
