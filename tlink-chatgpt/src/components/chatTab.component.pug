@@ -98,10 +98,16 @@
                 .field
                     label.form-label Active profile
                     select.form-control([(ngModel)]='activeProfileId', (change)='onProfileChange()')
-                        option(*ngFor='let profile of profiles', [value]='profile.id') {{ profile.name }} ({{ getProviderLabel(profile.provider) }})
+                        option(*ngFor='let profile of profiles', [value]='profile.id') {{ formatProfileOptionLabel(profile) }}
                 .profile-actions
-                    button.btn.btn-outline-primary.btn-sm(type='button', (click)='addProfile()') Add profile
-                    button.btn.btn-outline-danger.btn-sm(type='button', (click)='deleteProfile()') Delete profile
+                    //- Tighter ghost + danger-ghost buttons replace the heavy
+                        Bootstrap outlined buttons, matching the sketch where
+                        these were plain "+" and "⋯" affordances. Icons stay
+                        text-adjacent for discoverability.
+                    button.btn.btn-ghost.btn-sm(type='button', (click)='addProfile()', title='New profile')
+                        | + Add
+                    button.btn.btn-ghost-danger.btn-sm(type='button', (click)='deleteProfile()', title='Delete this profile')
+                        | Delete
             //- CREDENTIALS sub-group: profile name + provider + API key +
                 inline Test button + result badge, so the user doesn't
                 have to scroll to the bottom to validate what they typed.
@@ -125,12 +131,29 @@
                         .form-text {{ apiKeyHint }}
                     .field.full
                         .test-connection-row
-                            button.btn.btn-outline-secondary.btn-sm(
+                            //- Inline SVG instead of Font Awesome because this
+                                codebase's FA subset doesn't ship `fa-plug` and
+                                the user saw a garbled glyph where the icon
+                                should have been. SVG is zero-dependency.
+                            button.btn.btn-ghost.btn-sm(
                                 type='button',
                                 (click)='testProviderConnection()',
                                 [disabled]='providerDiagnosticsRunning')
                                 i.fas.fa-spinner.fa-spin.mr-1(aria-hidden='true', *ngIf='providerDiagnosticsRunning')
-                                i.fas.fa-plug.mr-1(aria-hidden='true', *ngIf='!providerDiagnosticsRunning')
+                                svg.test-connection-icon(
+                                    *ngIf='!providerDiagnosticsRunning',
+                                    aria-hidden='true',
+                                    xmlns='http://www.w3.org/2000/svg',
+                                    width='13',
+                                    height='13',
+                                    viewBox='0 0 24 24',
+                                    fill='none',
+                                    stroke='currentColor',
+                                    stroke-width='2',
+                                    stroke-linecap='round',
+                                    stroke-linejoin='round')
+                                    path(d='M9 2v6m6-6v6M6 8h12l-1 5a5 5 0 0 1-10 0z')
+                                    path(d='M12 18v4')
                                 | {{ providerDiagnosticsRunning ? 'Testing...' : 'Test connection' }}
                             span.test-connection-badge(
                                 *ngIf='providerDiagnosticsMessage',

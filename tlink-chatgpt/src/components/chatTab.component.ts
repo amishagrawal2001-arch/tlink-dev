@@ -2202,6 +2202,21 @@ export class ChatTabComponent extends BaseTabComponent {
     }
 
     /**
+     * Label for a profile in the Active profile dropdown. Avoids the
+     * "Ollama (Local) (Ollama (Local))" nesting that happens when the
+     * user never renamed a profile — profile.name defaults to the
+     * provider's display label on creation, so appending it a second
+     * time reads as a typo.
+     */
+    formatProfileOptionLabel (profile: ChatProfile): string {
+        const providerLabel = getProviderDefinition(profile.provider).label
+        if (!profile.name || profile.name === providerLabel) {
+            return providerLabel
+        }
+        return `${profile.name} (${providerLabel})`
+    }
+
+    /**
      * Current provider's cached remote-model list, for the pug template's
      * datalist binding. Empty array means "nothing fetched yet" and the
      * Model input stays plain free-text.
