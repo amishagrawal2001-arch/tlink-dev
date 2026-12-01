@@ -294,6 +294,38 @@ export function estimateTokenCount(text: string): number {
 }
 
 /**
+ * Settings-pane cost preview lookup.
+ *
+ * Returns the DEFAULT_PRICING entry for a provider+model, or null when
+ * nothing in the table matches. Unlike `getModelPricing`, this never
+ * falls back to the per-provider "approximate" default — the settings
+ * preview should only quote numbers with a real pricing-table backing.
+ * It also skips entries whose rates are both zero (self-hosted dummies);
+ * the UI renders those as "Free · runs locally" separately.
+ *
+ * Accepts loose string types because the settings component works with
+ * provider IDs that aren't all in the `AIProvider` union (e.g.
+ * `ollama-cloud`, `tlink-agentic`); unknown IDs simply miss the table.
+ */
+export function getProviderPricing(providerId: string, modelId: string): ModelPricing | null {
+    if (!providerId || !modelId) {return null;}
+    const normalized = String(modelId).toLowerCase();
+
+    const exact = DEFAULT_PRICING.find(p => p.provider === providerId && p.model === modelId);
+    if (exact && (exact.inputPricePerMillion > 0 || exact.outputPricePerMillion > 0)) {
+        return exact;
+    }
+
+    const prefix = DEFAULT_PRICING
+        .filter(p => p.provider === providerId && normalized.startsWith(p.model.toLowerCase()))
+        .filter(p => p.inputPricePerMillion > 0 || p.outputPricePerMillion > 0)
+        .sort((a, b) => b.model.length - a.model.length);
+    if (prefix.length > 0) {return prefix[0];}
+
+    return null;
+}
+
+/**
  * 计算批量请求的总成本
  */
 export function calculateBatchCost(
