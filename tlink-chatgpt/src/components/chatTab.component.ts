@@ -1719,8 +1719,11 @@ export class ChatTabComponent extends BaseTabComponent {
     }
 
     addProfile (): void {
-        const provider = normalizeProvider(this.profileForm.provider)
-        const newProfile = this.createProfile(provider)
+        // Always seed a new profile with the local, no-API-key provider
+        // (Ollama) so + Add has a predictable starting point regardless of
+        // what the Provider dropdown was last set to on the active profile.
+        // The user can switch the Provider from the dropdown afterward.
+        const newProfile = this.createProfile('ollama')
         this.profiles = [...this.profiles, newProfile]
         this.activeProfileId = newProfile.id
         this.profileForm = { ...newProfile }

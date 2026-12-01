@@ -365,13 +365,13 @@
         display: flex;
         align-items: center;
         justify-content: space-between;
-        padding: 12px 18px;
-        border-bottom: 1px solid var(--chat-border);
+        padding: 10px 16px;
+        border-bottom: 1px solid color-mix(in srgb, var(--chat-fg) 12%, transparent);
         background: var(--chat-header-bg);
         flex-shrink: 0;
     }
     .chat-settings-head-title {
-        font-size: 14px;
+        font-size: 13px;
         font-weight: 600;
         letter-spacing: -0.005em;
     }
@@ -396,8 +396,8 @@
     .settings-columns {
         display: flex;
         flex-direction: column;
-        gap: 10px;
-        padding: 14px 18px 24px;
+        gap: 8px;
+        padding: 10px 16px 16px;
         overflow-y: auto;
         flex: 1;
         min-height: 0;
@@ -410,33 +410,33 @@
     .settings-card {
         background: var(--chat-bg);
         border: 1px solid color-mix(in srgb, var(--chat-fg) 14%, transparent);
-        border-radius: 10px;
-        padding: 10px 12px 12px;
+        border-radius: 8px;
+        padding: 10px 12px;
         box-shadow: var(--chat-card-shadow-subtle);
         display: flex;
         flex-direction: column;
-        gap: 10px;
+        gap: 8px;
     }
 
     .settings-card.full-width {
         grid-column: 1 / -1;
     }
 
-    // Stacked heading: title line with a subtitle beneath. Clearer than
-    // the old side-by-side layout where long hints collided with the
-    // title or truncated on narrow panes.
+    // Section heading. Muted uppercase label — keeps the drawer reading
+    // as reference material rather than a marketing surface. Avoids the
+    // accent-colored header that competed with the real primary actions.
     .section-heading {
         display: flex;
         flex-direction: column;
-        gap: 3px;
+        gap: 2px;
         margin-bottom: 4px;
 
         > span:first-child {
             font-size: 11px;
             font-weight: 700;
-            letter-spacing: 0.08em;
+            letter-spacing: 0.06em;
             text-transform: uppercase;
-            color: var(--chat-accent, #f5a623);
+            color: var(--chat-fg);
         }
     }
 
@@ -451,44 +451,43 @@
         .section-heading-text {
             display: flex;
             flex-direction: column;
-            gap: 3px;
+            gap: 2px;
             min-width: 0;
 
             > span:first-child {
                 font-size: 11px;
                 font-weight: 700;
-                letter-spacing: 0.08em;
+                letter-spacing: 0.06em;
                 text-transform: uppercase;
-                color: var(--chat-accent, #f5a623);
+                color: var(--chat-fg);
             }
         }
     }
 
     // Subgroup: a labelled band inside a card so twelve flat fields can
     // be scanned as three groups (Credentials / Model / Agent mode).
+    // Separator between subgroups: a single thin solid rule rather than
+    // the dashed line that read as unfinished.
     .subgroup {
-        padding-top: 10px;
-        margin-top: 2px;
-
         + .subgroup, + .settings-actions {
-            border-top: 1px dashed var(--chat-border);
-            margin-top: 12px;
-            padding-top: 12px;
+            border-top: 1px solid color-mix(in srgb, var(--chat-fg) 10%, transparent);
+            margin-top: 8px;
+            padding-top: 8px;
         }
 
         .settings-grid {
-            margin-top: 6px;
+            margin-top: 2px;
         }
     }
 
     .subgroup-label,
     .subgroup-label-with-switch .subgroup-label-text {
-        font-size: 10.5px;
+        font-size: 10px;
         font-weight: 700;
-        letter-spacing: 0.08em;
+        letter-spacing: 0.06em;
         text-transform: uppercase;
         color: var(--chat-muted);
-        margin-bottom: 4px;
+        margin-bottom: 2px;
         display: block;
     }
 
@@ -497,7 +496,7 @@
         align-items: center;
         justify-content: space-between;
         gap: 12px;
-        margin-bottom: 4px;
+        margin-bottom: 2px;
 
         .subgroup-label-text { margin-bottom: 0; }
     }
@@ -584,10 +583,10 @@
     }
 
     .section-hint {
-        font-size: 12px;
+        font-size: 11.5px;
         color: var(--chat-muted);
         font-weight: 400;
-        line-height: 1.4;
+        line-height: 1.35;
     }
 
     .section-title {
@@ -605,7 +604,8 @@
     .form-label {
         color: var(--chat-fg);
         font-weight: 600;
-        font-size: 12px;
+        font-size: 11.5px;
+        margin-bottom: 3px;
     }
 
     .form-control {
@@ -665,7 +665,7 @@
     .settings-grid {
         display: grid;
         grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
-        gap: 10px;
+        gap: 8px 10px;
     }
 
     .field.full {
