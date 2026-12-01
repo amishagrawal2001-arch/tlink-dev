@@ -531,6 +531,27 @@
         overflow-y: auto;
         flex: 1;
         min-height: 0;
+
+        // Thin, muted scrollbar so it stops eating ~15px of content width.
+        // scrollbar-gutter keeps the right-edge pad consistent whether or
+        // not the pane currently overflows.
+        scrollbar-width: thin;
+        scrollbar-color: color-mix(in srgb, var(--chat-fg) 22%, transparent) transparent;
+        scrollbar-gutter: stable;
+
+        &::-webkit-scrollbar {
+            width: 6px;
+        }
+        &::-webkit-scrollbar-track {
+            background: transparent;
+        }
+        &::-webkit-scrollbar-thumb {
+            background: color-mix(in srgb, var(--chat-fg) 18%, transparent);
+            border-radius: 3px;
+        }
+        &::-webkit-scrollbar-thumb:hover {
+            background: color-mix(in srgb, var(--chat-fg) 32%, transparent);
+        }
     }
 
     // Flat drawer surface — sections carry themselves with a subgroup
