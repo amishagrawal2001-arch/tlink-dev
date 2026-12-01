@@ -758,6 +758,64 @@
         gap: 8px;
         flex-wrap: wrap;
     }
+
+    // Ghost buttons: used for the Add / Delete profile pair in the
+    // profile row and the inline Test connection button. Replaces the
+    // Bootstrap outline-primary / outline-danger buttons, which looked
+    // heavier than the sketch intended and competed with the primary
+    // Save action for visual weight.
+    .btn-ghost,
+    .btn-ghost-danger {
+        background: transparent;
+        border: 1px solid var(--chat-border);
+        color: var(--chat-fg);
+        padding: 4px 10px;
+        border-radius: 6px;
+        font-size: 12px;
+        font-weight: 500;
+        min-height: 28px;
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        cursor: pointer;
+        transition: background 0.1s ease, border-color 0.1s ease, color 0.1s ease;
+
+        &:hover:not(:disabled) {
+            background: var(--chat-panel-bg);
+            border-color: var(--chat-muted);
+        }
+
+        &:disabled {
+            opacity: 0.45;
+            cursor: not-allowed;
+        }
+    }
+
+    .btn-ghost-danger {
+        color: var(--chat-error-fg);
+        border-color: color-mix(in srgb, var(--chat-error-fg) 35%, var(--chat-border));
+
+        &:hover:not(:disabled) {
+            background: color-mix(in srgb, var(--chat-error-fg) 8%, transparent);
+            border-color: var(--chat-error-fg);
+        }
+    }
+
+    // Inline SVG icon inside the Test connection button. Aligns to the
+    // button text and inherits currentColor so it tracks hover + disabled
+    // states automatically.
+    .test-connection-icon {
+        display: inline-block;
+        vertical-align: -2px;
+        margin-right: 6px;
+        opacity: 0.85;
+    }
+
+    // Tighten the profile row — add / delete sit shoulder to shoulder
+    // rather than stretching to card width.
+    .profile-bar .profile-actions {
+        gap: 6px;
+    }
 }
 
 .chat-tools {
@@ -1321,64 +1379,6 @@
             gap: 8px;
             flex-wrap: wrap;
         }
-    }
-
-    // Ghost buttons: used for the Add / Delete profile pair in the
-    // profile row and the inline Test connection button. Replaces the
-    // Bootstrap outline-primary / outline-danger buttons, which looked
-    // heavier than the sketch intended and competed with the primary
-    // Save action for visual weight.
-    .btn-ghost,
-    .btn-ghost-danger {
-        background: transparent;
-        border: 1px solid var(--chat-border);
-        color: var(--chat-fg);
-        padding: 4px 10px;
-        border-radius: 6px;
-        font-size: 12px;
-        font-weight: 500;
-        min-height: 28px;
-        display: inline-flex;
-        align-items: center;
-        gap: 6px;
-        cursor: pointer;
-        transition: background 0.1s ease, border-color 0.1s ease, color 0.1s ease;
-
-        &:hover:not(:disabled) {
-            background: var(--chat-panel-bg);
-            border-color: var(--chat-muted);
-        }
-
-        &:disabled {
-            opacity: 0.45;
-            cursor: not-allowed;
-        }
-    }
-
-    .btn-ghost-danger {
-        color: var(--chat-error-fg);
-        border-color: color-mix(in srgb, var(--chat-error-fg) 35%, var(--chat-border));
-
-        &:hover:not(:disabled) {
-            background: color-mix(in srgb, var(--chat-error-fg) 8%, transparent);
-            border-color: var(--chat-error-fg);
-        }
-    }
-
-    // Inline SVG icon inside the Test connection button. Aligns to the
-    // button text and inherits currentColor so it tracks hover + disabled
-    // states automatically.
-    .test-connection-icon {
-        display: inline-block;
-        vertical-align: -2px;
-        margin-right: 6px;
-        opacity: 0.85;
-    }
-
-    // Tighten the profile row — add / delete sit shoulder to shoulder
-    // rather than stretching to card width.
-    .profile-bar .profile-actions {
-        gap: 6px;
     }
 }
 
