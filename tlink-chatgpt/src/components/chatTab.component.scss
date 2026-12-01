@@ -396,35 +396,37 @@
     .settings-columns {
         display: flex;
         flex-direction: column;
-        gap: 8px;
-        padding: 10px 16px 16px;
+        gap: 20px;
+        padding: 16px 20px 20px;
         overflow-y: auto;
         flex: 1;
         min-height: 0;
     }
 
-    // Settings card: the drawer background + --chat-border both resolve to
-    // --theme-bg-more-2, which makes the stock border invisible against the
-    // drawer surface. Give the card an explicit mid-contrast outline from
-    // --chat-fg so it reads as a distinct section in both themes.
+    // Drop the boxed card look entirely — the drawer is now a flat
+    // surface, and sections are grouped visually by a clear uppercase
+    // heading + generous whitespace. Matches the reference pane the user
+    // supplied (device settings in a flat gray panel with labelled
+    // groups, no card borders or drop shadows).
     .settings-card {
-        background: var(--chat-bg);
-        border: 1px solid color-mix(in srgb, var(--chat-fg) 14%, transparent);
-        border-radius: 8px;
-        padding: 10px 12px;
-        box-shadow: var(--chat-card-shadow-subtle);
+        background: transparent;
+        border: 0;
+        border-radius: 0;
+        padding: 0;
+        box-shadow: none;
         display: flex;
         flex-direction: column;
-        gap: 8px;
+        gap: 12px;
     }
 
     .settings-card.full-width {
         grid-column: 1 / -1;
     }
 
-    // Section heading. Muted uppercase label — keeps the drawer reading
-    // as reference material rather than a marketing surface. Avoids the
-    // accent-colored header that competed with the real primary actions.
+    // Section heading. Matches the reference: a quiet uppercase label in
+    // the muted fg, acting as a visual anchor for the group rather than
+    // competing with form content. No accent color, no decorative
+    // underline.
     .section-heading {
         display: flex;
         flex-direction: column;
@@ -433,10 +435,10 @@
 
         > span:first-child {
             font-size: 11px;
-            font-weight: 700;
-            letter-spacing: 0.06em;
+            font-weight: 600;
+            letter-spacing: 0.08em;
             text-transform: uppercase;
-            color: var(--chat-fg);
+            color: var(--chat-muted);
         }
     }
 
@@ -456,38 +458,37 @@
 
             > span:first-child {
                 font-size: 11px;
-                font-weight: 700;
-                letter-spacing: 0.06em;
+                font-weight: 600;
+                letter-spacing: 0.08em;
                 text-transform: uppercase;
-                color: var(--chat-fg);
+                color: var(--chat-muted);
             }
         }
     }
 
-    // Subgroup: a labelled band inside a card so twelve flat fields can
-    // be scanned as three groups (Credentials / Model / Agent mode).
-    // Separator between subgroups: a single thin solid rule rather than
-    // the dashed line that read as unfinished.
+    // Subgroup: visually, a cluster of related fields inside a section.
+    // Matches the reference's "PHYSICAL DEVICE (SSH)" pattern — a bolder
+    // label slightly separated from what came before by a thin rule.
     .subgroup {
         + .subgroup, + .settings-actions {
             border-top: 1px solid color-mix(in srgb, var(--chat-fg) 10%, transparent);
-            margin-top: 8px;
-            padding-top: 8px;
+            margin-top: 14px;
+            padding-top: 14px;
         }
 
         .settings-grid {
-            margin-top: 2px;
+            margin-top: 4px;
         }
     }
 
     .subgroup-label,
     .subgroup-label-with-switch .subgroup-label-text {
-        font-size: 10px;
-        font-weight: 700;
-        letter-spacing: 0.06em;
+        font-size: 11px;
+        font-weight: 600;
+        letter-spacing: 0.08em;
         text-transform: uppercase;
-        color: var(--chat-muted);
-        margin-bottom: 2px;
+        color: var(--chat-fg);
+        margin-bottom: 8px;
         display: block;
     }
 
@@ -496,7 +497,7 @@
         align-items: center;
         justify-content: space-between;
         gap: 12px;
-        margin-bottom: 2px;
+        margin-bottom: 8px;
 
         .subgroup-label-text { margin-bottom: 0; }
     }
@@ -601,26 +602,30 @@
         color: var(--chat-muted);
     }
 
+    // Reference style: uppercase muted labels that sit ~6px above a tall
+    // white input. Matches "NAME / ROLE / MGMT IP / HOST".
     .form-label {
-        color: var(--chat-fg);
+        color: var(--chat-muted);
         font-weight: 600;
-        font-size: 11.5px;
-        margin-bottom: 3px;
+        font-size: 10.5px;
+        letter-spacing: 0.06em;
+        text-transform: uppercase;
+        margin-bottom: 6px;
     }
 
     .form-control {
-        background: var(--chat-input-bg, #eef1f6);
-        color: var(--chat-input-fg, #222);
-        // --chat-border aliases to --theme-bg-more-2 — the same color as
-        // the drawer surface — so a border painted with it is invisible.
-        // Use a fg-tinted outline instead so inputs are legibly framed in
-        // both light and dark themes.
-        border: 1px solid color-mix(in srgb, var(--chat-fg) 22%, transparent);
+        // Reference-style input: white fill, soft 8px radius, 1px tinted
+        // border, generous 36px tap-target. Reads as a real input the way
+        // enterprise device-settings panels do, not a Bootstrap default.
+        background: var(--chat-bg);
+        color: var(--chat-input-fg, var(--chat-fg));
+        border: 1px solid color-mix(in srgb, var(--chat-fg) 18%, transparent);
         box-shadow: none;
-        border-radius: 6px;
-        padding: 5px 10px;
-        min-height: 30px;
+        border-radius: 8px;
+        padding: 8px 12px;
+        min-height: 36px;
         font-size: 13px;
+        line-height: 1.3;
     }
 
     .form-control::placeholder {
@@ -665,7 +670,7 @@
     .settings-grid {
         display: grid;
         grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
-        gap: 8px 10px;
+        gap: 14px 12px;
     }
 
     .field.full {
