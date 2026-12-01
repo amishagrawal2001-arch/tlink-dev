@@ -15,6 +15,83 @@
     }
 }
 
+/* Quick-start preset bar — the first-run CTA. Deliberately a bit
+   taller and more saturated than a plain section header so users
+   coming to this pane for the first time don't scroll past it. */
+.quick-preset-bar {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    flex-wrap: wrap;
+    padding: 14px 16px;
+    margin-bottom: 18px;
+    background: linear-gradient(135deg,
+        color-mix(in srgb, var(--ai-primary) 14%, transparent),
+        color-mix(in srgb, var(--ai-primary) 4%, transparent));
+    border: 1px solid color-mix(in srgb, var(--ai-primary) 35%, var(--ai-border));
+    border-radius: 10px;
+
+    .quick-preset-head {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        flex: 1 1 260px;
+        min-width: 0;
+
+        > i {
+            font-size: 18px;
+            color: var(--ai-primary);
+            flex-shrink: 0;
+        }
+    }
+
+    .quick-preset-text {
+        min-width: 0;
+
+        h4 {
+            margin: 0 0 2px;
+            font-size: 14px;
+            font-weight: 600;
+            color: var(--ai-text-primary);
+        }
+
+        span {
+            display: block;
+            font-size: 12px;
+            color: var(--ai-text-secondary);
+            line-height: 1.4;
+        }
+    }
+
+    .quick-preset-select-wrap {
+        flex: 1 1 260px;
+        min-width: 220px;
+    }
+
+    .quick-preset-select {
+        width: 100%;
+        padding: 10px 12px;
+        font-size: 14px;
+        font-weight: 500;
+        background: var(--ai-bg-primary);
+        color: var(--ai-text-primary);
+        border: 1px solid var(--ai-border);
+        border-radius: 8px;
+        cursor: pointer;
+        transition: border-color 0.15s, box-shadow 0.15s;
+
+        &:hover {
+            border-color: var(--ai-primary);
+        }
+
+        &:focus {
+            outline: none;
+            border-color: var(--ai-primary);
+            box-shadow: 0 0 0 3px color-mix(in srgb, var(--ai-primary) 25%, transparent);
+        }
+    }
+}
+
 .provider-section {
     margin-bottom: 18px;
 

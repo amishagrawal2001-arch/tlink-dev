@@ -295,6 +295,28 @@
         </div>
     </div>
 
+    <!-- Quick-start preset picker — one click prefills a full provider
+         config. Sits above both provider sections as the landing-page
+         CTA for first-run users. -->
+    <div class="quick-preset-bar" *ngIf="!tabbyOnly">
+        <div class="quick-preset-head">
+            <i class="fa fa-bolt"></i>
+            <div class="quick-preset-text">
+                <h4>Quick start</h4>
+                <span>Pick a preset and we'll prefill the provider, model, base URL, and context window. Just paste your API key when it's done.</span>
+            </div>
+        </div>
+        <div class="quick-preset-select-wrap">
+            <select class="quick-preset-select"
+                    [ngModel]="selectedPreset"
+                    (change)="onPresetSelect($event)"
+                    aria-label="Quick-start preset">
+                <option value="">Choose a preset…</option>
+                <option *ngFor="let p of quickStartPresets" [value]="p.id">{{ p.label }} — {{ p.note }}</option>
+            </select>
+        </div>
+    </div>
+
     <!-- 云端提供商分组 -->
     <div class="provider-section" *ngIf="!tabbyOnly">
         <div class="section-header">
@@ -306,6 +328,7 @@
         <div class="providers-grid">
             <div *ngFor="let providerName of Object.keys(cloudProviderTemplates)"
                  class="provider-card"
+                 [attr.id]="'provider-card-' + providerName"
                  [class.configured]="hasConfig(providerName)"
                  [class.expanded]="expandedProvider === providerName">
 
@@ -664,6 +687,7 @@
         <div class="providers-grid">
             <div *ngFor="let providerName of Object.keys(localProviderTemplates)"
                  class="provider-card"
+                 [attr.id]="'provider-card-' + providerName"
                  [class.configured]="hasConfig(providerName)"
                  [class.expanded]="expandedProvider === providerName">
 
