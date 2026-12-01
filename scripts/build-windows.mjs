@@ -90,7 +90,7 @@ builder({
         ] : undefined,
         forceCodeSigning: false,
         win: {
-            artifactName: `tlink-\${version}-portable-\${arch}${artifactSuffix}.\${ext}`,
+            artifactName: `tlink-Nexterm-\${version}-portable-\${arch}${artifactSuffix}.\${ext}`,
             // No SM_KEYPAIR_ALIAS → no real signing creds. electron-builder
             // still tries ad-hoc signtool.exe calls on every .exe, which
             // triggers Defender scans and locks files; concurrent copyfile
@@ -130,7 +130,7 @@ builder({
             },
         },
         nsis: {
-            artifactName: `tlink-\${version}-setup-\${arch}${artifactSuffix}.\${ext}`,
+            artifactName: `tlink-Nexterm-\${version}-setup-\${arch}${artifactSuffix}.\${ext}`,
         },
     },
 

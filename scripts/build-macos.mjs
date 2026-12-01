@@ -194,7 +194,7 @@ function removeNestedBinDirs () {
             mac: {
                 identity: !process.env.CI || process.env.CSC_LINK ? undefined : null,
                 notarize: !!process.env.APPLE_TEAM_ID,
-                artifactName: `tlink-\${version}-macos-\${arch}${artifactSuffix}.\${ext}`,
+                artifactName: `tlink-Nexterm-\${version}-macos-\${arch}${artifactSuffix}.\${ext}`,
             },
             npmRebuild: true,
             publish: process.env.KEYGEN_TOKEN ? [
