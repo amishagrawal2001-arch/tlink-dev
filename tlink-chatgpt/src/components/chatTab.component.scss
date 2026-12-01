@@ -712,35 +712,26 @@
         gap: 8px;
     }
 
-    // Stack label + prompt vertically so a long prompt never gets clipped
-    // and the Remove button never overflows a narrow drawer. One row
-    // reads as one quick question top-to-bottom.
+    // One row per question: Label | Prompt | Remove on a single line.
+    // Falls back to wrapping on very narrow drawers so Remove never
+    // gets clipped.
     .quick-question-row {
         display: grid;
-        grid-template-columns: 1fr auto;
-        grid-template-areas:
-            'label   remove'
-            'prompt  remove';
+        grid-template-columns: minmax(110px, 0.9fr) minmax(0, 1.4fr) auto;
         column-gap: 8px;
-        row-gap: 6px;
         align-items: center;
     }
 
-    .quick-question-row .quick-question-input:nth-of-type(1) { grid-area: label; }
-    .quick-question-row .quick-question-input:nth-of-type(2) { grid-area: prompt; }
-    // Center the Remove button vertically against the stacked label +
-    // prompt rather than stretching it — a tall "Remove" chip was the
-    // worst cell in the drawer.
     .quick-question-row > button {
-        grid-area: remove;
-        align-self: center;
         height: 32px;
         padding-inline: 10px;
+        white-space: nowrap;
     }
 
     .quick-question-input {
         font-size: 12px;
         min-height: 32px;
+        min-width: 0;
     }
 
     .form-text {
