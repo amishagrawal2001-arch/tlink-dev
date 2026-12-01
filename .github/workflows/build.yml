@@ -548,6 +548,10 @@ jobs:
       env:
         ARCH: ${{matrix.arch}}
         TLINK_BUNDLE_OLLAMA: '1'
+        # Retry fs.copyFile on EBUSY/EPERM/EACCES so Defender real-time
+        # scans triggered by signtool don't kill the build mid-copy.
+        # See scripts/fs-copyfile-retry.cjs for why.
+        NODE_OPTIONS: '--require ./scripts/fs-copyfile-retry.cjs'
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         KEYGEN_TOKEN: ${{ secrets.KEYGEN_TOKEN }}
         SM_CLIENT_CERT_PASSWORD: ${{ secrets.SM_CLIENT_CERT_PASSWORD }}
@@ -564,6 +568,10 @@ jobs:
       env:
         ARCH: ${{matrix.arch}}
         TLINK_BUNDLE_OLLAMA: '1'
+        # Retry fs.copyFile on EBUSY/EPERM/EACCES so Defender real-time
+        # scans triggered by signtool don't kill the build mid-copy.
+        # See scripts/fs-copyfile-retry.cjs for why.
+        NODE_OPTIONS: '--require ./scripts/fs-copyfile-retry.cjs'
         WIN_CSC_LINK: ""
         WIN_CSC_KEY_PASSWORD: ""
         CSC_IDENTITY_AUTO_DISCOVERY: "false"
