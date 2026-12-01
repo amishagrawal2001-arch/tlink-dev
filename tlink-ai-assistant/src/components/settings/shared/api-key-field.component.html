@@ -1,0 +1,29 @@
+<div class="form-group api-key-field">
+    <label>
+        {{ label }}
+        <span *ngIf="required" class="required">*</span>
+        <ng-content select="[labelSuffix]"></ng-content>
+    </label>
+    <div class="input-with-toggle">
+        <input
+            [type]="visible ? 'text' : 'password'"
+            class="form-control"
+            [class]="validationClass"
+            [placeholder]="placeholder"
+            [value]="value"
+            (input)="onInput($any($event.target).value)"
+            (blur)="onBlur()">
+        <button type="button"
+                class="btn-toggle-visibility"
+                (click)="toggle()">
+            <i class="fa" [ngClass]="visible ? 'fa-eye-slash' : 'fa-eye'"></i>
+        </button>
+    </div>
+    <div *ngIf="value"
+         class="validation-feedback"
+         [class.valid]="validation.ok"
+         [class.invalid]="!validation.ok">
+        <i class="fa" [ngClass]="validation.ok ? 'fa-check-circle' : 'fa-exclamation-circle'"></i>
+        {{ validation.message || 'Format correct' }}
+    </div>
+</div>

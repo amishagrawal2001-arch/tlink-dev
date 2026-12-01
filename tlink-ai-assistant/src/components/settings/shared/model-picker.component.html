@@ -1,0 +1,51 @@
+<div class="form-group model-picker">
+    <label>
+        {{ label }}
+        <span *ngIf="required" class="required">*</span>
+        <ng-content select="[labelExtras]"></ng-content>
+        <i *ngIf="showRefresh"
+           class="fa ml-2"
+           [ngClass]="loading ? 'fa-spinner fa-spin' : 'fa-refresh'"
+           role="button"
+           tabindex="0"
+           (click)="onRefresh()"
+           title="Refresh models"
+           [attr.aria-label]="loading ? 'Loading' : 'Refresh models'">
+        </i>
+    </label>
+
+    <div class="input-with-toggle" *ngIf="models.length > 0">
+        <select
+            class="form-control"
+            [class]="validationClass"
+            [disabled]="disabled"
+            [ngModel]="value"
+            (ngModelChange)="onSelect($event)">
+            <option *ngFor="let opt of leadingOptions" [value]="opt.value">{{ opt.label }}</option>
+            <option *ngFor="let m of models" [value]="m.id">{{ optionLabel(m) }}</option>
+            <option *ngIf="value && !isKnown(value) && !disabled" [value]="value">
+                {{ 'Custom: ' + value }}
+            </option>
+        </select>
+    </div>
+
+    <div class="input-with-toggle" *ngIf="models.length === 0">
+        <input
+            type="text"
+            class="form-control"
+            [class]="validationClass"
+            [placeholder]="placeholder"
+            [attr.list]="datalistId || null"
+            [ngModel]="value"
+            (ngModelChange)="onSelect($event)">
+    </div>
+
+    <ng-content select="[datalist]"></ng-content>
+
+    <div *ngIf="error"
+         class="validation-feedback invalid"
+         style="margin-top: 6px;">
+        <i class="fa fa-exclamation-circle"></i>
+        Could not load models: {{ error }}
+    </div>
+</div>

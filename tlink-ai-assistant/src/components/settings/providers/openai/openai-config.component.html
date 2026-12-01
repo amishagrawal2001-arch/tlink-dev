@@ -1,0 +1,67 @@
+<div class="config-form" *ngIf="config">
+    <app-api-key-field
+        [providerName]="'openai'"
+        [label]="t?.providers?.apiKey || 'API Key'"
+        [required]="true"
+        [value]="config.apiKey || ''"
+        (valueChange)="config.apiKey = $event"
+        (blurKey)="onApiKeyBlur()">
+    </app-api-key-field>
+
+    <div class="form-group">
+        <label>
+            {{ t?.providers?.baseURL || 'Base URL' }}
+            <a class="ml-2"
+               href="https://platform.openai.com/docs/overview"
+               (click)="openExternal('https://platform.openai.com/docs/overview', $event)"
+               rel="noopener"
+               title="OpenAI API reference">
+                <i class="fa fa-link"></i>
+            </a>
+        </label>
+        <div class="input-with-toggle">
+            <input type="text" class="form-control"
+                   placeholder="https://api.openai.com/v1"
+                   [(ngModel)]="config.baseURL">
+        </div>
+    </div>
+
+    <app-model-picker
+        [providerName]="'openai'"
+        [label]="t?.providers?.model || 'Model'"
+        [placeholder]="'e.g. gpt-4, gpt-4-turbo, gpt-3.5-turbo'"
+        [value]="config.model"
+        [models]="openAiModels"
+        [loading]="openAiModelsLoading"
+        [error]="modelsLoadError"
+        [datalistId]="'openai-models-list'"
+        (valueChange)="config.model = $event"
+        (refresh)="refreshOpenAiModels()">
+        <datalist datalist id="openai-models-list">
+            <option *ngFor="let m of openAiModels" [value]="m.id"></option>
+        </datalist>
+    </app-model-picker>
+
+    <div class="form-group">
+        <label>{{ t?.providers?.contextWindow || 'Context Window' }}</label>
+        <input type="number" class="form-control"
+               placeholder="GPT-4: 128000, GPT-3.5: 16385"
+               [(ngModel)]="config.contextWindow">
+    </div>
+
+    <div class="form-actions">
+        <button class="btn btn-primary" (click)="saveConfig('OpenAI')">
+            <i class="fa fa-save"></i> {{ t?.providers?.saveConfig || 'Save' }}
+        </button>
+        <app-test-connection-banner
+            mode="button"
+            [loading]="connectionTestLoading"
+            [buttonLabel]="t?.providers?.testConnection || 'Test Connection'"
+            (test)="testConnection()">
+        </app-test-connection-banner>
+    </div>
+    <app-test-connection-banner
+        mode="banner"
+        [result]="connectionTestResult">
+    </app-test-connection-banner>
+</div>

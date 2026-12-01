@@ -1,0 +1,79 @@
+<div class="config-form" *ngIf="config">
+    <app-api-key-field
+        [providerName]="'ollama-cloud'"
+        [label]="t?.providers?.apiKey || 'API Key'"
+        [required]="true"
+        [value]="config.apiKey || ''"
+        (valueChange)="config.apiKey = $event">
+        <ng-container labelSuffix>
+            <a class="ml-2"
+               href="https://ollama.com/settings/keys"
+               (click)="openExternal('https://ollama.com/settings/keys', $event)"
+               rel="noopener"
+               title="Create Ollama API key">
+                <i class="fa fa-key"></i>
+            </a>
+        </ng-container>
+    </app-api-key-field>
+
+    <div class="form-group">
+        <label>
+            {{ t?.providers?.baseURL || 'Base URL' }}
+            <span class="required">*</span>
+        </label>
+        <div class="input-with-toggle">
+            <input type="text" class="form-control"
+                   placeholder="https://ollama.com/api"
+                   [(ngModel)]="config.baseURL">
+        </div>
+    </div>
+
+    <div class="form-group">
+        <label>
+            {{ t?.providers?.model || 'Model' }}
+            <span class="required">*</span>
+        </label>
+        <div class="input-with-toggle">
+            <input type="text" class="form-control"
+                   placeholder="e.g., gpt-oss:120b, gpt-oss:20b"
+                   [(ngModel)]="config.model">
+        </div>
+    </div>
+
+    <div class="form-group">
+        <label>{{ t?.providers?.disableStreaming || 'Disable Streaming' }}</label>
+        <div class="checkbox-group">
+            <div class="toggle-switch">
+                <input type="checkbox"
+                       id="ollama-cloud-disableStreaming"
+                       [(ngModel)]="config.disableStreaming">
+                <label for="ollama-cloud-disableStreaming">
+                    Recommended for Ollama Cloud
+                </label>
+            </div>
+        </div>
+    </div>
+
+    <div class="form-group">
+        <label>{{ t?.providers?.contextWindow || 'Context Window' }}</label>
+        <input type="number" class="form-control"
+               placeholder="Set according to model"
+               [(ngModel)]="config.contextWindow">
+    </div>
+
+    <div class="form-actions">
+        <button class="btn btn-primary" (click)="saveConfig('Ollama Cloud')">
+            <i class="fa fa-save"></i> {{ t?.providers?.saveConfig || 'Save' }}
+        </button>
+        <app-test-connection-banner
+            mode="button"
+            [loading]="connectionTestLoading"
+            [buttonLabel]="t?.providers?.testConnection || 'Test Connection'"
+            (test)="testConnection()">
+        </app-test-connection-banner>
+    </div>
+    <app-test-connection-banner
+        mode="banner"
+        [result]="connectionTestResult">
+    </app-test-connection-banner>
+</div>

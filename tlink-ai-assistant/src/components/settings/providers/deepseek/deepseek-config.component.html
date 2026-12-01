@@ -1,0 +1,67 @@
+<div class="config-form" *ngIf="config">
+    <app-api-key-field
+        [providerName]="'minimax'"
+        [label]="t?.providers?.apiKey || 'API Key'"
+        [required]="true"
+        [value]="config.apiKey || ''"
+        (valueChange)="config.apiKey = $event"
+        (blurKey)="onApiKeyBlur()">
+    </app-api-key-field>
+
+    <div class="form-group">
+        <label>
+            {{ t?.providers?.baseURL || 'Base URL' }}
+            <a class="ml-2"
+               href="https://platform.deepseek.com/api"
+               (click)="openExternal('https://platform.deepseek.com/api', $event)"
+               rel="noopener"
+               title="Deepseek API reference">
+                <i class="fa fa-link"></i>
+            </a>
+        </label>
+        <div class="input-with-toggle">
+            <input type="text" class="form-control"
+                   placeholder="https://api.deepseek.com"
+                   [(ngModel)]="config.baseURL">
+        </div>
+    </div>
+
+    <app-model-picker
+        [providerName]="'minimax'"
+        [label]="t?.providers?.model || 'Model'"
+        [placeholder]="'e.g. deepseek-chat, deepseek-coder'"
+        [value]="config.model"
+        [models]="deepseekModels"
+        [loading]="deepseekModelsLoading"
+        [error]="modelsLoadError"
+        [datalistId]="'deepseek-models-list'"
+        (valueChange)="config.model = $event"
+        (refresh)="refreshDeepseekModels()">
+        <datalist datalist id="deepseek-models-list">
+            <option *ngFor="let m of deepseekModels" [value]="m.id">{{ m.ownedBy ? (m.ownedBy + ' • ' + m.id) : m.id }}</option>
+        </datalist>
+    </app-model-picker>
+
+    <div class="form-group">
+        <label>{{ t?.providers?.contextWindow || 'Context Window' }}</label>
+        <input type="number" class="form-control"
+               placeholder="Deepseek: 128000"
+               [(ngModel)]="config.contextWindow">
+    </div>
+
+    <div class="form-actions">
+        <button class="btn btn-primary" (click)="saveConfig('Deepseek')">
+            <i class="fa fa-save"></i> {{ t?.providers?.saveConfig || 'Save' }}
+        </button>
+        <app-test-connection-banner
+            mode="button"
+            [loading]="connectionTestLoading"
+            [buttonLabel]="t?.providers?.testConnection || 'Test Connection'"
+            (test)="testConnection()">
+        </app-test-connection-banner>
+    </div>
+    <app-test-connection-banner
+        mode="banner"
+        [result]="connectionTestResult">
+    </app-test-connection-banner>
+</div>

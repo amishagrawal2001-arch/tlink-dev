@@ -1,0 +1,69 @@
+<div class="config-form" *ngIf="config">
+    <app-api-key-field
+        [providerName]="'groq'"
+        [label]="t?.providers?.apiKey || 'API Key'"
+        [placeholder]="'gsk_xxx'"
+        [required]="true"
+        [value]="config.apiKey || ''"
+        (valueChange)="config.apiKey = $event"
+        (blurKey)="onApiKeyBlur()">
+    </app-api-key-field>
+
+    <div class="form-group">
+        <label>
+            {{ t?.providers?.baseURL || 'Base URL' }}
+            <a class="ml-2"
+               href="https://console.groq.com/docs/overview"
+               (click)="openExternal('https://console.groq.com/docs/overview', $event)"
+               rel="noopener"
+               title="Groq API reference">
+                <i class="fa fa-link"></i>
+            </a>
+        </label>
+        <div class="input-with-toggle">
+            <input type="text" class="form-control"
+                   placeholder="https://api.groq.com/openai/v1"
+                   [(ngModel)]="config.baseURL">
+        </div>
+    </div>
+
+    <app-model-picker
+        [providerName]="'groq'"
+        [label]="t?.providers?.model || 'Model'"
+        [required]="true"
+        [placeholder]="'e.g. llama-3.1-8b-instant, llama-3.3-70b-versatile'"
+        [value]="config.model"
+        [models]="groqModels"
+        [loading]="groqModelsLoading"
+        [error]="modelsLoadError"
+        [datalistId]="'groq-models-list'"
+        (valueChange)="config.model = $event"
+        (refresh)="refreshGroqModels()">
+        <datalist datalist id="groq-models-list">
+            <option *ngFor="let m of groqModels" [value]="m.id">{{ m.ownedBy ? (m.ownedBy + ' • ' + m.id) : m.id }}</option>
+        </datalist>
+    </app-model-picker>
+
+    <div class="form-group">
+        <label>{{ t?.providers?.contextWindow || 'Context Window' }}</label>
+        <input type="number" class="form-control"
+               placeholder="Set according to model"
+               [(ngModel)]="config.contextWindow">
+    </div>
+
+    <div class="form-actions">
+        <button class="btn btn-primary" (click)="saveConfig('Groq')">
+            <i class="fa fa-save"></i> {{ t?.providers?.saveConfig || 'Save' }}
+        </button>
+        <app-test-connection-banner
+            mode="button"
+            [loading]="connectionTestLoading"
+            [buttonLabel]="t?.providers?.testConnection || 'Test Connection'"
+            (test)="testConnection()">
+        </app-test-connection-banner>
+    </div>
+    <app-test-connection-banner
+        mode="banner"
+        [result]="connectionTestResult">
+    </app-test-connection-banner>
+</div>

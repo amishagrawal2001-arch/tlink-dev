@@ -1,0 +1,59 @@
+<div class="config-form" *ngIf="config">
+    <div class="doc-link">
+        <i class="fa fa-book"></i>
+        <a href="#" (click)="openVllmGuide($event)">vLLM setup guide</a>
+    </div>
+
+    <div class="form-group">
+        <label>
+            {{ t?.providers?.baseURL || 'Base URL' }}
+            <span class="required">*</span>
+        </label>
+        <div class="input-with-toggle">
+            <input type="text" class="form-control"
+                   placeholder="e.g. http://localhost:8000/v1"
+                   [(ngModel)]="config.baseURL">
+        </div>
+    </div>
+
+    <app-api-key-field
+        [providerName]="'vllm'"
+        [label]="'API Key (Optional)'"
+        [value]="config.apiKey || ''"
+        (valueChange)="config.apiKey = $event">
+    </app-api-key-field>
+
+    <div class="form-group">
+        <label>{{ t?.providers?.model || 'Model' }}</label>
+        <div class="input-with-toggle">
+            <input type="text" class="form-control"
+                   placeholder="HuggingFace model path"
+                   [(ngModel)]="config.model">
+        </div>
+    </div>
+
+    <div class="form-group">
+        <label>{{ t?.providers?.contextWindow || 'Context Window' }}</label>
+        <input type="number" class="form-control"
+               placeholder="Set according to actual model configuration"
+               [(ngModel)]="config.contextWindow">
+    </div>
+
+    <div class="form-actions">
+        <button class="btn btn-primary" (click)="saveConfig('vLLM')">
+            <i class="fa fa-save"></i> {{ t?.providers?.saveConfig || 'Save' }}
+        </button>
+        <app-test-connection-banner
+            mode="button"
+            buttonIcon="fa-wifi"
+            buttonClass="btn-info"
+            [loading]="connectionTestLoading"
+            [buttonLabel]="t?.providers?.detectService || 'Detect Service'"
+            (test)="testConnection()">
+        </app-test-connection-banner>
+    </div>
+    <app-test-connection-banner
+        mode="banner"
+        [result]="connectionTestResult">
+    </app-test-connection-banner>
+</div>
