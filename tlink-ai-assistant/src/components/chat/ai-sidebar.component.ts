@@ -323,7 +323,13 @@ export class AiSidebarComponent implements OnInit, OnDestroy, AfterViewChecked, 
         const activeProviderName = activeProviderInfo?.name || this.getActiveProviderName();
 
         if (activeProviderInfo && activeProviderName) {
-            this.currentProvider = activeProviderInfo.displayName || activeProviderName;
+            // Prefer the user's configured profile name (ProviderConfig.displayName)
+            // over the provider class's hardcoded displayName — the former is what
+            // the settings pane edits and what the auto-rename logic updates when
+            // model changes. Without this, the header chip would stay stuck on
+            // "Ollama (Local)" even after the profile was renamed.
+            const configuredDisplayName = this.config.getProviderConfig(activeProviderName)?.displayName;
+            this.currentProvider = configuredDisplayName || activeProviderInfo.displayName || activeProviderName;
             // Prefer config model if present, otherwise use defaults/supported list
             this.currentModel = activeProviderInfo.defaults?.model
                 || activeProviderInfo.supportedModels?.[0]
