@@ -40,6 +40,13 @@ extraResources:
   filter:
   - "**/*"
   - "!freerdp/mac/**"
+  # Mac-only payloads: carried into the macOS build by the per-platform
+  # extraResources block below, excluded from Windows/Linux here so
+  # signtool-vs-copyfile races on mac binaries (EBUSY on fish/mac/fish
+  # during Windows packaging) and dead weight on Linux are both avoided.
+  - "!fish/mac/**"
+  - "!gnmic/mac-*/**"
+  - "!automator-workflows/**"
 - build/certs
 - from: app/node_modules
   to: node_modules
@@ -68,6 +75,16 @@ mac:
   extraResources:
   - from: extras/freerdp/mac
     to: extras/freerdp/mac
+  # Mac-only payloads excluded from the global extras copy; re-added here
+  # so the .app bundle actually ships them.
+  - from: extras/fish/mac
+    to: extras/fish/mac
+  - from: extras/gnmic/mac-x64
+    to: extras/gnmic/mac-x64
+  - from: extras/gnmic/mac-arm64
+    to: extras/gnmic/mac-arm64
+  - from: extras/automator-workflows
+    to: extras/automator-workflows
   extendInfo:
     ElectronTeamID: ${teamId}
     NSRequiresAquaSystemAppearance: false

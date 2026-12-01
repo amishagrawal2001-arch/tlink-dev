@@ -118,15 +118,28 @@ process.env.APPLE_APP_SPECIFIC_PASSWORD ??= process.env.APPSTORE_PASSWORD
 
 // CI runs this script twice per tag build: once as "Build and sign
 // packages" (continue-on-error) and once as "Build packages without
-// signing". If the first call fails late — e.g. after electron-builder
-// has already materialized dist/mac/NexTerm.app including the
-// Resources/node_modules/electron symlink — the second call hits
-// EEXIST on that same symlink and the job dies with no installers.
-// Wipe the dist dirs this script produces before each run so the
-// fallback always has a clean slate.
+// signing". Both calls need a clean dist/ so electron-builder can
+// re-materialize the .app bundle from scratch.
 const distDir = path.join(repoRoot, 'dist')
 if (fs.existsSync(distDir)) {
     fs.rmSync(distDir, { recursive: true, force: true })
+}
+
+// The workflow pre-creates `app/node_modules/electron -> ../../node_modules/electron`
+// to work around an old electron-builder beta bug. In 26.4.0 it's no
+// longer needed, and leaving it in place hits EEXIST during packaging:
+// electron-builder copies app/node_modules/* into
+// dist/mac/NexTerm.app/Contents/Resources/node_modules/ (symlink
+// included) and then tries to materialize electron at the same path
+// itself. Drop the symlink so electron-builder owns that location.
+const appElectronLink = path.join(repoRoot, 'app', 'node_modules', 'electron')
+try {
+    const stat = fs.lstatSync(appElectronLink)
+    if (stat.isSymbolicLink()) {
+        fs.unlinkSync(appElectronLink)
+    }
+} catch (e) {
+    if (e.code !== 'ENOENT') throw e
 }
 
 ensureBuiltinPlugins()
