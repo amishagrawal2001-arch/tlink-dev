@@ -86,11 +86,38 @@
     while the settings drawer is open. The drawer still anchors to the
     right edge of the chat column, so the conversation stays reachable on
     the left.
-.chat-settings(*ngIf='showSettings')
+.chat-settings(*ngIf='showSettings', [class.is-collapsed]='settingsCollapsed')
+    //- Left-edge handle: lets the user collapse the drawer so the chat
+    //- regains full width without losing the drawer's current tab / dirty
+    //- state. Visible in both expanded and collapsed states; the chevron
+    //- flips direction to signal the action.
+    button.chat-settings-handle(
+        type='button',
+        (click)='toggleSettingsCollapsed()',
+        [attr.aria-label]='settingsCollapsed ? "Expand settings" : "Collapse settings"',
+        [attr.title]='settingsCollapsed ? "Expand settings" : "Collapse settings"')
+        svg(
+            aria-hidden='true',
+            xmlns='http://www.w3.org/2000/svg',
+            width='14', height='14',
+            viewBox='0 0 24 24',
+            fill='none', stroke='currentColor',
+            stroke-width='2', stroke-linecap='round', stroke-linejoin='round')
+            polyline(points='9 18 15 12 9 6')
     .chat-settings-head
         span.chat-settings-head-title Settings
-        button.chat-settings-head-close(type='button', (click)='toggleSettings()', title='Close settings')
-            i.fa.fa-times
+        button.chat-settings-head-close(type='button', (click)='toggleSettings()', title='Close settings', aria-label='Close settings')
+            //- Inline SVG instead of fa-times — same FA-subset risk as
+                fa-plug / fa-refresh / fa-exclamation-*.
+            svg(
+                aria-hidden='true',
+                xmlns='http://www.w3.org/2000/svg',
+                width='14', height='14',
+                viewBox='0 0 24 24',
+                fill='none', stroke='currentColor',
+                stroke-width='2', stroke-linecap='round', stroke-linejoin='round')
+                line(x1='18', y1='6', x2='6', y2='18')
+                line(x1='6', y1='6', x2='18', y2='18')
     //- Tab bar: three mutually exclusive sub-panes so the user doesn't
         scroll the whole drawer to reach Network Context or Quick
         Questions. Active tab carries a thin accent underline. A dot

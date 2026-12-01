@@ -344,12 +344,60 @@
     margin: 0;
     background: var(--chat-panel-bg);
     color: var(--chat-fg);
-    overflow: hidden;
+    // overflow: visible so the left-edge handle can poke outside the
+    // drawer's own bounds when collapsed.
+    overflow: visible;
     display: flex;
     flex-direction: column;
     box-shadow: -6px 0 18px rgba(0, 0, 0, 0.10);
     z-index: 1000;
     animation: chat-settings-slide-in 0.18s ease-out;
+    transition: transform 0.22s ease;
+
+    // Collapsed state: slide the drawer to the right by its full width,
+    // leaving only the handle visible against the viewport edge.
+    &.is-collapsed {
+        transform: translateX(100%);
+    }
+
+    // Collapse handle: a 22px tab that pokes out of the drawer's left
+    // edge. Always visible so the user can collapse or expand with one
+    // click. Chevron rotates 180deg when collapsed so it reads as "pull
+    // me back out".
+    .chat-settings-handle {
+        position: absolute;
+        top: 50%;
+        left: -22px;
+        transform: translateY(-50%);
+        width: 22px;
+        height: 56px;
+        background: var(--chat-panel-bg);
+        color: var(--chat-muted);
+        border: 1px solid color-mix(in srgb, var(--chat-fg) 12%, transparent);
+        border-right: 0;
+        border-radius: 6px 0 0 6px;
+        padding: 0;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        cursor: pointer;
+        box-shadow: -4px 0 10px rgba(0, 0, 0, 0.08);
+
+        &:hover {
+            color: var(--chat-fg);
+            background: color-mix(in srgb, var(--chat-fg) 4%, var(--chat-panel-bg));
+        }
+
+        svg {
+            transition: transform 0.22s ease;
+        }
+    }
+
+    // When the drawer is collapsed the chevron flips so it points back
+    // toward the content it will restore.
+    &.is-collapsed .chat-settings-handle svg {
+        transform: rotate(180deg);
+    }
 
     // The drawer's own header strip.
     .chat-settings-head {

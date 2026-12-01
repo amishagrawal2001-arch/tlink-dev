@@ -869,6 +869,10 @@ export class ChatTabComponent extends BaseTabComponent {
     draft = ''
     sending = false
     showSettings = false
+    // Collapsed state: drawer slides off-screen, leaving only its
+    // left-edge handle visible so the user can bring it back without
+    // fully closing it (and losing dirty-state context).
+    settingsCollapsed = false
     // Which tab the settings drawer shows. Lets the three cards
     // (AI Provider / Network Context / Quick Questions) coexist without
     // the user scrolling through all of them to find the one they want.
@@ -1615,9 +1619,16 @@ export class ChatTabComponent extends BaseTabComponent {
     toggleSettings (): void {
         this.showSettings = !this.showSettings
         if (this.showSettings) {
+            // Re-opening always expands the drawer; leaving it closed
+            // in a collapsed state would be confusing on next open.
+            this.settingsCollapsed = false
             this.loadProfiles()
             this.captureContextBaseline()
         }
+    }
+
+    toggleSettingsCollapsed (): void {
+        this.settingsCollapsed = !this.settingsCollapsed
     }
 
     // Arrow-key tab navigation per WAI-ARIA tabs pattern.
