@@ -186,10 +186,18 @@
                 [class.text-success]='providerDiagnosticsStatus === "success"',
                 [class.text-danger]='providerDiagnosticsStatus === "error"'
             ) {{ providerDiagnosticsMessage }}
-        .settings-card
-            .section-heading
-                span Network Context
-                span.section-hint Facts about the device you're working on — attached to every prompt
+        details.settings-card.network-context-card([open]='networkForm.enabled')
+            summary.network-context-summary
+                .section-heading
+                    span.network-context-title
+                        | Network assistant context
+                        i.fa.fa-question-circle.network-context-help(
+                            tabindex='0',
+                            role='img',
+                            aria-label='About the network assistant context',
+                            title='Device label, OS version, site and role are inlined into every system prompt so the AI knows which device you are working on. Section auto-opens when Enable network assistant is turned on.'
+                        )
+                    span.section-hint Facts about the device you're working on — attached to every prompt
             .settings-grid
                 .field
                     label.form-label Enable
