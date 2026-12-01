@@ -388,11 +388,11 @@
                             (ngModelChange)='onQuickQuestionChange()',
                             placeholder='Prompt'
                         )
-                        button.btn.btn-outline-danger.btn-sm(type='button', (click)='removeQuickQuestion(question)') Remove
+                        button.btn.btn-ghost-danger.btn-sm(type='button', (click)='removeQuickQuestion(question)') Remove
                 .form-text Quick questions appear under the input box. Leave prompt empty to hide the button.
                 .terminal-actions
-                    button.btn.btn-outline-primary.btn-sm(type='button', (click)='addQuickQuestion()') Add question
-                    button.btn.btn-outline-secondary.btn-sm(type='button', (click)='resetQuickQuestions()') Reset defaults
+                    button.btn.btn-ghost.btn-sm(type='button', (click)='addQuickQuestion()') Add question
+                    button.btn.btn-ghost.btn-sm(type='button', (click)='resetQuickQuestions()') Reset defaults
 
 .chat-messages(#messagesContainer)
     .empty(*ngIf='!messages.length && !sending') Start a conversation to see replies here.

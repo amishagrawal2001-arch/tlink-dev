@@ -403,9 +403,13 @@
         min-height: 0;
     }
 
+    // Settings card: the drawer background + --chat-border both resolve to
+    // --theme-bg-more-2, which makes the stock border invisible against the
+    // drawer surface. Give the card an explicit mid-contrast outline from
+    // --chat-fg so it reads as a distinct section in both themes.
     .settings-card {
         background: var(--chat-bg);
-        border: 1px solid var(--chat-border);
+        border: 1px solid color-mix(in srgb, var(--chat-fg) 14%, transparent);
         border-radius: 10px;
         padding: 10px 12px 12px;
         box-shadow: var(--chat-card-shadow-subtle);
@@ -607,10 +611,11 @@
     .form-control {
         background: var(--chat-input-bg, #eef1f6);
         color: var(--chat-input-fg, #222);
-        // Tightened from 1.5px/32px to match the sketch proportions:
-        // 1px border + 30px min-height removes the "chunky Bootstrap"
-        // weight without sacrificing input hit-area.
-        border: 1px solid var(--chat-border, #cbd5e1);
+        // --chat-border aliases to --theme-bg-more-2 — the same color as
+        // the drawer surface — so a border painted with it is invisible.
+        // Use a fg-tinted outline instead so inputs are legibly framed in
+        // both light and dark themes.
+        border: 1px solid color-mix(in srgb, var(--chat-fg) 22%, transparent);
         box-shadow: none;
         border-radius: 6px;
         padding: 5px 10px;
@@ -763,11 +768,12 @@
     // profile row and the inline Test connection button. Replaces the
     // Bootstrap outline-primary / outline-danger buttons, which looked
     // heavier than the sketch intended and competed with the primary
-    // Save action for visual weight.
+    // Save action for visual weight. Border uses a fg-tint, not
+    // --chat-border, because the latter aliases to the drawer surface.
     .btn-ghost,
     .btn-ghost-danger {
         background: transparent;
-        border: 1px solid var(--chat-border);
+        border: 1px solid color-mix(in srgb, var(--chat-fg) 22%, transparent);
         color: var(--chat-fg);
         padding: 4px 10px;
         border-radius: 6px;
