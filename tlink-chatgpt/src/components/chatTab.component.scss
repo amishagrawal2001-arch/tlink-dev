@@ -728,7 +728,15 @@
 
     .quick-question-row .quick-question-input:nth-of-type(1) { grid-area: label; }
     .quick-question-row .quick-question-input:nth-of-type(2) { grid-area: prompt; }
-    .quick-question-row > button { grid-area: remove; align-self: stretch; }
+    // Center the Remove button vertically against the stacked label +
+    // prompt rather than stretching it — a tall "Remove" chip was the
+    // worst cell in the drawer.
+    .quick-question-row > button {
+        grid-area: remove;
+        align-self: center;
+        height: 32px;
+        padding-inline: 10px;
+    }
 
     .quick-question-input {
         font-size: 12px;
@@ -748,41 +756,44 @@
         color: var(--chat-error-fg);
     }
 
+    // Flat check rows: a thin 14px tick box + 13px label. No double
+    // shadow rings, no heavy border, no chunky fill — just one quiet
+    // control that matches the rest of the drawer.
     .form-check {
         display: flex;
-        align-items: center;
-        gap: 6px;
+        align-items: flex-start;
+        gap: 8px;
+        line-height: 1.3;
     }
 
     .form-check-input {
-        width: 16px;
-        height: 16px;
-        margin-top: 0;
-        border: 1.5px solid var(--chat-border, #94a3b8);
-        background: #eef1f6;
-        box-shadow: 0 0 0 1px var(--chat-border, #94a3b8);
-        accent-color: var(--chat-accent, #4464ff);
-    }
-
-    .form-check-input:not(:checked) {
-        border-color: #94a3b8;
-        box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.05);
-        background: #eef1f6;
+        width: 14px;
+        height: 14px;
+        margin: 2px 0 0;
+        border: 1px solid color-mix(in srgb, var(--chat-fg) 28%, transparent);
+        background: var(--chat-bg);
+        box-shadow: none;
+        border-radius: 3px;
+        accent-color: var(--chat-accent, #0b5fff);
+        cursor: pointer;
     }
 
     .form-check-input:checked {
-        background-color: var(--chat-accent, #4464ff);
-        border-color: var(--chat-accent, #4464ff);
-        box-shadow: 0 0 0 1px var(--chat-accent, #4464ff);
+        background-color: var(--chat-accent, #0b5fff);
+        border-color: var(--chat-accent, #0b5fff);
+        box-shadow: none;
     }
 
     .form-check-input:hover {
-        border-color: var(--chat-accent, #4464ff);
-        box-shadow: 0 0 0 1px var(--chat-accent, #4464ff);
+        border-color: var(--chat-accent, #0b5fff);
+        box-shadow: none;
     }
 
     .form-check-label {
-        padding-top: 1px;
+        padding-top: 0;
+        font-size: 12.5px;
+        color: var(--chat-fg);
+        cursor: pointer;
     }
 
     textarea {
