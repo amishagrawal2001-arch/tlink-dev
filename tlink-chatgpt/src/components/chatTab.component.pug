@@ -367,32 +367,31 @@
                         button.btn.btn-outline-secondary.btn-sm(type='button', (click)='resetAllowlist()') Reset to defaults
             .settings-actions
                 button.btn.btn-outline-secondary(type='button', (click)='saveNetworkSettings()') Save assistant
-
-    .settings-card.full-width
-        .section-heading
-            span Quick questions
-            span.section-hint Create shortcuts that appear under the chat box
-        .settings-grid
-            .field.full
-                .quick-question-editor
-                    .quick-question-row(*ngFor='let question of quickQuestions')
-                        input.form-control.quick-question-input(
-                            type='text',
-                            [(ngModel)]='question.label',
-                            (ngModelChange)='onQuickQuestionChange()',
-                            placeholder='Label'
-                        )
-                        input.form-control.quick-question-input(
-                            type='text',
-                            [(ngModel)]='question.prompt',
-                            (ngModelChange)='onQuickQuestionChange()',
-                            placeholder='Prompt'
-                        )
-                        button.btn.btn-ghost-danger.btn-sm(type='button', (click)='removeQuickQuestion(question)') Remove
-                .form-text Quick questions appear under the input box. Leave prompt empty to hide the button.
-                .terminal-actions
-                    button.btn.btn-ghost.btn-sm(type='button', (click)='addQuickQuestion()') Add question
-                    button.btn.btn-ghost.btn-sm(type='button', (click)='resetQuickQuestions()') Reset defaults
+        .settings-card
+            .section-heading
+                span Quick questions
+                span.section-hint Create shortcuts that appear under the chat box
+            .settings-grid
+                .field.full
+                    .quick-question-editor
+                        .quick-question-row(*ngFor='let question of quickQuestions')
+                            input.form-control.quick-question-input(
+                                type='text',
+                                [(ngModel)]='question.label',
+                                (ngModelChange)='onQuickQuestionChange()',
+                                placeholder='Label'
+                            )
+                            input.form-control.quick-question-input(
+                                type='text',
+                                [(ngModel)]='question.prompt',
+                                (ngModelChange)='onQuickQuestionChange()',
+                                placeholder='Prompt'
+                            )
+                            button.btn.btn-ghost-danger.btn-sm(type='button', (click)='removeQuickQuestion(question)') Remove
+                    .form-text Quick questions appear under the input box. Leave prompt empty to hide the button.
+                    .terminal-actions
+                        button.btn.btn-ghost.btn-sm(type='button', (click)='addQuickQuestion()') Add question
+                        button.btn.btn-ghost.btn-sm(type='button', (click)='resetQuickQuestions()') Reset defaults
 
 .chat-messages(#messagesContainer)
     .empty(*ngIf='!messages.length && !sending') Start a conversation to see replies here.
