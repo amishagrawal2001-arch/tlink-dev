@@ -2221,6 +2221,13 @@ export class ChatTabComponent extends BaseTabComponent {
         if (!profile.name || profile.name === providerLabel) {
             return providerLabel
         }
+        // When the name already carries the provider label as a prefix
+        // (eg "Ollama (Local) 2" — the duplicate-name pattern that
+        // createProfileName builds), skip the trailing parenthetical so
+        // we don't render "Ollama (Local) 2 (Ollama (Local))".
+        if (profile.name.startsWith(providerLabel)) {
+            return profile.name
+        }
         return `${profile.name} (${providerLabel})`
     }
 
