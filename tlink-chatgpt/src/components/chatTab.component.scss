@@ -747,6 +747,14 @@
         color: var(--chat-error-fg);
     }
 
+    // A field that only contains a checkbox gets its uppercase top label
+    // hidden — the checkbox's own inline label is self-describing, and
+    // the redundant uppercase row was forcing the inline label to wrap
+    // because the grid cell was narrower than the two titles combined.
+    .field:has(> .form-check) > label.form-label {
+        display: none;
+    }
+
     // Flat check rows: a thin 14px tick box + 13px label. No double
     // shadow rings, no heavy border, no chunky fill — just one quiet
     // control that matches the rest of the drawer.
@@ -853,6 +861,43 @@
             background: color-mix(in srgb, var(--chat-error-fg) 8%, transparent);
             border-color: var(--chat-error-fg);
         }
+    }
+
+    // In-drawer small outlined buttons (Show preview / Refresh / Use
+    // last terminal / Clear captured output / Reset to defaults) read
+    // as ghost buttons — the Bootstrap outline-secondary.btn-sm variant
+    // is invisible on the drawer surface because its border matches it.
+    .btn.btn-outline-secondary.btn-sm,
+    .btn.btn-outline-primary.btn-sm,
+    .btn.btn-outline-danger.btn-sm {
+        background: transparent;
+        border: 1px solid color-mix(in srgb, var(--chat-fg) 22%, transparent);
+        color: var(--chat-fg);
+        padding: 4px 10px;
+        border-radius: 6px;
+        font-size: 12px;
+        font-weight: 500;
+        min-height: 28px;
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        cursor: pointer;
+        box-shadow: none;
+
+        &:hover:not(:disabled) {
+            background: var(--chat-panel-bg);
+            border-color: var(--chat-muted);
+        }
+
+        &:disabled {
+            opacity: 0.45;
+            cursor: not-allowed;
+        }
+    }
+
+    .btn.btn-outline-danger.btn-sm {
+        color: var(--chat-error-fg);
+        border-color: color-mix(in srgb, var(--chat-error-fg) 35%, var(--chat-border));
     }
 
     // Inline SVG icon inside the Test connection button. Aligns to the
