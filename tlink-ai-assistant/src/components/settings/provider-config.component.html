@@ -1,6 +1,91 @@
 <div class="provider-config" [class.tabby-only]="tabbyOnly">
     <h3 *ngIf="!tabbyOnly">{{ t.providers.title }}</h3>
 
+    <!-- First-run empty-state banner. Shows ONLY when no provider is
+         enabled and none has been given an apiKey or custom baseURL.
+         Hidden the moment the user configures anything, or clicks
+         "Show all providers". Does not render in tabbyOnly view. -->
+    <div class="ai-empty-state-banner" *ngIf="shouldShowEmptyStateBanner()">
+        <div class="aesb-hero">
+            <div class="aesb-hero-icon"><i class="fa fa-sparkles" aria-hidden="true"></i></div>
+            <div class="aesb-hero-text">
+                <h4>Welcome — pick a provider to start chatting</h4>
+                <p>Connect one AI provider below and Tlink's assistant is ready. These three are the fastest ways in.</p>
+            </div>
+        </div>
+
+        <div class="aesb-quickstart-grid">
+            <!-- Groq — free tier, fastest -->
+            <div class="aesb-quickstart-card">
+                <div class="aesb-card-head">
+                    <span class="aesb-card-badge aesb-badge-free">Free tier</span>
+                    <span class="aesb-card-title">Groq</span>
+                    <span class="aesb-card-tagline">Fastest responses</span>
+                </div>
+                <p class="aesb-card-desc">30 requests/min free.
+                    <a href="https://console.groq.com"
+                       (click)="openExternal('https://console.groq.com', $event)"
+                       rel="noopener">Sign up <i class="fa fa-external-link" aria-hidden="true"></i></a>
+                </p>
+                <button type="button" class="aesb-configure-btn"
+                        (click)="configureFromQuickstart('groq', $event)">
+                    <i class="fa fa-cog" aria-hidden="true"></i> Configure
+                </button>
+            </div>
+
+            <!-- Local Ollama — private, offline -->
+            <div class="aesb-quickstart-card">
+                <div class="aesb-card-head">
+                    <span class="aesb-card-badge aesb-badge-local">Private</span>
+                    <span class="aesb-card-title">Local Ollama</span>
+                    <span class="aesb-card-tagline">Runs offline</span>
+                </div>
+                <p class="aesb-card-desc">Runs on your machine.
+                    <a href="https://ollama.com/download"
+                       (click)="openExternal('https://ollama.com/download', $event)"
+                       rel="noopener">Install <i class="fa fa-external-link" aria-hidden="true"></i></a>
+                </p>
+                <button type="button" class="aesb-configure-btn"
+                        (click)="configureFromQuickstart('ollama', $event)">
+                    <i class="fa fa-cog" aria-hidden="true"></i> Configure
+                </button>
+            </div>
+
+            <!-- OpenAI / Anthropic — paid, best quality -->
+            <div class="aesb-quickstart-card">
+                <div class="aesb-card-head">
+                    <span class="aesb-card-badge aesb-badge-paid">Paid</span>
+                    <span class="aesb-card-title">OpenAI / Anthropic</span>
+                    <span class="aesb-card-tagline">Best quality</span>
+                </div>
+                <p class="aesb-card-desc">Pay as you go.
+                    <a href="https://platform.openai.com/signup"
+                       (click)="openExternal('https://platform.openai.com/signup', $event)"
+                       rel="noopener">OpenAI <i class="fa fa-external-link" aria-hidden="true"></i></a>
+                    ·
+                    <a href="https://console.anthropic.com"
+                       (click)="openExternal('https://console.anthropic.com', $event)"
+                       rel="noopener">Anthropic <i class="fa fa-external-link" aria-hidden="true"></i></a>
+                </p>
+                <div class="aesb-configure-pair">
+                    <button type="button" class="aesb-configure-btn"
+                            (click)="configureFromQuickstart('openai', $event)">
+                        <i class="fa fa-cog" aria-hidden="true"></i> OpenAI
+                    </button>
+                    <button type="button" class="aesb-configure-btn"
+                            (click)="configureFromQuickstart('anthropic', $event)">
+                        <i class="fa fa-cog" aria-hidden="true"></i> Anthropic
+                    </button>
+                </div>
+            </div>
+        </div>
+
+        <button type="button" class="aesb-dismiss-link"
+                (click)="dismissEmptyStateBanner($event)">
+            Show all providers
+        </button>
+    </div>
+
     <!-- Tabby server setup -->
     <div class="provider-section tabby-server-section" *ngIf="tabbyOnly">
         <div class="section-header">
@@ -306,6 +391,7 @@
         <div class="providers-grid">
             <div *ngFor="let providerName of Object.keys(cloudProviderTemplates)"
                  class="provider-card"
+                 [id]="'ai-provider-card-' + providerName"
                  [class.configured]="hasConfig(providerName)"
                  [class.expanded]="expandedProvider === providerName">
 
@@ -664,6 +750,7 @@
         <div class="providers-grid">
             <div *ngFor="let providerName of Object.keys(localProviderTemplates)"
                  class="provider-card"
+                 [id]="'ai-provider-card-' + providerName"
                  [class.configured]="hasConfig(providerName)"
                  [class.expanded]="expandedProvider === providerName">
 
