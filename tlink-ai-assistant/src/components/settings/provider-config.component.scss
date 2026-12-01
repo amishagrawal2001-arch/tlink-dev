@@ -1172,6 +1172,97 @@
     }
 }
 
+/* Inline cost preview under the Model field. Sits in the same slot
+   the model-missing-warning uses, with a muted/compact treatment —
+   it's reference info, not a call to action. Variants:
+     .cost-preview            → priced cloud model (rates + example)
+     .cost-preview--local     → self-hosted (green "Free" chip)
+     .cost-preview--variable  → agentic auto-mode (indigo accent)
+*/
+.cost-preview {
+    margin-top: 8px;
+    padding: 8px 12px;
+    background: rgba(255, 255, 255, 0.04);
+    border: 1px solid var(--ai-border);
+    border-radius: 6px;
+    font-size: 12px;
+    line-height: 1.5;
+    color: var(--ai-text-secondary, #adb5bd);
+
+    .cost-preview-rates {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 4px 18px;
+    }
+
+    .cost-preview-row {
+        display: inline-flex;
+        align-items: baseline;
+        gap: 6px;
+        font-variant-numeric: tabular-nums;
+    }
+
+    .cost-preview-label {
+        color: var(--ai-text-secondary, #adb5bd);
+        text-transform: uppercase;
+        font-size: 10px;
+        letter-spacing: 0.04em;
+    }
+
+    .cost-preview-value {
+        color: var(--ai-text-primary, #f8f9fa);
+        font-weight: 500;
+    }
+
+    .cost-preview-example {
+        margin-top: 4px;
+        font-style: italic;
+        opacity: 0.85;
+    }
+
+    .cost-preview-link {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        margin-top: 6px;
+        color: var(--ai-primary, #0d6efd);
+        text-decoration: none;
+        font-size: 11.5px;
+
+        &:hover {
+            text-decoration: underline;
+        }
+
+        i {
+            font-size: 9px;
+        }
+    }
+}
+
+.cost-preview--local {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: #16a34a;
+    background: rgba(22, 163, 74, 0.08);
+    border-color: rgba(22, 163, 74, 0.35);
+    font-weight: 500;
+
+    i { font-size: 11px; }
+}
+
+.cost-preview--variable {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: #6366f1;
+    background: rgba(99, 102, 241, 0.08);
+    border-color: rgba(99, 102, 241, 0.35);
+    font-weight: 500;
+
+    i { font-size: 11px; }
+}
+
 .model-missing-warning {
     display: flex;
     align-items: center;
