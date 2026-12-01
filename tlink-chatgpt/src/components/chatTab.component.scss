@@ -425,6 +425,15 @@
         display: inline-flex;
         align-items: center;
         justify-content: center;
+        // Guarantee the click lands on the button, not the SVG icon
+        // inside it — SVG child elements can swallow pointer events in
+        // some browsers.
+        position: relative;
+        z-index: 1;
+
+        > svg {
+            pointer-events: none;
+        }
 
         &:hover {
             background: var(--chat-panel-bg);
