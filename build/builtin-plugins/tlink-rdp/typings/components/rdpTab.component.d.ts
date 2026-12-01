@@ -1,13 +1,12 @@
 import { Injector, OnDestroy, ElementRef, AfterViewInit } from '@angular/core';
 import { BaseTabComponent, PlatformService, TranslateService, NotificationsService, GetRecoveryTokenOptions, RecoveryToken, HostAppService } from 'tlink-core';
-import { Platform } from 'tlink-core';
 import { RDPProfile } from '../api';
 /** @hidden */
 export declare class RDPTabComponent extends BaseTabComponent implements AfterViewInit, OnDestroy {
     hostClass: boolean;
     canvas?: ElementRef<HTMLCanvasElement>;
     profile: RDPProfile;
-    Platform: typeof Platform;
+    Platform: any;
     connecting: boolean;
     connected: boolean;
     connectionError: string | null;
@@ -41,6 +40,8 @@ export declare class RDPTabComponent extends BaseTabComponent implements AfterVi
     private getFreeRDPInstallHint;
     private summarizeEmbeddedError;
     copyError(): void;
+    private promptInstallXQuartz;
+    private promptInstallRDPClient;
     private setStatusConnecting;
     private setStatusConnected;
     private setStatusError;

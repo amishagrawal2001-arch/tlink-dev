@@ -5,14 +5,18 @@ import { marker as _ } from '@biesbjerg/ngx-translate-extract-marker'
 import colors from 'ansi-colors'
 import { Component, HostBinding, Injector } from '@angular/core'
 import { NgbModal } from '@ng-bootstrap/ng-bootstrap'
-import { Platform, ProfilesService } from 'tlink-core'
+import { Platform, ProfilesService, NotificationsService, HostAppService } from 'tlink-core'
 import { BaseTerminalTabComponent, ConnectableTerminalTabComponent } from 'tlink-terminal'
 import { SSHService } from '../services/ssh.service'
 import { KeyboardInteractivePrompt, SSHSession } from '../session/ssh'
 import { SSHPortForwardingModalComponent } from './sshPortForwardingModal.component'
+import { NetworkSnippetsModalComponent } from './networkSnippetsModal.component'
+import { HelpModalComponent } from './helpModal.component'
+import { SSH_HELP_CONTENT } from './sshHelp.content'
 import { SSHProfile } from '../api'
 import { SSHShellSession } from '../session/shell'
 import { SSHMultiplexerService } from '../services/sshMultiplexer.service'
+import { NetworkSnippet } from '../services/networkSnippets'
 
 /** @hidden */
 @Component({
@@ -36,30 +40,41 @@ export class SSHTabComponent extends ConnectableTerminalTabComponent<SSHProfile>
     activeKIPrompt: KeyboardInteractivePrompt|null = null
     openingLogDir = false
     openingLogFile = false
+    aiAvailable = false
+    private aiSidebarService: any = null
+    private aiChatSessionService: any = null
     private suppressAutoReconnect = false
     private sftpAutostarted = false
     private initializationPromise: Promise<void>|null = null
     sessionStartTime: Date | null = null
     private durationTimer: ReturnType<typeof setInterval> | null = null
+    private healthCheckTimer: ReturnType<typeof setInterval> | null = null
+    connectionStale = false
     bytesReceived = 0
     bytesSent = 0
 
+    // eslint-disable-next-line @typescript-eslint/max-params -- Angular DI constructor; refactoring would split the class apart
     constructor (
         injector: Injector,
         public ssh: SSHService,
         private ngbModal: NgbModal,
         private profilesService: ProfilesService,
         private sshMultiplexer: SSHMultiplexerService,
+        private sshNotifications: NotificationsService,
+        private sshHostApp: HostAppService,
     ) {
         super(injector)
         this.sessionChanged$.subscribe(() => {
             this.activeKIPrompt = null
             if (this.session?.open) {
                 this.startDurationTracking()
+                this.startHealthCheck()
                 // Track bandwidth
-                this.session.binaryOutput$?.subscribe(data => {
-                    this.bytesReceived += data?.length ?? 0
+                this.session.binaryOutput$.subscribe(data => {
+                    this.bytesReceived += data.length
                 })
+            } else {
+                this.stopHealthCheck()
             }
             if (this.startInSFTP && this.session?.open && !this.sftpAutostarted) {
                 this.sftpAutostarted = true
@@ -88,15 +103,93 @@ export class SSHTabComponent extends ConnectableTerminalTabComponent<SSHProfile>
                         this.ssh.launchWinSCP(this.sshSession)
                     }
                     break
+                case 'ssh-snippets':
+                    this.showSnippetPicker()
+                    break
+                case 'ssh-help':
+                    this.openHelp()
+                    break
             }
         })
 
         this.sftpOnly = this.startInSFTP
         super.ngOnInit()
 
+        // Try to detect AI assistant plugin
+        try {
+            this.aiSidebarService = this.injector.get('AiSidebarService' as any, null)
+            this.aiChatSessionService = this.injector.get('ChatSessionService' as any, null)
+            this.aiAvailable = !!(this.aiSidebarService && this.aiChatSessionService)
+        } catch {
+            this.aiAvailable = false
+        }
+
+        // Monitor terminal output for error patterns
+        if (this.aiAvailable) {
+            this.setupErrorDetection()
+        }
+
         if (!this.session?.open) {
             void this.initializeSession()
         }
+    }
+
+    askAI (): void {
+        if (!this.aiSidebarService || !this.aiChatSessionService) {
+            return
+        }
+        const selection = this.frontend?.getSelection() ?? ''
+        const lastLines = selection.trim() || 'No text selected. Please select terminal output first.'
+        const host = this.profile.options.host.trim()
+        if (lastLines) {
+            this.aiSidebarService.show()
+            this.aiChatSessionService.sendMessage(
+                `Analyze this SSH terminal output from ${host}:\n\`\`\`\n${lastLines}\n\`\`\``,
+            )
+        } else {
+            this.aiSidebarService.toggle()
+        }
+    }
+
+    private setupErrorDetection (): void {
+        const errorPatterns = [
+            /command not found/i,
+            /permission denied/i,
+            /no such file or directory/i,
+            /connection refused/i,
+            /traceback \(most recent/i,
+            /fatal:/i,
+            /segmentation fault/i,
+        ]
+        let lastErrorTime = 0
+        let outputSub: any = null
+
+        this.subscribeUntilDestroyed(this.sessionChanged$, () => {
+            outputSub?.unsubscribe()
+            outputSub = null
+            if (!this.session) {
+                return
+            }
+            outputSub = this.session.output$.subscribe(data => {
+                const text = String(data)
+                const now = Date.now()
+                if (now - lastErrorTime < 10000) {
+                    return
+                }
+                for (const pattern of errorPatterns) {
+                    if (pattern.test(text)) {
+                        lastErrorTime = now
+                        this.sshNotifications.actionable(
+                            'Error detected in terminal output',
+                            'Click to ask AI',
+                            () => this.askAI(),
+                            8000,
+                        )
+                        break
+                    }
+                }
+            })
+        })
     }
 
     async openSessionLogDirectory (): Promise<void> {
@@ -119,7 +212,8 @@ export class SSHTabComponent extends ConnectableTerminalTabComponent<SSHProfile>
     private resolveLogDirectory (): string {
         const baseDir = this.getBaseDirectory()
         const settings = this.profile.sessionLog
-        let resolved = settings?.directory?.trim() || path.join(baseDir, 'session-logs')
+        const trimmed = settings?.directory?.trim() ?? ''
+        let resolved = trimmed.length > 0 ? trimmed : path.join(baseDir, 'session-logs')
         resolved = this.expandPathVars(resolved)
         if (!path.isAbsolute(resolved)) {
             resolved = path.join(baseDir, resolved)
@@ -129,7 +223,7 @@ export class SSHTabComponent extends ConnectableTerminalTabComponent<SSHProfile>
 
     private expandPathVars (value: string): string {
         let result = value
-        const home = process.env.HOME || process.env.USERPROFILE
+        const home = process.env.HOME ?? process.env.USERPROFILE
         if (home && result.startsWith('~')) {
             result = path.join(home, result.slice(1))
         }
@@ -143,7 +237,7 @@ export class SSHTabComponent extends ConnectableTerminalTabComponent<SSHProfile>
         if (configPath) {
             return path.dirname(configPath)
         }
-        const home = process.env.HOME || process.env.USERPROFILE
+        const home = process.env.HOME ?? process.env.USERPROFILE
         if (home) {
             return path.join(home, '.tlink')
         }
@@ -158,7 +252,14 @@ export class SSHTabComponent extends ConnectableTerminalTabComponent<SSHProfile>
         try {
             const filePath = (this as any).sessionLogPath as string | undefined
             if (!filePath) {
-                this.notifications.error(this.translate.instant(_('Session log file is not available yet')))
+                // Session log isn't configured for this tab yet. Instead of
+                // dead-ending with "Session log file is not available yet",
+                // open the same Session Log settings modal that the
+                // Edit-menu / context-menu uses, so the user can enable +
+                // configure the log right from the toolbar button. The
+                // modal is wired through HostAppService.requestSessionLogFile
+                // → TabContextMenu listener → SessionLogSettingsModal.
+                this.sshHostApp.requestSessionLogFile()
                 return
             }
             await fs.mkdir(path.dirname(filePath), { recursive: true })
@@ -230,6 +331,23 @@ export class SSHTabComponent extends ConnectableTerminalTabComponent<SSHProfile>
             }
         })
 
+        this.attachSessionHandler(session.banner$, banner => {
+            const trimmed = banner.trim()
+            if (!trimmed) {return}
+            // Banner goes to the terminal scroll-back only. The prior toast
+            // popup covered the terminal on every connect (visible even for
+            // trivial "Welcome" banners) and duplicated content the user
+            // could already see in the terminal — the truncated summary
+            // added noise without info. Users who want the full banner see
+            // it in-terminal below the ` BANNER ` marker; users who want
+            // to suppress it entirely can flip the "Skip MoTD/banner"
+            // profile setting.
+            if (this.frontendIsReady) {
+                const formatted = trimmed.replace(/\r?\n/g, '\r\n')
+                this.write(`\r\n${colors.black.bgYellow(' BANNER ')} ${this.profile.options.host}\r\n${formatted}\r\n`)
+            }
+        })
+
         this.attachSessionHandler(session.willDestroy$, () => {
             this.activeKIPrompt = null
         })
@@ -255,6 +373,7 @@ export class SSHTabComponent extends ConnectableTerminalTabComponent<SSHProfile>
                 }
             }
 
+            // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- TS narrows .open to false here, but it flips to true inside session.start()
             if (session.open) {
                 this.sshMultiplexer.addSession(session)
             }
@@ -266,7 +385,7 @@ export class SSHTabComponent extends ConnectableTerminalTabComponent<SSHProfile>
 
         // Display connection info banner
         if (session.open && this.frontendIsReady) {
-            const host = session.profile.options.host
+            const { host } = session.profile.options
             const port = session.profile.options.port ?? 22
             this.write(`\r${colors.black.bgGreen(' Connected ')} ${host}:${port}\r\n`)
         }
@@ -274,8 +393,14 @@ export class SSHTabComponent extends ConnectableTerminalTabComponent<SSHProfile>
         return session
     }
 
+    async destroy (): Promise<void> {
+        this.isDisconnectedByHand = true
+        await super.destroy()
+    }
+
     protected onSessionDestroyed (): void {
         this.stopDurationTracking()
+        this.stopHealthCheck()
 
         if (this.reconnecting) {
             this.setSession(null)
@@ -292,9 +417,11 @@ export class SSHTabComponent extends ConnectableTerminalTabComponent<SSHProfile>
             !passwordPromptDismissed &&
             (this.profile.behaviorOnSessionEnd === 'auto' || this.profile.behaviorOnSessionEnd === 'reconnect')
 
+        const disconnectedHost = this.sshSession?.profile.options.host ?? this.profile.options.host
+
         if (this.frontendIsReady) {
             // Session was closed abruptly
-            this.write('\r\n' + colors.black.bgWhite(' SSH ') + ` ${this.sshSession?.profile.options.host}: session closed\r\n`)
+            this.write('\r\n' + colors.black.bgWhite(' SSH ') + ` ${disconnectedHost}: session closed\r\n`)
         }
 
         this.setSession(null)
@@ -317,6 +444,12 @@ export class SSHTabComponent extends ConnectableTerminalTabComponent<SSHProfile>
                 this.reconnect()
             }, 1000)
         } else if (this.profile.behaviorOnSessionEnd === 'keep' && this.frontendIsReady) {
+            this.sshNotifications.actionable(
+                `SSH disconnected from ${disconnectedHost}`,
+                'Click to reconnect',
+                () => this.reconnect(),
+                15000,
+            )
             this.offerReconnection()
         }
     }
@@ -334,6 +467,12 @@ export class SSHTabComponent extends ConnectableTerminalTabComponent<SSHProfile>
             if (this.frontendIsReady) {
                 this.write(`\r${colors.black.bgWhite(' SSH ')} ${msg}\r\n`)
             }
+            // `this.size` is only populated after the frontend mounts +
+            // measures itself; during session-startup it can still be
+            // undefined. Lint flagged the optional chain as redundant
+            // because the *type* is non-optional, but runtime says
+            // otherwise — keep the guard.
+            // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
             if (this.size?.columns && this.size?.rows) {
                 session.resize(this.size.columns, this.size.rows)
             }
@@ -341,6 +480,7 @@ export class SSHTabComponent extends ConnectableTerminalTabComponent<SSHProfile>
 
         await session.start()
 
+        // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
         if (this.size?.columns && this.size?.rows) {
             this.session?.resize(this.size.columns, this.size.rows)
         }
@@ -360,6 +500,7 @@ export class SSHTabComponent extends ConnectableTerminalTabComponent<SSHProfile>
             return this.initializationPromise
         }
         this.initializationPromise = (async () => {
+            // eslint-disable-next-line @typescript-eslint/prefer-nullish-coalescing -- boolean OR on two booleans; ?? would short-circuit on `false`
             if (this.session?.open || this.sshSession?.open) {
                 return
             }
@@ -405,6 +546,50 @@ export class SSHTabComponent extends ConnectableTerminalTabComponent<SSHProfile>
         modal.session = this.sshSession!
     }
 
+    /**
+     * Open the network-vendor snippet picker for the active session.
+     *
+     * Wired to:
+     *  - the `ssh-snippets` hotkey (registered in hotkeys.ts)
+     *  - the toolbar button on the SSH tab
+     *
+     * The modal reads the auto-detected platform via NetworkPlatformService
+     * (keyed by SSHShellSession.platformSessionId) and lets the user pick
+     * a curated command. We insert the chosen template at the prompt — we
+     * intentionally DON'T append a newline so the user can review / tweak
+     * before pressing Enter (these are mostly platform commands that
+     * affect running config; surprise-execute would be hostile).
+     */
+    showSnippetPicker (): void {
+        if (!this.session?.open) {
+            return
+        }
+        const ref = this.ngbModal.open(NetworkSnippetsModalComponent, { size: 'lg' })
+        const modal = ref.componentInstance as NetworkSnippetsModalComponent
+        modal.sessionId = this.session.platformSessionId
+        ref.result.then(
+            (result: { snippet: NetworkSnippet } | null) => {
+                if (!result?.snippet || !this.session?.open) {
+                    return
+                }
+                // Stage the command at the prompt without auto-running it.
+                this.session.write(Buffer.from(result.snippet.template))
+                this.frontend?.focus()
+            },
+            () => { /* dismissed — no-op */ },
+        )
+    }
+
+    /**
+     * Open the SSH-specific help dialog. Same generic modal that
+     * Telnet + Serial use; the content is defined in sshHelp.content.ts.
+     */
+    openHelp (): void {
+        const ref = this.ngbModal.open(HelpModalComponent, { size: 'lg', scrollable: true })
+        const modal = ref.componentInstance as HelpModalComponent
+        modal.content = SSH_HELP_CONTENT
+    }
+
     async canClose (): Promise<boolean> {
         if (!this.session?.open) {
             return true
@@ -445,7 +630,7 @@ export class SSHTabComponent extends ConnectableTerminalTabComponent<SSHProfile>
                 const m = Math.floor((elapsed % 3600000) / 60000)
                 const s = Math.floor((elapsed % 60000) / 1000)
                 const duration = h > 0 ? `${h}h${m}m` : `${m}m${s}s`
-                this.setTitle(`SSH: ${this.profile.options.user}@${this.profile.options.host} [${duration}]`)
+                this.setTitle(`SSH: ${this.profile.options.user.trim()}@${this.profile.options.host.trim()} [${duration}]`)
             }
         }, 10000) // Update every 10 seconds
     }
@@ -454,6 +639,28 @@ export class SSHTabComponent extends ConnectableTerminalTabComponent<SSHProfile>
         if (this.durationTimer) {
             clearInterval(this.durationTimer)
             this.durationTimer = null
+        }
+    }
+
+    private startHealthCheck (): void {
+        this.connectionStale = false
+        this.stopHealthCheck()
+        const keepaliveMs = Math.min(Math.max(this.profile.options.keepaliveInterval ?? 5000, 1000), 60000)
+        const staleThresholdMs = keepaliveMs * 3
+        this.healthCheckTimer = setInterval(() => {
+            if (this.session instanceof SSHShellSession && this.session.open) {
+                this.connectionStale = Date.now() - this.session.lastDataTime > staleThresholdMs
+            } else {
+                this.connectionStale = false
+            }
+        }, 5000)
+    }
+
+    private stopHealthCheck (): void {
+        this.connectionStale = false
+        if (this.healthCheckTimer) {
+            clearInterval(this.healthCheckTimer)
+            this.healthCheckTimer = null
         }
     }
 
@@ -469,8 +676,8 @@ export class SSHTabComponent extends ConnectableTerminalTabComponent<SSHProfile>
 
     getFormattedBandwidth (): string {
         const format = (bytes: number) => {
-            if (bytes < 1024) return `${bytes}B`
-            if (bytes < 1048576) return `${(bytes / 1024).toFixed(1)}KB`
+            if (bytes < 1024) {return `${bytes}B`}
+            if (bytes < 1048576) {return `${(bytes / 1024).toFixed(1)}KB`}
             return `${(bytes / 1048576).toFixed(1)}MB`
         }
         return `${format(this.bytesReceived)} / ${format(this.bytesSent)}`

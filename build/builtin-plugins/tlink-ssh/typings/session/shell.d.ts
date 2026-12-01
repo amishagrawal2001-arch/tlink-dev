@@ -8,6 +8,7 @@ import * as russh from 'russh';
 export declare class SSHShellSession extends BaseSession {
     private profile;
     shell?: russh.Channel;
+    lastDataTime: number;
     get serviceMessage$(): Observable<string>;
     private serviceMessage;
     private ssh;

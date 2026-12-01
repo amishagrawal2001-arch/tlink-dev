@@ -11,28 +11,7 @@ export declare class ProfileColorsPanelComponent implements OnInit, OnDestroy {
     filterText: string;
     profiles: PartialProfile<Profile>[];
     filteredProfiles: PartialProfile<Profile>[];
-    palette: ({
-        name: "No color";
-        value: null;
-    } | {
-        name: "Blue";
-        value: string;
-    } | {
-        name: "Green";
-        value: string;
-    } | {
-        name: "Orange";
-        value: string;
-    } | {
-        name: "Purple";
-        value: string;
-    } | {
-        name: "Red";
-        value: string;
-    } | {
-        name: "Yellow";
-        value: string;
-    })[];
+    palette: any;
     saving: Set<string>;
     loading: boolean;
     private destroy$;

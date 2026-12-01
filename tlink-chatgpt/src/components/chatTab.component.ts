@@ -956,6 +956,14 @@ export class ChatTabComponent extends BaseTabComponent {
     providerDiagnosticsStatus: 'idle' | 'success' | 'error' = 'idle'
     providerDiagnosticsMessage = ''
 
+    // Per-provider remote model cache. Populated on API-key blur or
+    // provider change by probing the provider's /models endpoint, so the
+    // Model field can offer real suggestions instead of forcing the user
+    // to look them up on the vendor's website. Keyed by provider id.
+    remoteModelsByProvider: Record<string, string[]> = {}
+    remoteModelsLoading: Record<string, boolean> = {}
+    remoteModelsError: Record<string, string> = {}
+
     private activeTerminal?: BaseTerminalTabComponent<any>
     private terminalOutputSubscription?: Subscription
     private terminalIdByTab = new WeakMap<BaseTerminalTabComponent<any>, string>()
@@ -1629,6 +1637,13 @@ export class ChatTabComponent extends BaseTabComponent {
         this.lastProvider = provider
         this.resetProviderDiagnostics()
         this.refreshEffectiveSettings()
+
+        // Opportunistic prefetch: if the new provider already has a key
+        // typed in (common when the user is comparing two providers),
+        // populate the model datalist without waiting for another blur.
+        if (provider !== 'ollama' && this.profileForm.apiKey?.trim()) {
+            void this.refreshModelsForCurrentProvider()
+        }
     }
 
     onNetworkVendorChange (): void {
@@ -2183,6 +2198,119 @@ export class ChatTabComponent extends BaseTabComponent {
             // falsely tell them nothing is installed.
         } finally {
             this.ollamaInstalledModelsLoading = false
+        }
+    }
+
+    /**
+     * Current provider's cached remote-model list, for the pug template's
+     * datalist binding. Empty array means "nothing fetched yet" and the
+     * Model input stays plain free-text.
+     */
+    get currentProviderRemoteModels (): string[] {
+        return this.remoteModelsByProvider[this.profileForm.provider] ?? []
+    }
+
+    /** True while a /models probe is in flight for the current provider. */
+    get currentProviderModelsLoading (): boolean {
+        return !!this.remoteModelsLoading[this.profileForm.provider]
+    }
+
+    /** Non-empty when the last /models probe failed; drives the inline error banner. */
+    get currentProviderModelsError (): string {
+        return this.remoteModelsError[this.profileForm.provider] ?? ''
+    }
+
+    /**
+     * Fired when the user tabs out of the API Key field. Immediately
+     * probes the provider's /models endpoint so the datalist populates
+     * without an extra click. Ollama has its own refresh (installed
+     * models come from /api/tags) — delegate there.
+     */
+    onApiKeyBlur (): void {
+        const provider = this.profileForm.provider
+        if (provider === 'ollama') {
+            void this.loadOllamaInstalledModels(true)
+            return
+        }
+        if (!this.profileForm.apiKey?.trim()) { return }
+        void this.refreshModelsForCurrentProvider()
+    }
+
+    /**
+     * Probe the current provider's /models endpoint and cache the result
+     * in `remoteModelsByProvider`. On failure, stash the message in
+     * `remoteModelsError` so the pug template can render it inline. Pure
+     * best-effort — never throws, since chat still works without the hint.
+     */
+    async refreshModelsForCurrentProvider (): Promise<void> {
+        const provider = this.profileForm.provider
+        if (provider === 'ollama') {
+            await this.loadOllamaInstalledModels(true)
+            return
+        }
+
+        const definition = getProviderDefinition(provider)
+        const baseUrl = (this.profileForm.baseUrl || definition.defaultBaseUrl).trim().replace(/\/+$/, '')
+        const apiKey = (this.profileForm.apiKey || '').trim()
+
+        // Providers that don't accept bearer auth or don't expose a
+        // standard /models endpoint — bail with a clear message rather
+        // than firing a probe that'll 404/CORS-fail.
+        if (provider === 'gemini') {
+            this.remoteModelsError[provider] = 'Model list not available for Gemini — enter the model id manually (e.g. gemini-1.5-pro).'
+            return
+        }
+
+        if (definition.requiresApiKey && !apiKey) {
+            this.remoteModelsError[provider] = 'Enter an API key to load models.'
+            return
+        }
+
+        this.remoteModelsLoading[provider] = true
+        this.remoteModelsError[provider] = ''
+        try {
+            // Anthropic: /v1/models with x-api-key header; everyone else
+            // uses OpenAI-compatible /models with Bearer. The small
+            // divergence is worth a fork here rather than a shared helper.
+            let endpoint: string
+            let headers: Record<string, string>
+            if (provider === 'anthropic') {
+                const rootBase = baseUrl.replace(/\/v1$/, '')
+                endpoint = `${rootBase}/v1/models`
+                headers = {
+                    'x-api-key': apiKey,
+                    'anthropic-version': '2023-06-01',
+                    'Content-Type': 'application/json',
+                }
+            } else {
+                const cleanBase = baseUrl.replace(/\/v1$/, '')
+                endpoint = `${cleanBase}/v1/models`
+                headers = {
+                    'Content-Type': 'application/json',
+                }
+                if (apiKey) {
+                    headers['Authorization'] = `Bearer ${apiKey}`
+                }
+            }
+
+            const res = await fetch(endpoint, { method: 'GET', headers })
+            if (!res.ok) {
+                const text = await res.text()
+                throw new Error(`HTTP ${res.status}: ${text.substring(0, 200)}`)
+            }
+            const data = await res.json()
+            const raw: string[] = Array.isArray(data?.data)
+                ? data.data.map((m: any) => m?.id).filter((id: unknown): id is string => typeof id === 'string' && id.trim().length > 0)
+                : []
+            const unique = Array.from(new Set(raw)).sort()
+            this.remoteModelsByProvider[provider] = unique
+            this.notifications.notice(`Loaded ${unique.length} ${getProviderDefinition(provider).label} models`)
+        } catch (err) {
+            const message = err instanceof Error ? err.message : String(err)
+            this.remoteModelsError[provider] = message.substring(0, 300)
+            this.notifications.error(`Could not load models: ${message.substring(0, 200)}`)
+        } finally {
+            this.remoteModelsLoading[provider] = false
         }
     }
 

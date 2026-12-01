@@ -9,7 +9,7 @@ export declare class AppearanceSettingsTabComponent {
     constructor(config: ConfigService, themes: ThemesService, platform: PlatformService);
     ngOnInit(): Promise<void>;
     fontAutocomplete: (text$: Observable<string>) => Observable<string[]>;
-    getPreviewFontFamily(): string;
+    getPreviewFontFamily(): any;
     saveConfiguration(requireRestart?: boolean): void;
     fixFontSize(): void;
 }

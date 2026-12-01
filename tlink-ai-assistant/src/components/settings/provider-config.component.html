@@ -584,7 +584,8 @@
                                     [class]="getInputValidationClass(providerName, field.key)"
                                     [placeholder]="field.placeholder || ''"
                                     [attr.list]="(providerName === 'openai' && field.key === 'model') ? 'openai-models-list' : (providerName === 'groq' && field.key === 'model') ? 'groq-models-list' : (providerName === 'minimax' && field.key === 'model') ? 'deepseek-models-list' : (providerName === 'tabby' && field.key === 'model') ? 'tabby-models-list' : (isAgentic(providerName) && field.key === 'model') ? 'agentic-models-list' : null"
-                                    [(ngModel)]="configs[providerName][field.key]">
+                                    [(ngModel)]="configs[providerName][field.key]"
+                                    (blur)="field.key === 'apiKey' && onApiKeyBlur(providerName)">
                                 <button *ngIf="isPasswordField(field)"
                                         type="button"
                                         class="btn-toggle-visibility"
@@ -637,15 +638,39 @@
                                 <i class="fa" [ngClass]="validateApiKeyFormat(providerName, configs[providerName][field.key]).valid ? 'fa-check-circle' : 'fa-exclamation-circle'"></i>
                                 {{ validateApiKeyFormat(providerName, configs[providerName][field.key]).message || 'Format correct' }}
                             </div>
+                            <!-- Model-list refresh failure. Surfaces inline below the
+                                 Model field so the user understands why the dropdown
+                                 is empty (instead of silently falling back to free-text
+                                 and hitting the wrong-tag bug reported upstream). -->
+                            <div *ngIf="field.key === 'model' && modelsLoadError[providerName]"
+                                 class="validation-feedback invalid"
+                                 style="margin-top: 6px;">
+                                <i class="fa fa-exclamation-circle"></i>
+                                Could not load models: {{ modelsLoadError[providerName] }}
+                            </div>
                         </div>
 
                         <div class="form-actions">
                             <button class="btn btn-primary" (click)="saveConfig(providerName)">
                                 <i class="fa fa-save"></i> {{ t.providers.saveConfig }}
                             </button>
-                            <button class="btn btn-secondary" (click)="testConnection(providerName)">
-                                <i class="fa fa-plug"></i> {{ t.providers.testConnection }}
+                            <button class="btn btn-secondary"
+                                    (click)="testConnection(providerName)"
+                                    [disabled]="connectionTestLoading[providerName]">
+                                <i class="fa" [ngClass]="connectionTestLoading[providerName] ? 'fa-spinner fa-spin' : 'fa-plug'"></i>
+                                {{ t.providers.testConnection }}
                             </button>
+                        </div>
+                        <!-- Persistent connection-test result. Replaces the
+                             disappearing toast with a banner the user can still
+                             read while editing a nearby field. -->
+                        <div *ngIf="connectionTestResult[providerName]"
+                             class="validation-feedback"
+                             [class.valid]="connectionTestResult[providerName].ok"
+                             [class.invalid]="!connectionTestResult[providerName].ok"
+                             style="margin-top: 10px;">
+                            <i class="fa" [ngClass]="connectionTestResult[providerName].ok ? 'fa-check-circle' : 'fa-exclamation-circle'"></i>
+                            {{ connectionTestResult[providerName].message }}
                         </div>
                     </div>
                 </div>
@@ -987,9 +1012,22 @@
                             <button class="btn btn-primary" (click)="saveConfig(providerName)">
                                 <i class="fa fa-save"></i> {{ t.providers.saveConfig }}
                             </button>
-                            <button class="btn btn-info" (click)="testConnection(providerName)">
-                                <i class="fa fa-wifi"></i> {{ t.providers.detectService }}
+                            <button class="btn btn-info"
+                                    (click)="testConnection(providerName)"
+                                    [disabled]="connectionTestLoading[providerName]">
+                                <i class="fa" [ngClass]="connectionTestLoading[providerName] ? 'fa-spinner fa-spin' : 'fa-wifi'"></i>
+                                {{ t.providers.detectService }}
                             </button>
+                        </div>
+                        <!-- Shared persistent test-result banner, mirroring the
+                             cloud-provider section above. -->
+                        <div *ngIf="connectionTestResult[providerName]"
+                             class="validation-feedback"
+                             [class.valid]="connectionTestResult[providerName].ok"
+                             [class.invalid]="!connectionTestResult[providerName].ok"
+                             style="margin-top: 10px;">
+                            <i class="fa" [ngClass]="connectionTestResult[providerName].ok ? 'fa-check-circle' : 'fa-exclamation-circle'"></i>
+                            {{ connectionTestResult[providerName].message }}
                         </div>
                     </div>
                 </div>

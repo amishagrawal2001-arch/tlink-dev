@@ -1,8 +1,8 @@
 import { NgbModal } from '@ng-bootstrap/ng-bootstrap';
-import { AppService, BaseTabComponent as CoreBaseTabComponent, TabContextMenuItemProvider as CoreTabContextMenuItemProvider, NotificationsService, MenuItemOptions, TranslateService, ConfigService, HostAppService, PlatformService, SessionSharingService, LogService, SelectorService } from 'tlink-core';
+import { AppService, BaseTabComponent as CoreBaseTabComponent, NotificationsService, MenuItemOptions, TranslateService, ConfigService, HostAppService, PlatformService, SessionSharingService, LogService, SelectorService } from 'tlink-core';
 import { TerminalContextMenuItemProvider } from './api/contextMenuProvider';
 import { MultifocusService } from './services/multifocus.service';
-declare const TabContextMenuItemProviderRuntime: typeof CoreTabContextMenuItemProvider;
+declare const TabContextMenuItemProviderRuntime: any;
 /** @hidden */
 export declare class CopyPasteContextMenu extends TabContextMenuItemProviderRuntime {
     private notifications;

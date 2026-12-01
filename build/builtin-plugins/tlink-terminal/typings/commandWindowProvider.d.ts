@@ -1,6 +1,6 @@
-import { AppService, BottomPanelService, CommandProvider as CoreCommandProvider, ConfigService, HostAppService } from 'tlink-core';
+import { AppService, BottomPanelService, ConfigService, HostAppService } from 'tlink-core';
 import type { Command } from 'tlink-core';
-declare const CommandProviderRuntime: typeof CoreCommandProvider;
+declare const CommandProviderRuntime: any;
 export declare class CommandWindowCommandProvider extends CommandProviderRuntime {
     private app;
     private bottomPanel;

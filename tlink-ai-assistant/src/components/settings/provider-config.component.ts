@@ -158,6 +158,19 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
     proxyModelsLoading = false;
     private lastProxyManualModel?: string;
 
+    // Per-provider model-refresh error. Surfaces inline below the model
+    // field so a failed preload isn't silent — the top complaint users
+    // have hit is "I typed my key, closed the pane, and the model
+    // dropdown stayed empty with no explanation." Empty / absent = no
+    // error; a non-empty string renders as a validation-feedback banner.
+    modelsLoadError: { [providerName: string]: string } = {};
+
+    // Per-provider connection-test state. The persistent banner replaces
+    // the disappearing toast so the user can edit the config while still
+    // seeing whether the last probe succeeded or failed.
+    connectionTestLoading: { [providerName: string]: boolean } = {};
+    connectionTestResult: { [providerName: string]: { ok: boolean; message: string } } = {};
+
     // 翻译对象
     t: any;
 
@@ -2065,11 +2078,14 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
 
         if (!baseURL) {
             this.toast.error(this.t.providers.baseURL + ': ' + this.t.providers.testError);
+            this.connectionTestResult[providerName] = { ok: false, message: 'Base URL is required' };
             return;
         }
 
         const testingMessage = `${this.t.providers.testConnection} ${template.name}...`;
         this.logger.info(testingMessage);
+        this.connectionTestLoading[providerName] = true;
+        delete this.connectionTestResult[providerName];
 
         try {
             const trimmedBase = baseURL.replace(/\/+$/, '');
@@ -2095,16 +2111,21 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             if (response.ok) {
                 this.toast.success(`${template.name}: ${this.t.providers.testSuccess}`);
                 this.localStatus[providerName] = true;
+                this.connectionTestResult[providerName] = { ok: true, message: `Reached ${template.name} at ${baseURL}` };
                 this.logger.info('Local provider test successful', { provider: providerName });
             } else {
                 this.toast.error(`${this.t.providers.testFail}: ${response.status}`);
                 this.localStatus[providerName] = false;
+                this.connectionTestResult[providerName] = { ok: false, message: `HTTP ${response.status} from ${baseURL}` };
             }
         } catch (error) {
             const errorMessage = error instanceof Error ? error.message : this.t.providers.testError;
             this.toast.error(`${template.name}\n\n${this.t.providers.testError}\n${errorMessage}`);
             this.localStatus[providerName] = false;
+            this.connectionTestResult[providerName] = { ok: false, message: errorMessage };
             this.logger.error('Local provider test failed', { provider: providerName, error: errorMessage });
+        } finally {
+            this.connectionTestLoading[providerName] = false;
         }
     }
 
@@ -2249,12 +2270,45 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
     }
 
     /**
+     * Auto-refresh the provider's model list when the user tabs out of
+     * the API-key field. Removes the "typed a key, dropdown is empty"
+     * gotcha because preload only runs on ngOnInit and misses the key
+     * typed moments later. Non-silent so failures surface a toast too.
+     */
+    onApiKeyBlur(providerName: string): void {
+        const cfg = this.configs[providerName];
+        if (!cfg?.apiKey) { return; }
+        switch (providerName) {
+            case 'openai':
+                this.refreshOpenAiModels(false).catch(() => { /* error already captured */ });
+                break;
+            case 'groq':
+                this.refreshGroqModels(false).catch(() => { /* error already captured */ });
+                break;
+            case 'minimax':
+                this.refreshDeepseekModels(false).catch(() => { /* error already captured */ });
+                break;
+            case 'tabby':
+                this.refreshTabbyModels(false).catch(() => { /* error already captured */ });
+                break;
+            case 'tlink-agentic':
+            case 'tlink-agent':
+            case 'tlink-proxy':
+                if (typeof (this as any).refreshTlinkProxyModels === 'function') {
+                    (this as any).refreshTlinkProxyModels(false).catch(() => { /* error already captured */ });
+                }
+                break;
+        }
+    }
+
+    /**
      * 测试连接
      */
     async testConnection(providerName: string): Promise<void> {
         const providerConfig = this.configs[providerName];
         if (!providerConfig) {
             this.toast.error(this.t.providers.testError);
+            this.connectionTestResult[providerName] = { ok: false, message: this.t.providers.testError };
             return;
         }
 
@@ -2269,11 +2323,17 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
 
         if (!apiKey) {
             this.toast.error(this.t.providers.apiKey + ': ' + this.t.providers.testError);
+            this.connectionTestResult[providerName] = { ok: false, message: 'API key is required' };
             return;
         }
 
         const template = this.cloudProviderTemplates[providerName];
         const providerDisplayName = template?.name || providerName;
+
+        // Persist a loading state so the UI can show a spinner next to
+        // the Test button and clear any previous banner.
+        this.connectionTestLoading[providerName] = true;
+        delete this.connectionTestResult[providerName];
 
         // 显示测试中状态
         const testingMessage = `${this.t.providers.testConnection} ${providerDisplayName}...`;
@@ -2320,16 +2380,22 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
 
             if (response && response.ok) {
                 this.toast.success(this.t.providers.testSuccess);
+                this.connectionTestResult[providerName] = { ok: true, message: `Connected to ${providerDisplayName}` };
                 this.logger.info('Connection test successful', { provider: providerName });
             } else if (response) {
                 const errorData = lastErrorText || (await response.text());
+                const msg = `HTTP ${response.status}: ${errorData.substring(0, 200)}`;
                 this.toast.error(`${this.t.providers.testFail}\n\nStatus: ${response.status}\n${errorData.substring(0, 200)}`);
+                this.connectionTestResult[providerName] = { ok: false, message: msg };
                 this.logger.error('Connection test failed', { provider: providerName, status: response.status });
             }
         } catch (error) {
             const errorMessage = error instanceof Error ? error.message : this.t.providers.testError;
             this.toast.error(`${this.t.providers.testFail}\n\n${errorMessage}`);
+            this.connectionTestResult[providerName] = { ok: false, message: errorMessage };
             this.logger.error('Connection test error', { provider: providerName, error: errorMessage });
+        } finally {
+            this.connectionTestLoading[providerName] = false;
         }
     }
 
@@ -2460,6 +2526,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
 
         const baseURL = (providerConfig.baseURL || 'https://api.groq.com/openai/v1').replace(/\/$/, '');
         this.groqModelsLoading = true;
+        this.modelsLoadError['groq'] = '';
         this.logger.info('Refreshing Groq models...', { baseURL, silent });
 
         try {
@@ -2511,6 +2578,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             this.logger.info('Groq models refreshed', { count: uniqueModels.length, silent });
         } catch (error) {
             const message = error instanceof Error ? error.message : String(error);
+            this.modelsLoadError['groq'] = message.substring(0, 300);
             if (!silent) {
                 this.toast.error(`Failed to refresh models: ${message.substring(0, 200)}`);
             }
@@ -2534,6 +2602,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
 
         const baseURL = (providerConfig.baseURL || 'https://api.deepseek.com').replace(/\/$/, '');
         this.deepseekModelsLoading = true;
+        this.modelsLoadError['minimax'] = '';
         this.logger.info('Refreshing Deepseek models...', { baseURL, silent });
 
         try {
@@ -2582,6 +2651,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             this.logger.info('Deepseek models refreshed', { count: uniqueModels.length, silent });
         } catch (error) {
             const message = error instanceof Error ? error.message : String(error);
+            this.modelsLoadError['minimax'] = message.substring(0, 300);
             if (!silent) {
                 this.toast.error(`Failed to refresh models: ${message.substring(0, 200)}`);
             }
@@ -3318,6 +3388,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
         ];
         const endpoints = Array.from(new Set(endpointCandidates));
         this.tabbyModelsLoading = true;
+        this.modelsLoadError['tabby'] = '';
         this.logger.info('Refreshing Tabby models...', { baseURL, endpoints, silent });
 
         try {
@@ -3460,6 +3531,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             this.logger.info('Tabby models refreshed', { count: uniqueModels.length, silent });
         } catch (error) {
             const message = error instanceof Error ? error.message : String(error);
+            this.modelsLoadError['tabby'] = message.substring(0, 300);
             if (!silent) {
                 this.toast.error(`Failed to refresh Tabby models: ${message.substring(0, 200)}`);
             }
@@ -3499,6 +3571,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
 
         const baseURL = (providerConfig.baseURL || 'https://api.openai.com/v1').replace(/\/$/, '');
         this.openAiModelsLoading = true;
+        this.modelsLoadError['openai'] = '';
         this.logger.info('Refreshing OpenAI models...', { baseURL, silent });
 
         try {
@@ -3538,6 +3611,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             this.logger.info('OpenAI models refreshed', { count: filteredModels.length, silent });
         } catch (error) {
             const message = error instanceof Error ? error.message : String(error);
+            this.modelsLoadError['openai'] = message.substring(0, 300);
             if (!silent) {
                 this.toast.error(`Failed to refresh models: ${message.substring(0, 200)}`);
             }

@@ -167,6 +167,27 @@ jobs:
         TLINK_BUNDLE_OLLAMA: '1'
         # DEBUG: electron-builder,electron-builder:*
 
+    # Ollama variant is in dist/; stash it before the script wipes dist/
+    # for the no-ollama pass.
+    - name: Stage ollama artifacts (macOS)
+      run: |
+        mkdir -p staging-ollama
+        find dist -maxdepth 1 -type f -exec mv {} staging-ollama/ \;
+
+    - name: Build packages without Ollama (macOS)
+      run: scripts/build-macos.mjs
+      env:
+        ARCH: ${{matrix.arch}}
+        # TLINK_BUNDLE_OLLAMA intentionally unset so this pass ships the
+        # lean installer. getArtifactSuffix() returns '' with the bundle
+        # off, so names don't collide with the staged ollama artifacts.
+
+    - name: Merge ollama + no-ollama artifacts (macOS)
+      run: |
+        mkdir -p dist
+        find staging-ollama -maxdepth 1 -type f -exec mv {} dist/ \;
+        rmdir staging-ollama || true
+
     - name: Upload symbols
       run: |
         sudo npm install -g @sentry/cli --unsafe-perm
@@ -333,6 +354,28 @@ jobs:
         USE_SYSTEM_FPM: true
         TLINK_BUNDLE_OLLAMA: '1'
         # DEBUG: electron-builder,electron-builder:*
+
+    # Ollama variant is in dist/; stash before the no-ollama pass so
+    # both AppImages survive to the upload steps below.
+    - name: Stage ollama artifacts (${{matrix.arch}})
+      run: |
+        mkdir -p staging-ollama
+        find dist -maxdepth 1 -type f -exec mv {} staging-ollama/ \;
+
+    - name: Build packages without Ollama (${{matrix.arch}})
+      run: scripts/build-linux.mjs
+      env:
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        KEYGEN_TOKEN: ${{ secrets.KEYGEN_TOKEN }}
+        USE_HARD_LINKS: false
+        USE_SYSTEM_FPM: true
+        # TLINK_BUNDLE_OLLAMA intentionally unset for the lean variant.
+
+    - name: Merge ollama + no-ollama artifacts (${{matrix.arch}})
+      run: |
+        mkdir -p dist
+        find staging-ollama -maxdepth 1 -type f -exec mv {} dist/ \;
+        rmdir staging-ollama || true
 
     - name: Build web resources (amd64 only)
       run: zsh -c 'tar czf tlink-web.tar.gz (tlink-*|web)/dist'
@@ -548,6 +591,12 @@ jobs:
       env:
         ARCH: ${{matrix.arch}}
         TLINK_BUNDLE_OLLAMA: '1'
+        # Retry fs.copyFile on EBUSY/EPERM/EACCES so Defender real-time
+        # scans triggered by signtool don't kill the build mid-copy.
+        # Absolute path because electron-builder spawns helpers with a
+        # different CWD and a relative --require path fails to resolve.
+        # See scripts/fs-copyfile-retry.cjs for why.
+        NODE_OPTIONS: '--require ${{ github.workspace }}/scripts/fs-copyfile-retry.cjs'
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         KEYGEN_TOKEN: ${{ secrets.KEYGEN_TOKEN }}
         SM_CLIENT_CERT_PASSWORD: ${{ secrets.SM_CLIENT_CERT_PASSWORD }}
@@ -564,6 +613,12 @@ jobs:
       env:
         ARCH: ${{matrix.arch}}
         TLINK_BUNDLE_OLLAMA: '1'
+        # Retry fs.copyFile on EBUSY/EPERM/EACCES so Defender real-time
+        # scans triggered by signtool don't kill the build mid-copy.
+        # Absolute path because electron-builder spawns helpers with a
+        # different CWD and a relative --require path fails to resolve.
+        # See scripts/fs-copyfile-retry.cjs for why.
+        NODE_OPTIONS: '--require ${{ github.workspace }}/scripts/fs-copyfile-retry.cjs'
         WIN_CSC_LINK: ""
         WIN_CSC_KEY_PASSWORD: ""
         CSC_IDENTITY_AUTO_DISCOVERY: "false"
@@ -572,6 +627,37 @@ jobs:
         SM_PUBLISHER_NAME: ""
         SM_API_KEY: ""
         SM_HOST: ""
+
+    # Ollama variant is in dist/; stash before the script wipes dist/
+    # for the no-ollama pass.
+    - name: Stage ollama artifacts (Windows)
+      shell: bash
+      run: |
+        mkdir -p staging-ollama
+        find dist -maxdepth 1 -type f -exec mv {} staging-ollama/ \;
+
+    - name: Build packages without Ollama (Windows)
+      shell: bash
+      run: node scripts/build-windows.mjs
+      env:
+        ARCH: ${{matrix.arch}}
+        # TLINK_BUNDLE_OLLAMA intentionally unset — lean installer variant.
+        NODE_OPTIONS: '--require ${{ github.workspace }}/scripts/fs-copyfile-retry.cjs'
+        WIN_CSC_LINK: ""
+        WIN_CSC_KEY_PASSWORD: ""
+        CSC_IDENTITY_AUTO_DISCOVERY: "false"
+        SM_KEYPAIR_ALIAS: ""
+        SM_CODE_SIGNING_CERT_SHA1_HASH: ""
+        SM_PUBLISHER_NAME: ""
+        SM_API_KEY: ""
+        SM_HOST: ""
+
+    - name: Merge ollama + no-ollama artifacts (Windows)
+      shell: bash
+      run: |
+        mkdir -p dist
+        find staging-ollama -maxdepth 1 -type f -exec mv {} dist/ \;
+        rmdir staging-ollama || true
 
     - name: Upload symbols
       run: |

@@ -13,6 +13,14 @@ export class SSHHotkeyProvider extends HotkeyProvider {
             id: 'launch-winscp',
             name: this.translate.instant('Launch WinSCP for current SSH session'),
         },
+        {
+            id: 'ssh-snippets',
+            name: this.translate.instant('Open network-vendor snippet picker'),
+        },
+        {
+            id: 'ssh-help',
+            name: this.translate.instant('Open SSH tab help'),
+        },
     ]
 
     constructor (private translate: TranslateService) { super() }

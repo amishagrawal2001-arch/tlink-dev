@@ -1,6 +1,6 @@
-import { CommandProvider as CoreCommandProvider, ConfigService, HostAppService } from 'tlink-core';
+import { ConfigService, HostAppService } from 'tlink-core';
 import type { Command } from 'tlink-core';
-declare const CommandProviderRuntime: typeof CoreCommandProvider;
+declare const CommandProviderRuntime: any;
 export declare class ButtonBarCommandProvider extends CommandProviderRuntime {
     private config;
     constructor(config: ConfigService, hostApp: HostAppService);

@@ -1,10 +1,11 @@
 terminal-toolbar([tab]='this')
-    i.fas.fa-xs.fa-circle.text-success.me-2(*ngIf='session && session.open')
+    i.fas.fa-xs.fa-circle.text-success.me-2(*ngIf='session && session.open && !connectionStale')
+    i.fas.fa-xs.fa-circle.text-warning.me-2(*ngIf='session && session.open && connectionStale')
     i.fas.fa-xs.fa-circle.text-danger.me-2(*ngIf='!session || !session.open')
     strong.me-auto(
         style='user-select: text; cursor: text;'
         onclick='event.stopPropagation()'
-    ) {{profile.options.user}}@{{profile.options.host}}:{{profile.options.port}}
+    ) {{profile.options.user?.trim()}}@{{profile.options.host?.trim()}}:{{profile.options.port}}
 
     small.text-muted.me-2(*ngIf='session && session.open && sessionStartTime')
         i.fas.fa-clock.me-1
@@ -19,13 +20,13 @@ terminal-toolbar([tab]='this')
             [ngbTooltip]='"Session log directory"|translate',
             container='body'
         )
-            i.far.fa-lightbulb.text-primary
+            i.far.fa-folder-open
         button.btn.btn-sm.btn-link(
             (click)='openSessionLogFile()',
             [ngbTooltip]='"Session log file"|translate',
             container='body'
         )
-            i.far.fa-file-alt.text-primary
+            i.far.fa-file-alt
 
     button.btn.btn-sm.btn-link.me-2(
         (click)='reconnect()',
@@ -40,7 +41,11 @@ terminal-toolbar([tab]='this')
         [ngbTooltip]='"SFTP"|translate',
         container='body'
     )
-        i.far.fa-folder-open
+        //- Distinct from the .far.fa-folder-open used for the local session-log
+        //- directory above. SFTP opens a remote file tree, so the tree icon
+        //- communicates that better and the two buttons are now visually
+        //- separable side-by-side in the toolbar.
+        i.fas.fa-folder-tree
 
     button.btn.btn-sm.btn-link(
         *ngIf='session && session.open && hostApp.platform !== Platform.Web',
@@ -49,6 +54,35 @@ terminal-toolbar([tab]='this')
         container='body'
     )
         i.fas.fa-plug
+
+    //- Network-vendor snippet picker. Always available on an open shell;
+    //- the modal itself shows a "(detected)" hint and lets the user
+    //- override the platform if auto-detect missed.
+    button.btn.btn-sm.btn-link(
+        *ngIf='session && session.open',
+        (click)='showSnippetPicker()',
+        [ngbTooltip]='"Network snippets"|translate',
+        container='body'
+    )
+        i.fas.fa-bolt
+
+    button.btn.btn-sm.btn-link(
+        *ngIf='aiAvailable && session && session.open',
+        (click)='askAI()',
+        [ngbTooltip]='"Ask AI"|translate',
+        container='body'
+    )
+        i.fas.fa-robot
+
+    //- Help dialog — searchable quick-reference. Always available
+    //- (whether the session is open or not — the docs are equally
+    //- relevant when troubleshooting a failed connect).
+    button.btn.btn-sm.btn-link(
+        (click)='openHelp()',
+        [ngbTooltip]='"Help"|translate',
+        container='body'
+    )
+        i.fas.fa-question-circle
 
 
 sftp-panel.bg-dark(

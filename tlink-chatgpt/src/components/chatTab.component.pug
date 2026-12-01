@@ -17,12 +17,15 @@
         span.dot([ngClass]='getProviderDotClass()')
         span {{ getProviderStatusText() }}
 
-    // Agent mode pill: only shown when on. Click to toggle off.
+    // Agent mode pill: only shown when on. Click to toggle off. The
+    // inline switch dot makes the on/off state legible at a glance,
+    // instead of looking like another status badge next to "Online".
     button.agent-pill(type='button',
         *ngIf='agentModeActive',
         (click)='agentForm.enabled = !agentForm.enabled; onAgentSettingsChange(); refreshEffectiveSettings()',
         [title]='"Agent mode on — click to turn off"')
-        | 🤖 Agent
+        span.agent-switch
+        | Agent
 
     // Compact inline warnings — only present when they matter.
     span.header-warning(*ngIf='missingApiKey', title='This provider needs an API key — open settings to add one.')
@@ -47,7 +50,7 @@
             [title]='showSettings ? "Hide settings" : "Open settings"',
             [attr.aria-pressed]='showSettings')
             i.fa.fa-cog
-        button.btn.btn-icon(type='button', (click)='clear()',
+        button.btn.btn-icon.btn-icon-danger(type='button', (click)='clear()',
             [disabled]='!messages.length && !draft.length',
             title='Clear conversation')
             i.fa.fa-trash
@@ -76,7 +79,16 @@
             |  {{ summarizingLog ? 'Summarizing...' : 'Summarize log' }}
         span.log-meta {{ activeSessionLogName }}
 
+//- Settings as a right-anchored drawer. Scrolls on its own; the chat
+    below stays legible under a dimmed backdrop so the user keeps their
+    context while editing. See chatTab.component.scss for positioning.
+.chat-settings-backdrop(*ngIf='showSettings', (click)='toggleSettings()')
+
 .chat-settings(*ngIf='showSettings')
+    .chat-settings-head
+        span.chat-settings-head-title Settings
+        button.chat-settings-head-close(type='button', (click)='toggleSettings()', title='Close settings')
+            i.fa.fa-times
     .settings-columns
         .settings-card
             .section-heading
@@ -90,120 +102,177 @@
                 .profile-actions
                     button.btn.btn-outline-primary.btn-sm(type='button', (click)='addProfile()') Add profile
                     button.btn.btn-outline-danger.btn-sm(type='button', (click)='deleteProfile()') Delete profile
-            .settings-grid
-                .field
-                    label.form-label Profile name
-                    input.form-control(type='text', [(ngModel)]='profileForm.name')
-                .field
-                    label.form-label Provider
-                    select.form-control([(ngModel)]='profileForm.provider', (change)='onProviderChange()')
-                        option(*ngFor='let provider of providers', [value]='provider.id') {{ provider.label }}
-                .field
-                    label.form-label API key
-                    input.form-control(type='password', [(ngModel)]='profileForm.apiKey', [placeholder]='envApiKeyPlaceholder')
-                    .form-text {{ apiKeyHint }}
-                .field
-                    label.form-label Model
-                    input.form-control(
-                        type='text',
-                        [(ngModel)]='profileForm.model',
-                        [placeholder]='envModel || providerDefaultsModel',
-                        [attr.list]="profileForm.provider === 'ollama' && ollamaInstalledModels.length ? 'chatgpt-ollama-models' : null")
-                    datalist#chatgpt-ollama-models(*ngIf="profileForm.provider === 'ollama' && ollamaInstalledModels.length")
-                        option(*ngFor='let name of ollamaInstalledModels', [value]='name')
-                    // Model-not-installed warning for Ollama. Fires only when
-                    // /api/tags returned something (the list is populated) so
-                    // we don't false-warn on a cold ollama probe.
-                    .model-missing-warning(*ngIf='shouldShowOllamaModelMissing()')
-                        span
-                            i.fas.fa-exclamation-triangle(aria-hidden='true')
-                            |
-                            strong {{ profileForm.model }}
-                            |  is not installed on this Ollama server — chat will 404 until it's pulled.
-                        a(href='#',
-                            (click)='$event.preventDefault(); loadOllamaInstalledModels(true)')
-                            i.fa.fa-refresh(aria-hidden='true')
-                            |  Re-check
-                .field
-                    label.form-label Base URL
-                    input.form-control(type='text', [(ngModel)]='profileForm.baseUrl', [placeholder]='envBaseUrl || providerDefaultsBaseUrl')
-                .field
-                    label.form-label Temperature
-                    input.form-control(type='number', step='0.1', min='0', max='2', [(ngModel)]='profileForm.temperature')
-                .field
-                    label.form-label Max tokens
-                    input.form-control(type='number', min='1', [(ngModel)]='profileForm.maxTokens')
-                // Agent mode: the toggle is always visible so users can
-                // find it. The detail fields (max rounds / intent / auto-run)
-                // collapse away when the loop is off — reduces cognitive
-                // load for the 80% of chats that don't need the agent.
-                .field.full
-                    label.form-label Agent mode
-                    .form-check
-                        input.form-check-input(type='checkbox', [(ngModel)]='agentForm.enabled', (change)='onAgentSettingsChange()')
-                        label.form-check-label Enable agent loop (tools)
-                    .form-text Uses local tool calls for terminal and connection tasks.
-                    .form-text.text-danger(*ngIf='agentForm.enabled && !agentModeSupported') Current provider does not support agent tools. Use OpenAI-compatible providers.
-                .field(*ngIf='agentForm.enabled')
-                    label.form-label Max rounds
-                    input.form-control(
-                        type='number',
-                        min='1',
-                        max='12',
-                        [(ngModel)]='agentForm.maxRounds',
-                        (change)='onAgentSettingsChange()'
-                    )
-                .field(*ngIf='agentForm.enabled')
-                    label.form-label Agent intent
-                    select.form-control(
-                        [(ngModel)]='agentForm.intent',
-                        (change)='onAgentSettingsChange()'
-                    )
-                        option(*ngFor='let option of agentIntentOptions', [value]='option.id') {{ option.label }}
-                    .form-text(*ngIf='profileForm.provider === "tlink-agentic"') Sent as routing hint to Tlink Agentic.
-                .field.full(*ngIf='agentForm.enabled')
-                    label.form-label Auto-run safe commands
-                    .form-check
-                        input.form-check-input(
-                            type='checkbox',
-                            [(ngModel)]='agentForm.autoRunSafeCommands',
+            //- CREDENTIALS sub-group: profile name + provider + API key +
+                inline Test button + result badge, so the user doesn't
+                have to scroll to the bottom to validate what they typed.
+            .subgroup
+                .subgroup-label Credentials
+                .settings-grid
+                    .field
+                        label.form-label Profile name
+                        input.form-control(type='text', [(ngModel)]='profileForm.name')
+                    .field
+                        label.form-label Provider
+                        select.form-control([(ngModel)]='profileForm.provider', (change)='onProviderChange()')
+                            option(*ngFor='let provider of providers', [value]='provider.id') {{ provider.label }}
+                    .field.full
+                        label.form-label API key
+                        input.form-control(
+                            type='password',
+                            [(ngModel)]='profileForm.apiKey',
+                            [placeholder]='envApiKeyPlaceholder',
+                            (blur)='onApiKeyBlur()')
+                        .form-text {{ apiKeyHint }}
+                    .field.full
+                        .test-connection-row
+                            button.btn.btn-outline-secondary.btn-sm(
+                                type='button',
+                                (click)='testProviderConnection()',
+                                [disabled]='providerDiagnosticsRunning')
+                                i.fas.fa-spinner.fa-spin.mr-1(aria-hidden='true', *ngIf='providerDiagnosticsRunning')
+                                i.fas.fa-plug.mr-1(aria-hidden='true', *ngIf='!providerDiagnosticsRunning')
+                                | {{ providerDiagnosticsRunning ? 'Testing...' : 'Test connection' }}
+                            span.test-connection-badge(
+                                *ngIf='providerDiagnosticsMessage',
+                                [class.ok]='providerDiagnosticsStatus === "success"',
+                                [class.err]='providerDiagnosticsStatus === "error"') {{ providerDiagnosticsMessage }}
+            //- MODEL sub-group: the model picker + its sibling tuning knobs.
+            .subgroup
+                .subgroup-label Model
+                .settings-grid
+                    .field.full
+                        label.form-label
+                            | Model
+                            //- Manual refresh — shown for every provider that
+                                exposes a /models endpoint. Ollama uses its own
+                                installed-models probe.
+                            i.fa.ml-2(
+                                *ngIf="profileForm.provider !== 'ollama' && profileForm.provider !== 'gemini'",
+                                role='button',
+                                tabindex='0',
+                                [ngClass]="currentProviderModelsLoading ? 'fa-spinner fa-spin' : 'fa-refresh'",
+                                (click)='!currentProviderModelsLoading && refreshModelsForCurrentProvider()',
+                                title='Refresh models',
+                                style='cursor: pointer; margin-left: 6px;')
+                        input.form-control(
+                            type='text',
+                            [(ngModel)]='profileForm.model',
+                            [placeholder]='envModel || providerDefaultsModel',
+                            [attr.list]="profileForm.provider === 'ollama' && ollamaInstalledModels.length ? 'chatgpt-ollama-models' : (currentProviderRemoteModels.length ? 'chatgpt-remote-models' : null)")
+                        datalist#chatgpt-ollama-models(*ngIf="profileForm.provider === 'ollama' && ollamaInstalledModels.length")
+                            option(*ngFor='let name of ollamaInstalledModels', [value]='name')
+                        //- Cloud-provider model datalist, populated by
+                            refreshModelsForCurrentProvider(). Rebinds whenever
+                            the active provider changes.
+                        datalist#chatgpt-remote-models(*ngIf='currentProviderRemoteModels.length')
+                            option(*ngFor='let name of currentProviderRemoteModels', [value]='name')
+                        //- Inline error: surfaces when a /models probe fails so
+                            the user knows why no suggestions appear (instead of
+                            silently typing the wrong model id).
+                        .model-missing-warning(*ngIf='currentProviderModelsError')
+                            span
+                                i.fas.fa-exclamation-circle(aria-hidden='true')
+                                |
+                                | Could not load models: {{ currentProviderModelsError }}
+                        //- Model-not-installed warning for Ollama. Fires only when
+                            /api/tags returned something (the list is populated) so
+                            we don't false-warn on a cold ollama probe.
+                        .model-missing-warning(*ngIf='shouldShowOllamaModelMissing()')
+                            span
+                                i.fas.fa-exclamation-triangle(aria-hidden='true')
+                                |
+                                strong {{ profileForm.model }}
+                                |  is not installed on this Ollama server — chat will 404 until it's pulled.
+                            a(href='#',
+                                (click)='$event.preventDefault(); loadOllamaInstalledModels(true)')
+                                i.fa.fa-refresh(aria-hidden='true')
+                                |  Re-check
+                    .field.full
+                        label.form-label Base URL
+                        input.form-control(type='text', [(ngModel)]='profileForm.baseUrl', [placeholder]='envBaseUrl || providerDefaultsBaseUrl')
+                    .field
+                        label.form-label Temperature
+                        input.form-control(type='number', step='0.1', min='0', max='2', [(ngModel)]='profileForm.temperature')
+                    .field
+                        label.form-label Max tokens
+                        input.form-control(type='number', min='1', [(ngModel)]='profileForm.maxTokens')
+            //- AGENT MODE sub-group. The master toggle sits in the subgroup
+                header so the detail fields (max rounds / intent / auto-run)
+                collapse into the subgroup body cleanly — zero visual noise
+                for the 80% of chats that don't use the agent.
+            .subgroup
+                .subgroup-label-with-switch
+                    span.subgroup-label-text Agent mode
+                    label.inline-switch
+                        input(type='checkbox', [(ngModel)]='agentForm.enabled', (change)='onAgentSettingsChange()')
+                        span.inline-switch-slider
+                .form-text.full Uses local tool calls for terminal and connection tasks.
+                .form-text.text-danger.full(*ngIf='agentForm.enabled && !agentModeSupported') Current provider does not support agent tools. Use OpenAI-compatible providers.
+                .settings-grid(*ngIf='agentForm.enabled')
+                    .field
+                        label.form-label Max rounds
+                        input.form-control(
+                            type='number',
+                            min='1',
+                            max='12',
+                            [(ngModel)]='agentForm.maxRounds',
                             (change)='onAgentSettingsChange()'
                         )
-                        label.form-check-label Run allowlisted commands without prompt
-                    .form-text Leave off to require confirmation for each command.
+                    .field
+                        label.form-label Agent intent
+                        select.form-control(
+                            [(ngModel)]='agentForm.intent',
+                            (change)='onAgentSettingsChange()'
+                        )
+                            option(*ngFor='let option of agentIntentOptions', [value]='option.id') {{ option.label }}
+                        .form-text(*ngIf='profileForm.provider === "tlink-agentic"') Sent as routing hint to Tlink Agentic.
+                    .field.full
+                        label.form-label Auto-run safe commands
+                        .form-check
+                            input.form-check-input(
+                                type='checkbox',
+                                [(ngModel)]='agentForm.autoRunSafeCommands',
+                                (change)='onAgentSettingsChange()'
+                            )
+                            label.form-check-label Run allowlisted commands without prompt
+                        .form-text Leave off to require confirmation for each command.
+            //- Save + destructive actions. Test is now in the Credentials
+                sub-group above, so this row only carries save-flow buttons.
             .settings-actions
                 button.btn.btn-primary(type='button', (click)='saveSettings()') Save profile
-                button.btn.btn-outline-secondary(
-                    type='button',
-                    (click)='testProviderConnection()',
-                    [disabled]='providerDiagnosticsRunning'
-                )
-                    i.fas.fa-spinner.fa-spin(aria-hidden='true', *ngIf='providerDiagnosticsRunning')
-                    |  {{ providerDiagnosticsRunning ? 'Testing...' : 'Test provider' }}
                 button.btn.btn-outline-danger(type='button', (click)='clearApiKey()', [disabled]='!profileForm.apiKey.trim().length') Clear API key
-            .form-text(
-                *ngIf='providerDiagnosticsMessage',
-                [class.text-success]='providerDiagnosticsStatus === "success"',
-                [class.text-danger]='providerDiagnosticsStatus === "error"'
-            ) {{ providerDiagnosticsMessage }}
         details.settings-card.network-context-card([open]='networkForm.enabled')
+            //- Collapsible wrapper keeps the device context fields out of
+                the provider-config sight line. Enable stays visible in the
+                summary as an inline switch so users can turn the assistant
+                on without expanding first; [open] follows networkForm.enabled
+                so flipping the switch auto-expands or collapses the section.
             summary.network-context-summary
-                .section-heading
-                    span.network-context-title
-                        | Network assistant context
-                        i.fa.fa-question-circle.network-context-help(
-                            tabindex='0',
-                            role='img',
-                            aria-label='About the network assistant context',
-                            title='Device label, OS version, site and role are inlined into every system prompt so the AI knows which device you are working on. Section auto-opens when Enable network assistant is turned on.'
+                .section-heading.with-switch
+                    .section-heading-text
+                        span.network-context-title
+                            | Network assistant context
+                            i.fa.fa-question-circle.network-context-help(
+                                tabindex='0',
+                                role='img',
+                                aria-label='About the network assistant context',
+                                title='Device label, OS version, site and role are inlined into every system prompt so the AI knows which device you are working on. Section auto-opens when Enable network assistant is turned on.'
+                            )
+                        span.section-hint Facts about the device you're working on — attached to every prompt
+                    //- stopPropagation so the switch's click doesn't also
+                        toggle the <details> open-state — [open]=networkForm.enabled
+                        already drives that.
+                    label.inline-switch(
+                        title='Attach network context to every prompt',
+                        (click)='$event.stopPropagation()'
+                    )
+                        input(
+                            type='checkbox',
+                            [(ngModel)]='networkForm.enabled',
+                            (change)='onNetworkSettingsChange()'
                         )
-                    span.section-hint Facts about the device you're working on — attached to every prompt
+                        span.inline-switch-slider
             .settings-grid
-                .field
-                    label.form-label Enable
-                    .form-check
-                        input.form-check-input(type='checkbox', [(ngModel)]='networkForm.enabled', (change)='onNetworkSettingsChange()')
-                        label.form-check-label Enable network assistant
                 .field
                     label.form-label Vendor
                     select.form-control([(ngModel)]='networkForm.vendor', (change)='onNetworkVendorChange()')
