@@ -93,26 +93,39 @@
             i.fa.fa-times
     //- Tab bar: three mutually exclusive sub-panes so the user doesn't
         scroll the whole drawer to reach Network Context or Quick
-        Questions. Active tab carries a thin accent underline.
-    .chat-settings-tabs(role='tablist')
+        Questions. Active tab carries a thin accent underline. A dot
+        appears on any tab with unsaved edits so switching tabs doesn't
+        silently strand them. Arrow keys cycle between tabs.
+    .chat-settings-tabs(role='tablist', (keydown)='onTabKeydown($event)')
         button.chat-settings-tab(
             type='button',
             role='tab',
             [class.active]="activeSettingsTab === 'provider'",
             [attr.aria-selected]="activeSettingsTab === 'provider'",
-            (click)="activeSettingsTab = 'provider'") Provider
+            [attr.aria-controls]="'chat-settings-panel-provider'",
+            [attr.tabindex]="activeSettingsTab === 'provider' ? 0 : -1",
+            (click)="activeSettingsTab = 'provider'")
+            span Provider
+            span.chat-settings-tab-dot(*ngIf='isProviderDirty', title='Unsaved changes')
         button.chat-settings-tab(
             type='button',
             role='tab',
             [class.active]="activeSettingsTab === 'context'",
             [attr.aria-selected]="activeSettingsTab === 'context'",
-            (click)="activeSettingsTab = 'context'") Context
+            [attr.aria-controls]="'chat-settings-panel-context'",
+            [attr.tabindex]="activeSettingsTab === 'context' ? 0 : -1",
+            (click)="activeSettingsTab = 'context'")
+            span Context
+            span.chat-settings-tab-dot(*ngIf='isContextDirty', title='Unsaved changes')
         button.chat-settings-tab(
             type='button',
             role='tab',
             [class.active]="activeSettingsTab === 'shortcuts'",
             [attr.aria-selected]="activeSettingsTab === 'shortcuts'",
-            (click)="activeSettingsTab = 'shortcuts'") Shortcuts
+            [attr.aria-controls]="'chat-settings-panel-shortcuts'",
+            [attr.tabindex]="activeSettingsTab === 'shortcuts' ? 0 : -1",
+            (click)="activeSettingsTab = 'shortcuts'")
+            span Shortcuts
     .settings-columns
         .settings-card(*ngIf="activeSettingsTab === 'provider'")
             .section-heading
@@ -152,7 +165,12 @@
                             [(ngModel)]='profileForm.apiKey',
                             [placeholder]='envApiKeyPlaceholder',
                             (blur)='onApiKeyBlur()')
-                        .form-text {{ apiKeyHint }}
+                        .form-text.field-inline-row
+                            span {{ apiKeyHint }}
+                            button.link-action-danger(
+                                type='button',
+                                (click)='clearApiKey()',
+                                [disabled]='!profileForm.apiKey.trim().length') Clear
                     .field.full
                         .test-connection-row
                             //- Inline SVG instead of Font Awesome because this
@@ -232,26 +250,39 @@
                         datalist#chatgpt-remote-models(*ngIf='currentProviderRemoteModels.length')
                             option(*ngFor='let name of currentProviderRemoteModels', [value]='name')
                         //- Inline error: surfaces when a /models probe fails so
-                            the user knows why no suggestions appear (instead of
-                            silently typing the wrong model id).
-                        .model-missing-warning(*ngIf='currentProviderModelsError')
+                            the user knows why no suggestions appear. Inline SVG
+                            keeps the warning glyph legible whatever FA subset
+                            is shipped.
+                        .model-inline-warning(*ngIf='currentProviderModelsError')
+                            svg.model-inline-warning-icon(
+                                aria-hidden='true',
+                                xmlns='http://www.w3.org/2000/svg',
+                                width='12', height='12',
+                                viewBox='0 0 24 24',
+                                fill='none', stroke='currentColor',
+                                stroke-width='2', stroke-linecap='round', stroke-linejoin='round')
+                                circle(cx='12', cy='12', r='10')
+                                line(x1='12', y1='8', x2='12', y2='12')
+                                line(x1='12', y1='16', x2='12.01', y2='16')
+                            span Could not load models: {{ currentProviderModelsError }}
+                        //- Model-not-installed warning for Ollama.
+                        .model-inline-warning(*ngIf='shouldShowOllamaModelMissing()')
+                            svg.model-inline-warning-icon(
+                                aria-hidden='true',
+                                xmlns='http://www.w3.org/2000/svg',
+                                width='12', height='12',
+                                viewBox='0 0 24 24',
+                                fill='none', stroke='currentColor',
+                                stroke-width='2', stroke-linecap='round', stroke-linejoin='round')
+                                path(d='M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z')
+                                line(x1='12', y1='9', x2='12', y2='13')
+                                line(x1='12', y1='17', x2='12.01', y2='17')
                             span
-                                i.fas.fa-exclamation-circle(aria-hidden='true')
-                                |
-                                | Could not load models: {{ currentProviderModelsError }}
-                        //- Model-not-installed warning for Ollama. Fires only when
-                            /api/tags returned something (the list is populated) so
-                            we don't false-warn on a cold ollama probe.
-                        .model-missing-warning(*ngIf='shouldShowOllamaModelMissing()')
-                            span
-                                i.fas.fa-exclamation-triangle(aria-hidden='true')
-                                |
                                 strong {{ profileForm.model }}
-                                |  is not installed on this Ollama server — chat will 404 until it's pulled.
-                            a(href='#',
-                                (click)='$event.preventDefault(); loadOllamaInstalledModels(true)')
-                                i.fa.fa-refresh(aria-hidden='true')
-                                |  Re-check
+                                |  is not installed on this Ollama server.
+                            button.model-inline-warning-action(
+                                type='button',
+                                (click)='loadOllamaInstalledModels(true)') Re-check
                     .field.full
                         label.form-label Base URL
                         input.form-control(type='text', [(ngModel)]='profileForm.baseUrl', [placeholder]='envBaseUrl || providerDefaultsBaseUrl')
@@ -301,11 +332,6 @@
                             )
                             label.form-check-label Run allowlisted commands without prompt
                         .form-text Leave off to require confirmation for each command.
-            //- Save + destructive actions. Test is now in the Credentials
-                sub-group above, so this row only carries save-flow buttons.
-            .settings-actions
-                button.btn.btn-primary(type='button', (click)='saveSettings()') Save profile
-                button.btn.btn-outline-danger(type='button', (click)='clearApiKey()', [disabled]='!profileForm.apiKey.trim().length') Clear API key
         .settings-card(*ngIf="activeSettingsTab === 'context'")
             //- Enable moved out of the fields grid and up next to the
                 section title as a switch — one control, one label, instead
@@ -393,6 +419,14 @@
                         .parsed-empty(*ngIf='!redactionPreview.length') No prompt context available.
                 .field.full
                     label.form-label Target terminal
+                    //- Show the live target + capture state so the user isn't
+                        pressing the two buttons below blind.
+                    .target-terminal-status
+                        span.target-terminal-label Target:
+                        span.target-terminal-value(*ngIf='lastTerminalTitle') {{ lastTerminalTitle }}
+                        span.target-terminal-value.is-muted(*ngIf='!lastTerminalTitle') No terminal captured yet
+                        span.target-terminal-separator(*ngIf='lastTerminalTitle') ·
+                        span.target-terminal-capture(*ngIf='lastTerminalTitle') {{ terminalOutput.length }} chars captured
                     .terminal-actions
                         button.btn.btn-outline-secondary.btn-sm(type='button', (click)='useLastTerminal()', [disabled]='!lastTerminalTitle') Use last terminal
                         button.btn.btn-outline-secondary.btn-sm(type='button', (click)='clearCapturedOutput()', [disabled]='!terminalOutput.length') Clear captured output
@@ -407,8 +441,6 @@
                     .form-text One prefix per line. Leave empty to use defaults.
                     .terminal-actions
                         button.btn.btn-outline-secondary.btn-sm(type='button', (click)='resetAllowlist()') Reset to defaults
-            .settings-actions
-                button.btn.btn-primary(type='button', (click)='saveNetworkSettings()') Save assistant
         .settings-card(*ngIf="activeSettingsTab === 'shortcuts'")
             .section-heading
                 span Quick questions
@@ -434,6 +466,24 @@
                     .terminal-actions
                         button.btn.btn-ghost.btn-sm(type='button', (click)='addQuickQuestion()') Add question
                         button.btn.btn-ghost.btn-sm(type='button', (click)='resetQuickQuestions()') Reset defaults
+    //- Persistent footer. One Save button whose target depends on the
+        active tab. Shortcuts auto-saves, so the footer stays hidden
+        there. Discard reverts the current tab's fields to the last
+        saved baseline — safer than hoping the user remembers to save
+        before switching tabs.
+    .chat-settings-footer(*ngIf="activeSettingsTab !== 'shortcuts'")
+        span.chat-settings-footer-status(*ngIf='activeTabDirty') Unsaved changes
+        span.chat-settings-footer-status.is-clean(*ngIf='!activeTabDirty') All changes saved
+        .chat-settings-footer-actions
+            button.btn.btn-ghost.btn-sm(
+                type='button',
+                (click)='discardActiveTab()',
+                [disabled]='!activeTabDirty') Discard
+            button.btn.footer-save(
+                type='button',
+                (click)='saveActiveTab()',
+                [disabled]='!activeTabDirty')
+                | {{ activeSettingsTab === 'provider' ? 'Save profile' : 'Save assistant' }}
 
 .chat-messages(#messagesContainer)
     .empty(*ngIf='!messages.length && !sending') Start a conversation to see replies here.

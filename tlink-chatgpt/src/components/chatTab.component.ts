@@ -873,6 +873,12 @@ export class ChatTabComponent extends BaseTabComponent {
     // (AI Provider / Network Context / Quick Questions) coexist without
     // the user scrolling through all of them to find the one they want.
     activeSettingsTab: 'provider' | 'context' | 'shortcuts' = 'provider'
+    // Dirty-tracking baselines. JSON snapshot of the form at the last
+    // save (or at open). The footer bar + per-tab dot indicator compare
+    // the current form against this baseline to detect unsaved edits.
+    // Shortcuts auto-saves so it never contributes to a dirty state.
+    private providerBaseline = ''
+    private contextBaseline = ''
 
     profiles: ChatProfile[] = []
     activeProfileId = ''
@@ -1610,7 +1616,56 @@ export class ChatTabComponent extends BaseTabComponent {
         this.showSettings = !this.showSettings
         if (this.showSettings) {
             this.loadProfiles()
+            this.captureContextBaseline()
         }
+    }
+
+    // Arrow-key tab navigation per WAI-ARIA tabs pattern.
+    onTabKeydown (event: KeyboardEvent): void {
+        const order: Array<'provider' | 'context' | 'shortcuts'> = ['provider', 'context', 'shortcuts']
+        const current = order.indexOf(this.activeSettingsTab)
+        let next = current
+        if (event.key === 'ArrowRight') {
+            next = (current + 1) % order.length
+        } else if (event.key === 'ArrowLeft') {
+            next = (current - 1 + order.length) % order.length
+        } else if (event.key === 'Home') {
+            next = 0
+        } else if (event.key === 'End') {
+            next = order.length - 1
+        } else {
+            return
+        }
+        event.preventDefault()
+        this.activeSettingsTab = order[next]
+    }
+
+    // Footer's Save dispatches to the current tab's save handler.
+    // Shortcuts auto-saves so the footer is hidden there.
+    saveActiveTab (): void {
+        if (this.activeSettingsTab === 'provider') {
+            this.saveSettings()
+        } else if (this.activeSettingsTab === 'context') {
+            this.saveNetworkSettings()
+        }
+    }
+
+    discardActiveTab (): void {
+        if (this.activeSettingsTab === 'provider') {
+            this.discardProviderChanges()
+        } else if (this.activeSettingsTab === 'context') {
+            this.discardContextChanges()
+        }
+    }
+
+    get activeTabDirty (): boolean {
+        if (this.activeSettingsTab === 'provider') {
+            return this.isProviderDirty
+        }
+        if (this.activeSettingsTab === 'context') {
+            return this.isContextDirty
+        }
+        return false
     }
 
     onProfileChange (): void {
@@ -1721,6 +1776,7 @@ export class ChatTabComponent extends BaseTabComponent {
         if (this.redactionPreviewVisible) {
             this.updateRedactionPreview()
         }
+        this.captureContextBaseline()
     }
 
     addProfile (): void {
@@ -1784,6 +1840,8 @@ export class ChatTabComponent extends BaseTabComponent {
         this.resetProviderDiagnostics()
         this.persistProfiles('Chat profile saved')
         this.refreshEffectiveSettings()
+        this.captureProviderBaseline()
+        this.captureContextBaseline()
     }
 
     clearApiKey (): void {
@@ -2053,6 +2111,68 @@ export class ChatTabComponent extends BaseTabComponent {
         const active = this.getActiveProfile()
         this.profileForm = { ...active }
         this.lastProvider = active.provider
+        this.captureProviderBaseline()
+    }
+
+    // Capture the current form as the clean baseline. Called on open, on
+    // active-profile switch, and after every successful save.
+    private captureProviderBaseline (): void {
+        this.providerBaseline = JSON.stringify(this.profileForm)
+    }
+
+    private captureContextBaseline (): void {
+        this.contextBaseline = JSON.stringify({
+            network: this.networkForm,
+            agent: this.agentForm,
+            allowlistText: this.allowlistText,
+            systemPrompt: this.profileForm.systemPrompt,
+        })
+    }
+
+    get isProviderDirty (): boolean {
+        return this.providerBaseline !== '' && this.providerBaseline !== JSON.stringify(this.profileForm)
+    }
+
+    get isContextDirty (): boolean {
+        if (this.contextBaseline === '') { return false }
+        return this.contextBaseline !== JSON.stringify({
+            network: this.networkForm,
+            agent: this.agentForm,
+            allowlistText: this.allowlistText,
+            systemPrompt: this.profileForm.systemPrompt,
+        })
+    }
+
+    // Snap the form back to the last-saved baseline, discarding edits.
+    discardProviderChanges (): void {
+        if (!this.providerBaseline) { return }
+        try {
+            this.profileForm = JSON.parse(this.providerBaseline) as ChatProfile
+            this.lastProvider = this.profileForm.provider
+            this.resetProviderDiagnostics()
+        } catch {
+            // Baseline was malformed somehow; fall back to the last saved
+            // profile on disk so the user isn't left with a broken form.
+            this.loadActiveProfileForm()
+        }
+    }
+
+    discardContextChanges (): void {
+        if (!this.contextBaseline) { return }
+        try {
+            const snapshot = JSON.parse(this.contextBaseline) as {
+                network: typeof this.networkForm
+                agent: typeof this.agentForm
+                allowlistText: string
+                systemPrompt: string
+            }
+            this.networkForm = { ...snapshot.network }
+            this.agentForm = { ...snapshot.agent }
+            this.allowlistText = snapshot.allowlistText
+            this.profileForm.systemPrompt = snapshot.systemPrompt
+        } catch {
+            // Baseline parse failed; leave fields as-is.
+        }
     }
 
     private persistProfiles (noticeMessage?: string): void {

@@ -408,6 +408,9 @@
         cursor: pointer;
         margin-bottom: -1px;
         transition: color 0.12s ease, border-color 0.12s ease;
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
 
         &:hover:not(.active) {
             color: var(--chat-fg);
@@ -423,6 +426,100 @@
             outline: 2px solid color-mix(in srgb, var(--chat-accent, #0b5fff) 40%, transparent);
             outline-offset: 2px;
             border-radius: 4px;
+        }
+    }
+
+    // Unsaved-changes indicator that rides on the tab label, so flipping
+    // between tabs doesn't silently strand edits in the one you left.
+    .chat-settings-tab-dot {
+        width: 6px;
+        height: 6px;
+        border-radius: 50%;
+        background: var(--chat-accent, #0b5fff);
+        display: inline-block;
+        flex-shrink: 0;
+    }
+
+    // Persistent footer sits below the scroll column. Status text on
+    // the left, Discard + Save on the right. Buttons go inert when
+    // nothing is dirty so the user sees at a glance whether a save is
+    // pending.
+    .chat-settings-footer {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        padding: 10px 16px;
+        border-top: 1px solid color-mix(in srgb, var(--chat-fg) 10%, transparent);
+        background: var(--chat-header-bg);
+        flex-shrink: 0;
+    }
+
+    .chat-settings-footer-status {
+        font-size: 11.5px;
+        color: var(--chat-accent, #0b5fff);
+        font-weight: 500;
+
+        &.is-clean {
+            color: var(--chat-muted);
+            font-weight: 400;
+        }
+    }
+
+    .chat-settings-footer-actions {
+        display: flex;
+        gap: 6px;
+    }
+
+    // Primary Save in the footer. Accent-filled and 32px tall, matches
+    // the type scale of the drawer inputs.
+    .footer-save {
+        background: var(--chat-accent, #0b5fff);
+        border: 1px solid var(--chat-accent, #0b5fff);
+        color: var(--theme-primary-fg, #fff);
+        padding: 6px 14px;
+        border-radius: 6px;
+        font-size: 12.5px;
+        font-weight: 600;
+        min-height: 32px;
+        box-shadow: none;
+        cursor: pointer;
+
+        &:hover:not(:disabled) {
+            background: color-mix(in srgb, var(--chat-accent, #0b5fff) 90%, #000);
+            border-color: color-mix(in srgb, var(--chat-accent, #0b5fff) 90%, #000);
+        }
+
+        &:disabled { opacity: 0.45; cursor: not-allowed; }
+    }
+
+    // Inline "Clear" text link sits to the right of the API-key hint.
+    // Keeps the destructive action close to the field it clears without
+    // claiming a full button-sized slot in the footer.
+    .field-inline-row {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 12px;
+
+        > span { min-width: 0; flex: 1; }
+    }
+
+    .link-action-danger {
+        background: transparent;
+        border: 0;
+        padding: 0;
+        color: var(--chat-error-fg);
+        font-size: 11px;
+        font-weight: 500;
+        cursor: pointer;
+        text-decoration: underline;
+        text-underline-offset: 2px;
+
+        &:disabled {
+            opacity: 0.4;
+            cursor: not-allowed;
+            text-decoration: none;
         }
     }
 
@@ -949,6 +1046,79 @@
         display: inline-flex;
         align-items: center;
         gap: 6px;
+    }
+
+    // Flat warning row — a left accent rule + muted copy + optional
+    // inline action. No boxed card, no drop shadow, matches the drawer's
+    // other inline affordances.
+    .model-inline-warning {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 6px 10px;
+        margin-top: 6px;
+        border-left: 2px solid var(--chat-error-fg);
+        background: color-mix(in srgb, var(--chat-error-fg) 6%, transparent);
+        color: var(--chat-fg);
+        font-size: 11.5px;
+        line-height: 1.35;
+        border-radius: 0 4px 4px 0;
+    }
+
+    .model-inline-warning-icon {
+        color: var(--chat-error-fg);
+        flex-shrink: 0;
+    }
+
+    .model-inline-warning-action {
+        background: transparent;
+        border: 0;
+        padding: 0;
+        margin-left: auto;
+        color: var(--chat-accent, #0b5fff);
+        font-size: 11px;
+        font-weight: 500;
+        cursor: pointer;
+        text-decoration: underline;
+        text-underline-offset: 2px;
+    }
+
+    // Live Target terminal status — surface what will actually get
+    // targeted + captured before the user presses the buttons below.
+    .target-terminal-status {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 6px;
+        font-size: 11.5px;
+        line-height: 1.3;
+        margin-bottom: 6px;
+    }
+
+    .target-terminal-label {
+        color: var(--chat-muted);
+        font-weight: 600;
+        letter-spacing: 0.02em;
+    }
+
+    .target-terminal-value {
+        color: var(--chat-fg);
+        font-weight: 500;
+
+        &.is-muted {
+            color: var(--chat-muted);
+            font-style: italic;
+            font-weight: 400;
+        }
+    }
+
+    .target-terminal-separator {
+        color: var(--chat-muted);
+        opacity: 0.6;
+    }
+
+    .target-terminal-capture {
+        color: var(--chat-muted);
     }
 
     .model-refresh-btn {
