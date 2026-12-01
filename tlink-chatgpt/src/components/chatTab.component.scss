@@ -900,6 +900,80 @@
         border-color: color-mix(in srgb, var(--chat-error-fg) 35%, var(--chat-border));
     }
 
+    // Unified save row: the primary save action is accent-filled, and
+    // the destructive sibling (Clear API key) is a ghost-danger button
+    // of the same height. Matches across the Provider and Context tabs
+    // so every tab's save flow looks the same.
+    .settings-actions > .btn.btn-primary {
+        background: var(--chat-accent, #0b5fff);
+        border: 1px solid var(--chat-accent, #0b5fff);
+        color: var(--theme-primary-fg, #fff);
+        padding: 6px 14px;
+        border-radius: 6px;
+        font-size: 12.5px;
+        font-weight: 600;
+        min-height: 32px;
+        box-shadow: none;
+
+        &:hover:not(:disabled) {
+            background: color-mix(in srgb, var(--chat-accent, #0b5fff) 90%, #000);
+            border-color: color-mix(in srgb, var(--chat-accent, #0b5fff) 90%, #000);
+        }
+
+        &:disabled { opacity: 0.55; cursor: not-allowed; }
+    }
+
+    .settings-actions > .btn.btn-outline-danger {
+        background: transparent;
+        color: var(--chat-error-fg);
+        border: 1px solid color-mix(in srgb, var(--chat-error-fg) 35%, var(--chat-border));
+        padding: 6px 12px;
+        border-radius: 6px;
+        font-size: 12.5px;
+        font-weight: 500;
+        min-height: 32px;
+        box-shadow: none;
+
+        &:hover:not(:disabled) {
+            background: color-mix(in srgb, var(--chat-error-fg) 8%, transparent);
+            border-color: var(--chat-error-fg);
+        }
+
+        &:disabled { opacity: 0.45; cursor: not-allowed; }
+    }
+
+    // Inline refresh affordance that lives inside the Model label.
+    // Replaces the <i.fa.fa-refresh> that was at risk of rendering as a
+    // garbled glyph on FA subsets without that icon.
+    .model-label-with-refresh {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+    }
+
+    .model-refresh-btn {
+        background: transparent;
+        border: 0;
+        padding: 2px;
+        margin: 0;
+        line-height: 0;
+        color: var(--chat-muted);
+        cursor: pointer;
+        border-radius: 4px;
+
+        &:hover:not(:disabled) {
+            color: var(--chat-fg);
+            background: color-mix(in srgb, var(--chat-fg) 8%, transparent);
+        }
+
+        &:disabled {
+            opacity: 0.4;
+            cursor: not-allowed;
+        }
+
+        svg, i { display: inline-block; vertical-align: middle; }
+    }
+
     // Inline SVG icon inside the Test connection button. Aligns to the
     // button text and inherits currentColor so it tracks hover + disabled
     // states automatically.
