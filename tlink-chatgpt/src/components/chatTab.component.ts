@@ -3691,8 +3691,22 @@ export class ChatTabComponent extends BaseTabComponent {
             .map(message => ({ ...message }))
 
         let latestAssistantText = ''
+        // Guard against a confused model emitting the same tool call
+        // over and over — burns maxRounds and runs the same side
+        // effect each time. Track the last signature and break if we
+        // see it twice in a row.
+        let lastToolCallSignature = ''
 
         for (let round = 1; round <= maxRounds; round++) {
+            // Stop between rounds. Without this check, pressing Stop
+            // only cancels the in-flight fetch; the NEXT round's chat
+            // call still goes out after the aborted one returns null
+            // (we'd be in `if (payloadText === null) return null`
+            // actually — but tool execution between fetch and the next
+            // fetch can also race). Early-exit cleanly.
+            if (this.activeRequestAbortReason === 'cancelled') {
+                return latestAssistantText.length ? latestAssistantText : null
+            }
             const payloadBody: Record<string, any> = {
                 model: settings.model,
                 temperature: settings.temperature,
@@ -3766,6 +3780,20 @@ export class ChatTabComponent extends BaseTabComponent {
                 }
                 return this.handleRawResponse(payloadText)
             }
+
+            // Infinite-loop short-circuit: if THIS round's tool calls
+            // are identical to the previous round's (same tool + same
+            // args, in order), break out. A confused model can parrot
+            // the same call for 12 rounds; that's usually the point to
+            // ask the user, not loop harder.
+            const callSignature = toolCalls
+                .map((c: any) => `${c?.function?.name ?? ''}:${c?.function?.arguments ?? ''}`)
+                .join('|')
+            if (callSignature && callSignature === lastToolCallSignature) {
+                const stuckMsg = `Agent stopped: model repeated the same tool call (${toolCalls[0]?.function?.name}). Rephrase or try a different approach.`
+                return latestAssistantText.length ? `${latestAssistantText}\n\n_${stuckMsg}_` : stuckMsg
+            }
+            lastToolCallSignature = callSignature
 
             messages.push({
                 role: 'assistant',
@@ -4018,6 +4046,10 @@ export class ChatTabComponent extends BaseTabComponent {
         const maxChars = Number.isFinite(requestedMax)
             ? Math.max(200, Math.min(NETWORK_OUTPUT_MAX_CHARS, Math.floor(requestedMax)))
             : 1500
+        // Tell the model when we clamped, so it doesn't think it's
+        // seeing the full tail when it isn't. Previous behaviour was
+        // silent — ask for 10k, get 6k with no notice.
+        const clamped = Number.isFinite(requestedMax) && requestedMax > maxChars
         const output = this.terminalOutput.slice(-maxChars).trim()
         if (!output.length) {
             return {
@@ -4030,9 +4062,12 @@ export class ChatTabComponent extends BaseTabComponent {
             }
         }
 
+        const baseMsg = `Returned ${Math.min(output.length, maxChars)} characters of terminal output.`
         return {
             ok: true,
-            message: `Returned ${Math.min(output.length, maxChars)} characters of terminal output.`,
+            message: clamped
+                ? `${baseMsg} (maxChars clamped from ${Math.floor(requestedMax)} to ${maxChars}.)`
+                : baseMsg,
             data: {
                 output,
                 parsedSummary: this.parsedSummary.trim(),
@@ -4061,22 +4096,38 @@ export class ChatTabComponent extends BaseTabComponent {
             }
         }
 
-        if (this.agentForm.autoRunSafeCommands) {
+        // Autorun ONLY low-risk allowlisted commands. The toggle label
+        // says "Run allowlisted commands without prompt" and users
+        // reasonably expect that to mean low-risk reads, not any
+        // command that happens to pass the regex allowlist. Medium /
+        // high risk fall through to runSuggestedCommand which honors
+        // the high-always-prompts invariant from commit bbcf408d.
+        if (this.agentForm.autoRunSafeCommands && safety.risk === 'low') {
             const terminal = this.getTerminalForRun()
             if (!terminal) {
                 return {
                     ok: false,
-                    message: 'No terminal selected.',
+                    message: 'No terminal selected. Open a terminal tab and pick it from the header, then retry.',
                 }
             }
+            // A tab the user closed between rounds leaves this reference
+            // dangling; sendInput then throws a raw JS error. Give the
+            // model a recoverable message.
             if (!terminal.session?.open) {
                 return {
                     ok: false,
-                    message: 'Selected terminal is not connected.',
+                    message: `Selected terminal (${terminal.title || 'unnamed'}) is disconnected or was closed. Call select_terminal_target to pick a connected one.`,
                 }
             }
             const prepared = this.applyPaginationBypass(command)
-            terminal.sendInput(`${prepared}\r`)
+            try {
+                terminal.sendInput(`${prepared}\r`)
+            } catch (err) {
+                return {
+                    ok: false,
+                    message: `Failed to send to terminal: ${String((err as Error)?.message || err)}. The tab may have been closed.`,
+                }
+            }
             this.addActivity('command', `Agent run: ${prepared}`, `Terminal: ${terminal.title || 'Terminal'}`)
             this.queueCommandAnalysis(prepared)
             return {
@@ -4103,12 +4154,12 @@ export class ChatTabComponent extends BaseTabComponent {
     }
 
     private async agentToolOpenConnection (args: Record<string, any>): Promise<AgentToolExecutionResult> {
-        const protocol = String(args.protocol || '').toLowerCase() === 'telnet' ? 'telnet' : 'ssh'
+        const protocol: ConnectionProtocol = String(args.protocol || '').toLowerCase() === 'telnet' ? 'telnet' : 'ssh'
         const target = String(args.target || args.host || '').trim()
         const username = String(args.username || args.user || '').trim()
         const password = String(args.password || '').trim()
         const rawPort = Number(args.port)
-        const port = Number.isFinite(rawPort) && rawPort > 0 ? Math.floor(rawPort) : null
+        const port = Number.isFinite(rawPort) && rawPort > 0 ? Math.floor(rawPort) : undefined
 
         if (!target.length) {
             return {
@@ -4117,11 +4168,20 @@ export class ChatTabComponent extends BaseTabComponent {
             }
         }
 
-        const hostWithPort = port ? `${target}:${port}` : target
-        const authHost = protocol === 'ssh' && username ? `${username}@${hostWithPort}` : hostWithPort
-        const passwordPart = protocol === 'ssh' && password.length ? ` with password ${password}` : ''
-        const prompt = `open ${protocol} connection to ${authHost}${passwordPart}`
-        const handled = await this.handleLocalConnectionRequest(prompt)
+        // Do NOT interpolate a password into a prompt string. The
+        // earlier "open ssh ... with password <pw>" shape pushed the
+        // credential through handleLocalConnectionRequest, which logs
+        // the prompt to the activity log and persists it in chat
+        // history. Pass credentials structurally instead, straight to
+        // handleDirectHostConnections — that path never serializes
+        // the password into log/user-visible text.
+        const credentials: ParsedSshCredentials = {
+            ...(username ? { user: username } : {}),
+            ...(password ? { password } : {}),
+            ...(port ? { port } : {}),
+        }
+        const handled = await this.handleDirectHostConnections(protocol, [target], credentials)
+        const authHost = port ? `${target}:${port}` : target
 
         return {
             ok: handled,
