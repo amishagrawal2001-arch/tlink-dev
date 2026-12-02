@@ -512,7 +512,26 @@
                 .field.full
                     label.form-label System prompt
                     textarea.form-control(rows='3', [(ngModel)]='profileForm.systemPrompt', [placeholder]='envSystemPromptPlaceholder')
-                    .form-text Preamble for every request. Inherits per-profile. Supports {device} {osVersion} {variant} {vendor} {site} {role} {profile} {model} — resolved from the fields above.
+                    .form-text
+                        | Preamble for every request. Inherits per-profile. Supports&nbsp;
+                        //- Escape the literal braces so Angular's ICU
+                        //- parser doesn't eat them as message syntax.
+                        code &#123;device&#125;
+                        |
+                        code &#123;osVersion&#125;
+                        |
+                        code &#123;variant&#125;
+                        |
+                        code &#123;vendor&#125;
+                        |
+                        code &#123;site&#125;
+                        |
+                        code &#123;role&#125;
+                        |
+                        code &#123;profile&#125;
+                        |
+                        code &#123;model&#125;
+                        |  — resolved from the fields above.
                 .field
                     label.form-label Include raw output in prompt
                     .form-check
