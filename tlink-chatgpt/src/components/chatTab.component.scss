@@ -1789,12 +1789,16 @@
 
 .chat-suggestions {
     border-top: none;
-    padding: 12px 18px;
+    padding: 10px 18px;
     background: var(--chat-panel-bg);
     display: flex;
     flex-direction: column;
-    gap: 10px;
+    gap: 8px;
     position: relative;
+    // Cap panel height so 4+ suggestions don't push the chat input off
+    // the viewport. Header stays pinned; the list scrolls.
+    max-height: 40vh;
+    overflow: hidden;
 
     .suggestions-header {
         display: flex;
@@ -1805,6 +1809,7 @@
         font-weight: 600;
         color: var(--chat-fg);
         flex-wrap: wrap;
+        flex-shrink: 0;
     }
 
     .suggestions-title {
@@ -1833,24 +1838,29 @@
     .suggestion-list {
         display: flex;
         flex-direction: column;
-        gap: 10px;
+        gap: 6px;
+        overflow-y: auto;
+        min-height: 0;
+        padding-right: 4px;
     }
 
     .suggestion {
         display: grid;
         grid-template-columns: 1fr auto;
-        gap: 8px 12px;
+        gap: 4px 12px;
         align-items: center;
-        padding: 10px 12px;
-        border-radius: 10px;
+        padding: 8px 10px;
+        border-radius: 8px;
         border: 1px solid var(--chat-border);
         background: var(--chat-bg);
-        box-shadow: var(--chat-card-shadow-subtle);
 
         code {
             font-family: 'Source Code Pro', monospace;
             font-size: 12px;
             color: var(--chat-fg);
+            overflow: hidden;
+            text-overflow: ellipsis;
+            min-width: 0;
         }
 
         .suggestion-meta {
@@ -1861,6 +1871,17 @@
             gap: 8px;
             color: var(--chat-muted);
             flex-wrap: wrap;
+        }
+
+        .suggestion-block {
+            grid-column: 1 / -1;
+            font-size: 11px;
+            color: var(--chat-error-fg);
+            padding: 4px 6px;
+            background: color-mix(in srgb, var(--chat-error-fg) 6%, transparent);
+            border-left: 2px solid var(--chat-error-fg);
+            border-radius: 0 4px 4px 0;
+            line-height: 1.35;
         }
 
         .suggestion-risk-badge {

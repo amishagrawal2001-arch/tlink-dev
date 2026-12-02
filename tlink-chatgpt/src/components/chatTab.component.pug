@@ -617,15 +617,12 @@
                 | {{ suggestedCommandsCollapsed ? 'Expand' : 'Collapse' }}
             button.btn.btn-outline-secondary.btn-sm(type='button', (click)='clearSuggestedCommands()') Clear
     .suggestion-list(*ngIf='!suggestedCommandsCollapsed')
+        //- Order matters: CSS Grid sparse auto-placement advances the
+        //- cursor and won't backtrack. Putting actions right after
+        //- code keeps both on row 1 (c1 and c2), then meta spans row 2.
+        //- Previously actions ended up stacked below meta on row 3.
         .suggestion(*ngFor='let suggestion of suggestedCommands')
             code {{ suggestion.command }}
-            .suggestion-meta
-                span.suggestion-risk-badge(
-                    [class.low]='suggestion.risk === "low"',
-                    [class.medium]='suggestion.risk === "medium"',
-                    [class.high]='suggestion.risk === "high"'
-                ) {{ suggestion.risk | uppercase }}
-                span {{ suggestion.reason || (suggestion.safe ? 'Allowed by safety check' : 'Blocked by safety check') }}
             .suggestion-actions
                 button.btn.btn-outline-secondary.btn-sm(type='button', (click)='copyCommand(suggestion.command)') Copy
                 span.d-inline-block([ngbTooltip]='getRunBlockReason(suggestion)', [disableTooltip]='!getRunBlockReason(suggestion)')
@@ -634,6 +631,16 @@
                         (click)='runSuggestedCommand(suggestion.command, suggestion.safe, undefined, suggestion.risk, suggestion.reason)',
                         [disabled]='!!getRunBlockReason(suggestion)'
                     ) Run
+            .suggestion-meta
+                span.suggestion-risk-badge(
+                    [class.low]='suggestion.risk === "low"',
+                    [class.medium]='suggestion.risk === "medium"',
+                    [class.high]='suggestion.risk === "high"'
+                ) {{ suggestion.risk | uppercase }}
+                span {{ suggestion.reason || (suggestion.safe ? 'Allowed by safety check' : 'Blocked by safety check') }}
+            //- Make the "why Run is grayed out" visible instead of
+            //- hiding it behind a hover-only tooltip on a disabled btn.
+            .suggestion-block(*ngIf='getRunBlockReason(suggestion)') {{ getRunBlockReason(suggestion) }}
 
 .chat-input
     .chat-quick-questions(*ngIf='quickQuestions.length')
