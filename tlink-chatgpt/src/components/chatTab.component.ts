@@ -193,6 +193,10 @@ interface NetworkAssistantSettings {
     role: string
     includeLastOutput: boolean
     allowCommandRun: boolean
+    // When false, skip the "Run command in selected terminal?" dialog.
+    // High-risk commands still prompt regardless, because an un-reviewable
+    // high-risk send is the kind of foot-gun that shouldn't have a toggle.
+    requireConfirmation: boolean
     dryRunCommandMode: boolean
     autoTroubleshootAfterCommand: boolean
     allowlistByVariant: CommandAllowlist
@@ -276,6 +280,7 @@ const NETWORK_ASSISTANT_DEFAULTS: NetworkAssistantSettings = {
     role: '',
     includeLastOutput: true,
     allowCommandRun: true,
+    requireConfirmation: true,
     dryRunCommandMode: false,
     autoTroubleshootAfterCommand: true,
     allowlistByVariant: {},
@@ -4815,6 +4820,7 @@ export class ChatTabComponent extends BaseTabComponent {
         store.networkAssistant.role = normalized.role
         store.networkAssistant.includeLastOutput = !!normalized.includeLastOutput
         store.networkAssistant.allowCommandRun = !!normalized.allowCommandRun
+        store.networkAssistant.requireConfirmation = !!normalized.requireConfirmation
         store.networkAssistant.dryRunCommandMode = !!normalized.dryRunCommandMode
         store.networkAssistant.autoTroubleshootAfterCommand = !!normalized.autoTroubleshootAfterCommand
         store.networkAssistant.allowlistByVariant = normalized.allowlistByVariant
@@ -7413,22 +7419,29 @@ export class ChatTabComponent extends BaseTabComponent {
             this.notifications.error(`Selected terminal (${terminal.title || 'unnamed'}) is not connected. Reconnect it and retry.`)
             return false
         }
-        const response = await this.platform.showMessageBox({
-            type: 'warning',
-            message: 'Run command in selected terminal?',
-            detail: [
-                `Risk: ${risk.toUpperCase()}`,
-                reason ? `Safety note: ${reason}` : 'Safety note: Command passed allowlist checks.',
-                '',
-                prepared,
-            ].join('\n'),
-            buttons: ['Run once', 'Cancel'],
-            defaultId: 0,
-            cancelId: 1,
-        })
-        if (response.response !== 0) {
-            this.notifications.notice('Run cancelled.')
-            return false
+        // Skip the confirm dialog only when the user has explicitly
+        // opted out AND the command isn't high-risk. High-risk sends
+        // always prompt — an un-reviewable high-risk send is the kind
+        // of foot-gun that doesn't deserve a toggle.
+        const needsConfirm = this.networkForm.requireConfirmation || risk === 'high'
+        if (needsConfirm) {
+            const response = await this.platform.showMessageBox({
+                type: 'warning',
+                message: 'Run command in selected terminal?',
+                detail: [
+                    `Risk: ${risk.toUpperCase()}`,
+                    reason ? `Safety note: ${reason}` : 'Safety note: Command passed allowlist checks.',
+                    '',
+                    prepared,
+                ].join('\n'),
+                buttons: ['Run once', 'Cancel'],
+                defaultId: 0,
+                cancelId: 1,
+            })
+            if (response.response !== 0) {
+                this.notifications.notice('Run cancelled.')
+                return false
+            }
         }
         try {
             terminal.sendInput(`${prepared}\r`)
