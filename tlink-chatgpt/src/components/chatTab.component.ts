@@ -346,7 +346,12 @@ const NETWORK_OUTPUT_MAX_CHARS = 6000
 const COMMAND_OUTPUT_MAX_CHARS = 8000
 const RUNBOOK_OUTPUT_MAX_CHARS = 4000
 const COMMAND_ANALYSIS_DEBOUNCE_MS = 800
-const COMMAND_ANALYSIS_MAX_WAIT_MS = 8000
+// 8s was too short for Junos "show interfaces * extensive" on large
+// chassis — command renders for 10-15s, our wait expired first and
+// we'd fire the auto-analysis with zero captured output, then
+// mislead the model with a stale-context fallback. 20s covers most
+// slow reads without feeling dead.
+const COMMAND_ANALYSIS_MAX_WAIT_MS = 20000
 const SESSION_LOG_SUMMARY_MAX_BYTES = 120_000
 const CHAT_REQUEST_TIMEOUT_MS = 45_000
 const CHAT_REQUEST_RETRY_BASE_DELAY_MS = 1200
@@ -5841,7 +5846,16 @@ export class ChatTabComponent extends BaseTabComponent {
             return
         }
         this.pendingCommandAnalysis = undefined
-        if (!output.trim().length && !this.terminalOutput.trim().length) {
+        // Skip entirely when the command produced no output within the
+        // window. Previous behaviour was to fire "Analyze latest output
+        // from: <command>" + "No command-specific output captured. Use
+        // recent terminal context instead." — which named a specific
+        // command and then handed the model stale context from an
+        // earlier command, so the model answered about the wrong thing.
+        // If the user wants a generic summary of the current buffer,
+        // they can click the "Summarize output" quick action.
+        if (!output.trim().length) {
+            this.addActivity('info', `No output captured for ${pending.command}; skipping auto-analysis.`)
             return
         }
         this.addActivity('summary', `Analyze command output: ${pending.command}`)
