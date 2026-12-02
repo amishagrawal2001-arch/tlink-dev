@@ -2574,8 +2574,25 @@ export class ChatTabComponent extends BaseTabComponent {
                 throw new Error(`HTTP ${res.status}: ${text.substring(0, 200)}`)
             }
             const data = await res.json()
+            // Drop anything the /models endpoint includes that isn't a
+            // chat-completion model, or the user picks a Whisper (STT),
+            // Orpheus/PlayAI (TTS), Llama-Guard (classifier) or similar
+            // from the picker and chat requests 400 with
+            // "does not support chat completions". Also drop
+            // active=false entries (Groq marks deprecated models this
+            // way). Pattern list is deliberately conservative — a chat
+            // model mislabelled only costs a filter miss, never a false
+            // reject.
+            const nonChatPattern = /whisper|\btts\b|orpheus|playai|llama-guard|moderation|embed(?:ding)?s?\b|dall-?e|stable-diffusion|realtime|audio|image-?gen|vision-?preview/i
             const raw: string[] = Array.isArray(data?.data)
-                ? data.data.map((m: any) => m?.id).filter((id: unknown): id is string => typeof id === 'string' && id.trim().length > 0)
+                ? data.data
+                    .filter((m: any) => {
+                        if (typeof m?.id !== 'string' || !m.id.trim()) { return false }
+                        if (m.active === false) { return false }
+                        if (nonChatPattern.test(m.id)) { return false }
+                        return true
+                    })
+                    .map((m: any) => m.id)
                 : []
             const unique = Array.from(new Set(raw)).sort()
             this.remoteModelsByProvider[provider] = unique
@@ -3871,6 +3888,25 @@ export class ChatTabComponent extends BaseTabComponent {
                     continue
                 }
 
+                // Model-level rejections (decommissioned, not accessible
+                // on this account, no chat completion support, terms
+                // not accepted) will never succeed on retry with the
+                // same model. Strip the model from the live suggestion
+                // list so the user can't re-pick it, and surface a
+                // clearer message than Groq's raw JSON blob.
+                const modelRejection = this.extractModelRejection(payloadText, response.status)
+                if (modelRejection && context?.provider && context.provider !== 'ollama') {
+                    this.pruneRemoteModel(context.provider, context.model)
+                    cleanupAttempt()
+                    this.activeRequestAbortReason = null
+                    this.reportRequestFailure(
+                        `${context.model}: ${modelRejection}. Pick another from the Model dropdown.`,
+                        context?.silent,
+                        errorMessage,
+                    )
+                    return null
+                }
+
                 cleanupAttempt()
                 this.activeRequestAbortReason = null
                 this.reportRequestFailure(errorMessage, context?.silent, errorMessage)
@@ -3891,6 +3927,44 @@ export class ChatTabComponent extends BaseTabComponent {
         }
         this.appendMessage('error', message)
         this.notifications.error('Chat request failed', detail ?? message)
+    }
+
+    /**
+     * Sniff a chat-completions error payload for the common "this model
+     * can't be used at all" cases. Returns a short human message when
+     * one is found; null for everything else (retry-worthy, network,
+     * malformed request, etc.).
+     */
+    private extractModelRejection (payloadText: string, status: number): string | null {
+        if (status !== 400 && status !== 404) { return null }
+        const text = payloadText.toLowerCase()
+        if (text.includes('model_decommissioned') || text.includes('has been decommissioned')) {
+            return 'has been decommissioned'
+        }
+        if (text.includes('model_not_found') || text.includes('does not exist') || text.includes('do not have access')) {
+            return 'is not available on this account'
+        }
+        if (text.includes('model_terms_required') || text.includes('requires terms acceptance')) {
+            return 'requires terms acceptance (open the provider console to accept)'
+        }
+        if (text.includes('does not support chat completions')) {
+            return 'does not support chat completions'
+        }
+        return null
+    }
+
+    /**
+     * Remove a model id from a provider's cached /models results so the
+     * picker and dirty-fallback state stop surfacing it. Does nothing
+     * when the provider has no cached list yet.
+     */
+    private pruneRemoteModel (provider: string, model: string): void {
+        const remote = this.remoteModelsByProvider[provider]
+        if (!Array.isArray(remote)) { return }
+        const next = remote.filter(name => name !== model)
+        if (next.length !== remote.length) {
+            this.remoteModelsByProvider[provider] = next
+        }
     }
 
     private shouldRetryStatus (status: number): boolean {
