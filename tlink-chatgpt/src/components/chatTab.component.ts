@@ -1009,6 +1009,20 @@ export class ChatTabComponent extends BaseTabComponent {
     remoteModelsLoading: Record<string, boolean> = {}
     remoteModelsError: Record<string, string> = {}
 
+    // Persistent per-provider blacklist of ids the server told us we
+    // can't use (decommissioned, terms-locked, no chat completions,
+    // not in this account). Written to the chat store, hydrated on
+    // load — so the picker never re-surfaces a known-bad id after a
+    // restart. Users can clear it from Settings if they ever regain
+    // access to a model (not exposed yet; see Clear-blacklist TODO).
+    modelBlacklist: Record<string, string[]> = {}
+
+    // Set by fetchPayload's model-rejection path, read by Test Connection
+    // so the badge surfaces "<model>: has been decommissioned" instead
+    // of the generic "No response payload returned" that silent:true
+    // otherwise collapses to.
+    private lastRequestFailureReason = ''
+
     private activeTerminal?: BaseTerminalTabComponent<any>
     private terminalOutputSubscription?: Subscription
     private terminalIdByTab = new WeakMap<BaseTerminalTabComponent<any>, string>()
@@ -1716,12 +1730,31 @@ export class ChatTabComponent extends BaseTabComponent {
     }
 
     onProfileChange (): void {
+        // Guard against silent data loss: switching profile mid-edit used
+        // to wipe profileForm with no warning, even though the footer bar
+        // declared "Unsaved changes." If dirty, confirm; cancel reverts
+        // the dropdown selection.
+        const previousProfileId = this.profileForm.id
+        if (previousProfileId && previousProfileId !== this.activeProfileId
+            && (this.isProviderDirty || this.isContextDirty)) {
+            const ok = window.confirm('You have unsaved changes on this profile. Discard and switch?')
+            if (!ok) {
+                this.activeProfileId = previousProfileId
+                return
+            }
+        }
         this.loadActiveProfileForm()
         this.loadActivityFilters(this.activeProfileId)
         this.loadChatHistory(this.activeProfileId)
         this.resetProviderDiagnostics()
+        this.modelListExpanded = false
         this.persistProfiles()
         this.refreshEffectiveSettings()
+        // Context baseline captures profileForm.systemPrompt, so it has
+        // to re-snapshot on every profile switch — otherwise the Context
+        // tab compares the new profile against the old baseline and
+        // wrongly declares itself dirty.
+        this.captureContextBaseline()
     }
 
     onProviderChange (): void {
@@ -1742,9 +1775,17 @@ export class ChatTabComponent extends BaseTabComponent {
             this.profileForm.baseUrl = nextDefinition.defaultBaseUrl
         }
 
+        // API keys are per-provider — a Groq key sent to OpenAI 401s with
+        // no hint that the key is for the wrong provider. Clear on any
+        // real change-of-provider; leaves blank fields alone.
+        if (provider !== this.lastProvider && this.profileForm.apiKey) {
+            this.profileForm.apiKey = ''
+        }
+
         this.profileForm.provider = provider
         this.lastProvider = provider
         this.resetProviderDiagnostics()
+        this.modelListExpanded = false
         this.refreshEffectiveSettings()
 
         // Opportunistic prefetch: if the new provider already has a key
@@ -1879,6 +1920,12 @@ export class ChatTabComponent extends BaseTabComponent {
         this.resetProviderDiagnostics()
         this.persistProfiles('Chat profile removed')
         this.refreshEffectiveSettings()
+        // Form was just overwritten with nextProfile — rebaseline both
+        // tabs so the footer doesn't show a phantom "Unsaved changes"
+        // for a profile the user hasn't touched.
+        this.captureProviderBaseline()
+        this.captureContextBaseline()
+        this.modelListExpanded = false
     }
 
     saveSettings (): void {
@@ -2009,6 +2056,7 @@ export class ChatTabComponent extends BaseTabComponent {
             headers.Authorization = `Bearer ${settings.apiKey}`
         }
 
+        this.lastRequestFailureReason = ''
         const payloadText = await this.fetchPayload(`${settings.baseUrl}/chat/completions`, {
             method: 'POST',
             headers,
@@ -2030,7 +2078,7 @@ export class ChatTabComponent extends BaseTabComponent {
         })
 
         if (!payloadText) {
-            throw new Error('No response payload returned')
+            throw new Error(this.lastRequestFailureReason || 'No response payload returned')
         }
 
         try {
@@ -2165,6 +2213,20 @@ export class ChatTabComponent extends BaseTabComponent {
         const activeId = store.activeProfileId || this.profiles[0].id
         this.activeProfileId = this.findProfile(activeId) ? activeId : this.profiles[0].id
         this.loadActiveProfileForm()
+
+        // Hydrate the per-provider model blacklist so a decommissioned
+        // or terms-locked id the user hit last session doesn't come
+        // back on this session's first /models probe.
+        const rawBlacklist = (store as Record<string, unknown>).modelBlacklist
+        if (rawBlacklist && typeof rawBlacklist === 'object') {
+            const next: Record<string, string[]> = {}
+            for (const [provider, list] of Object.entries(rawBlacklist)) {
+                if (Array.isArray(list)) {
+                    next[provider] = list.filter((v): v is string => typeof v === 'string')
+                }
+            }
+            this.modelBlacklist = next
+        }
     }
 
     private loadActiveProfileForm (): void {
@@ -2215,6 +2277,11 @@ export class ChatTabComponent extends BaseTabComponent {
             // profile on disk so the user isn't left with a broken form.
             this.loadActiveProfileForm()
         }
+        // Env hints, API-key placeholder and Test-Connection endpoint
+        // are all derived state — recompute so discarding a Provider
+        // switch doesn't leave them pointing at the discarded provider.
+        this.refreshEffectiveSettings()
+        this.modelListExpanded = false
     }
 
     discardContextChanges (): void {
@@ -2585,13 +2652,15 @@ export class ChatTabComponent extends BaseTabComponent {
             // deprecated models this way). "guard" alone covers
             // llama-guard, llama-prompt-guard-*, gpt-oss-safeguard-*,
             // and anything future with the same role.
-            const nonChatPattern = /whisper|\btts\b|orpheus|playai|guard|moderation|embed(?:ding)?s?\b|dall-?e|stable-diffusion|realtime|\baudio\b|image-?gen|vision-?preview/i
+            const nonChatPattern = /whisper|\btts\b|orpheus|playai|guard|moderation|embed(?:ding)?s?\b|dall-?e|stable-diffusion|realtime|\baudio\b|image-?gen/i
+            const blacklist = new Set(this.modelBlacklist[provider] ?? [])
             const raw: string[] = Array.isArray(data?.data)
                 ? data.data
                     .filter((m: any) => {
                         if (typeof m?.id !== 'string' || !m.id.trim()) { return false }
                         if (m.active === false) { return false }
                         if (nonChatPattern.test(m.id)) { return false }
+                        if (blacklist.has(m.id)) { return false }
                         return true
                     })
                     .map((m: any) => m.id)
@@ -3894,15 +3963,33 @@ export class ChatTabComponent extends BaseTabComponent {
                 // on this account, no chat completion support, terms
                 // not accepted) will never succeed on retry with the
                 // same model. Strip the model from the live suggestion
-                // list so the user can't re-pick it, and surface a
-                // clearer message than Groq's raw JSON blob.
+                // list AND the persisted per-provider blacklist AND
+                // clear it from profileForm — otherwise Test Connection
+                // and the next chat request keep sending the dead id.
+                // If a live list has a replacement, swap in the first
+                // entry so the user has a working default.
                 const modelRejection = this.extractModelRejection(payloadText, response.status)
                 if (modelRejection && context?.provider && context.provider !== 'ollama') {
                     this.pruneRemoteModel(context.provider, context.model)
+                    this.blacklistRemoteModel(context.provider, context.model)
+                    const replacement = this.remoteModelsByProvider[context.provider]?.[0] ?? ''
+                    const activeIsThisProvider = this.profileForm.provider === context.provider
+                        && this.profileForm.model === context.model
+                    if (activeIsThisProvider) {
+                        this.profileForm.model = replacement
+                    }
                     cleanupAttempt()
                     this.activeRequestAbortReason = null
+                    const suffix = replacement
+                        ? `. Switched to ${replacement}.`
+                        : '. Pick another from the Model dropdown.'
+                    const combined = `${context.model}: ${modelRejection}${suffix}`
+                    // Expose the specific reason to callers that passed
+                    // silent:true (Test Connection) so their badge shows
+                    // the real cause instead of a generic failure.
+                    this.lastRequestFailureReason = combined
                     this.reportRequestFailure(
-                        `${context.model}: ${modelRejection}. Pick another from the Model dropdown.`,
+                        combined,
                         context?.silent,
                         errorMessage,
                     )
@@ -3966,6 +4053,26 @@ export class ChatTabComponent extends BaseTabComponent {
         const next = remote.filter(name => name !== model)
         if (next.length !== remote.length) {
             this.remoteModelsByProvider[provider] = next
+        }
+    }
+
+    /**
+     * Add a model id to the persisted per-provider blacklist, so next
+     * session's /models probe won't re-surface it. Idempotent, saves
+     * to the chat store.
+     */
+    private blacklistRemoteModel (provider: string, model: string): void {
+        if (!provider || !model) { return }
+        const current = new Set(this.modelBlacklist[provider] ?? [])
+        if (current.has(model)) { return }
+        current.add(model)
+        this.modelBlacklist[provider] = Array.from(current)
+        try {
+            const store = this.getChatStore() as Record<string, unknown>
+            store.modelBlacklist = this.modelBlacklist
+            this.config.save()
+        } catch {
+            // Non-fatal: in-memory blacklist still protects this session.
         }
     }
 
