@@ -1072,6 +1072,7 @@ export class ChatTabComponent extends BaseTabComponent {
         private profilesService: ProfilesService,
         private passwordStorage: PasswordStorageService,
         private sanitizer: DomSanitizer,
+        private hostElement: ElementRef<HTMLElement>,
         injector: Injector,
     ) {
         super(injector)
@@ -4665,7 +4666,7 @@ export class ChatTabComponent extends BaseTabComponent {
         }
         this.messages = [...this.messages, entry]
         if (role === 'assistant' && (options?.parseCommands ?? true) && content.trim().length) {
-            this.suggestedCommands = this.parseSuggestedCommands(content)
+            this.mergeSuggestedCommands(this.parseSuggestedCommands(content))
         }
         if (options?.persist !== false) {
             this.scheduleChatHistoryPersist()
@@ -4694,7 +4695,7 @@ export class ChatTabComponent extends BaseTabComponent {
         if (parseCommands) {
             const message = this.messages.find(item => item.id === id)
             if (message?.role === 'assistant') {
-                this.suggestedCommands = this.parseSuggestedCommands(message.content)
+                this.mergeSuggestedCommands(this.parseSuggestedCommands(message.content))
             }
         }
         this.scheduleChatHistoryPersist()
@@ -7294,6 +7295,34 @@ export class ChatTabComponent extends BaseTabComponent {
     clearSuggestedCommands (): void {
         this.suggestedCommands = []
         this.suggestedCommandsCollapsed = false
+    }
+
+    /**
+     * Merge newly-parsed suggestions into the existing list, deduping
+     * by command text. Earlier replacements would wipe the panel on a
+     * follow-up turn that didn't itself emit commands; keeping the
+     * list sticky means the user can still review the previous set
+     * without scrolling back.
+     */
+    private mergeSuggestedCommands (incoming: SuggestedCommand[]): void {
+        if (!incoming.length) { return }
+        const existing = new Set(this.suggestedCommands.map(s => s.command))
+        const additions = incoming.filter(s => !existing.has(s.command))
+        if (!additions.length) { return }
+        this.suggestedCommands = [...this.suggestedCommands, ...additions]
+    }
+
+    /**
+     * Context-chip handler: reveal the suggestions panel (expand if
+     * collapsed) and scroll it into view. The user can then interact
+     * with the commands without hunting for the panel.
+     */
+    revealSuggestedCommands (): void {
+        this.suggestedCommandsCollapsed = false
+        setTimeout(() => {
+            const el = this.hostElement.nativeElement.querySelector('.chat-suggestions')
+            el?.scrollIntoView({ block: 'end', behavior: 'smooth' })
+        }, 0)
     }
 
     getRunBlockReason (suggestion: SuggestedCommand): string {

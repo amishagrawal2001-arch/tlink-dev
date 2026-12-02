@@ -754,6 +754,16 @@
             title='Attach the currently selected text in the active terminal.')
             i.fas.fa-i-cursor(aria-hidden='true')
             |  Selection
+        //- Persistent link to the suggested-commands panel. Shows only
+        //- when there are commands to review — a follow-up turn that
+        //- doesn't emit new ones keeps the existing list sticky.
+        button.context-chip(type='button',
+            *ngIf='suggestedCommands.length',
+            (click)='revealSuggestedCommands()',
+            title='Jump to the suggested commands from this chat')
+            i.fas.fa-list-ul(aria-hidden='true')
+            |  Suggested cmds
+            span.context-chip-count {{ suggestedCommands.length }}
 
     .chat-input-box
         textarea.form-control(

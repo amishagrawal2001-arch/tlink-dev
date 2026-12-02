@@ -2514,6 +2514,15 @@
                 outline: 2px solid var(--chat-accent, #f5a623);
                 outline-offset: 1px;
             }
+
+            .context-chip-count {
+                font-size: 10px;
+                font-weight: 600;
+                padding: 0 6px;
+                border-radius: 999px;
+                background: color-mix(in srgb, var(--chat-accent, #0b5fff) 20%, transparent);
+                color: var(--chat-accent, #0b5fff);
+            }
         }
     }
 
