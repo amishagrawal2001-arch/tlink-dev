@@ -1963,7 +1963,7 @@
     .suggestion-list {
         display: flex;
         flex-direction: column;
-        gap: 6px;
+        gap: 4px;
         overflow-y: auto;
         min-height: 0;
         padding-right: 4px;
@@ -1971,13 +1971,20 @@
 
     .suggestion {
         display: grid;
-        grid-template-columns: 1fr auto;
-        gap: 4px 12px;
+        grid-template-columns: minmax(0, 1fr) auto;
+        gap: 4px 10px;
         align-items: center;
-        padding: 8px 10px;
-        border-radius: 8px;
+        padding: 5px 8px;
+        border-radius: 6px;
         border: 1px solid var(--chat-border);
         background: var(--chat-bg);
+
+        .suggestion-main {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            min-width: 0;
+        }
 
         code {
             font-family: 'Source Code Pro', monospace;
@@ -1985,12 +1992,13 @@
             color: var(--chat-fg);
             overflow: hidden;
             text-overflow: ellipsis;
+            white-space: nowrap;
             min-width: 0;
         }
 
         .suggestion-meta {
             grid-column: 1 / -1;
-            font-size: 11px;
+            font-size: 10.5px;
             display: flex;
             align-items: center;
             gap: 8px;
@@ -2000,22 +2008,23 @@
 
         .suggestion-block {
             grid-column: 1 / -1;
-            font-size: 11px;
+            font-size: 10.5px;
             color: var(--chat-error-fg);
-            padding: 4px 6px;
+            padding: 3px 6px;
             background: color-mix(in srgb, var(--chat-error-fg) 6%, transparent);
             border-left: 2px solid var(--chat-error-fg);
             border-radius: 0 4px 4px 0;
-            line-height: 1.35;
+            line-height: 1.3;
         }
 
         .suggestion-risk-badge {
-            font-size: 10px;
+            font-size: 9px;
             font-weight: 700;
-            letter-spacing: 0.05em;
+            letter-spacing: 0.04em;
             border-radius: 999px;
             border: 1px solid var(--chat-border);
-            padding: 2px 8px;
+            padding: 1px 6px;
+            flex-shrink: 0;
         }
 
         .suggestion-risk-badge.low {
@@ -2038,8 +2047,17 @@
 
         .suggestion-actions {
             display: flex;
-            gap: 8px;
-            flex-wrap: wrap;
+            gap: 4px;
+            flex-wrap: nowrap;
+            flex-shrink: 0;
+
+            // Tight Copy/Run buttons — Bootstrap's btn-sm is too big
+            // for the compact row layout.
+            .btn.btn-sm {
+                font-size: 11px;
+                padding: 2px 8px;
+                line-height: 1.3;
+            }
         }
     }
 }
