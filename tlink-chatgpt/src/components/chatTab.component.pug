@@ -776,6 +776,20 @@
             i.fas.fa-list-ul(aria-hidden='true')
             |  Suggested cmds
             span.context-chip-count {{ suggestedCommands.length }}
+        //- Session cost chip — read-only, surfaces running $ total so
+        //- users don't have to sum per-message footers.
+        span.context-chip.context-chip-readonly(
+            *ngIf='sessionCostEstimate',
+            title='Session cost estimate — approximate, based on published list pricing.')
+            i.fas.fa-coins(aria-hidden='true')
+            |  {{ sessionCostEstimate }}
+        //- Export the whole chat as markdown to the clipboard.
+        button.context-chip(type='button',
+            *ngIf='messages.length',
+            (click)='exportChatAsMarkdown()',
+            title='Copy the chat as a markdown transcript')
+            i.fas.fa-file-export(aria-hidden='true')
+            |  Export chat
 
     .chat-input-box
         textarea.form-control(

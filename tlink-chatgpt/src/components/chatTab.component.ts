@@ -103,7 +103,53 @@ interface ChatMessage {
         input?: number
         output?: number
     }
+    // Model id captured at response time so cost estimates can look
+    // up pricing without depending on the currently-selected profile
+    // (which might have changed since this message was sent).
+    model?: string
+    provider?: string
 }
+
+// Provider-model pricing per 1M tokens (USD, input/output). Rates are
+// published-list approximations as of 2026; actual charges depend on
+// account tier, promotions and caching. Keys are substring matches,
+// longest wins. Missing -> no cost shown, not $0.00.
+const PRICING_PER_MTOK: Array<{ match: RegExp; input: number; output: number }> = [
+    // Anthropic
+    { match: /claude-opus-5/i, input: 15, output: 75 },
+    { match: /claude-sonnet-5/i, input: 3, output: 15 },
+    { match: /claude-haiku-5/i, input: 0.80, output: 4 },
+    { match: /claude-fable-5/i, input: 3, output: 15 },
+    { match: /claude-opus-4/i, input: 15, output: 75 },
+    { match: /claude-sonnet-4/i, input: 3, output: 15 },
+    { match: /claude-haiku-4/i, input: 0.80, output: 4 },
+    { match: /claude-3-5-sonnet/i, input: 3, output: 15 },
+    { match: /claude-3-5-haiku/i, input: 0.80, output: 4 },
+    { match: /claude-3-opus/i, input: 15, output: 75 },
+    // OpenAI
+    { match: /^gpt-4\.1(-mini|-nano)?$|^gpt-4\.1-mini|^gpt-4\.1-nano/i, input: 2, output: 8 },
+    { match: /^gpt-4\.1\b/i, input: 2, output: 8 },
+    { match: /^gpt-4o-mini/i, input: 0.15, output: 0.60 },
+    { match: /^gpt-4o/i, input: 2.50, output: 10 },
+    { match: /^gpt-4-turbo/i, input: 10, output: 30 },
+    { match: /^gpt-3\.5/i, input: 0.50, output: 1.50 },
+    { match: /^o3-mini/i, input: 1.10, output: 4.40 },
+    { match: /^o1-mini/i, input: 3, output: 12 },
+    { match: /^o1\b/i, input: 15, output: 60 },
+    // Groq (approx, often lower than published cloud rates)
+    { match: /openai\/gpt-oss-120b/i, input: 0.15, output: 0.60 },
+    { match: /openai\/gpt-oss-20b/i, input: 0.10, output: 0.40 },
+    { match: /llama-3\.3-70b/i, input: 0.59, output: 0.79 },
+    { match: /llama-3\.1-8b/i, input: 0.05, output: 0.08 },
+    { match: /qwen\/qwen3\.[68]/i, input: 0.20, output: 0.60 },
+    { match: /allam-2-7b/i, input: 0.05, output: 0.08 },
+    // Gemini
+    { match: /gemini-2\.5-pro/i, input: 1.25, output: 10 },
+    { match: /gemini-2\.5-flash/i, input: 0.30, output: 2.50 },
+    { match: /gemini-2\.0-flash/i, input: 0.075, output: 0.30 },
+    { match: /gemini-1\.5-pro/i, input: 1.25, output: 5 },
+    { match: /gemini-1\.5-flash/i, input: 0.075, output: 0.30 },
+]
 
 interface ChatProfile {
     id: string
@@ -2799,7 +2845,50 @@ export class ChatTabComponent extends BaseTabComponent {
         const parts: string[] = []
         if (typeof usage.input === 'number') { parts.push(`${usage.input.toLocaleString()} in`) }
         if (typeof usage.output === 'number') { parts.push(`${usage.output.toLocaleString()} out`) }
+        const cost = this.estimateMessageCost(message)
+        if (cost) { parts.push(cost) }
         return parts.join(' · ')
+    }
+
+    /**
+     * Rough per-turn cost in USD. Returns a "$0.0042"-style string or
+     * '' when we don't have usage or a pricing entry for the model.
+     * Ollama/tlink-agentic return '' because they're local/free.
+     */
+    private estimateMessageCost (message: ChatMessage): string {
+        const { usage, model, provider } = message
+        if (!usage || !model) { return '' }
+        if (provider === 'ollama') { return '' }
+        const rate = PRICING_PER_MTOK.find(entry => entry.match.test(model))
+        if (!rate) { return '' }
+        const inCost = (usage.input ?? 0) * rate.input / 1_000_000
+        const outCost = (usage.output ?? 0) * rate.output / 1_000_000
+        const total = inCost + outCost
+        if (total <= 0) { return '' }
+        // Format: $0.0042 for <$0.01, else $0.42 / $4.20 / $42.
+        if (total < 0.01) { return `$${total.toFixed(4)}` }
+        if (total < 1) { return `$${total.toFixed(3)}` }
+        return `$${total.toFixed(2)}`
+    }
+
+    /**
+     * Running session total across all assistant messages that carry
+     * usage. Powers the small chip in the context row.
+     */
+    get sessionCostEstimate (): string {
+        let total = 0
+        for (const message of this.messages) {
+            if (message.role !== 'assistant' || !message.usage || !message.model) { continue }
+            if (message.provider === 'ollama') { continue }
+            const rate = PRICING_PER_MTOK.find(entry => entry.match.test(message.model!))
+            if (!rate) { continue }
+            total += (message.usage.input ?? 0) * rate.input / 1_000_000
+            total += (message.usage.output ?? 0) * rate.output / 1_000_000
+        }
+        if (total <= 0) { return '' }
+        if (total < 0.01) { return `$${total.toFixed(4)}` }
+        if (total < 1) { return `$${total.toFixed(3)}` }
+        return `$${total.toFixed(2)}`
     }
 
     /**
@@ -5832,12 +5921,16 @@ export class ChatTabComponent extends BaseTabComponent {
                 }
             }
             // Stamp the assistant message with the per-turn token
-            // usage captured from the stream, so the usage footer
-            // survives chat-history reloads instead of only showing
-            // for the live turn.
+            // usage + model + provider captured from the stream, so
+            // the usage/cost footer survives chat-history reloads
+            // instead of only showing for the live turn (and so cost
+            // estimates use the model that actually answered, not
+            // whatever the user switched to since).
             const target = this.messages.find(message => message.id === assistantMessageId)
-            if (target && this.lastResponseUsage) {
-                target.usage = this.lastResponseUsage
+            if (target) {
+                if (this.lastResponseUsage) { target.usage = this.lastResponseUsage }
+                target.model = this.profileForm.model
+                target.provider = this.profileForm.provider
             }
         } finally {
             this.sending = false
@@ -7450,6 +7543,48 @@ export class ChatTabComponent extends BaseTabComponent {
         const additions = incoming.filter(s => !existing.has(s.command))
         if (!additions.length) { return }
         this.suggestedCommands = [...this.suggestedCommands, ...additions]
+    }
+
+    /**
+     * Copy the current chat as a self-contained markdown transcript
+     * to the clipboard: `You:` / `<Assistant model>:` sections, with
+     * per-turn token/cost stamps. Easy to paste into tickets or share.
+     */
+    async exportChatAsMarkdown (): Promise<void> {
+        if (!this.messages.length) {
+            this.notifications.notice('Nothing to export yet.')
+            return
+        }
+        const lines: string[] = [
+            `# AI Chat — ${new Date().toISOString().slice(0, 16).replace('T', ' ')}`,
+            '',
+            `Profile: ${this.profileForm.name} · ${this.profileForm.provider} · ${this.profileForm.model}`,
+            '',
+        ]
+        for (const message of this.messages) {
+            if (message.role === 'user') {
+                lines.push('## You', '', message.content, '')
+            } else if (message.role === 'assistant') {
+                const header = message.model
+                    ? `## Assistant (${message.model})`
+                    : '## Assistant'
+                lines.push(header, '', message.content, '')
+                const stats = this.formatMessageUsage(message)
+                if (stats) { lines.push(`_${stats}_`, '') }
+            } else {
+                lines.push('## Error', '', '```', message.content, '```', '')
+            }
+        }
+        const sessionCost = this.sessionCostEstimate
+        if (sessionCost) {
+            lines.push('---', `Session total: **${sessionCost}**`, '')
+        }
+        try {
+            this.platform.setClipboard({ text: lines.join('\n') })
+            this.notifications.notice(`Copied ${this.messages.length} message(s) to clipboard`)
+        } catch (err) {
+            this.notifications.error(`Export failed: ${String(err)}`)
+        }
     }
 
     /**
