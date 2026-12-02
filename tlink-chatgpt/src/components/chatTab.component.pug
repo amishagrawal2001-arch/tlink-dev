@@ -512,7 +512,7 @@
                 .field.full
                     label.form-label System prompt
                     textarea.form-control(rows='3', [(ngModel)]='profileForm.systemPrompt', [placeholder]='envSystemPromptPlaceholder')
-                    .form-text Preamble for every request. Inherits per-profile.
+                    .form-text Preamble for every request. Inherits per-profile. Supports {device} {osVersion} {variant} {vendor} {site} {role} {profile} {model} — resolved from the fields above.
                 .field
                     label.form-label Include raw output in prompt
                     .form-check
@@ -648,6 +648,14 @@
                 type='button',
                 (click)='regenerateLastResponse()',
                 title='Drop this answer and re-ask') Regenerate
+            //- Retry — on error messages, resend the user prompt that
+            //- caused the failure. Common path after a flaky 429 or a
+            //- model_not_found that the user has since fixed.
+            button.message-copy(
+                *ngIf='message.role === "error" && !sending',
+                type='button',
+                (click)='retryErrorMessage(message.id)',
+                title='Resend the prompt that failed') Retry
             button.message-copy(
                 *ngIf='message.role !== "user"',
                 type='button',

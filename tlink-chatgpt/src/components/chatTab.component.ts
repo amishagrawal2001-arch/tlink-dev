@@ -1547,6 +1547,27 @@ export class ChatTabComponent extends BaseTabComponent {
     }
 
     /**
+     * Resend the user prompt that preceded a specific error message.
+     * The error entry is removed; a fresh assistant turn runs. If no
+     * user prompt is found before the error, do nothing.
+     */
+    retryErrorMessage (errorId: string): void {
+        if (this.sending) { return }
+        const errorIdx = this.messages.findIndex(m => m.id === errorId && m.role === 'error')
+        if (errorIdx === -1) { return }
+        let userIdx = -1
+        for (let i = errorIdx - 1; i >= 0; i--) {
+            if (this.messages[i].role === 'user') { userIdx = i; break }
+        }
+        if (userIdx === -1) { return }
+        const prompt = this.messages[userIdx].content
+        this.messages = this.messages.slice(0, userIdx)
+        this.scheduleChatHistoryPersist()
+        this.draft = prompt
+        void this.send()
+    }
+
+    /**
      * Drop the last assistant message and resend its originating user
      * prompt. Useful when the answer was off-target or truncated and
      * the user wants another spin without retyping.
@@ -5159,13 +5180,35 @@ export class ChatTabComponent extends BaseTabComponent {
         return value.replace(/\x1b\[[0-9;]*[a-zA-Z]/g, '')
     }
 
+    /**
+     * Replace {device}, {osVersion}, {variant}, {vendor} tokens in a
+     * system prompt with the current Network Context values. A token
+     * whose field is empty resolves to '' so the user can safely
+     * template something like "You're on {device} running {osVersion}"
+     * without worrying about dangling placeholders. Also supports
+     * {profile} for the current chat profile name.
+     */
+    private expandPromptVariables (text: string): string {
+        const vars: Record<string, string> = {
+            device: this.networkForm.deviceLabel.trim(),
+            osVersion: this.networkForm.osVersion.trim(),
+            variant: this.getVariantLabel(this.networkForm.variant),
+            vendor: this.getVendorLabel(this.networkForm.vendor),
+            site: this.networkForm.site.trim(),
+            role: this.networkForm.role.trim(),
+            profile: this.profileForm.name,
+            model: this.profileForm.model,
+        }
+        return text.replace(/\{([a-zA-Z]+)\}/g, (match, key) => vars[key] ?? match)
+    }
+
     private buildEffectiveSystemPrompt (
         basePrompt: string,
         redactor?: (value: string) => string,
     ): string {
         const parts: string[] = []
         if (basePrompt.trim().length) {
-            parts.push(basePrompt.trim())
+            parts.push(this.expandPromptVariables(basePrompt.trim()))
         }
         if (this.networkForm.enabled) {
             parts.push(this.buildNetworkSystemPrompt())
