@@ -189,7 +189,11 @@
                 .settings-grid
                     .field
                         label.form-label Profile name
-                        input.form-control(type='text', [(ngModel)]='profileForm.name')
+                        input.form-control(
+                            #profileNameInput,
+                            type='text',
+                            [(ngModel)]='profileForm.name',
+                            placeholder='Name this profile')
                     .field
                         label.form-label Provider
                         select.form-control([(ngModel)]='profileForm.provider', (change)='onProviderChange()')

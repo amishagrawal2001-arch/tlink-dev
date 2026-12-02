@@ -142,6 +142,10 @@ interface ProviderDefinition {
     defaultBaseUrl: string
     requiresApiKey: boolean
     envPrefix: string
+    // Static well-known model ids, shown in the Model datalist even before
+    // the live /models probe runs (or when it needs an API key the user
+    // hasn't entered yet). Live results merge in and take precedence.
+    knownModels?: string[]
 }
 
 interface EnvOverrides {
@@ -740,6 +744,10 @@ const PROVIDER_BY_ID: Record<ChatProvider, ProviderDefinition> = {
         defaultBaseUrl: DEFAULT_OPENAI_BASE_URL,
         requiresApiKey: true,
         envPrefix: 'OPENAI',
+        knownModels: [
+            'gpt-4o', 'gpt-4o-mini', 'gpt-4.1', 'gpt-4.1-mini', 'gpt-4.1-nano',
+            'o1', 'o1-mini', 'o3-mini', 'gpt-4-turbo', 'gpt-3.5-turbo',
+        ],
     },
     'openai-compatible': {
         id: 'openai-compatible',
@@ -756,6 +764,13 @@ const PROVIDER_BY_ID: Record<ChatProvider, ProviderDefinition> = {
         defaultBaseUrl: DEFAULT_GROQ_BASE_URL,
         requiresApiKey: true,
         envPrefix: 'GROQ',
+        knownModels: [
+            'llama-3.3-70b-versatile', 'llama-3.1-8b-instant', 'llama-3.1-70b-versatile',
+            'mixtral-8x7b-32768', 'gemma2-9b-it',
+            'deepseek-r1-distill-llama-70b', 'qwen-qwq-32b',
+            'meta-llama/llama-4-scout-17b-16e-instruct',
+            'meta-llama/llama-4-maverick-17b-128e-instruct',
+        ],
     },
     anthropic: {
         id: 'anthropic',
@@ -764,6 +779,11 @@ const PROVIDER_BY_ID: Record<ChatProvider, ProviderDefinition> = {
         defaultBaseUrl: DEFAULT_ANTHROPIC_BASE_URL,
         requiresApiKey: true,
         envPrefix: 'ANTHROPIC',
+        knownModels: [
+            'claude-opus-4-5', 'claude-sonnet-4-5', 'claude-haiku-5-5',
+            'claude-3-5-sonnet-20241022', 'claude-3-5-sonnet-20240620',
+            'claude-3-5-haiku-20241022', 'claude-3-opus-20240229',
+        ],
     },
     gemini: {
         id: 'gemini',
@@ -772,6 +792,10 @@ const PROVIDER_BY_ID: Record<ChatProvider, ProviderDefinition> = {
         defaultBaseUrl: DEFAULT_GEMINI_BASE_URL,
         requiresApiKey: true,
         envPrefix: 'GEMINI',
+        knownModels: [
+            'gemini-2.5-pro', 'gemini-2.5-flash', 'gemini-2.0-flash',
+            'gemini-1.5-pro', 'gemini-1.5-flash', 'gemini-1.5-flash-8b',
+        ],
     },
     ollama: {
         id: 'ollama',
@@ -864,6 +888,7 @@ export class ChatTabComponent extends BaseTabComponent {
     @ViewChild('draftInput') draftInputRef?: ElementRef<HTMLTextAreaElement>
     @ViewChild('activitySearch') activitySearchRef?: ElementRef<HTMLInputElement>
     @ViewChild('terminalSelect') terminalSelectRef?: ElementRef<HTMLSelectElement>
+    @ViewChild('profileNameInput') profileNameInputRef?: ElementRef<HTMLInputElement>
 
     messages: ChatMessage[] = []
     draft = ''
@@ -1811,6 +1836,17 @@ export class ChatTabComponent extends BaseTabComponent {
         this.resetProviderDiagnostics()
         this.persistProfiles('Chat profile added')
         this.refreshEffectiveSettings()
+        this.captureProviderBaseline()
+        // Drop focus into Profile Name with the auto-generated name
+        // pre-selected, so the user can immediately type a custom name
+        // instead of hunting for the field and clearing it first.
+        setTimeout(() => {
+            const input = this.profileNameInputRef?.nativeElement
+            if (input) {
+                input.focus()
+                input.select()
+            }
+        }, 0)
     }
 
     deleteProfile (): void {
@@ -2369,12 +2405,16 @@ export class ChatTabComponent extends BaseTabComponent {
     }
 
     /**
-     * Current provider's cached remote-model list, for the pug template's
-     * datalist binding. Empty array means "nothing fetched yet" and the
-     * Model input stays plain free-text.
+     * Current provider's Model-picker suggestions, for the pug template's
+     * datalist binding. Merges live /models results (fresh, preferred) with
+     * a static known-models list from the provider definition (always
+     * available, so the dropdown is never empty before the user enters an
+     * API key). Dedupes by id, remote first.
      */
     get currentProviderRemoteModels (): string[] {
-        return this.remoteModelsByProvider[this.profileForm.provider] ?? []
+        const remote = this.remoteModelsByProvider[this.profileForm.provider] ?? []
+        const known = getProviderDefinition(this.profileForm.provider).knownModels ?? []
+        return [...new Set([...remote, ...known])]
     }
 
     /** True while a /models probe is in flight for the current provider. */
