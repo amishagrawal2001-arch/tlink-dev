@@ -1161,11 +1161,17 @@
         font-weight: 500;
         cursor: pointer;
         align-self: flex-start;
+        white-space: nowrap;
 
         &:hover { color: var(--chat-fg); }
+
+        > span { white-space: nowrap; }
     }
 
     .model-suggest-chevron {
+        width: 10px;
+        height: 10px;
+        flex-shrink: 0;
         transition: transform 0.15s ease;
 
         &.is-open { transform: rotate(90deg); }
@@ -1176,6 +1182,7 @@
         opacity: 0.75;
         font-weight: 400;
         text-transform: lowercase;
+        white-space: nowrap;
     }
 
     .model-suggest-chips {
@@ -1230,6 +1237,8 @@
     }
 
     .model-inline-warning-icon {
+        width: 12px;
+        height: 12px;
         color: var(--chat-error-fg);
         flex-shrink: 0;
     }

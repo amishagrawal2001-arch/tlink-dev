@@ -2104,6 +2104,11 @@ export class ChatTabComponent extends BaseTabComponent {
                 'Content-Type': 'application/json',
                 'x-api-key': settings.apiKey,
                 'anthropic-version': '2026-10-21',
+                // Required by Anthropic for direct browser-origin
+                // requests. Without it the API silently refuses from a
+                // renderer process and the response is empty, which this
+                // code path surfaces as "No response payload returned".
+                'anthropic-dangerous-direct-browser-access': 'true',
             },
             body: JSON.stringify({
                 model: settings.model,
@@ -2640,6 +2645,7 @@ export class ChatTabComponent extends BaseTabComponent {
                 headers = {
                     'x-api-key': apiKey,
                     'anthropic-version': '2026-10-21',
+                    'anthropic-dangerous-direct-browser-access': 'true',
                     'Content-Type': 'application/json',
                 }
             } else {
@@ -3746,6 +3752,7 @@ export class ChatTabComponent extends BaseTabComponent {
                 'Content-Type': 'application/json',
                 'x-api-key': settings.apiKey,
                 'anthropic-version': '2026-10-21',
+                'anthropic-dangerous-direct-browser-access': 'true',
             },
             body: JSON.stringify({
                 model: settings.model,
