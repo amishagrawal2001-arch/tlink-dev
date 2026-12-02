@@ -2667,12 +2667,24 @@ export class ChatTabComponent extends BaseTabComponent {
         if (!content.trim().length) {
             return null
         }
+        // Preserve persisted model/provider/usage so the per-turn token
+        // footer and cost estimate survive chat-history reloads instead
+        // of only showing for the live session.
+        const usage = message.usage && (typeof message.usage.input === 'number' || typeof message.usage.output === 'number')
+            ? {
+                ...(typeof message.usage.input === 'number' ? { input: message.usage.input } : {}),
+                ...(typeof message.usage.output === 'number' ? { output: message.usage.output } : {}),
+            }
+            : undefined
         return {
             id: message.id || generateId(),
             role: message.role,
             label: message.label || (message.role === 'user' ? 'You' : message.role === 'assistant' ? 'Assistant' : 'Error'),
             content,
             ...(message.trust ? { trust: message.trust } : {}),
+            ...(typeof message.model === 'string' ? { model: message.model } : {}),
+            ...(typeof message.provider === 'string' ? { provider: message.provider } : {}),
+            ...(usage ? { usage } : {}),
         }
     }
 
@@ -2701,6 +2713,13 @@ export class ChatTabComponent extends BaseTabComponent {
                 role: message.role,
                 label: message.label,
                 content: message.content,
+                // Keep the metadata the per-turn footer + cost estimate
+                // + trust chip rely on; normalizeChatMessage reads them
+                // back on reload.
+                ...(message.trust ? { trust: message.trust } : {}),
+                ...(message.model ? { model: message.model } : {}),
+                ...(message.provider ? { provider: message.provider } : {}),
+                ...(message.usage ? { usage: message.usage } : {}),
             }))
 
         historyByProfile[profileId] = compactHistory
