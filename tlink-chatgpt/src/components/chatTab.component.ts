@@ -1792,6 +1792,16 @@ export class ChatTabComponent extends BaseTabComponent {
         this.lastProvider = provider
         this.resetProviderDiagnostics()
         this.modelListExpanded = false
+
+        // Flip Agent Mode off automatically when switching to a
+        // provider that can't run it (Anthropic, Gemini). The toggle
+        // used to stay on and quietly fall back to plain chat with a
+        // warning banner — now it matches reality.
+        if (this.agentForm.enabled && !this.supportsAgentProvider(provider)) {
+            this.agentForm.enabled = false
+            this.persistAgentSettings()
+        }
+
         this.refreshEffectiveSettings()
 
         // Opportunistic prefetch: if the new provider already has a key
@@ -2223,6 +2233,22 @@ export class ChatTabComponent extends BaseTabComponent {
 
         if (!this.profiles.length) {
             this.profiles = [this.createProfile('ollama')]
+        }
+
+        // One-shot migration: profiles saved under the old 512 default
+        // cap thinking-capable models at an unusable budget. Nudge any
+        // saved value < 1024 up to the new 2048 default. Persist the
+        // bump so the user doesn't see it drift back next load.
+        let maxTokensBumped = false
+        for (const profile of this.profiles) {
+            if (profile.maxTokens < 1024) {
+                profile.maxTokens = DEFAULT_MAX_TOKENS
+                maxTokensBumped = true
+            }
+        }
+        if (maxTokensBumped) {
+            store.profiles = this.profiles
+            this.config.save()
         }
 
         const activeId = store.activeProfileId || this.profiles[0].id
@@ -3050,7 +3076,7 @@ export class ChatTabComponent extends BaseTabComponent {
 
         switch (settings.provider) {
             case 'anthropic':
-                return this.requestAnthropic(settings)
+                return this.requestAnthropic(settings, onStreamChunk)
             case 'gemini':
                 return this.requestGemini(settings)
             case 'tlink-agentic':
@@ -3749,7 +3775,10 @@ export class ChatTabComponent extends BaseTabComponent {
         return this.handleRawResponse(payloadText)
     }
 
-    private async requestAnthropic (settings: EffectiveChatSettings): Promise<string | null> {
+    private async requestAnthropic (
+        settings: EffectiveChatSettings,
+        onStreamChunk?: (content: string) => void,
+    ): Promise<string | null> {
         const redactor = this.getRedactor(settings)
         const systemPrompt = this.buildEffectiveSystemPrompt(settings.systemPrompt, redactor)
         const payloadText = await this.fetchPayload(`${settings.baseUrl}/messages`, {
@@ -3764,9 +3793,12 @@ export class ChatTabComponent extends BaseTabComponent {
                 // Anthropic's 2026-10-21 /v1/messages rejects temperature
                 // outright ("Extra inputs are not permitted"), so it is
                 // dropped here even though EffectiveChatSettings carries
-                // one.
+                // one. stream:true turns the reply into SSE text_delta
+                // events, which readEventStream handles alongside the
+                // OpenAI shape.
                 model: settings.model,
                 max_tokens: settings.maxTokens,
+                stream: true,
                 system: systemPrompt || undefined,
                 messages: this.getConversationHistory().map(message => ({
                     role: message.role,
@@ -3779,18 +3811,33 @@ export class ChatTabComponent extends BaseTabComponent {
             baseUrl: settings.baseUrl,
             maxRetries: CHAT_REQUEST_MAX_RETRIES,
             timeoutMs: CHAT_REQUEST_TIMEOUT_MS,
+            onStreamChunk,
         })
 
         if (payloadText === null) {
             return null
         }
 
+        // Streamed path: payloadText is the concatenated text_delta
+        // output accumulated by readEventStream, not a JSON envelope.
+        const trimmedStream = payloadText.trim()
+        if (trimmedStream.length && !trimmedStream.startsWith('{')) {
+            return trimmedStream
+        }
+
+        // Empty streamed output means the budget never produced
+        // visible text — almost always the thinking-exhaust case on
+        // opus-5-5/sonnet-5-5. Surface the "raise Max Tokens" hint
+        // instead of silently dropping the turn.
+        if (!trimmedStream.length) {
+            return `The model used all ${settings.maxTokens} output tokens on internal reasoning and didn't produce a visible reply. Raise **Max Tokens** in Settings → Generation (try 4096+) and resend.`
+        }
+
+        // Non-streamed fallback (or whole-JSON body that slipped
+        // through). Same parsing as before.
         try {
             const payload = JSON.parse(payloadText)
             const parts = Array.isArray(payload?.content) ? payload.content : []
-            // Only pull text from blocks explicitly typed as "text".
-            // Thinking blocks include a .signature but no visible text —
-            // never surface those in chat.
             const text = parts
                 .filter((part: { type?: string }) => part?.type === 'text')
                 .map((part: { text?: string }) => part.text)
@@ -3801,17 +3848,10 @@ export class ChatTabComponent extends BaseTabComponent {
                 return text.trim()
             }
 
-            // No visible text came back. The common cause on
-            // thinking-capable models (opus-5-5, sonnet-5-5) is that
-            // the entire max_tokens budget got spent on extended
-            // reasoning — stop_reason=max_tokens + a sole "thinking"
-            // block. Surface a clear message so the user knows to
-            // raise Max Tokens instead of seeing the raw envelope.
             const stopReason = typeof payload?.stop_reason === 'string' ? payload.stop_reason : ''
             const hadThinking = parts.some((part: { type?: string }) => part?.type === 'thinking')
             if (hadThinking && stopReason === 'max_tokens') {
-                const budget = settings.maxTokens
-                return `The model used all ${budget} output tokens on internal reasoning and didn't produce a visible reply. Raise **Max Tokens** in Settings → Generation (try 2048+) and resend.`
+                return `The model used all ${settings.maxTokens} output tokens on internal reasoning and didn't produce a visible reply. Raise **Max Tokens** in Settings → Generation (try 4096+) and resend.`
             }
             if (stopReason === 'max_tokens') {
                 return `Response was cut off at ${settings.maxTokens} tokens. Raise **Max Tokens** in Settings → Generation and resend.`
