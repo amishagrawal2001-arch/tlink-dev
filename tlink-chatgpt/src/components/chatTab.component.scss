@@ -1919,6 +1919,11 @@
     // the viewport. Header stays pinned; the list scrolls.
     max-height: 40vh;
     overflow: hidden;
+    // Do not let the parent flex column compress the panel below its
+    // natural (capped) height — doing so collapses the inner scroll
+    // area to zero and only the header peeks out, leaving the chat
+    // input visually "covering" the suggestions.
+    flex-shrink: 0;
 
     .suggestions-header {
         display: flex;
