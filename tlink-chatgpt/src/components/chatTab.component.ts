@@ -47,8 +47,8 @@ import {
 } from '../utils/connectionIntent.util'
 
 const DEFAULT_OPENAI_MODEL = 'gpt-4o-mini'
-const DEFAULT_GROQ_MODEL = 'llama-3.1-8b-instant'
-const DEFAULT_ANTHROPIC_MODEL = 'claude-3-5-sonnet-20240620'
+const DEFAULT_GROQ_MODEL = 'llama-3.3-70b-versatile'
+const DEFAULT_ANTHROPIC_MODEL = 'claude-sonnet-5-5'
 const DEFAULT_GEMINI_MODEL = 'gemini-1.5-pro'
 // Aligned with tlink-ai-assistant's default so the sidebar and the chat tab
 // pull/expect the same model by default. Users had two plugins fighting over
@@ -58,7 +58,11 @@ const DEFAULT_GEMINI_MODEL = 'gemini-1.5-pro'
 const DEFAULT_OLLAMA_MODEL = 'qwen2.5-coder:3b'
 const DEFAULT_TLINK_AGENTIC_MODEL = 'auto'
 const LEGACY_OLLAMA_MODEL = 'llama3.1:8b-instruct'
-const DEFAULT_MAX_TOKENS = 512
+// 512 was too low for current reasoning-capable models (Claude's
+// extended-thinking budget can swallow the entire reply budget on a
+// single turn — the whole chat renders as raw envelope). 2048 is a
+// safer default that still bounds cost per turn.
+const DEFAULT_MAX_TOKENS = 2048
 const DEFAULT_TEMPERATURE = 0.2
 
 const DEFAULT_OPENAI_BASE_URL = 'https://api.openai.com/v1'
@@ -95,7 +99,57 @@ interface ChatMessage {
     label: string
     content: string
     trust?: MessageTrust
+    usage?: {
+        input?: number
+        output?: number
+    }
+    // Model id captured at response time so cost estimates can look
+    // up pricing without depending on the currently-selected profile
+    // (which might have changed since this message was sent).
+    model?: string
+    provider?: string
 }
+
+// Provider-model pricing per 1M tokens (USD, input/output). Rates are
+// published-list approximations as of 2026; actual charges depend on
+// account tier, promotions and caching. Keys are substring matches,
+// longest wins. Missing -> no cost shown, not $0.00.
+const PRICING_PER_MTOK: Array<{ match: RegExp; input: number; output: number }> = [
+    // Anthropic
+    { match: /claude-opus-5/i, input: 15, output: 75 },
+    { match: /claude-sonnet-5/i, input: 3, output: 15 },
+    { match: /claude-haiku-5/i, input: 0.80, output: 4 },
+    { match: /claude-fable-5/i, input: 3, output: 15 },
+    { match: /claude-opus-4/i, input: 15, output: 75 },
+    { match: /claude-sonnet-4/i, input: 3, output: 15 },
+    { match: /claude-haiku-4/i, input: 0.80, output: 4 },
+    { match: /claude-3-5-sonnet/i, input: 3, output: 15 },
+    { match: /claude-3-5-haiku/i, input: 0.80, output: 4 },
+    { match: /claude-3-opus/i, input: 15, output: 75 },
+    // OpenAI
+    { match: /^gpt-4\.1(-mini|-nano)?$|^gpt-4\.1-mini|^gpt-4\.1-nano/i, input: 2, output: 8 },
+    { match: /^gpt-4\.1\b/i, input: 2, output: 8 },
+    { match: /^gpt-4o-mini/i, input: 0.15, output: 0.60 },
+    { match: /^gpt-4o/i, input: 2.50, output: 10 },
+    { match: /^gpt-4-turbo/i, input: 10, output: 30 },
+    { match: /^gpt-3\.5/i, input: 0.50, output: 1.50 },
+    { match: /^o3-mini/i, input: 1.10, output: 4.40 },
+    { match: /^o1-mini/i, input: 3, output: 12 },
+    { match: /^o1\b/i, input: 15, output: 60 },
+    // Groq (approx, often lower than published cloud rates)
+    { match: /openai\/gpt-oss-120b/i, input: 0.15, output: 0.60 },
+    { match: /openai\/gpt-oss-20b/i, input: 0.10, output: 0.40 },
+    { match: /llama-3\.3-70b/i, input: 0.59, output: 0.79 },
+    { match: /llama-3\.1-8b/i, input: 0.05, output: 0.08 },
+    { match: /qwen\/qwen3\.[68]/i, input: 0.20, output: 0.60 },
+    { match: /allam-2-7b/i, input: 0.05, output: 0.08 },
+    // Gemini
+    { match: /gemini-2\.5-pro/i, input: 1.25, output: 10 },
+    { match: /gemini-2\.5-flash/i, input: 0.30, output: 2.50 },
+    { match: /gemini-2\.0-flash/i, input: 0.075, output: 0.30 },
+    { match: /gemini-1\.5-pro/i, input: 1.25, output: 5 },
+    { match: /gemini-1\.5-flash/i, input: 0.075, output: 0.30 },
+]
 
 interface ChatProfile {
     id: string
@@ -142,6 +196,10 @@ interface ProviderDefinition {
     defaultBaseUrl: string
     requiresApiKey: boolean
     envPrefix: string
+    // Static well-known model ids, shown in the Model datalist even before
+    // the live /models probe runs (or when it needs an API key the user
+    // hasn't entered yet). Live results merge in and take precedence.
+    knownModels?: string[]
 }
 
 interface EnvOverrides {
@@ -181,6 +239,10 @@ interface NetworkAssistantSettings {
     role: string
     includeLastOutput: boolean
     allowCommandRun: boolean
+    // When false, skip the "Run command in selected terminal?" dialog.
+    // High-risk commands still prompt regardless, because an un-reviewable
+    // high-risk send is the kind of foot-gun that shouldn't have a toggle.
+    requireConfirmation: boolean
     dryRunCommandMode: boolean
     autoTroubleshootAfterCommand: boolean
     allowlistByVariant: CommandAllowlist
@@ -264,6 +326,7 @@ const NETWORK_ASSISTANT_DEFAULTS: NetworkAssistantSettings = {
     role: '',
     includeLastOutput: true,
     allowCommandRun: true,
+    requireConfirmation: true,
     dryRunCommandMode: false,
     autoTroubleshootAfterCommand: true,
     allowlistByVariant: {},
@@ -740,6 +803,10 @@ const PROVIDER_BY_ID: Record<ChatProvider, ProviderDefinition> = {
         defaultBaseUrl: DEFAULT_OPENAI_BASE_URL,
         requiresApiKey: true,
         envPrefix: 'OPENAI',
+        knownModels: [
+            'gpt-4o', 'gpt-4o-mini', 'gpt-4.1', 'gpt-4.1-mini', 'gpt-4.1-nano',
+            'o1', 'o1-mini', 'o3-mini', 'gpt-4-turbo', 'gpt-3.5-turbo',
+        ],
     },
     'openai-compatible': {
         id: 'openai-compatible',
@@ -756,6 +823,18 @@ const PROVIDER_BY_ID: Record<ChatProvider, ProviderDefinition> = {
         defaultBaseUrl: DEFAULT_GROQ_BASE_URL,
         requiresApiKey: true,
         envPrefix: 'GROQ',
+        // Groq rotates its catalog fast — these are the ids most likely
+        // to still be alive as a seed. The live /models probe overrides
+        // them as soon as an API key is present, and a soft warning
+        // flags a selected model that isn't in the live list.
+        knownModels: [
+            'llama-3.3-70b-versatile',
+            'gemma2-9b-it',
+            'deepseek-r1-distill-llama-70b',
+            'qwen-qwq-32b',
+            'meta-llama/llama-4-scout-17b-16e-instruct',
+            'meta-llama/llama-4-maverick-17b-128e-instruct',
+        ],
     },
     anthropic: {
         id: 'anthropic',
@@ -764,6 +843,13 @@ const PROVIDER_BY_ID: Record<ChatProvider, ProviderDefinition> = {
         defaultBaseUrl: DEFAULT_ANTHROPIC_BASE_URL,
         requiresApiKey: true,
         envPrefix: 'ANTHROPIC',
+        knownModels: [
+            'claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5',
+            'claude-fable-5-2',
+            'claude-opus-4-5', 'claude-sonnet-4-5', 'claude-haiku-4-5',
+            'claude-3-5-sonnet-20241022', 'claude-3-5-haiku-20241022',
+            'claude-3-opus-20240229',
+        ],
     },
     gemini: {
         id: 'gemini',
@@ -772,6 +858,10 @@ const PROVIDER_BY_ID: Record<ChatProvider, ProviderDefinition> = {
         defaultBaseUrl: DEFAULT_GEMINI_BASE_URL,
         requiresApiKey: true,
         envPrefix: 'GEMINI',
+        knownModels: [
+            'gemini-2.5-pro', 'gemini-2.5-flash', 'gemini-2.0-flash',
+            'gemini-1.5-pro', 'gemini-1.5-flash', 'gemini-1.5-flash-8b',
+        ],
     },
     ollama: {
         id: 'ollama',
@@ -852,6 +942,7 @@ export class ChatTabComponent extends BaseTabComponent {
     @HostBinding('style.--chat-panel-bg') chatPanelBg = 'var(--theme-bg-more-2)'
     @HostBinding('style.--chat-input-bg') chatInputBg = 'var(--theme-bg)'
     @HostBinding('style.--chat-input-fg') chatInputFg = 'var(--chat-fg)'
+    @HostBinding('style.--chat-accent') chatAccent = 'var(--theme-primary)'
     @HostBinding('style.--chat-user-bg') chatUserBg = 'var(--theme-primary)'
     @HostBinding('style.--chat-user-fg') chatUserFg = 'var(--theme-primary-fg)'
     @HostBinding('style.--chat-assistant-bg') chatAssistantBg = 'var(--theme-bg-more)'
@@ -863,11 +954,36 @@ export class ChatTabComponent extends BaseTabComponent {
     @ViewChild('draftInput') draftInputRef?: ElementRef<HTMLTextAreaElement>
     @ViewChild('activitySearch') activitySearchRef?: ElementRef<HTMLInputElement>
     @ViewChild('terminalSelect') terminalSelectRef?: ElementRef<HTMLSelectElement>
+    @ViewChild('profileNameInput') profileNameInputRef?: ElementRef<HTMLInputElement>
+    @ViewChild('modelChipsContainer') modelChipsContainerRef?: ElementRef<HTMLElement>
 
     messages: ChatMessage[] = []
     draft = ''
+
+    // Prompt history for ↑/↓ recall in the input. Capped so a
+    // marathon session doesn't eat memory. promptHistoryStash holds
+    // whatever the user was typing before they hit ↑, so the newest
+    // ↓ step restores it.
+    private promptHistory: string[] = []
+    private promptHistoryCursor = -1
+    private promptHistoryStash = ''
+    private static readonly PROMPT_HISTORY_LIMIT = 50
     sending = false
     showSettings = false
+    // Collapsed state: drawer slides off-screen, leaving only its
+    // left-edge handle visible so the user can bring it back without
+    // fully closing it (and losing dirty-state context).
+    settingsCollapsed = false
+    // Which tab the settings drawer shows. Lets the three cards
+    // (AI Provider / Network Context / Quick Questions) coexist without
+    // the user scrolling through all of them to find the one they want.
+    activeSettingsTab: 'provider' | 'context' | 'shortcuts' = 'provider'
+    // Dirty-tracking baselines. JSON snapshot of the form at the last
+    // save (or at open). The footer bar + per-tab dot indicator compare
+    // the current form against this baseline to detect unsaved edits.
+    // Shortcuts auto-saves so it never contributes to a dirty state.
+    private providerBaseline = ''
+    private contextBaseline = ''
 
     profiles: ChatProfile[] = []
     activeProfileId = ''
@@ -963,6 +1079,35 @@ export class ChatTabComponent extends BaseTabComponent {
     remoteModelsByProvider: Record<string, string[]> = {}
     remoteModelsLoading: Record<string, boolean> = {}
     remoteModelsError: Record<string, string> = {}
+    // Parallel map of per-model metadata from the /models probe —
+    // context_window, owned_by, max_completion_tokens. Powers the chip
+    // tooltip so users can compare models without leaving the picker.
+    // Keyed by provider id → model id → { ... }.
+    remoteModelsMetaByProvider: Record<string, Record<string, {
+        context?: number
+        maxOut?: number
+        ownedBy?: string
+    }>> = {}
+
+    // Persistent per-provider blacklist of ids the server told us we
+    // can't use (decommissioned, terms-locked, no chat completions,
+    // not in this account). Written to the chat store, hydrated on
+    // load — so the picker never re-surfaces a known-bad id after a
+    // restart. Users can clear it from Settings if they ever regain
+    // access to a model (not exposed yet; see Clear-blacklist TODO).
+    modelBlacklist: Record<string, string[]> = {}
+
+    // Set by fetchPayload's model-rejection path, read by Test Connection
+    // so the badge surfaces "<model>: has been decommissioned" instead
+    // of the generic "No response payload returned" that silent:true
+    // otherwise collapses to.
+    private lastRequestFailureReason = ''
+
+    // Per-turn token usage captured from the stream (Anthropic's
+    // message_delta or OpenAI's include_usage final chunk). Written
+    // to the newly-appended assistant message so the usage line
+    // persists with the chat history, not just the last turn.
+    private lastResponseUsage?: { input?: number, output?: number }
 
     private activeTerminal?: BaseTerminalTabComponent<any>
     private terminalOutputSubscription?: Subscription
@@ -987,6 +1132,7 @@ export class ChatTabComponent extends BaseTabComponent {
         private profilesService: ProfilesService,
         private passwordStorage: PasswordStorageService,
         private sanitizer: DomSanitizer,
+        private hostElement: ElementRef<HTMLElement>,
         injector: Injector,
     ) {
         super(injector)
@@ -1170,6 +1316,13 @@ export class ChatTabComponent extends BaseTabComponent {
             }
             return
         }
+        // Ctrl+, / Cmd+, toggles the Settings drawer — matches the
+        // Preferences convention used by most Mac apps and VS Code.
+        if ((event.ctrlKey || event.metaKey) && event.key === ',') {
+            event.preventDefault()
+            this.toggleSettings()
+            return
+        }
         if (event.key !== '/' || event.ctrlKey || event.metaKey || event.altKey) {
             return
         }
@@ -1197,6 +1350,17 @@ export class ChatTabComponent extends BaseTabComponent {
         if (!prompt || this.sending) {
             return
         }
+        // Push into recall history (dedupe immediate repeats, cap at
+        // PROMPT_HISTORY_LIMIT). Cursor reset so the next ↑ opens
+        // fresh from the newest entry.
+        if (this.promptHistory[this.promptHistory.length - 1] !== prompt) {
+            this.promptHistory.push(prompt)
+            if (this.promptHistory.length > ChatTabComponent.PROMPT_HISTORY_LIMIT) {
+                this.promptHistory.shift()
+            }
+        }
+        this.promptHistoryCursor = -1
+        this.promptHistoryStash = ''
         this.draft = ''
         if (this.draftInputRef?.nativeElement) {
             this.draftInputRef.nativeElement.value = ''
@@ -1331,12 +1495,111 @@ export class ChatTabComponent extends BaseTabComponent {
         if (event.key === 'Enter' && !event.shiftKey) {
             event.preventDefault()
             this.send()
+            return
+        }
+        // ↑/↓ recall previous prompts when the caret is at the edge of
+        // the textarea — matches most shell/chat conventions. Doesn't
+        // interfere with multi-line editing: the arrow key only steals
+        // focus when there's nothing to the (up-arrow: above, down-
+        // arrow: below) in the draft.
+        const target = event.target as HTMLTextAreaElement | null
+        if (!target || !this.promptHistory.length) { return }
+        const atTop = target.selectionStart === 0 && target.selectionEnd === 0
+        const atBottom = target.selectionStart === target.value.length
+            && target.selectionEnd === target.value.length
+        if (event.key === 'ArrowUp' && atTop) {
+            event.preventDefault()
+            this.recallPrompt(-1)
+        } else if (event.key === 'ArrowDown' && atBottom) {
+            event.preventDefault()
+            this.recallPrompt(1)
         }
     }
 
     onDraftInput (event: Event): void {
         const target = event.target as HTMLTextAreaElement | null
         this.draft = target?.value ?? ''
+        // User edits reset the recall cursor so the next ↑ starts from
+        // the newest entry again.
+        this.promptHistoryCursor = -1
+    }
+
+    /**
+     * Walk through promptHistory with ↑/↓. direction=-1 goes older,
+     * +1 goes newer. At the end of the newer walk, restores the draft
+     * from before recall started.
+     */
+    private recallPrompt (direction: -1 | 1): void {
+        if (!this.promptHistory.length) { return }
+        if (this.promptHistoryCursor === -1) {
+            this.promptHistoryStash = this.draft
+            this.promptHistoryCursor = direction === -1 ? this.promptHistory.length - 1 : -1
+        } else {
+            this.promptHistoryCursor += direction
+        }
+        if (this.promptHistoryCursor < 0) {
+            this.promptHistoryCursor = -1
+            this.draft = this.promptHistoryStash
+            return
+        }
+        if (this.promptHistoryCursor >= this.promptHistory.length) {
+            this.promptHistoryCursor = this.promptHistory.length - 1
+        }
+        this.draft = this.promptHistory[this.promptHistoryCursor]
+        // Move caret to end after recall.
+        setTimeout(() => {
+            const el = this.draftInputRef?.nativeElement
+            if (el) { el.selectionStart = el.selectionEnd = el.value.length }
+        }, 0)
+    }
+
+    /**
+     * Resend the user prompt that preceded a specific error message.
+     * The error entry is removed; a fresh assistant turn runs. If no
+     * user prompt is found before the error, do nothing.
+     */
+    retryErrorMessage (errorId: string): void {
+        if (this.sending) { return }
+        const errorIdx = this.messages.findIndex(m => m.id === errorId && m.role === 'error')
+        if (errorIdx === -1) { return }
+        let userIdx = -1
+        for (let i = errorIdx - 1; i >= 0; i--) {
+            if (this.messages[i].role === 'user') { userIdx = i; break }
+        }
+        if (userIdx === -1) { return }
+        const prompt = this.messages[userIdx].content
+        this.messages = this.messages.slice(0, userIdx)
+        this.scheduleChatHistoryPersist()
+        this.draft = prompt
+        void this.send()
+    }
+
+    /**
+     * Drop the last assistant message and resend its originating user
+     * prompt. Useful when the answer was off-target or truncated and
+     * the user wants another spin without retyping.
+     */
+    regenerateLastResponse (): void {
+        if (this.sending) { return }
+        // Find the last assistant message and the user message that
+        // preceded it.
+        let lastAssistantIdx = -1
+        for (let i = this.messages.length - 1; i >= 0; i--) {
+            if (this.messages[i].role === 'assistant') { lastAssistantIdx = i; break }
+        }
+        if (lastAssistantIdx === -1) { return }
+        let userIdx = -1
+        for (let i = lastAssistantIdx - 1; i >= 0; i--) {
+            if (this.messages[i].role === 'user') { userIdx = i; break }
+        }
+        if (userIdx === -1) { return }
+        const prompt = this.messages[userIdx].content
+        // Drop the assistant message (and the user message — send() will
+        // re-append it) so the new turn replaces, not stacks.
+        this.messages = this.messages.slice(0, userIdx)
+        this.scheduleChatHistoryPersist()
+        this.draft = prompt
+        void this.send()
     }
 
     clear (): void {
@@ -1604,17 +1867,99 @@ export class ChatTabComponent extends BaseTabComponent {
     toggleSettings (): void {
         this.showSettings = !this.showSettings
         if (this.showSettings) {
+            // Re-opening always expands the drawer; leaving it closed
+            // in a collapsed state would be confusing on next open.
+            this.settingsCollapsed = false
             this.loadProfiles()
+            this.captureContextBaseline()
         }
     }
 
+    toggleSettingsCollapsed (): void {
+        this.settingsCollapsed = !this.settingsCollapsed
+    }
+
+    // Dedicated close — the drawer's X calls this instead of
+    // toggleSettings so a stray double-fire can't reopen it.
+    closeSettings (): void {
+        this.showSettings = false
+    }
+
+    // Arrow-key tab navigation per WAI-ARIA tabs pattern.
+    onTabKeydown (event: KeyboardEvent): void {
+        const order: Array<'provider' | 'context' | 'shortcuts'> = ['provider', 'context', 'shortcuts']
+        const current = order.indexOf(this.activeSettingsTab)
+        let next = current
+        if (event.key === 'ArrowRight') {
+            next = (current + 1) % order.length
+        } else if (event.key === 'ArrowLeft') {
+            next = (current - 1 + order.length) % order.length
+        } else if (event.key === 'Home') {
+            next = 0
+        } else if (event.key === 'End') {
+            next = order.length - 1
+        } else {
+            return
+        }
+        event.preventDefault()
+        this.activeSettingsTab = order[next]
+    }
+
+    // Footer's Save dispatches to the current tab's save handler.
+    // Shortcuts auto-saves so the footer is hidden there.
+    saveActiveTab (): void {
+        if (this.activeSettingsTab === 'provider') {
+            this.saveSettings()
+        } else if (this.activeSettingsTab === 'context') {
+            this.saveNetworkSettings()
+        }
+    }
+
+    discardActiveTab (): void {
+        if (this.activeSettingsTab === 'provider') {
+            this.discardProviderChanges()
+        } else if (this.activeSettingsTab === 'context') {
+            this.discardContextChanges()
+        }
+    }
+
+    get activeTabDirty (): boolean {
+        if (this.activeSettingsTab === 'provider') {
+            return this.isProviderDirty
+        }
+        if (this.activeSettingsTab === 'context') {
+            return this.isContextDirty
+        }
+        return false
+    }
+
     onProfileChange (): void {
+        // Guard against silent data loss: switching profile mid-edit used
+        // to wipe profileForm with no warning, even though the footer bar
+        // declared "Unsaved changes." If dirty, confirm; cancel reverts
+        // the dropdown selection.
+        const previousProfileId = this.profileForm.id
+        if (previousProfileId && previousProfileId !== this.activeProfileId
+            && (this.isProviderDirty || this.isContextDirty)) {
+            const ok = window.confirm('You have unsaved changes on this profile. Discard and switch?')
+            if (!ok) {
+                this.activeProfileId = previousProfileId
+                return
+            }
+        }
         this.loadActiveProfileForm()
         this.loadActivityFilters(this.activeProfileId)
         this.loadChatHistory(this.activeProfileId)
         this.resetProviderDiagnostics()
+        this.modelListExpanded = false
+        this.apiKeyVisible = false
         this.persistProfiles()
         this.refreshEffectiveSettings()
+        // Context baseline captures profileForm.systemPrompt, so it has
+        // to re-snapshot on every profile switch — otherwise the Context
+        // tab compares the new profile against the old baseline and
+        // wrongly declares itself dirty.
+        this.captureContextBaseline()
     }
 
     onProviderChange (): void {
@@ -1622,10 +1967,12 @@ export class ChatTabComponent extends BaseTabComponent {
         const nextDefinition = getProviderDefinition(provider)
         const previousDefinition = getProviderDefinition(this.lastProvider)
 
-        const modelValue = this.profileForm.model.trim()
-        if (!modelValue || modelValue === previousDefinition.defaultModel) {
-            this.profileForm.model = nextDefinition.defaultModel
-        }
+        // Switching provider nearly always means the old model id is
+        // meaningless on the new one (Ollama tag names, OpenAI gpt-*,
+        // Anthropic claude-*, Groq llama-* all have their own
+        // namespaces). Always snap to the new provider's default; the
+        // user picks a different one from the live chip list if needed.
+        this.profileForm.model = nextDefinition.defaultModel
 
         const baseValue = this.profileForm.baseUrl.trim()
         const normalizedBase = normalizeBaseUrl(baseValue, previousDefinition.defaultBaseUrl)
@@ -1633,9 +1980,28 @@ export class ChatTabComponent extends BaseTabComponent {
             this.profileForm.baseUrl = nextDefinition.defaultBaseUrl
         }
 
+        // API keys are per-provider — a Groq key sent to OpenAI 401s with
+        // no hint that the key is for the wrong provider. Clear on any
+        // real change-of-provider; leaves blank fields alone.
+        if (provider !== this.lastProvider && this.profileForm.apiKey) {
+            this.profileForm.apiKey = ''
+        }
+
         this.profileForm.provider = provider
         this.lastProvider = provider
         this.resetProviderDiagnostics()
+        this.modelListExpanded = false
+        this.apiKeyVisible = false
+
+        // Flip Agent Mode off automatically when switching to a
+        // provider that can't run it (Anthropic, Gemini). The toggle
+        // used to stay on and quietly fall back to plain chat with a
+        // warning banner — now it matches reality.
+        if (this.agentForm.enabled && !this.supportsAgentProvider(provider)) {
+            this.agentForm.enabled = false
+            this.persistAgentSettings()
+        }
+
         this.refreshEffectiveSettings()
 
         // Opportunistic prefetch: if the new provider already has a key
@@ -1716,11 +2082,15 @@ export class ChatTabComponent extends BaseTabComponent {
         if (this.redactionPreviewVisible) {
             this.updateRedactionPreview()
         }
+        this.captureContextBaseline()
     }
 
     addProfile (): void {
-        const provider = normalizeProvider(this.profileForm.provider)
-        const newProfile = this.createProfile(provider)
+        // Always seed a new profile with the local, no-API-key provider
+        // (Ollama) so + Add has a predictable starting point regardless of
+        // what the Provider dropdown was last set to on the active profile.
+        // The user can switch the Provider from the dropdown afterward.
+        const newProfile = this.createProfile('ollama')
         this.profiles = [...this.profiles, newProfile]
         this.activeProfileId = newProfile.id
         this.profileForm = { ...newProfile }
@@ -1730,6 +2100,17 @@ export class ChatTabComponent extends BaseTabComponent {
         this.resetProviderDiagnostics()
         this.persistProfiles('Chat profile added')
         this.refreshEffectiveSettings()
+        this.captureProviderBaseline()
+        // Drop focus into Profile Name with the auto-generated name
+        // pre-selected, so the user can immediately type a custom name
+        // instead of hunting for the field and clearing it first.
+        setTimeout(() => {
+            const input = this.profileNameInputRef?.nativeElement
+            if (input) {
+                input.focus()
+                input.select()
+            }
+        }, 0)
     }
 
     deleteProfile (): void {
@@ -1755,6 +2136,12 @@ export class ChatTabComponent extends BaseTabComponent {
         this.resetProviderDiagnostics()
         this.persistProfiles('Chat profile removed')
         this.refreshEffectiveSettings()
+        // Form was just overwritten with nextProfile — rebaseline both
+        // tabs so the footer doesn't show a phantom "Unsaved changes"
+        // for a profile the user hasn't touched.
+        this.captureProviderBaseline()
+        this.captureContextBaseline()
+        this.modelListExpanded = false
     }
 
     saveSettings (): void {
@@ -1776,11 +2163,87 @@ export class ChatTabComponent extends BaseTabComponent {
         this.resetProviderDiagnostics()
         this.persistProfiles('Chat profile saved')
         this.refreshEffectiveSettings()
+        this.captureProviderBaseline()
+        this.captureContextBaseline()
     }
 
     clearApiKey (): void {
         this.profileForm.apiKey = ''
         this.saveSettings()
+    }
+
+    /**
+     * Copy all profiles to the clipboard as pretty-printed JSON so the
+     * user can back them up or move them to another workstation. Each
+     * entry carries name/provider/model/baseUrl/temperature/maxTokens —
+     * api keys are stripped so the export isn't a secrets leak.
+     */
+    async exportProfiles (): Promise<void> {
+        const scrubbed = this.profiles.map(profile => ({
+            name: profile.name,
+            provider: profile.provider,
+            model: profile.model,
+            baseUrl: profile.baseUrl,
+            systemPrompt: profile.systemPrompt,
+            temperature: profile.temperature,
+            maxTokens: profile.maxTokens,
+        }))
+        const json = JSON.stringify({ version: 1, profiles: scrubbed }, null, 2)
+        try {
+            this.platform.setClipboard({ text: json })
+            this.notifications.notice(`Copied ${scrubbed.length} profile(s) to clipboard (API keys not included)`)
+        } catch (err) {
+            this.notifications.error(`Export failed: ${String(err)}`)
+        }
+    }
+
+    /**
+     * Read clipboard JSON and merge profiles. Existing profiles with
+     * the same name are skipped so re-importing is idempotent and
+     * won't silently overwrite a key the user set on the destination
+     * machine.
+     */
+    async importProfiles (): Promise<void> {
+        let text = ''
+        try {
+            text = await navigator.clipboard.readText()
+        } catch (err) {
+            this.notifications.error(`Clipboard read failed: ${String(err)}`)
+            return
+        }
+        if (!text.trim()) {
+            this.notifications.error('Clipboard is empty')
+            return
+        }
+        let parsed: unknown
+        try {
+            parsed = JSON.parse(text)
+        } catch {
+            this.notifications.error('Clipboard does not contain valid JSON')
+            return
+        }
+        const list = (parsed as { profiles?: unknown[] })?.profiles
+        if (!Array.isArray(list)) {
+            this.notifications.error('Clipboard JSON has no "profiles" array')
+            return
+        }
+        const existingNames = new Set(this.profiles.map(p => p.name))
+        let added = 0
+        let skipped = 0
+        for (const raw of list) {
+            if (!raw || typeof raw !== 'object') { skipped += 1; continue }
+            const incoming = raw as Partial<ChatProfile>
+            if (!incoming.name || existingNames.has(incoming.name)) { skipped += 1; continue }
+            const normalized = this.normalizeProfile(incoming)
+            this.profiles = [...this.profiles, normalized]
+            existingNames.add(normalized.name)
+            added += 1
+        }
+        if (added) {
+            this.persistProfiles(`Imported ${added} profile(s)${skipped ? `, skipped ${skipped} duplicate/invalid` : ''}`)
+        } else {
+            this.notifications.notice(`Nothing imported (${skipped} duplicate/invalid)`)
+        }
     }
 
     getProviderLabel (provider: ChatProvider): string {
@@ -1883,6 +2346,7 @@ export class ChatTabComponent extends BaseTabComponent {
             headers.Authorization = `Bearer ${settings.apiKey}`
         }
 
+        this.lastRequestFailureReason = ''
         const payloadText = await this.fetchPayload(`${settings.baseUrl}/chat/completions`, {
             method: 'POST',
             headers,
@@ -1904,7 +2368,7 @@ export class ChatTabComponent extends BaseTabComponent {
         })
 
         if (!payloadText) {
-            throw new Error('No response payload returned')
+            throw new Error(this.lastRequestFailureReason || 'No response payload returned')
         }
 
         try {
@@ -1921,17 +2385,25 @@ export class ChatTabComponent extends BaseTabComponent {
     }
 
     private async runAnthropicDiagnostics (settings: EffectiveChatSettings): Promise<string> {
+        this.lastRequestFailureReason = ''
         const payloadText = await this.fetchPayload(`${settings.baseUrl}/messages`, {
             method: 'POST',
             headers: {
                 'Content-Type': 'application/json',
                 'x-api-key': settings.apiKey,
-                'anthropic-version': '2023-06-01',
+                'anthropic-version': '2026-10-21',
+                // Required by Anthropic for direct browser-origin
+                // requests. Without it the API silently refuses from a
+                // renderer process and the response is empty, which this
+                // code path surfaces as "No response payload returned".
+                'anthropic-dangerous-direct-browser-access': 'true',
             },
             body: JSON.stringify({
+                // Anthropic's 2026-10-21 /v1/messages rejects temperature
+                // ("Extra inputs are not permitted"). Only pass the
+                // fields the current API spec accepts.
                 model: settings.model,
                 max_tokens: 12,
-                temperature: 0,
                 messages: [{ role: 'user', content: 'Reply with the single word OK.' }],
             }),
         }, {
@@ -1944,7 +2416,7 @@ export class ChatTabComponent extends BaseTabComponent {
         })
 
         if (!payloadText) {
-            throw new Error('No response payload returned')
+            throw new Error(this.lastRequestFailureReason || 'No response payload returned')
         }
 
         try {
@@ -1968,6 +2440,7 @@ export class ChatTabComponent extends BaseTabComponent {
     private async runGeminiDiagnostics (settings: EffectiveChatSettings): Promise<string> {
         const queryKey = settings.apiKey ? `?key=${encodeURIComponent(settings.apiKey)}` : ''
         const url = `${settings.baseUrl}/models/${encodeURIComponent(settings.model)}:generateContent${queryKey}`
+        this.lastRequestFailureReason = ''
         const payloadText = await this.fetchPayload(url, {
             method: 'POST',
             headers: {
@@ -1990,7 +2463,7 @@ export class ChatTabComponent extends BaseTabComponent {
         })
 
         if (!payloadText) {
-            throw new Error('No response payload returned')
+            throw new Error(this.lastRequestFailureReason || 'No response payload returned')
         }
 
         try {
@@ -2036,15 +2509,124 @@ export class ChatTabComponent extends BaseTabComponent {
             this.profiles = [this.createProfile('ollama')]
         }
 
+        // One-shot migration: profiles saved under the old 512 default
+        // cap thinking-capable models at an unusable budget. Nudge any
+        // saved value < 1024 up to the new 2048 default. Persist the
+        // bump so the user doesn't see it drift back next load.
+        let maxTokensBumped = false
+        for (const profile of this.profiles) {
+            if (profile.maxTokens < 1024) {
+                profile.maxTokens = DEFAULT_MAX_TOKENS
+                maxTokensBumped = true
+            }
+        }
+        if (maxTokensBumped) {
+            store.profiles = this.profiles
+            this.config.save()
+        }
+
         const activeId = store.activeProfileId || this.profiles[0].id
         this.activeProfileId = this.findProfile(activeId) ? activeId : this.profiles[0].id
         this.loadActiveProfileForm()
+
+        // Hydrate the per-provider model blacklist so a decommissioned
+        // or terms-locked id the user hit last session doesn't come
+        // back on this session's first /models probe.
+        const rawBlacklist = (store as Record<string, unknown>).modelBlacklist
+        if (rawBlacklist && typeof rawBlacklist === 'object') {
+            const next: Record<string, string[]> = {}
+            for (const [provider, list] of Object.entries(rawBlacklist)) {
+                if (Array.isArray(list)) {
+                    next[provider] = list.filter((v): v is string => typeof v === 'string')
+                }
+            }
+            this.modelBlacklist = next
+        }
+
+        // Warm the live-models cache on load when the active cloud
+        // profile already has an API key. Without this the first Test
+        // Connection after reload has no replacement to swap into if
+        // the saved model is dead, and the "Switched to X" message
+        // silently loses its suffix. Fire-and-forget.
+        const activeProvider = this.profileForm.provider
+        if (activeProvider !== 'ollama'
+            && activeProvider !== 'gemini'
+            && this.profileForm.apiKey?.trim()) {
+            void this.refreshModelsForCurrentProvider()
+        }
     }
 
     private loadActiveProfileForm (): void {
         const active = this.getActiveProfile()
         this.profileForm = { ...active }
         this.lastProvider = active.provider
+        this.captureProviderBaseline()
+    }
+
+    // Capture the current form as the clean baseline. Called on open, on
+    // active-profile switch, and after every successful save.
+    private captureProviderBaseline (): void {
+        this.providerBaseline = JSON.stringify(this.profileForm)
+    }
+
+    private captureContextBaseline (): void {
+        this.contextBaseline = JSON.stringify({
+            network: this.networkForm,
+            agent: this.agentForm,
+            allowlistText: this.allowlistText,
+            systemPrompt: this.profileForm.systemPrompt,
+        })
+    }
+
+    get isProviderDirty (): boolean {
+        return this.providerBaseline !== '' && this.providerBaseline !== JSON.stringify(this.profileForm)
+    }
+
+    get isContextDirty (): boolean {
+        if (this.contextBaseline === '') { return false }
+        return this.contextBaseline !== JSON.stringify({
+            network: this.networkForm,
+            agent: this.agentForm,
+            allowlistText: this.allowlistText,
+            systemPrompt: this.profileForm.systemPrompt,
+        })
+    }
+
+    // Snap the form back to the last-saved baseline, discarding edits.
+    discardProviderChanges (): void {
+        if (!this.providerBaseline) { return }
+        try {
+            this.profileForm = JSON.parse(this.providerBaseline) as ChatProfile
+            this.lastProvider = this.profileForm.provider
+            this.resetProviderDiagnostics()
+        } catch {
+            // Baseline was malformed somehow; fall back to the last saved
+            // profile on disk so the user isn't left with a broken form.
+            this.loadActiveProfileForm()
+        }
+        // Env hints, API-key placeholder and Test-Connection endpoint
+        // are all derived state — recompute so discarding a Provider
+        // switch doesn't leave them pointing at the discarded provider.
+        this.refreshEffectiveSettings()
+        this.modelListExpanded = false
+    }
+
+    discardContextChanges (): void {
+        if (!this.contextBaseline) { return }
+        try {
+            const snapshot = JSON.parse(this.contextBaseline) as {
+                network: typeof this.networkForm
+                agent: typeof this.agentForm
+                allowlistText: string
+                systemPrompt: string
+            }
+            this.networkForm = { ...snapshot.network }
+            this.agentForm = { ...snapshot.agent }
+            this.allowlistText = snapshot.allowlistText
+            this.profileForm.systemPrompt = snapshot.systemPrompt
+        } catch {
+            // Baseline parse failed; leave fields as-is.
+        }
     }
 
     private persistProfiles (noticeMessage?: string): void {
@@ -2202,12 +2784,261 @@ export class ChatTabComponent extends BaseTabComponent {
     }
 
     /**
-     * Current provider's cached remote-model list, for the pug template's
-     * datalist binding. Empty array means "nothing fetched yet" and the
-     * Model input stays plain free-text.
+     * Label for a profile in the Active profile dropdown. Avoids the
+     * "Ollama (Local) (Ollama (Local))" nesting that happens when the
+     * user never renamed a profile — profile.name defaults to the
+     * provider's display label on creation, so appending it a second
+     * time reads as a typo.
+     *
+     * For the ACTIVE profile the label follows the live profileForm so
+     * the dropdown reflects an unsaved rename or provider switch the
+     * user can see in the fields below — otherwise the label can say
+     * "myprofile1 (Ollama)" while the Provider dropdown already shows
+     * OpenAI, which looks like a bug.
+     */
+    formatProfileOptionLabel (profile: ChatProfile): string {
+        const source = profile.id === this.activeProfileId
+            ? { name: this.profileForm.name, provider: this.profileForm.provider }
+            : { name: profile.name, provider: profile.provider }
+        const providerLabel = getProviderDefinition(source.provider).label
+        if (!source.name || source.name === providerLabel) {
+            return providerLabel
+        }
+        // When the name already carries the provider label as a prefix
+        // (eg "Ollama (Local) 2" — the duplicate-name pattern that
+        // createProfileName builds), skip the trailing parenthetical so
+        // we don't render "Ollama (Local) 2 (Ollama (Local))".
+        if (source.name.startsWith(providerLabel)) {
+            return source.name
+        }
+        return `${source.name} (${providerLabel})`
+    }
+
+    /**
+     * Current provider's Model-picker suggestions, for the pug template's
+     * datalist binding. When a live /models probe has returned results,
+     * it IS the truth — surfacing extra ids from the static knownModels
+     * seed would re-expose models the account can't actually use (Groq
+     * decommissions models and ties catalog access to account tier).
+     * Falls back to the static seed only when there is no live list yet.
      */
     get currentProviderRemoteModels (): string[] {
-        return this.remoteModelsByProvider[this.profileForm.provider] ?? []
+        const remote = this.remoteModelsByProvider[this.profileForm.provider] ?? []
+        if (remote.length) { return remote }
+        return getProviderDefinition(this.profileForm.provider).knownModels ?? []
+    }
+
+    // Collapsible-chip picker state (see .model-suggest in the pug).
+    modelListExpanded = false
+    // Index of the chip that has keyboard focus. -1 == none. Used by
+    // arrow-key navigation inside the chip list.
+    modelListFocusedIndex = -1
+
+    // "Eye" toggle on the API Key field so users can verify what they
+    // pasted. Resets to hidden on every profile/provider switch.
+    apiKeyVisible = false
+
+    /**
+     * "Live" when the remote /models probe has returned results for the
+     * current provider; "Known" when only the static knownModels list is
+     * available. Empty when there is nothing to show (handled by the
+     * surrounding *ngIf).
+     */
+    get modelListSourceLabel (): string {
+        const remote = this.remoteModelsByProvider[this.profileForm.provider] ?? []
+        if (remote.length) { return 'live' }
+        const known = getProviderDefinition(this.profileForm.provider).knownModels ?? []
+        return known.length ? 'known' : ''
+    }
+
+    /**
+     * Fill the Model field from a suggestion chip. Closes the picker so
+     * the user doesn't have to.
+     */
+    selectSuggestedModel (name: string): void {
+        this.profileForm.model = name
+        this.modelListExpanded = false
+        this.modelListFocusedIndex = -1
+    }
+
+    /**
+     * One-line token usage for a message footer. Empty when the
+     * stream never emitted usage (older providers, non-OpenAI-compat
+     * shims that drop stream_options, etc.) so the footer stays
+     * invisible.
+     */
+    formatMessageUsage (message: ChatMessage): string {
+        const usage = message.usage
+        if (!usage) { return '' }
+        const parts: string[] = []
+        if (typeof usage.input === 'number') { parts.push(`${usage.input.toLocaleString()} in`) }
+        if (typeof usage.output === 'number') { parts.push(`${usage.output.toLocaleString()} out`) }
+        const cost = this.estimateMessageCost(message)
+        if (cost) { parts.push(cost) }
+        return parts.join(' · ')
+    }
+
+    /**
+     * Rough per-turn cost in USD. Returns a "$0.0042"-style string or
+     * '' when we don't have usage or a pricing entry for the model.
+     * Ollama/tlink-agentic return '' because they're local/free.
+     */
+    private estimateMessageCost (message: ChatMessage): string {
+        const { usage, model, provider } = message
+        if (!usage || !model) { return '' }
+        if (provider === 'ollama') { return '' }
+        const rate = PRICING_PER_MTOK.find(entry => entry.match.test(model))
+        if (!rate) { return '' }
+        const inCost = (usage.input ?? 0) * rate.input / 1_000_000
+        const outCost = (usage.output ?? 0) * rate.output / 1_000_000
+        const total = inCost + outCost
+        if (total <= 0) { return '' }
+        // Format: $0.0042 for <$0.01, else $0.42 / $4.20 / $42.
+        if (total < 0.01) { return `$${total.toFixed(4)}` }
+        if (total < 1) { return `$${total.toFixed(3)}` }
+        return `$${total.toFixed(2)}`
+    }
+
+    /**
+     * Running session total across all assistant messages that carry
+     * usage. Powers the small chip in the context row.
+     */
+    get sessionCostEstimate (): string {
+        let total = 0
+        for (const message of this.messages) {
+            if (message.role !== 'assistant' || !message.usage || !message.model) { continue }
+            if (message.provider === 'ollama') { continue }
+            const rate = PRICING_PER_MTOK.find(entry => entry.match.test(message.model!))
+            if (!rate) { continue }
+            total += (message.usage.input ?? 0) * rate.input / 1_000_000
+            total += (message.usage.output ?? 0) * rate.output / 1_000_000
+        }
+        if (total <= 0) { return '' }
+        if (total < 0.01) { return `$${total.toFixed(4)}` }
+        if (total < 1) { return `$${total.toFixed(3)}` }
+        return `$${total.toFixed(2)}`
+    }
+
+    /**
+     * Tooltip text for a model chip — the model id plus any metadata
+     * the /models probe surfaced. Format: id \n owner \n ctx N (max
+     * M out). Falls back to just the id when no metadata is cached.
+     */
+    modelChipTooltip (name: string): string {
+        const meta = this.remoteModelsMetaByProvider[this.profileForm.provider]?.[name]
+        if (!meta) { return name }
+        const lines: string[] = [name]
+        if (meta.ownedBy) { lines.push(meta.ownedBy) }
+        if (meta.context) {
+            const ctx = `ctx ${meta.context.toLocaleString()}`
+            if (meta.maxOut) {
+                lines.push(`${ctx} · max ${meta.maxOut.toLocaleString()} out`)
+            } else {
+                lines.push(ctx)
+            }
+        }
+        return lines.join('\n')
+    }
+
+    /**
+     * Open/close the chip picker. On open, scrolls focus to the
+     * currently-selected model so arrow keys start from the right
+     * place.
+     */
+    toggleModelList (): void {
+        this.modelListExpanded = !this.modelListExpanded
+        if (this.modelListExpanded) {
+            const models = this.currentProviderRemoteModels
+            const current = models.indexOf(this.profileForm.model)
+            this.modelListFocusedIndex = current >= 0 ? current : 0
+            setTimeout(() => {
+                this.modelChipsContainerRef?.nativeElement?.focus()
+            }, 0)
+        } else {
+            this.modelListFocusedIndex = -1
+        }
+    }
+
+    /**
+     * Arrow / Enter / Escape navigation inside the expanded chip grid.
+     * Keeps focus visible via the .is-focused class so users can pick a
+     * model without the mouse.
+     */
+    onModelChipKeydown (event: KeyboardEvent): void {
+        const models = this.currentProviderRemoteModels
+        if (!models.length) { return }
+
+        const commit = (): void => {
+            const target = event.target as HTMLElement | null
+            target?.closest('.model-suggest-chips')
+                ?.querySelector(`[data-chip-index="${this.modelListFocusedIndex}"]`)
+                ?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+        }
+
+        switch (event.key) {
+            case 'ArrowRight':
+            case 'ArrowDown':
+                event.preventDefault()
+                this.modelListFocusedIndex = Math.min(models.length - 1, Math.max(0, this.modelListFocusedIndex + 1))
+                commit()
+                return
+            case 'ArrowLeft':
+            case 'ArrowUp':
+                event.preventDefault()
+                this.modelListFocusedIndex = Math.max(0, this.modelListFocusedIndex - 1)
+                commit()
+                return
+            case 'Home':
+                event.preventDefault()
+                this.modelListFocusedIndex = 0
+                commit()
+                return
+            case 'End':
+                event.preventDefault()
+                this.modelListFocusedIndex = models.length - 1
+                commit()
+                return
+            case 'Enter':
+            case ' ':
+                if (this.modelListFocusedIndex >= 0) {
+                    event.preventDefault()
+                    this.selectSuggestedModel(models[this.modelListFocusedIndex])
+                }
+                return
+            case 'Escape':
+                event.preventDefault()
+                this.modelListExpanded = false
+                this.modelListFocusedIndex = -1
+                return
+        }
+    }
+
+    /**
+     * True when a live /models probe has returned results for the
+     * current provider AND the selected model isn't in that list. We
+     * only flag this once we have live truth — the static knownModels
+     * seed is best-effort and shouldn't drive warnings. Ollama has its
+     * own "not installed" warning further down.
+     */
+    get selectedModelNotInLiveList (): boolean {
+        if (this.profileForm.provider === 'ollama') { return false }
+        const remote = this.remoteModelsByProvider[this.profileForm.provider] ?? []
+        if (!remote.length) { return false }
+        const model = this.profileForm.model.trim()
+        if (!model) { return false }
+        return !remote.includes(model)
+    }
+
+    /**
+     * Switch to the first model in the live list — one click out of the
+     * "selected model was decommissioned" hole without the user having
+     * to scan 20+ model ids.
+     */
+    pickFirstLiveModel (): void {
+        const remote = this.remoteModelsByProvider[this.profileForm.provider] ?? []
+        if (remote.length) {
+            this.profileForm.model = remote[0]
+        }
     }
 
     /** True while a /models probe is in flight for the current provider. */
@@ -2279,7 +3110,8 @@ export class ChatTabComponent extends BaseTabComponent {
                 endpoint = `${rootBase}/v1/models`
                 headers = {
                     'x-api-key': apiKey,
-                    'anthropic-version': '2023-06-01',
+                    'anthropic-version': '2026-10-21',
+                    'anthropic-dangerous-direct-browser-access': 'true',
                     'Content-Type': 'application/json',
                 }
             } else {
@@ -2299,11 +3131,41 @@ export class ChatTabComponent extends BaseTabComponent {
                 throw new Error(`HTTP ${res.status}: ${text.substring(0, 200)}`)
             }
             const data = await res.json()
-            const raw: string[] = Array.isArray(data?.data)
-                ? data.data.map((m: any) => m?.id).filter((id: unknown): id is string => typeof id === 'string' && id.trim().length > 0)
+            // Drop anything the /models endpoint includes that isn't a
+            // chat-completion model, or the user picks a Whisper (STT),
+            // Orpheus/PlayAI (TTS), llama-guard / prompt-guard /
+            // safeguard (classifier) or similar from the picker and
+            // chat requests 400 with "does not support chat
+            // completions". Also drop active=false entries (Groq marks
+            // deprecated models this way). "guard" alone covers
+            // llama-guard, llama-prompt-guard-*, gpt-oss-safeguard-*,
+            // and anything future with the same role.
+            const nonChatPattern = /whisper|\btts\b|orpheus|playai|guard|moderation|embed(?:ding)?s?\b|dall-?e|stable-diffusion|realtime|\baudio\b|image-?gen/i
+            const blacklist = new Set(this.modelBlacklist[provider] ?? [])
+            const filtered: any[] = Array.isArray(data?.data)
+                ? data.data.filter((m: any) => {
+                    if (typeof m?.id !== 'string' || !m.id.trim()) { return false }
+                    if (m.active === false) { return false }
+                    if (nonChatPattern.test(m.id)) { return false }
+                    if (blacklist.has(m.id)) { return false }
+                    return true
+                })
                 : []
-            const unique = Array.from(new Set(raw)).sort()
+            const unique = Array.from(new Set(filtered.map((m: any) => m.id as string))).sort()
             this.remoteModelsByProvider[provider] = unique
+            // Capture per-id metadata for the chip tooltip. Groq and
+            // newer Anthropic revisions include context_window /
+            // max_completion_tokens / owned_by; providers that don't
+            // simply leave entries sparse.
+            const meta: Record<string, { context?: number, maxOut?: number, ownedBy?: string }> = {}
+            for (const m of filtered) {
+                meta[m.id] = {
+                    context: typeof m.context_window === 'number' ? m.context_window : undefined,
+                    maxOut: typeof m.max_completion_tokens === 'number' ? m.max_completion_tokens : undefined,
+                    ownedBy: typeof m.owned_by === 'string' ? m.owned_by : undefined,
+                }
+            }
+            this.remoteModelsMetaByProvider[provider] = meta
             this.notifications.notice(`Loaded ${unique.length} ${getProviderDefinition(provider).label} models`)
         } catch (err) {
             const message = err instanceof Error ? err.message : String(err)
@@ -2568,7 +3430,14 @@ export class ChatTabComponent extends BaseTabComponent {
     }
 
     private getEffectiveSettings (): EffectiveChatSettings {
-        const activeProfile = this.getActiveProfile()
+        // Prefer the live profileForm over the saved copy — the user
+        // expects a Provider switch, model change, or API-key paste to
+        // take effect for Test Connection, labels, and the chat request
+        // itself without clicking Save first. Fall back to the stored
+        // profile only when the form got out of sync.
+        const activeProfile = this.profileForm.id === this.activeProfileId
+            ? this.profileForm
+            : this.getActiveProfile()
         const provider = normalizeProvider(activeProfile.provider)
         const providerDefinition = getProviderDefinition(provider)
         const envOverrides = this.getEnvOverrides(provider)
@@ -2652,7 +3521,7 @@ export class ChatTabComponent extends BaseTabComponent {
 
         switch (settings.provider) {
             case 'anthropic':
-                return this.requestAnthropic(settings)
+                return this.requestAnthropic(settings, onStreamChunk)
             case 'gemini':
                 return this.requestGemini(settings)
             case 'tlink-agentic':
@@ -3314,6 +4183,10 @@ export class ChatTabComponent extends BaseTabComponent {
             temperature: settings.temperature,
             max_tokens: settings.maxTokens,
             stream: true,
+            // OpenAI/Groq only emit usage in a streamed response when
+            // stream_options.include_usage is true. Ollama and some
+            // compatibility shims ignore this field, which is fine.
+            stream_options: { include_usage: true },
             messages: this.buildOpenAiMessages(systemPrompt, redactor),
         }
         const intent = this.normalizeAgentIntent(this.agentForm.intent)
@@ -3351,7 +4224,10 @@ export class ChatTabComponent extends BaseTabComponent {
         return this.handleRawResponse(payloadText)
     }
 
-    private async requestAnthropic (settings: EffectiveChatSettings): Promise<string | null> {
+    private async requestAnthropic (
+        settings: EffectiveChatSettings,
+        onStreamChunk?: (content: string) => void,
+    ): Promise<string | null> {
         const redactor = this.getRedactor(settings)
         const systemPrompt = this.buildEffectiveSystemPrompt(settings.systemPrompt, redactor)
         const payloadText = await this.fetchPayload(`${settings.baseUrl}/messages`, {
@@ -3359,12 +4235,19 @@ export class ChatTabComponent extends BaseTabComponent {
             headers: {
                 'Content-Type': 'application/json',
                 'x-api-key': settings.apiKey,
-                'anthropic-version': '2023-06-01',
+                'anthropic-version': '2026-10-21',
+                'anthropic-dangerous-direct-browser-access': 'true',
             },
             body: JSON.stringify({
+                // Anthropic's 2026-10-21 /v1/messages rejects temperature
+                // outright ("Extra inputs are not permitted"), so it is
+                // dropped here even though EffectiveChatSettings carries
+                // one. stream:true turns the reply into SSE text_delta
+                // events, which readEventStream handles alongside the
+                // OpenAI shape.
                 model: settings.model,
                 max_tokens: settings.maxTokens,
-                temperature: settings.temperature,
+                stream: true,
                 system: systemPrompt || undefined,
                 messages: this.getConversationHistory().map(message => ({
                     role: message.role,
@@ -3377,22 +4260,50 @@ export class ChatTabComponent extends BaseTabComponent {
             baseUrl: settings.baseUrl,
             maxRetries: CHAT_REQUEST_MAX_RETRIES,
             timeoutMs: CHAT_REQUEST_TIMEOUT_MS,
+            onStreamChunk,
         })
 
         if (payloadText === null) {
             return null
         }
 
+        // Streamed path: payloadText is the concatenated text_delta
+        // output accumulated by readEventStream, not a JSON envelope.
+        const trimmedStream = payloadText.trim()
+        if (trimmedStream.length && !trimmedStream.startsWith('{')) {
+            return trimmedStream
+        }
+
+        // Empty streamed output means the budget never produced
+        // visible text — almost always the thinking-exhaust case on
+        // opus-5-5/sonnet-5-5. Surface the "raise Max Tokens" hint
+        // instead of silently dropping the turn.
+        if (!trimmedStream.length) {
+            return `The model used all ${settings.maxTokens} output tokens on internal reasoning and didn't produce a visible reply. Raise **Max Tokens** in Settings → Generation (try 4096+) and resend.`
+        }
+
+        // Non-streamed fallback (or whole-JSON body that slipped
+        // through). Same parsing as before.
         try {
             const payload = JSON.parse(payloadText)
             const parts = Array.isArray(payload?.content) ? payload.content : []
             const text = parts
+                .filter((part: { type?: string }) => part?.type === 'text')
                 .map((part: { text?: string }) => part.text)
                 .filter((part: string | undefined) => typeof part === 'string' && part.trim().length)
                 .join('\n')
 
             if (text.trim().length) {
                 return text.trim()
+            }
+
+            const stopReason = typeof payload?.stop_reason === 'string' ? payload.stop_reason : ''
+            const hadThinking = parts.some((part: { type?: string }) => part?.type === 'thinking')
+            if (hadThinking && stopReason === 'max_tokens') {
+                return `The model used all ${settings.maxTokens} output tokens on internal reasoning and didn't produce a visible reply. Raise **Max Tokens** in Settings → Generation (try 4096+) and resend.`
+            }
+            if (stopReason === 'max_tokens') {
+                return `Response was cut off at ${settings.maxTokens} tokens. Raise **Max Tokens** in Settings → Generation and resend.`
             }
         } catch {
             // fall through to raw text
@@ -3521,6 +4432,11 @@ export class ChatTabComponent extends BaseTabComponent {
                     continue
                 }
 
+                // Fetch itself threw (network, CORS, DNS, TLS). Expose
+                // the specific error so silent:true callers (Test
+                // Connection) can show "Failed to fetch: ..." instead
+                // of the generic "No response payload returned."
+                this.lastRequestFailureReason = `Network error: ${String(err)}`
                 this.reportRequestFailure(`Chat request failed: ${String(err)}`, context?.silent, String(err))
                 return null
             }
@@ -3546,6 +4462,7 @@ export class ChatTabComponent extends BaseTabComponent {
                 }
                 if (abortReason === 'timeout') {
                     const detail = `Request timed out after ${Math.round(timeoutMs / 1000)}s`
+                    this.lastRequestFailureReason = detail
                     this.reportRequestFailure(detail, context?.silent)
                     return null
                 }
@@ -3556,6 +4473,7 @@ export class ChatTabComponent extends BaseTabComponent {
                     continue
                 }
 
+                this.lastRequestFailureReason = `Response read failed: ${String(err)}`
                 this.reportRequestFailure(`Chat request failed: ${String(err)}`, context?.silent, String(err))
                 return null
             }
@@ -3589,8 +4507,59 @@ export class ChatTabComponent extends BaseTabComponent {
                     continue
                 }
 
+                // Model-level rejections (decommissioned, not accessible
+                // on this account, no chat completion support, terms
+                // not accepted) will never succeed on retry with the
+                // same model. Strip the model from the live suggestion
+                // list AND the persisted per-provider blacklist AND
+                // clear it from profileForm — otherwise Test Connection
+                // and the next chat request keep sending the dead id.
+                // If a live list has a replacement, swap in the first
+                // entry so the user has a working default.
+                const modelRejection = this.extractModelRejection(payloadText, response.status)
+                if (modelRejection && context?.provider && context.provider !== 'ollama') {
+                    this.pruneRemoteModel(context.provider, context.model)
+                    this.blacklistRemoteModel(context.provider, context.model)
+                    const replacement = this.remoteModelsByProvider[context.provider]?.[0] ?? ''
+                    const activeIsThisProvider = this.profileForm.provider === context.provider
+                        && this.profileForm.model === context.model
+                    if (activeIsThisProvider) {
+                        this.profileForm.model = replacement
+                    }
+                    // Kick off a live /models probe in the background
+                    // if we don't have one yet, so the NEXT Test or
+                    // chat has a real list to pick from. Only for
+                    // providers whose active profile matches the
+                    // request context (otherwise the key may not match).
+                    if (!this.remoteModelsByProvider[context.provider]?.length
+                        && activeIsThisProvider
+                        && !this.remoteModelsLoading[context.provider]) {
+                        void this.refreshModelsForCurrentProvider()
+                    }
+                    cleanupAttempt()
+                    this.activeRequestAbortReason = null
+                    const suffix = replacement
+                        ? `. Switched to ${replacement}.`
+                        : '. Loading model list — try Test Connection again.'
+                    const combined = `${context.model}: ${modelRejection}${suffix}`
+                    // Expose the specific reason to callers that passed
+                    // silent:true (Test Connection) so their badge shows
+                    // the real cause instead of a generic failure.
+                    this.lastRequestFailureReason = combined
+                    this.reportRequestFailure(
+                        combined,
+                        context?.silent,
+                        errorMessage,
+                    )
+                    return null
+                }
+
                 cleanupAttempt()
                 this.activeRequestAbortReason = null
+                // Non-model-rejection HTTP error (401 bad key, 403
+                // forbidden, 429 rate limit, 5xx). Make the body
+                // readable in the Test Connection badge too.
+                this.lastRequestFailureReason = `HTTP ${response.status}: ${errorMessage.substring(0, 300)}`
                 this.reportRequestFailure(errorMessage, context?.silent, errorMessage)
                 return null
             }
@@ -3609,6 +4578,124 @@ export class ChatTabComponent extends BaseTabComponent {
         }
         this.appendMessage('error', message)
         this.notifications.error('Chat request failed', detail ?? message)
+    }
+
+    /**
+     * Sniff a chat-completions error payload for the common "this model
+     * can't be used at all" cases. Returns a short human message when
+     * one is found; null for everything else (retry-worthy, network,
+     * malformed request, etc.). Covers OpenAI/Groq (`model_*` codes
+     * plus prose), Anthropic (`not_found_error` / `invalid_request_error`
+     * with "model" in the message) and Gemini.
+     */
+    private extractModelRejection (payloadText: string, status: number): string | null {
+        if (status !== 400 && status !== 403 && status !== 404) { return null }
+        const text = payloadText.toLowerCase()
+        if (text.includes('model_decommissioned') || text.includes('has been decommissioned')) {
+            return 'has been decommissioned'
+        }
+        if (text.includes('model_terms_required') || text.includes('requires terms acceptance')) {
+            return 'requires terms acceptance (open the provider console to accept)'
+        }
+        if (text.includes('does not support chat completions')) {
+            return 'does not support chat completions'
+        }
+        if (text.includes('model_not_found')
+            || text.includes('does not exist')
+            || text.includes('do not have access')
+            || text.includes('not found for api version')
+            // Anthropic 404 shape: {"type":"error","error":{"type":"not_found_error","message":"model: claude-X not found"}}
+            || (text.includes('not_found_error') && text.includes('model'))
+            || /not found|no such model|unknown model|model.*unavailable/.test(text)) {
+            return 'is not available on this account'
+        }
+        return null
+    }
+
+    /**
+     * Remove a model id from a provider's cached /models results so the
+     * picker and dirty-fallback state stop surfacing it. Does nothing
+     * when the provider has no cached list yet.
+     */
+    private pruneRemoteModel (provider: string, model: string): void {
+        const remote = this.remoteModelsByProvider[provider]
+        if (!Array.isArray(remote)) { return }
+        const next = remote.filter(name => name !== model)
+        if (next.length !== remote.length) {
+            this.remoteModelsByProvider[provider] = next
+        }
+    }
+
+    /**
+     * Blacklisted ids for the current provider, for the pug template's
+     * "cleared earlier" row.
+     */
+    get currentProviderBlacklist (): string[] {
+        return this.modelBlacklist[this.profileForm.provider] ?? []
+    }
+
+    /**
+     * Remove a single id from the persisted per-provider blacklist —
+     * the chip comes back on the next /models probe (one is fired
+     * right away so the user sees the change land).
+     */
+    unblacklistModel (model: string): void {
+        const provider = this.profileForm.provider
+        const current = this.modelBlacklist[provider]
+        if (!Array.isArray(current)) { return }
+        const next = current.filter(name => name !== model)
+        if (next.length === current.length) { return }
+        if (next.length) {
+            this.modelBlacklist[provider] = next
+        } else {
+            delete this.modelBlacklist[provider]
+        }
+        try {
+            const store = this.getChatStore() as Record<string, unknown>
+            store.modelBlacklist = this.modelBlacklist
+            this.config.save()
+        } catch {
+            // Non-fatal.
+        }
+        void this.refreshModelsForCurrentProvider()
+    }
+
+    /**
+     * Wipe every blacklisted id for the current provider in one go.
+     * Same persistence + re-probe as unblacklistModel.
+     */
+    clearBlacklist (): void {
+        const provider = this.profileForm.provider
+        if (!this.modelBlacklist[provider]?.length) { return }
+        delete this.modelBlacklist[provider]
+        try {
+            const store = this.getChatStore() as Record<string, unknown>
+            store.modelBlacklist = this.modelBlacklist
+            this.config.save()
+        } catch {
+            // Non-fatal.
+        }
+        void this.refreshModelsForCurrentProvider()
+    }
+
+    /**
+     * Add a model id to the persisted per-provider blacklist, so next
+     * session's /models probe won't re-surface it. Idempotent, saves
+     * to the chat store.
+     */
+    private blacklistRemoteModel (provider: string, model: string): void {
+        if (!provider || !model) { return }
+        const current = new Set(this.modelBlacklist[provider] ?? [])
+        if (current.has(model)) { return }
+        current.add(model)
+        this.modelBlacklist[provider] = Array.from(current)
+        try {
+            const store = this.getChatStore() as Record<string, unknown>
+            store.modelBlacklist = this.modelBlacklist
+            this.config.save()
+        } catch {
+            // Non-fatal: in-memory blacklist still protects this session.
+        }
     }
 
     private shouldRetryStatus (status: number): boolean {
@@ -3632,6 +4719,29 @@ export class ChatTabComponent extends BaseTabComponent {
         const decoder = new TextDecoder()
         let buffer = ''
         let output = ''
+        // Reset per-request so the previous turn's numbers don't leak.
+        this.lastResponseUsage = undefined
+
+        const captureUsage = (payload: any): void => {
+            // OpenAI shape: { usage: { prompt_tokens, completion_tokens } }
+            // Anthropic shape: { usage: { input_tokens, output_tokens } }
+            const u = payload?.usage
+            if (!u) { return }
+            const inTokens = typeof u.prompt_tokens === 'number' ? u.prompt_tokens
+                : typeof u.input_tokens === 'number' ? u.input_tokens
+                    : undefined
+            const outTokens = typeof u.completion_tokens === 'number' ? u.completion_tokens
+                : typeof u.output_tokens === 'number' ? u.output_tokens
+                    : undefined
+            if (inTokens === undefined && outTokens === undefined) { return }
+            const existing = this.lastResponseUsage ?? {}
+            this.lastResponseUsage = {
+                input: inTokens ?? existing.input,
+                // Anthropic emits output_tokens incrementally in each
+                // message_delta — the last one wins, which is correct.
+                output: outTokens ?? existing.output,
+            }
+        }
 
         while (true) {
             const { done, value } = await reader.read()
@@ -3658,6 +4768,10 @@ export class ChatTabComponent extends BaseTabComponent {
                             output += delta
                             onStreamChunk?.(output)
                         }
+                        captureUsage(payload)
+                        // Anthropic nests usage under message in
+                        // message_start; look there too.
+                        if (payload?.message) { captureUsage(payload.message) }
                     } catch {
                         // Ignore malformed chunks and keep going.
                     }
@@ -3772,7 +4886,7 @@ export class ChatTabComponent extends BaseTabComponent {
         }
         this.messages = [...this.messages, entry]
         if (role === 'assistant' && (options?.parseCommands ?? true) && content.trim().length) {
-            this.suggestedCommands = this.parseSuggestedCommands(content)
+            this.mergeSuggestedCommands(this.parseSuggestedCommands(content))
         }
         if (options?.persist !== false) {
             this.scheduleChatHistoryPersist()
@@ -3801,7 +4915,7 @@ export class ChatTabComponent extends BaseTabComponent {
         if (parseCommands) {
             const message = this.messages.find(item => item.id === id)
             if (message?.role === 'assistant') {
-                this.suggestedCommands = this.parseSuggestedCommands(message.content)
+                this.mergeSuggestedCommands(this.parseSuggestedCommands(message.content))
             }
         }
         this.scheduleChatHistoryPersist()
@@ -3921,6 +5035,7 @@ export class ChatTabComponent extends BaseTabComponent {
         store.networkAssistant.role = normalized.role
         store.networkAssistant.includeLastOutput = !!normalized.includeLastOutput
         store.networkAssistant.allowCommandRun = !!normalized.allowCommandRun
+        store.networkAssistant.requireConfirmation = !!normalized.requireConfirmation
         store.networkAssistant.dryRunCommandMode = !!normalized.dryRunCommandMode
         store.networkAssistant.autoTroubleshootAfterCommand = !!normalized.autoTroubleshootAfterCommand
         store.networkAssistant.allowlistByVariant = normalized.allowlistByVariant
@@ -4072,13 +5187,35 @@ export class ChatTabComponent extends BaseTabComponent {
         return value.replace(/\x1b\[[0-9;]*[a-zA-Z]/g, '')
     }
 
+    /**
+     * Replace {device}, {osVersion}, {variant}, {vendor} tokens in a
+     * system prompt with the current Network Context values. A token
+     * whose field is empty resolves to '' so the user can safely
+     * template something like "You're on {device} running {osVersion}"
+     * without worrying about dangling placeholders. Also supports
+     * {profile} for the current chat profile name.
+     */
+    private expandPromptVariables (text: string): string {
+        const vars: Record<string, string> = {
+            device: this.networkForm.deviceLabel.trim(),
+            osVersion: this.networkForm.osVersion.trim(),
+            variant: this.getVariantLabel(this.networkForm.variant),
+            vendor: this.getVendorLabel(this.networkForm.vendor),
+            site: this.networkForm.site.trim(),
+            role: this.networkForm.role.trim(),
+            profile: this.profileForm.name,
+            model: this.profileForm.model,
+        }
+        return text.replace(/\{([a-zA-Z]+)\}/g, (match, key) => vars[key] ?? match)
+    }
+
     private buildEffectiveSystemPrompt (
         basePrompt: string,
         redactor?: (value: string) => string,
     ): string {
         const parts: string[] = []
         if (basePrompt.trim().length) {
-            parts.push(basePrompt.trim())
+            parts.push(this.expandPromptVariables(basePrompt.trim()))
         }
         if (this.networkForm.enabled) {
             parts.push(this.buildNetworkSystemPrompt())
@@ -4828,10 +5965,29 @@ export class ChatTabComponent extends BaseTabComponent {
             } else {
                 const partial = this.messages.find(message => message.id === assistantMessageId)
                 if (partial?.content.trim().length) {
-                    this.updateMessageContent(assistantMessageId, partial.content, true)
+                    // Mark the salvaged partial so the user can see
+                    // the response was cut short rather than finished
+                    // — retry via Regenerate recovers the full one.
+                    const marker = this.activeRequestAbortReason === 'cancelled'
+                        ? '\n\n_— stopped —_'
+                        : '\n\n_— response truncated (stream interrupted) —_'
+                    const salvaged = partial.content.trimEnd() + marker
+                    this.updateMessageContent(assistantMessageId, salvaged, true)
                 } else {
                     this.removeMessageById(assistantMessageId)
                 }
+            }
+            // Stamp the assistant message with the per-turn token
+            // usage + model + provider captured from the stream, so
+            // the usage/cost footer survives chat-history reloads
+            // instead of only showing for the live turn (and so cost
+            // estimates use the model that actually answered, not
+            // whatever the user switched to since).
+            const target = this.messages.find(message => message.id === assistantMessageId)
+            if (target) {
+                if (this.lastResponseUsage) { target.usage = this.lastResponseUsage }
+                target.model = this.profileForm.model
+                target.provider = this.profileForm.provider
             }
         } finally {
             this.sending = false
@@ -5987,7 +7143,43 @@ export class ChatTabComponent extends BaseTabComponent {
         this.parseTimeout = window.setTimeout(() => {
             this.parseTimeout = undefined
             this.parsedSummary = this.buildParsedSummary()
+            this.autoDetectDeviceInfo()
         }, 300)
+    }
+
+    /**
+     * Sniff captured terminal output for banner-style device
+     * identifiers (JUNOS version, EVO marker, prompt hostname,
+     * hostname-derived model) and fill the Network Context fields the
+     * user hasn't set yet. Never clobbers values the user has typed —
+     * we only write into an empty field.
+     */
+    private autoDetectDeviceInfo (): void {
+        const text = this.terminalOutput
+        if (!text) { return }
+
+        // JUNOS 25.2X100-D20.6-EVO (Linux 5.15.164) → osVersion +
+        // variant hint. Works for banner, `show version`, and the
+        // "Device Info" section that `appendTerminalOutput` captures.
+        const junos = /\bJUNOS\s+([0-9][\w.\-]*)/i.exec(text)
+        if (junos && !this.networkForm.osVersion.trim()) {
+            this.networkForm.osVersion = junos[1]
+        }
+        if (junos) {
+            // JUNOS string implies a Juniper device.
+            this.networkForm.vendor = 'juniper'
+            // EVO is a distinct variant in the dropdown.
+            if (junos[1].toUpperCase().includes('EVO') && this.networkForm.variant === 'junos') {
+                this.networkForm.variant = 'evo'
+            }
+        }
+
+        // Hostname from a trailing prompt like
+        // "root@la-q5130-05:~#" or "la-q5130-05>"
+        const prompt = /(?:^|\n)[^\n]*?@?([a-z][a-z0-9-]{2,})[>:#$]/mi.exec(text)
+        if (prompt && !this.networkForm.deviceLabel.trim()) {
+            this.networkForm.deviceLabel = prompt[1]
+        }
     }
 
     private buildParsedSummary (): string {
@@ -6395,6 +7587,76 @@ export class ChatTabComponent extends BaseTabComponent {
         this.suggestedCommandsCollapsed = false
     }
 
+    /**
+     * Merge newly-parsed suggestions into the existing list, deduping
+     * by command text. Earlier replacements would wipe the panel on a
+     * follow-up turn that didn't itself emit commands; keeping the
+     * list sticky means the user can still review the previous set
+     * without scrolling back.
+     */
+    private mergeSuggestedCommands (incoming: SuggestedCommand[]): void {
+        if (!incoming.length) { return }
+        const existing = new Set(this.suggestedCommands.map(s => s.command))
+        const additions = incoming.filter(s => !existing.has(s.command))
+        if (!additions.length) { return }
+        this.suggestedCommands = [...this.suggestedCommands, ...additions]
+    }
+
+    /**
+     * Copy the current chat as a self-contained markdown transcript
+     * to the clipboard: `You:` / `<Assistant model>:` sections, with
+     * per-turn token/cost stamps. Easy to paste into tickets or share.
+     */
+    async exportChatAsMarkdown (): Promise<void> {
+        if (!this.messages.length) {
+            this.notifications.notice('Nothing to export yet.')
+            return
+        }
+        const lines: string[] = [
+            `# AI Chat — ${new Date().toISOString().slice(0, 16).replace('T', ' ')}`,
+            '',
+            `Profile: ${this.profileForm.name} · ${this.profileForm.provider} · ${this.profileForm.model}`,
+            '',
+        ]
+        for (const message of this.messages) {
+            if (message.role === 'user') {
+                lines.push('## You', '', message.content, '')
+            } else if (message.role === 'assistant') {
+                const header = message.model
+                    ? `## Assistant (${message.model})`
+                    : '## Assistant'
+                lines.push(header, '', message.content, '')
+                const stats = this.formatMessageUsage(message)
+                if (stats) { lines.push(`_${stats}_`, '') }
+            } else {
+                lines.push('## Error', '', '```', message.content, '```', '')
+            }
+        }
+        const sessionCost = this.sessionCostEstimate
+        if (sessionCost) {
+            lines.push('---', `Session total: **${sessionCost}**`, '')
+        }
+        try {
+            this.platform.setClipboard({ text: lines.join('\n') })
+            this.notifications.notice(`Copied ${this.messages.length} message(s) to clipboard`)
+        } catch (err) {
+            this.notifications.error(`Export failed: ${String(err)}`)
+        }
+    }
+
+    /**
+     * Context-chip handler: reveal the suggestions panel (expand if
+     * collapsed) and scroll it into view. The user can then interact
+     * with the commands without hunting for the panel.
+     */
+    revealSuggestedCommands (): void {
+        this.suggestedCommandsCollapsed = false
+        setTimeout(() => {
+            const el = this.hostElement.nativeElement.querySelector('.chat-suggestions')
+            el?.scrollIntoView({ block: 'end', behavior: 'smooth' })
+        }, 0)
+    }
+
     getRunBlockReason (suggestion: SuggestedCommand): string {
         if (!this.networkForm.allowCommandRun) {
             return '"Allow command run" is off - enable it in the Network Context card.'
@@ -6447,22 +7709,29 @@ export class ChatTabComponent extends BaseTabComponent {
             this.notifications.error(`Selected terminal (${terminal.title || 'unnamed'}) is not connected. Reconnect it and retry.`)
             return false
         }
-        const response = await this.platform.showMessageBox({
-            type: 'warning',
-            message: 'Run command in selected terminal?',
-            detail: [
-                `Risk: ${risk.toUpperCase()}`,
-                reason ? `Safety note: ${reason}` : 'Safety note: Command passed allowlist checks.',
-                '',
-                prepared,
-            ].join('\n'),
-            buttons: ['Run once', 'Cancel'],
-            defaultId: 0,
-            cancelId: 1,
-        })
-        if (response.response !== 0) {
-            this.notifications.notice('Run cancelled.')
-            return false
+        // Skip the confirm dialog only when the user has explicitly
+        // opted out AND the command isn't high-risk. High-risk sends
+        // always prompt — an un-reviewable high-risk send is the kind
+        // of foot-gun that doesn't deserve a toggle.
+        const needsConfirm = this.networkForm.requireConfirmation || risk === 'high'
+        if (needsConfirm) {
+            const response = await this.platform.showMessageBox({
+                type: 'warning',
+                message: 'Run command in selected terminal?',
+                detail: [
+                    `Risk: ${risk.toUpperCase()}`,
+                    reason ? `Safety note: ${reason}` : 'Safety note: Command passed allowlist checks.',
+                    '',
+                    prepared,
+                ].join('\n'),
+                buttons: ['Run once', 'Cancel'],
+                defaultId: 0,
+                cancelId: 1,
+            })
+            if (response.response !== 0) {
+                this.notifications.notice('Run cancelled.')
+                return false
+            }
         }
         try {
             terminal.sendInput(`${prepared}\r`)
