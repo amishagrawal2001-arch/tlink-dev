@@ -45,6 +45,7 @@ import {
     parseSshCredentials as parseIntentSshCredentials,
     splitTargets as splitIntentTargets,
 } from '../utils/connectionIntent.util'
+import type { ChatProviderClient, ChatProviderRegistry, ProviderModelsResult } from '../providers/chatProvider'
 
 const DEFAULT_OPENAI_MODEL = 'gpt-4o-mini'
 const DEFAULT_GROQ_MODEL = 'llama-3.3-70b-versatile'
@@ -72,7 +73,10 @@ const DEFAULT_GEMINI_BASE_URL = 'https://generativelanguage.googleapis.com/v1'
 const DEFAULT_OLLAMA_BASE_URL = 'http://localhost:11434/v1'
 const DEFAULT_TLINK_AGENTIC_BASE_URL = 'http://localhost:3052/v1'
 
-type ChatProvider = 'openai' | 'openai-compatible' | 'groq' | 'anthropic' | 'gemini' | 'ollama' | 'tlink-agentic'
+// ChatProvider union lives in src/types/chat.ts and is re-exported
+// below (near EffectiveChatSettings) so the provider-registry
+// modules in src/providers/ can reference it without importing the
+// whole component.
 type AgentIntent = 'auto' | 'code' | 'translate' | 'summarize' | 'vision' | 'audio' | 'default'
 
 /**
@@ -163,18 +167,17 @@ interface ChatProfile {
     maxTokens: number
 }
 
-interface EffectiveChatSettings {
-    provider: ChatProvider
-    providerLabel: string
-    profileName: string
-    apiKey: string
-    model: string
-    baseUrl: string
-    systemPrompt: string
-    temperature: number
-    maxTokens: number
-    apiKeyRequired: boolean
-}
+// Re-exported from src/types/chat.ts so modules under src/providers/
+// (which implement the ChatProvider interface per-provider) can
+// import the shape without pulling the whole component back in.
+// Local aliases let existing in-file references work unchanged.
+export type { EffectiveChatSettings, ChatProvider } from '../types/chat'
+import type {
+    EffectiveChatSettings as _EffectiveChatSettings,
+    ChatProvider as _ChatProvider,
+} from '../types/chat'
+type EffectiveChatSettings = _EffectiveChatSettings
+type ChatProvider = _ChatProvider
 
 interface FetchContext {
     provider: ChatProvider
@@ -2338,18 +2341,7 @@ export class ChatTabComponent extends BaseTabComponent {
     }
 
     private async runProviderDiagnostics (settings: EffectiveChatSettings): Promise<string> {
-        switch (settings.provider) {
-            case 'anthropic':
-                return this.runAnthropicDiagnostics(settings)
-            case 'gemini':
-                return this.runGeminiDiagnostics(settings)
-            case 'openai':
-            case 'openai-compatible':
-            case 'groq':
-            case 'ollama':
-            default:
-                return this.runOpenAiDiagnostics(settings)
-        }
+        return this.getProviderClient(settings.provider).diagnose(settings)
     }
 
     private async runOpenAiDiagnostics (settings: EffectiveChatSettings): Promise<string> {
@@ -3120,92 +3112,28 @@ export class ChatTabComponent extends BaseTabComponent {
         }
 
         const definition = getProviderDefinition(provider)
-        const baseUrl = (this.profileForm.baseUrl || definition.defaultBaseUrl).trim().replace(/\/+$/, '')
         const apiKey = (this.profileForm.apiKey || '').trim()
-
-        // Providers that don't accept bearer auth or don't expose a
-        // standard /models endpoint — bail with a clear message rather
-        // than firing a probe that'll 404/CORS-fail.
-        if (provider === 'gemini') {
-            this.remoteModelsError[provider] = 'Model list not available for Gemini — enter the model id manually (e.g. gemini-1.5-pro).'
-            return
-        }
-
-        if (definition.requiresApiKey && !apiKey) {
+        if (definition.requiresApiKey && !apiKey && provider !== 'gemini') {
             this.remoteModelsError[provider] = 'Enter an API key to load models.'
             return
         }
 
+        const settings = this.getEffectiveSettings()
         this.remoteModelsLoading[provider] = true
         this.remoteModelsError[provider] = ''
         try {
-            // Anthropic: /v1/models with x-api-key header; everyone else
-            // uses OpenAI-compatible /models with Bearer. The small
-            // divergence is worth a fork here rather than a shared helper.
-            let endpoint: string
-            let headers: Record<string, string>
-            if (provider === 'anthropic') {
-                const rootBase = baseUrl.replace(/\/v1$/, '')
-                endpoint = `${rootBase}/v1/models`
-                headers = {
-                    'x-api-key': apiKey,
-                    'anthropic-version': '2026-10-21',
-                    'anthropic-dangerous-direct-browser-access': 'true',
-                    'Content-Type': 'application/json',
-                }
-            } else {
-                const cleanBase = baseUrl.replace(/\/v1$/, '')
-                endpoint = `${cleanBase}/v1/models`
-                headers = {
-                    'Content-Type': 'application/json',
-                }
-                if (apiKey) {
-                    headers['Authorization'] = `Bearer ${apiKey}`
-                }
+            // Dispatch to the ChatProvider client. Each provider's
+            // listModels returns { models, meta?, error? } so the
+            // branching logic that used to live here is now owned by
+            // the provider implementation itself.
+            const result = await this.getProviderClient(provider).listModels(settings)
+            if (result.error) {
+                this.remoteModelsError[provider] = result.error
+                return
             }
-
-            const res = await fetch(endpoint, { method: 'GET', headers })
-            if (!res.ok) {
-                const text = await res.text()
-                throw new Error(`HTTP ${res.status}: ${text.substring(0, 200)}`)
-            }
-            const data = await res.json()
-            // Drop anything the /models endpoint includes that isn't a
-            // chat-completion model, or the user picks a Whisper (STT),
-            // Orpheus/PlayAI (TTS), llama-guard / prompt-guard /
-            // safeguard (classifier) or similar from the picker and
-            // chat requests 400 with "does not support chat
-            // completions". Also drop active=false entries (Groq marks
-            // deprecated models this way). "guard" alone covers
-            // llama-guard, llama-prompt-guard-*, gpt-oss-safeguard-*,
-            // and anything future with the same role.
-            const nonChatPattern = /whisper|\btts\b|orpheus|playai|guard|moderation|embed(?:ding)?s?\b|dall-?e|stable-diffusion|realtime|\baudio\b|image-?gen/i
-            const blacklist = new Set(this.modelBlacklist[provider] ?? [])
-            const filtered: any[] = Array.isArray(data?.data)
-                ? data.data.filter((m: any) => {
-                    if (typeof m?.id !== 'string' || !m.id.trim()) { return false }
-                    if (m.active === false) { return false }
-                    if (nonChatPattern.test(m.id)) { return false }
-                    if (blacklist.has(m.id)) { return false }
-                    return true
-                })
-                : []
-            const unique = Array.from(new Set(filtered.map((m: any) => m.id as string))).sort()
-            this.remoteModelsByProvider[provider] = unique
-            // Capture per-id metadata for the chip tooltip. Groq and
-            // newer Anthropic revisions include context_window /
-            // max_completion_tokens / owned_by; providers that don't
-            // simply leave entries sparse.
-            const meta: Record<string, { context?: number, maxOut?: number, ownedBy?: string }> = {}
-            for (const m of filtered) {
-                meta[m.id] = {
-                    context: typeof m.context_window === 'number' ? m.context_window : undefined,
-                    maxOut: typeof m.max_completion_tokens === 'number' ? m.max_completion_tokens : undefined,
-                    ownedBy: typeof m.owned_by === 'string' ? m.owned_by : undefined,
-                }
-            }
-            this.remoteModelsMetaByProvider[provider] = meta
-            this.notifications.notice(`Loaded ${unique.length} ${getProviderDefinition(provider).label} models`)
+            this.remoteModelsByProvider[provider] = result.models
+            this.remoteModelsMetaByProvider[provider] = result.meta ?? {}
+            this.notifications.notice(`Loaded ${result.models.length} ${definition.label} models`)
         } catch (err) {
             const message = err instanceof Error ? err.message : String(err)
             this.remoteModelsError[provider] = message.substring(0, 300)
@@ -3213,6 +3141,93 @@ export class ChatTabComponent extends BaseTabComponent {
         } finally {
             this.remoteModelsLoading[provider] = false
         }
+    }
+
+    /**
+     * Fetch + filter the /models response from an OpenAI-shape
+     * endpoint (OpenAI, Groq, OpenAI-compatible, tlink-agentic).
+     * Shared filter: drops non-chat ids (whisper/orpheus/playai/
+     * guard/...) and active:false entries and anything blacklisted.
+     */
+    private async probeOpenAiModels (settings: EffectiveChatSettings): Promise<ProviderModelsResult> {
+        const baseUrl = settings.baseUrl.trim().replace(/\/+$/, '')
+        const apiKey = settings.apiKey.trim()
+        const cleanBase = baseUrl.replace(/\/v1$/, '')
+        const headers: Record<string, string> = { 'Content-Type': 'application/json' }
+        if (apiKey) { headers['Authorization'] = `Bearer ${apiKey}` }
+        const res = await fetch(`${cleanBase}/v1/models`, { method: 'GET', headers })
+        if (!res.ok) {
+            const text = await res.text()
+            throw new Error(`HTTP ${res.status}: ${text.substring(0, 200)}`)
+        }
+        const data = await res.json()
+        return this.filterAndStructureModelsPayload(settings.provider, data)
+    }
+
+    /**
+     * Anthropic variant: /v1/models with x-api-key +
+     * anthropic-version + the browser-access header. Response shape
+     * is close enough to OpenAI's that filterAndStructure handles it.
+     */
+    private async probeAnthropicModels (settings: EffectiveChatSettings): Promise<ProviderModelsResult> {
+        const baseUrl = settings.baseUrl.trim().replace(/\/+$/, '')
+        const apiKey = settings.apiKey.trim()
+        if (!apiKey) { return { models: [], error: 'Enter an API key to load models.' } }
+        const rootBase = baseUrl.replace(/\/v1$/, '')
+        const res = await fetch(`${rootBase}/v1/models`, {
+            method: 'GET',
+            headers: {
+                'x-api-key': apiKey,
+                'anthropic-version': '2026-10-21',
+                'anthropic-dangerous-direct-browser-access': 'true',
+                'Content-Type': 'application/json',
+            },
+        })
+        if (!res.ok) {
+            const text = await res.text()
+            throw new Error(`HTTP ${res.status}: ${text.substring(0, 200)}`)
+        }
+        const data = await res.json()
+        return this.filterAndStructureModelsPayload(settings.provider, data)
+    }
+
+    /**
+     * Parse+filter a /models payload into { models, meta }. Common to
+     * every provider whose response follows the "data: [{ id, active,
+     * context_window, max_completion_tokens, owned_by }]" shape (OpenAI,
+     * Groq, Anthropic). Honours the per-provider persisted blacklist
+     * and the non-chat id regex.
+     */
+    /**
+     * Pure transform: raw /models payload → { models, meta }. Shared
+     * filter: drops ids that aren't chat-completion models (whisper /
+     * orpheus / playai / guard / safeguard / moderation / embeddings /
+     * dalle / image-gen / audio / realtime / stable-diffusion), drops
+     * active:false entries (Groq marks deprecated this way), and
+     * drops anything on the per-provider persisted blacklist.
+     */
+    private filterAndStructureModelsPayload (provider: string, data: any): ProviderModelsResult {
+        const nonChatPattern = /whisper|\btts\b|orpheus|playai|guard|moderation|embed(?:ding)?s?\b|dall-?e|stable-diffusion|realtime|\baudio\b|image-?gen/i
+        const blacklist = new Set(this.modelBlacklist[provider] ?? [])
+        const filtered: any[] = Array.isArray(data?.data)
+            ? data.data.filter((m: any) => {
+                if (typeof m?.id !== 'string' || !m.id.trim()) { return false }
+                if (m.active === false) { return false }
+                if (nonChatPattern.test(m.id)) { return false }
+                if (blacklist.has(m.id)) { return false }
+                return true
+            })
+            : []
+        const models = Array.from(new Set(filtered.map((m: any) => m.id as string))).sort()
+        const meta: Record<string, { context?: number, maxOut?: number, ownedBy?: string }> = {}
+        for (const m of filtered) {
+            meta[m.id] = {
+                context: typeof m.context_window === 'number' ? m.context_window : undefined,
+                maxOut: typeof m.max_completion_tokens === 'number' ? m.max_completion_tokens : undefined,
+                ownedBy: typeof m.owned_by === 'string' ? m.owned_by : undefined,
+            }
+        }
+        return { models, meta }
     }
 
     /** CSS class for the header status dot. */
@@ -3558,17 +3573,69 @@ export class ChatTabComponent extends BaseTabComponent {
             this.lastAgentCompatibilityWarningForProvider = ''
         }
 
-        switch (settings.provider) {
-            case 'anthropic':
-                return this.requestAnthropic(settings, onStreamChunk)
-            case 'gemini':
-                return this.requestGemini(settings)
-            case 'tlink-agentic':
-            case 'ollama':
-            case 'openai-compatible':
-            case 'openai':
-            default:
-                return this.requestOpenAi(settings, onStreamChunk)
+        return this.getProviderClient(settings.provider).complete(settings, onStreamChunk)
+    }
+
+    /**
+     * Resolve a ChatProviderClient for the given provider id. The
+     * registry is built lazily (on first lookup) because providers
+     * reference component methods that are only valid after
+     * construction. Unknown ids fall through to the OpenAI-shape
+     * client — same behaviour as the old switch's default branch.
+     */
+    private getProviderClient (provider: string): ChatProviderClient {
+        if (!this._providerRegistry) {
+            this._providerRegistry = this.buildProviderRegistry()
+        }
+        return this._providerRegistry[provider] ?? this._providerRegistry['openai']
+    }
+
+    private _providerRegistry?: ChatProviderRegistry
+
+    /**
+     * Build the registry from references to this component's own
+     * per-provider methods. Phase-1 extraction: no logic moves, the
+     * dispatch surface just becomes explicit + table-driven.
+     * Adding a new provider:
+     *   1. implement the 3 methods on the component (or in a new file)
+     *   2. add a row here
+     *   3. add its ProviderDefinition + ChatProvider union entry
+     */
+    private buildProviderRegistry (): ChatProviderRegistry {
+        // OpenAI-shape client covers OpenAI, Groq, Ollama,
+        // OpenAI-compatible, tlink-agentic — same /chat/completions
+        // wire format, differentiated only by base URL + auth header.
+        const openAiLike: ChatProviderClient = {
+            id: 'openai',
+            complete: (settings, onStreamChunk) => this.requestOpenAi(settings, onStreamChunk),
+            diagnose: settings => this.runOpenAiDiagnostics(settings),
+            listModels: settings => this.probeOpenAiModels(settings),
+        }
+        const anthropic: ChatProviderClient = {
+            id: 'anthropic',
+            complete: (settings, onStreamChunk) => this.requestAnthropic(settings, onStreamChunk),
+            diagnose: settings => this.runAnthropicDiagnostics(settings),
+            listModels: settings => this.probeAnthropicModels(settings),
+        }
+        const gemini: ChatProviderClient = {
+            id: 'gemini',
+            complete: settings => this.requestGemini(settings),
+            diagnose: settings => this.runGeminiDiagnostics(settings),
+            // Gemini doesn't expose a stable /models endpoint the chat
+            // tab can speak — return the "enter manually" hint.
+            listModels: () => Promise.resolve({
+                models: [],
+                error: 'Model list not available for Gemini — enter the model id manually (e.g. gemini-1.5-pro).',
+            }),
+        }
+        return {
+            openai: openAiLike,
+            'openai-compatible': openAiLike,
+            groq: openAiLike,
+            ollama: openAiLike,
+            'tlink-agentic': openAiLike,
+            anthropic,
+            gemini,
         }
     }
 
