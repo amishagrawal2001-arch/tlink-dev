@@ -179,6 +179,10 @@
                         text-adjacent for discoverability.
                     button.btn.btn-ghost.btn-sm(type='button', (click)='addProfile()', title='New profile')
                         | + Add
+                    button.btn.btn-ghost.btn-sm(type='button', (click)='exportProfiles()', title='Copy all profiles to clipboard as JSON (API keys stripped)')
+                        | Export
+                    button.btn.btn-ghost.btn-sm(type='button', (click)='importProfiles()', title='Import profile JSON from clipboard (skips duplicates by name)')
+                        | Import
                     button.btn.btn-ghost-danger.btn-sm(type='button', (click)='deleteProfile()', title='Delete this profile')
                         | Delete
             //- CREDENTIALS sub-group: profile name + provider + API key +
@@ -324,7 +328,7 @@
                             button.model-suggest-toggle(
                                 type='button',
                                 [attr.aria-expanded]='modelListExpanded',
-                                (click)='modelListExpanded = !modelListExpanded')
+                                (click)='toggleModelList()')
                                 svg.model-suggest-chevron(
                                     [class.is-open]='modelListExpanded',
                                     aria-hidden='true',
@@ -336,11 +340,17 @@
                                     polyline(points='9 18 15 12 9 6')
                                 span {{ currentProviderRemoteModels.length }} suggested models
                                 span.model-suggest-source(*ngIf='modelListSourceLabel') · {{ modelListSourceLabel }}
-                            .model-suggest-chips(*ngIf='modelListExpanded')
+                            .model-suggest-chips(
+                                *ngIf='modelListExpanded',
+                                tabindex='0',
+                                #modelChipsContainer,
+                                (keydown)='onModelChipKeydown($event)')
                                 button.model-suggest-chip(
-                                    *ngFor='let name of currentProviderRemoteModels',
+                                    *ngFor='let name of currentProviderRemoteModels; let i = index',
                                     type='button',
                                     [class.is-active]='profileForm.model === name',
+                                    [class.is-focused]='i === modelListFocusedIndex',
+                                    [attr.data-chip-index]='i',
                                     (click)='selectSuggestedModel(name)',
                                     [title]='name') {{ name }}
                         //- Persisted blacklist viewer. Shows ids the auto-

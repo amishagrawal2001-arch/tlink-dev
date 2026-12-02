@@ -900,6 +900,7 @@ export class ChatTabComponent extends BaseTabComponent {
     @ViewChild('activitySearch') activitySearchRef?: ElementRef<HTMLInputElement>
     @ViewChild('terminalSelect') terminalSelectRef?: ElementRef<HTMLSelectElement>
     @ViewChild('profileNameInput') profileNameInputRef?: ElementRef<HTMLInputElement>
+    @ViewChild('modelChipsContainer') modelChipsContainerRef?: ElementRef<HTMLElement>
 
     messages: ChatMessage[] = []
     draft = ''
@@ -1974,6 +1975,80 @@ export class ChatTabComponent extends BaseTabComponent {
         this.saveSettings()
     }
 
+    /**
+     * Copy all profiles to the clipboard as pretty-printed JSON so the
+     * user can back them up or move them to another workstation. Each
+     * entry carries name/provider/model/baseUrl/temperature/maxTokens —
+     * api keys are stripped so the export isn't a secrets leak.
+     */
+    async exportProfiles (): Promise<void> {
+        const scrubbed = this.profiles.map(profile => ({
+            name: profile.name,
+            provider: profile.provider,
+            model: profile.model,
+            baseUrl: profile.baseUrl,
+            systemPrompt: profile.systemPrompt,
+            temperature: profile.temperature,
+            maxTokens: profile.maxTokens,
+        }))
+        const json = JSON.stringify({ version: 1, profiles: scrubbed }, null, 2)
+        try {
+            this.platform.setClipboard({ text: json })
+            this.notifications.notice(`Copied ${scrubbed.length} profile(s) to clipboard (API keys not included)`)
+        } catch (err) {
+            this.notifications.error(`Export failed: ${String(err)}`)
+        }
+    }
+
+    /**
+     * Read clipboard JSON and merge profiles. Existing profiles with
+     * the same name are skipped so re-importing is idempotent and
+     * won't silently overwrite a key the user set on the destination
+     * machine.
+     */
+    async importProfiles (): Promise<void> {
+        let text = ''
+        try {
+            text = await navigator.clipboard.readText()
+        } catch (err) {
+            this.notifications.error(`Clipboard read failed: ${String(err)}`)
+            return
+        }
+        if (!text.trim()) {
+            this.notifications.error('Clipboard is empty')
+            return
+        }
+        let parsed: unknown
+        try {
+            parsed = JSON.parse(text)
+        } catch {
+            this.notifications.error('Clipboard does not contain valid JSON')
+            return
+        }
+        const list = (parsed as { profiles?: unknown[] })?.profiles
+        if (!Array.isArray(list)) {
+            this.notifications.error('Clipboard JSON has no "profiles" array')
+            return
+        }
+        const existingNames = new Set(this.profiles.map(p => p.name))
+        let added = 0
+        let skipped = 0
+        for (const raw of list) {
+            if (!raw || typeof raw !== 'object') { skipped += 1; continue }
+            const incoming = raw as Partial<ChatProfile>
+            if (!incoming.name || existingNames.has(incoming.name)) { skipped += 1; continue }
+            const normalized = this.normalizeProfile(incoming)
+            this.profiles = [...this.profiles, normalized]
+            existingNames.add(normalized.name)
+            added += 1
+        }
+        if (added) {
+            this.persistProfiles(`Imported ${added} profile(s)${skipped ? `, skipped ${skipped} duplicate/invalid` : ''}`)
+        } else {
+            this.notifications.notice(`Nothing imported (${skipped} duplicate/invalid)`)
+        }
+    }
+
     getProviderLabel (provider: ChatProvider): string {
         return getProviderDefinition(provider).label
     }
@@ -2558,6 +2633,9 @@ export class ChatTabComponent extends BaseTabComponent {
 
     // Collapsible-chip picker state (see .model-suggest in the pug).
     modelListExpanded = false
+    // Index of the chip that has keyboard focus. -1 == none. Used by
+    // arrow-key navigation inside the chip list.
+    modelListFocusedIndex = -1
 
     // "Eye" toggle on the API Key field so users can verify what they
     // pasted. Resets to hidden on every profile/provider switch.
@@ -2583,6 +2661,80 @@ export class ChatTabComponent extends BaseTabComponent {
     selectSuggestedModel (name: string): void {
         this.profileForm.model = name
         this.modelListExpanded = false
+        this.modelListFocusedIndex = -1
+    }
+
+    /**
+     * Open/close the chip picker. On open, scrolls focus to the
+     * currently-selected model so arrow keys start from the right
+     * place.
+     */
+    toggleModelList (): void {
+        this.modelListExpanded = !this.modelListExpanded
+        if (this.modelListExpanded) {
+            const models = this.currentProviderRemoteModels
+            const current = models.indexOf(this.profileForm.model)
+            this.modelListFocusedIndex = current >= 0 ? current : 0
+            setTimeout(() => {
+                this.modelChipsContainerRef?.nativeElement?.focus()
+            }, 0)
+        } else {
+            this.modelListFocusedIndex = -1
+        }
+    }
+
+    /**
+     * Arrow / Enter / Escape navigation inside the expanded chip grid.
+     * Keeps focus visible via the .is-focused class so users can pick a
+     * model without the mouse.
+     */
+    onModelChipKeydown (event: KeyboardEvent): void {
+        const models = this.currentProviderRemoteModels
+        if (!models.length) { return }
+
+        const commit = (): void => {
+            const target = event.target as HTMLElement | null
+            target?.closest('.model-suggest-chips')
+                ?.querySelector(`[data-chip-index="${this.modelListFocusedIndex}"]`)
+                ?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+        }
+
+        switch (event.key) {
+            case 'ArrowRight':
+            case 'ArrowDown':
+                event.preventDefault()
+                this.modelListFocusedIndex = Math.min(models.length - 1, Math.max(0, this.modelListFocusedIndex + 1))
+                commit()
+                return
+            case 'ArrowLeft':
+            case 'ArrowUp':
+                event.preventDefault()
+                this.modelListFocusedIndex = Math.max(0, this.modelListFocusedIndex - 1)
+                commit()
+                return
+            case 'Home':
+                event.preventDefault()
+                this.modelListFocusedIndex = 0
+                commit()
+                return
+            case 'End':
+                event.preventDefault()
+                this.modelListFocusedIndex = models.length - 1
+                commit()
+                return
+            case 'Enter':
+            case ' ':
+                if (this.modelListFocusedIndex >= 0) {
+                    event.preventDefault()
+                    this.selectSuggestedModel(models[this.modelListFocusedIndex])
+                }
+                return
+            case 'Escape':
+                event.preventDefault()
+                this.modelListExpanded = false
+                this.modelListFocusedIndex = -1
+                return
+        }
     }
 
     /**
