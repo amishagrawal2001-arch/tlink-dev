@@ -2388,20 +2388,29 @@ export class ChatTabComponent extends BaseTabComponent {
      * user never renamed a profile — profile.name defaults to the
      * provider's display label on creation, so appending it a second
      * time reads as a typo.
+     *
+     * For the ACTIVE profile the label follows the live profileForm so
+     * the dropdown reflects an unsaved rename or provider switch the
+     * user can see in the fields below — otherwise the label can say
+     * "myprofile1 (Ollama)" while the Provider dropdown already shows
+     * OpenAI, which looks like a bug.
      */
     formatProfileOptionLabel (profile: ChatProfile): string {
-        const providerLabel = getProviderDefinition(profile.provider).label
-        if (!profile.name || profile.name === providerLabel) {
+        const source = profile.id === this.activeProfileId
+            ? { name: this.profileForm.name, provider: this.profileForm.provider }
+            : { name: profile.name, provider: profile.provider }
+        const providerLabel = getProviderDefinition(source.provider).label
+        if (!source.name || source.name === providerLabel) {
             return providerLabel
         }
         // When the name already carries the provider label as a prefix
         // (eg "Ollama (Local) 2" — the duplicate-name pattern that
         // createProfileName builds), skip the trailing parenthetical so
         // we don't render "Ollama (Local) 2 (Ollama (Local))".
-        if (profile.name.startsWith(providerLabel)) {
-            return profile.name
+        if (source.name.startsWith(providerLabel)) {
+            return source.name
         }
-        return `${profile.name} (${providerLabel})`
+        return `${source.name} (${providerLabel})`
     }
 
     /**
