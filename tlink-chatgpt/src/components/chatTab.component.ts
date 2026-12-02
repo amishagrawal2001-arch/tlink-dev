@@ -1729,10 +1729,12 @@ export class ChatTabComponent extends BaseTabComponent {
         const nextDefinition = getProviderDefinition(provider)
         const previousDefinition = getProviderDefinition(this.lastProvider)
 
-        const modelValue = this.profileForm.model.trim()
-        if (!modelValue || modelValue === previousDefinition.defaultModel) {
-            this.profileForm.model = nextDefinition.defaultModel
-        }
+        // Switching provider nearly always means the old model id is
+        // meaningless on the new one (Ollama tag names, OpenAI gpt-*,
+        // Anthropic claude-*, Groq llama-* all have their own
+        // namespaces). Always snap to the new provider's default; the
+        // user picks a different one from the live chip list if needed.
+        this.profileForm.model = nextDefinition.defaultModel
 
         const baseValue = this.profileForm.baseUrl.trim()
         const normalizedBase = normalizeBaseUrl(baseValue, previousDefinition.defaultBaseUrl)
