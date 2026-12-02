@@ -1316,6 +1316,13 @@ export class ChatTabComponent extends BaseTabComponent {
             }
             return
         }
+        // Ctrl+, / Cmd+, toggles the Settings drawer — matches the
+        // Preferences convention used by most Mac apps and VS Code.
+        if ((event.ctrlKey || event.metaKey) && event.key === ',') {
+            event.preventDefault()
+            this.toggleSettings()
+            return
+        }
         if (event.key !== '/' || event.ctrlKey || event.metaKey || event.altKey) {
             return
         }
@@ -5958,7 +5965,14 @@ export class ChatTabComponent extends BaseTabComponent {
             } else {
                 const partial = this.messages.find(message => message.id === assistantMessageId)
                 if (partial?.content.trim().length) {
-                    this.updateMessageContent(assistantMessageId, partial.content, true)
+                    // Mark the salvaged partial so the user can see
+                    // the response was cut short rather than finished
+                    // — retry via Regenerate recovers the full one.
+                    const marker = this.activeRequestAbortReason === 'cancelled'
+                        ? '\n\n_— stopped —_'
+                        : '\n\n_— response truncated (stream interrupted) —_'
+                    const salvaged = partial.content.trimEnd() + marker
+                    this.updateMessageContent(assistantMessageId, salvaged, true)
                 } else {
                     this.removeMessageById(assistantMessageId)
                 }
