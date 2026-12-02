@@ -640,6 +640,14 @@
                 [class]='getTrustChipClass(message)',
                 [title]='getTrustChipTooltip(message)'
             ) {{ getTrustChipText(message) }}
+            //- Regenerate — only on the LAST assistant message. Drops
+            //- the assistant turn and resends the originating user
+            //- prompt, so it replaces instead of stacking.
+            button.message-copy(
+                *ngIf='message.role === "assistant" && message === messages[messages.length - 1] && !sending',
+                type='button',
+                (click)='regenerateLastResponse()',
+                title='Drop this answer and re-ask') Regenerate
             button.message-copy(
                 *ngIf='message.role !== "user"',
                 type='button',
@@ -780,19 +788,26 @@
             placeholder='Ask a question...'
         )
         .input-actions
-            .hint Shift+Enter for newline
+            .hint Shift+Enter for newline · ↑/↓ recall
             .input-buttons
-                button.btn.btn-outline-secondary(
+                //- Stop while streaming — shows the moment sending starts
+                //- and goes back to the default Send state as soon as the
+                //- stream finishes/errors. Inline SVG avoids the FA-subset
+                //- silent-glyph bug we hit with other icons.
+                button.btn.btn-stop(
+                    *ngIf='sending',
                     type='button',
                     (click)='cancelActiveRequest()',
-                    [disabled]='!sending',
-                    aria-label='Cancel request'
-                )
-                    i.fas.fa-stop-circle(aria-hidden='true')
+                    aria-label='Stop generation')
+                    svg(aria-hidden='true', xmlns='http://www.w3.org/2000/svg',
+                        width='12', height='12', viewBox='0 0 24 24',
+                        fill='currentColor')
+                        rect(x='6', y='6', width='12', height='12', rx='2')
+                    | Stop
                 button.btn.btn-primary(
+                    *ngIf='!sending',
                     type='button',
                     (click)='send()',
-                    [disabled]='sending || !draft.trim().length',
-                    aria-label='Send'
-                )
+                    [disabled]='!draft.trim().length',
+                    aria-label='Send')
                     i.fas.fa-paper-plane(aria-hidden='true')

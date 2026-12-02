@@ -2575,6 +2575,29 @@
         flex-wrap: wrap;
         align-items: center;
         pointer-events: auto;
+
+        // Stop-generation button — visible only while streaming. Uses a
+        // muted error tone rather than a loud red so it reads as "pause"
+        // not "danger".
+        .btn-stop {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            background: color-mix(in srgb, var(--chat-error-fg) 14%, transparent);
+            border: 1px solid color-mix(in srgb, var(--chat-error-fg) 50%, transparent);
+            color: var(--chat-error-fg);
+            font-weight: 600;
+            padding: 4px 12px;
+            border-radius: 6px;
+            cursor: pointer;
+
+            &:hover {
+                background: color-mix(in srgb, var(--chat-error-fg) 22%, transparent);
+                border-color: var(--chat-error-fg);
+            }
+
+            svg { flex-shrink: 0; }
+        }
     }
 
     .input-actions .hint,

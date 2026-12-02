@@ -913,6 +913,15 @@ export class ChatTabComponent extends BaseTabComponent {
 
     messages: ChatMessage[] = []
     draft = ''
+
+    // Prompt history for ↑/↓ recall in the input. Capped so a
+    // marathon session doesn't eat memory. promptHistoryStash holds
+    // whatever the user was typing before they hit ↑, so the newest
+    // ↓ step restores it.
+    private promptHistory: string[] = []
+    private promptHistoryCursor = -1
+    private promptHistoryStash = ''
+    private static readonly PROMPT_HISTORY_LIMIT = 50
     sending = false
     showSettings = false
     // Collapsed state: drawer slides off-screen, leaving only its
@@ -1288,6 +1297,17 @@ export class ChatTabComponent extends BaseTabComponent {
         if (!prompt || this.sending) {
             return
         }
+        // Push into recall history (dedupe immediate repeats, cap at
+        // PROMPT_HISTORY_LIMIT). Cursor reset so the next ↑ opens
+        // fresh from the newest entry.
+        if (this.promptHistory[this.promptHistory.length - 1] !== prompt) {
+            this.promptHistory.push(prompt)
+            if (this.promptHistory.length > ChatTabComponent.PROMPT_HISTORY_LIMIT) {
+                this.promptHistory.shift()
+            }
+        }
+        this.promptHistoryCursor = -1
+        this.promptHistoryStash = ''
         this.draft = ''
         if (this.draftInputRef?.nativeElement) {
             this.draftInputRef.nativeElement.value = ''
@@ -1422,12 +1442,90 @@ export class ChatTabComponent extends BaseTabComponent {
         if (event.key === 'Enter' && !event.shiftKey) {
             event.preventDefault()
             this.send()
+            return
+        }
+        // ↑/↓ recall previous prompts when the caret is at the edge of
+        // the textarea — matches most shell/chat conventions. Doesn't
+        // interfere with multi-line editing: the arrow key only steals
+        // focus when there's nothing to the (up-arrow: above, down-
+        // arrow: below) in the draft.
+        const target = event.target as HTMLTextAreaElement | null
+        if (!target || !this.promptHistory.length) { return }
+        const atTop = target.selectionStart === 0 && target.selectionEnd === 0
+        const atBottom = target.selectionStart === target.value.length
+            && target.selectionEnd === target.value.length
+        if (event.key === 'ArrowUp' && atTop) {
+            event.preventDefault()
+            this.recallPrompt(-1)
+        } else if (event.key === 'ArrowDown' && atBottom) {
+            event.preventDefault()
+            this.recallPrompt(1)
         }
     }
 
     onDraftInput (event: Event): void {
         const target = event.target as HTMLTextAreaElement | null
         this.draft = target?.value ?? ''
+        // User edits reset the recall cursor so the next ↑ starts from
+        // the newest entry again.
+        this.promptHistoryCursor = -1
+    }
+
+    /**
+     * Walk through promptHistory with ↑/↓. direction=-1 goes older,
+     * +1 goes newer. At the end of the newer walk, restores the draft
+     * from before recall started.
+     */
+    private recallPrompt (direction: -1 | 1): void {
+        if (!this.promptHistory.length) { return }
+        if (this.promptHistoryCursor === -1) {
+            this.promptHistoryStash = this.draft
+            this.promptHistoryCursor = direction === -1 ? this.promptHistory.length - 1 : -1
+        } else {
+            this.promptHistoryCursor += direction
+        }
+        if (this.promptHistoryCursor < 0) {
+            this.promptHistoryCursor = -1
+            this.draft = this.promptHistoryStash
+            return
+        }
+        if (this.promptHistoryCursor >= this.promptHistory.length) {
+            this.promptHistoryCursor = this.promptHistory.length - 1
+        }
+        this.draft = this.promptHistory[this.promptHistoryCursor]
+        // Move caret to end after recall.
+        setTimeout(() => {
+            const el = this.draftInputRef?.nativeElement
+            if (el) { el.selectionStart = el.selectionEnd = el.value.length }
+        }, 0)
+    }
+
+    /**
+     * Drop the last assistant message and resend its originating user
+     * prompt. Useful when the answer was off-target or truncated and
+     * the user wants another spin without retyping.
+     */
+    regenerateLastResponse (): void {
+        if (this.sending) { return }
+        // Find the last assistant message and the user message that
+        // preceded it.
+        let lastAssistantIdx = -1
+        for (let i = this.messages.length - 1; i >= 0; i--) {
+            if (this.messages[i].role === 'assistant') { lastAssistantIdx = i; break }
+        }
+        if (lastAssistantIdx === -1) { return }
+        let userIdx = -1
+        for (let i = lastAssistantIdx - 1; i >= 0; i--) {
+            if (this.messages[i].role === 'user') { userIdx = i; break }
+        }
+        if (userIdx === -1) { return }
+        const prompt = this.messages[userIdx].content
+        // Drop the assistant message (and the user message — send() will
+        // re-append it) so the new turn replaces, not stacks.
+        this.messages = this.messages.slice(0, userIdx)
+        this.scheduleChatHistoryPersist()
+        this.draft = prompt
+        void this.send()
     }
 
     clear (): void {
