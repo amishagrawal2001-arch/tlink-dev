@@ -2809,7 +2809,14 @@ export class ChatTabComponent extends BaseTabComponent {
     }
 
     private getEffectiveSettings (): EffectiveChatSettings {
-        const activeProfile = this.getActiveProfile()
+        // Prefer the live profileForm over the saved copy — the user
+        // expects a Provider switch, model change, or API-key paste to
+        // take effect for Test Connection, labels, and the chat request
+        // itself without clicking Save first. Fall back to the stored
+        // profile only when the form got out of sync.
+        const activeProfile = this.profileForm.id === this.activeProfileId
+            ? this.profileForm
+            : this.getActiveProfile()
         const provider = normalizeProvider(activeProfile.provider)
         const providerDefinition = getProviderDefinition(provider)
         const envOverrides = this.getEnvOverrides(provider)
