@@ -71,11 +71,23 @@ export function stripCredentialSuffix (value: string): string {
     return value.replace(/\s+(?:user(?:name)?|pass(?:word)?)\b.*$/i, '').trim()
 }
 
+// Verbs/phrases that commonly follow "and" to introduce a follow-up
+// action rather than another host. Used by stripTrailingActionClause
+// to prevent "ssh foo and check interfaces" splitting into two hosts.
+const TRAILING_ACTION_PATTERN = /\s+and\s+(?:then\s+)?(?:check|show|get|verify|run|execute|analyze|display|list|dump|monitor|watch|tail|look|see|print|describe|inspect|troubleshoot|diagnose|debug|capture|collect|test|ping|traceroute|trace|grep|find|open|start|stop|restart|reload|reboot|restart|save|commit|configure|set)\b.*$/i
+
+export function stripTrailingActionClause (value: string): string {
+    return value.replace(TRAILING_ACTION_PATTERN, '').trim()
+}
+
 export function splitTargets (value: string): string[] {
     if (!value) {
         return []
     }
-    const normalized = value.replace(/\s+and\s+/gi, ',')
+    // Chop the "and <verb>…" tail BEFORE the " and " → "," rewrite,
+    // so follow-up action clauses don't bleed into the host list.
+    const trimmed = stripTrailingActionClause(value)
+    const normalized = trimmed.replace(/\s+and\s+/gi, ',')
     return normalized
         .split(/[;,]/)
         .map(item => cleanConnectionTarget(item) ?? '')
@@ -87,7 +99,7 @@ export function normalizeGroupTarget (value: string | null | undefined): string 
     if (!cleaned) {
         return null
     }
-    let target = cleaned
+    const target = cleaned
         .replace(/^profile\s+group\s*/i, '')
         .replace(/\s+profile\s+group$/i, '')
         .replace(/^group\s*/i, '')
@@ -183,8 +195,10 @@ export function parseDisconnectTargets (prompt: string, protocol: ConnectionProt
         }
         const raw = match.groups?.target ?? match[1]
         const cleaned = stripCredentialSuffix(cleanConnectionTarget(raw) ?? '')
+        // eslint-disable-next-line @typescript-eslint/no-use-before-define
         const patternTarget = extractPatternTargetFromPhrase(cleaned) ?? cleaned
         if (!patternTarget
+            // eslint-disable-next-line @typescript-eslint/no-use-before-define
             || isDisconnectAllPrompt(cleaned)
             || /^(?:connection|connections|session|sessions|tab|tabs)$/i.test(patternTarget)
             || /^(?:ssh|telnet)\s*(?:connection|connections|session|sessions|tab|tabs)?$/i.test(patternTarget)) {
@@ -199,33 +213,33 @@ export function parseDisconnectTargets (prompt: string, protocol: ConnectionProt
 export function parseSshCredentials (prompt: string): ParsedSshCredentials {
     const credentials: ParsedSshCredentials = {}
 
-    const slashMatch = prompt.match(/user\s*\/\s*pass(?:word)?\s*[:=]?\s*(?<user>[^\s/]+)\s*\/\s*(?<pass>[^\s,]+)/i)
+    const slashMatch = /user\s*\/\s*pass(?:word)?\s*[:=]?\s*(?<user>[^\s/]+)\s*\/\s*(?<pass>[^\s,]+)/i.exec(prompt)
     if (slashMatch?.groups) {
         credentials.user = slashMatch.groups.user
         credentials.password = slashMatch.groups.pass
     }
 
-    const combinedMatch = prompt.match(/user(?:name)?\s*,?\s*pass(?:word)?\s*[-:=]\s*(?<user>[^\s/]+)\s*\/\s*(?<pass>[^\s,]+)/i)
+    const combinedMatch = /user(?:name)?\s*,?\s*pass(?:word)?\s*[-:=]\s*(?<user>[^\s/]+)\s*\/\s*(?<pass>[^\s,]+)/i.exec(prompt)
     if (combinedMatch?.groups) {
         credentials.user = combinedMatch.groups.user
         credentials.password = combinedMatch.groups.pass
     }
 
     if (!credentials.user) {
-        const userMatch = prompt.match(/\buser(?:name)?\b\s*[:=,-]?\s*(?<user>[^\s,]+)/i)
+        const userMatch = /\buser(?:name)?\b\s*[:=,-]?\s*(?<user>[^\s,]+)/i.exec(prompt)
         if (userMatch?.groups?.user) {
             credentials.user = userMatch.groups.user
         }
     }
 
     if (!credentials.password) {
-        const passMatch = prompt.match(/\bpass(?:word)?\b\s*[:=,-]?\s*(?<pass>[^\s,]+)/i)
+        const passMatch = /\bpass(?:word)?\b\s*[:=,-]?\s*(?<pass>[^\s,]+)/i.exec(prompt)
         if (passMatch?.groups?.pass) {
             credentials.password = passMatch.groups.pass
         }
     }
 
-    const portMatch = prompt.match(/\bport\b\s*[:=,-]?\s*(?<port>\d{2,5})/i)
+    const portMatch = /\bport\b\s*[:=,-]?\s*(?<port>\d{2,5})/i.exec(prompt)
     if (portMatch?.groups?.port) {
         credentials.port = Number(portMatch.groups.port)
     }
@@ -240,8 +254,8 @@ export function parseHostToken (value: string): ParsedSshHost | null {
     }
 
     let hostPart = normalizeHostToken(cleaned)
-    let user: string | undefined
-    let port: number | undefined
+    let user: string | undefined = undefined
+    let port: number | undefined = undefined
 
     if (hostPart.includes('@')) {
         const idx = hostPart.lastIndexOf('@')
@@ -263,7 +277,7 @@ export function parseHostToken (value: string): ParsedSshHost | null {
         const parts = hostPart.split(':')
         if (parts.length === 2 && /^\d+$/.test(parts[1])) {
             port = Number(parts[1])
-            hostPart = parts[0]
+            ;[hostPart] = parts
         }
     }
 
@@ -293,7 +307,7 @@ export function isPatternTarget (value: string): boolean {
 }
 
 export function extractPatternTargetFromPhrase (value: string): string | null {
-    const cleaned = cleanConnectionTarget(value ?? '')
+    const cleaned = cleanConnectionTarget(value)
     if (!cleaned) {
         return null
     }
@@ -301,24 +315,24 @@ export function extractPatternTargetFromPhrase (value: string): string | null {
         return cleaned
     }
 
-    const regexMatch = cleaned.match(/(?:regex|regexp|pattern|matches|matching)\s+(?<pattern>\/.+\/[a-z]*)/i)
+    const regexMatch = /(?:regex|regexp|pattern|matches|matching)\s+(?<pattern>\/.+\/[a-z]*)/i.exec(cleaned)
     if (regexMatch?.groups?.pattern) {
         return regexMatch.groups.pattern.trim()
     }
 
-    const startsMatch = cleaned.match(/(?:starts with|starting with|begins with|prefix(?: is)?)\s+(?<value>.+)$/i)
+    const startsMatch = /(?:starts with|starting with|begins with|prefix(?: is)?)\s+(?<value>.+)$/i.exec(cleaned)
     if (startsMatch?.groups?.value) {
         const token = cleanConnectionTarget(startsMatch.groups.value)
         return token ? `${token}*` : null
     }
 
-    const endsMatch = cleaned.match(/(?:ends with|ending with|finishes with|suffix(?: is)?)\s+(?<value>.+)$/i)
+    const endsMatch = /(?:ends with|ending with|finishes with|suffix(?: is)?)\s+(?<value>.+)$/i.exec(cleaned)
     if (endsMatch?.groups?.value) {
         const token = cleanConnectionTarget(endsMatch.groups.value)
         return token ? `*${token}` : null
     }
 
-    const containsMatch = cleaned.match(/(?:contains|containing|includes|including|with string)\s+(?<value>.+)$/i)
+    const containsMatch = /(?:contains|containing|includes|including|with string)\s+(?<value>.+)$/i.exec(cleaned)
     if (containsMatch?.groups?.value) {
         const token = cleanConnectionTarget(containsMatch.groups.value)
         return token ? `*${token}*` : null
