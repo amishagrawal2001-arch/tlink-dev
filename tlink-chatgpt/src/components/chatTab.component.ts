@@ -2578,14 +2578,14 @@ export class ChatTabComponent extends BaseTabComponent {
             const data = await res.json()
             // Drop anything the /models endpoint includes that isn't a
             // chat-completion model, or the user picks a Whisper (STT),
-            // Orpheus/PlayAI (TTS), Llama-Guard (classifier) or similar
-            // from the picker and chat requests 400 with
-            // "does not support chat completions". Also drop
-            // active=false entries (Groq marks deprecated models this
-            // way). Pattern list is deliberately conservative — a chat
-            // model mislabelled only costs a filter miss, never a false
-            // reject.
-            const nonChatPattern = /whisper|\btts\b|orpheus|playai|llama-guard|moderation|embed(?:ding)?s?\b|dall-?e|stable-diffusion|realtime|audio|image-?gen|vision-?preview/i
+            // Orpheus/PlayAI (TTS), llama-guard / prompt-guard /
+            // safeguard (classifier) or similar from the picker and
+            // chat requests 400 with "does not support chat
+            // completions". Also drop active=false entries (Groq marks
+            // deprecated models this way). "guard" alone covers
+            // llama-guard, llama-prompt-guard-*, gpt-oss-safeguard-*,
+            // and anything future with the same role.
+            const nonChatPattern = /whisper|\btts\b|orpheus|playai|guard|moderation|embed(?:ding)?s?\b|dall-?e|stable-diffusion|realtime|\baudio\b|image-?gen|vision-?preview/i
             const raw: string[] = Array.isArray(data?.data)
                 ? data.data
                     .filter((m: any) => {
