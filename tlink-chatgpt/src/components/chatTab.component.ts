@@ -2420,15 +2420,16 @@ export class ChatTabComponent extends BaseTabComponent {
 
     /**
      * Current provider's Model-picker suggestions, for the pug template's
-     * datalist binding. Merges live /models results (fresh, preferred) with
-     * a static known-models list from the provider definition (always
-     * available, so the dropdown is never empty before the user enters an
-     * API key). Dedupes by id, remote first.
+     * datalist binding. When a live /models probe has returned results,
+     * it IS the truth — surfacing extra ids from the static knownModels
+     * seed would re-expose models the account can't actually use (Groq
+     * decommissions models and ties catalog access to account tier).
+     * Falls back to the static seed only when there is no live list yet.
      */
     get currentProviderRemoteModels (): string[] {
         const remote = this.remoteModelsByProvider[this.profileForm.provider] ?? []
-        const known = getProviderDefinition(this.profileForm.provider).knownModels ?? []
-        return [...new Set([...remote, ...known])]
+        if (remote.length) { return remote }
+        return getProviderDefinition(this.profileForm.provider).knownModels ?? []
     }
 
     // Collapsible-chip picker state (see .model-suggest in the pug).
