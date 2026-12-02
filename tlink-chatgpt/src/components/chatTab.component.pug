@@ -238,8 +238,11 @@
                                 [class.ok]='providerDiagnosticsStatus === "success"',
                                 [class.err]='providerDiagnosticsStatus === "error"') {{ providerDiagnosticsMessage }}
             //- MODEL sub-group: the model picker + its sibling tuning knobs.
+                Header is "Generation" so it names the group (Model, Base URL,
+                Temperature, Max tokens) instead of colliding with the first
+                field's own "Model" label.
             .subgroup
-                .subgroup-label Model
+                .subgroup-label Generation
                 .settings-grid
                     .field.full
                         label.form-label.model-label-with-refresh
