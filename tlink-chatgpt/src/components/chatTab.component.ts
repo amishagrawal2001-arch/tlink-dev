@@ -2111,9 +2111,11 @@ export class ChatTabComponent extends BaseTabComponent {
                 'anthropic-dangerous-direct-browser-access': 'true',
             },
             body: JSON.stringify({
+                // Anthropic's 2026-10-21 /v1/messages rejects temperature
+                // ("Extra inputs are not permitted"). Only pass the
+                // fields the current API spec accepts.
                 model: settings.model,
                 max_tokens: 12,
-                temperature: 0,
                 messages: [{ role: 'user', content: 'Reply with the single word OK.' }],
             }),
         }, {
@@ -3755,9 +3757,12 @@ export class ChatTabComponent extends BaseTabComponent {
                 'anthropic-dangerous-direct-browser-access': 'true',
             },
             body: JSON.stringify({
+                // Anthropic's 2026-10-21 /v1/messages rejects temperature
+                // outright ("Extra inputs are not permitted"), so it is
+                // dropped here even though EffectiveChatSettings carries
+                // one.
                 model: settings.model,
                 max_tokens: settings.maxTokens,
-                temperature: settings.temperature,
                 system: systemPrompt || undefined,
                 messages: this.getConversationHistory().map(message => ({
                     role: message.role,
