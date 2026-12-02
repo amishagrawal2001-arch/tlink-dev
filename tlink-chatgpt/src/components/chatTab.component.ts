@@ -58,7 +58,11 @@ const DEFAULT_GEMINI_MODEL = 'gemini-1.5-pro'
 const DEFAULT_OLLAMA_MODEL = 'qwen2.5-coder:3b'
 const DEFAULT_TLINK_AGENTIC_MODEL = 'auto'
 const LEGACY_OLLAMA_MODEL = 'llama3.1:8b-instruct'
-const DEFAULT_MAX_TOKENS = 512
+// 512 was too low for current reasoning-capable models (Claude's
+// extended-thinking budget can swallow the entire reply budget on a
+// single turn — the whole chat renders as raw envelope). 2048 is a
+// safer default that still bounds cost per turn.
+const DEFAULT_MAX_TOKENS = 2048
 const DEFAULT_TEMPERATURE = 0.2
 
 const DEFAULT_OPENAI_BASE_URL = 'https://api.openai.com/v1'
@@ -3784,13 +3788,33 @@ export class ChatTabComponent extends BaseTabComponent {
         try {
             const payload = JSON.parse(payloadText)
             const parts = Array.isArray(payload?.content) ? payload.content : []
+            // Only pull text from blocks explicitly typed as "text".
+            // Thinking blocks include a .signature but no visible text —
+            // never surface those in chat.
             const text = parts
+                .filter((part: { type?: string }) => part?.type === 'text')
                 .map((part: { text?: string }) => part.text)
                 .filter((part: string | undefined) => typeof part === 'string' && part.trim().length)
                 .join('\n')
 
             if (text.trim().length) {
                 return text.trim()
+            }
+
+            // No visible text came back. The common cause on
+            // thinking-capable models (opus-5-5, sonnet-5-5) is that
+            // the entire max_tokens budget got spent on extended
+            // reasoning — stop_reason=max_tokens + a sole "thinking"
+            // block. Surface a clear message so the user knows to
+            // raise Max Tokens instead of seeing the raw envelope.
+            const stopReason = typeof payload?.stop_reason === 'string' ? payload.stop_reason : ''
+            const hadThinking = parts.some((part: { type?: string }) => part?.type === 'thinking')
+            if (hadThinking && stopReason === 'max_tokens') {
+                const budget = settings.maxTokens
+                return `The model used all ${budget} output tokens on internal reasoning and didn't produce a visible reply. Raise **Max Tokens** in Settings → Generation (try 2048+) and resend.`
+            }
+            if (stopReason === 'max_tokens') {
+                return `Response was cut off at ${settings.maxTokens} tokens. Raise **Max Tokens** in Settings → Generation and resend.`
             }
         } catch {
             // fall through to raw text
