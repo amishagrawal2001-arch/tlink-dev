@@ -87,6 +87,23 @@
     box-shadow: var(--chat-card-shadow-subtle);
     position: relative;
 
+    // Chat-search input sits in .actions beside the terminal picker.
+    // Expands from a small icon-only state to a 180px filter input on
+    // click; Esc closes it. Very low-impact placement — doesn't push
+    // the existing controls on normal-width viewports.
+    .chat-search {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+
+        .chat-search-input {
+            width: 180px;
+            font-size: 12px;
+            padding: 2px 8px;
+            min-height: 26px;
+        }
+    }
+
     // Identity: profile name + current model, click = open settings.
     // Single source of truth — binds to profileForm.model, not the
     // lagging effectiveModel that caused the stale-header bug.

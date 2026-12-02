@@ -956,6 +956,7 @@ export class ChatTabComponent extends BaseTabComponent {
     @ViewChild('terminalSelect') terminalSelectRef?: ElementRef<HTMLSelectElement>
     @ViewChild('profileNameInput') profileNameInputRef?: ElementRef<HTMLInputElement>
     @ViewChild('modelChipsContainer') modelChipsContainerRef?: ElementRef<HTMLElement>
+    @ViewChild('chatSearchInput') chatSearchInputRef?: ElementRef<HTMLInputElement>
 
     messages: ChatMessage[] = []
     draft = ''
@@ -2856,6 +2857,12 @@ export class ChatTabComponent extends BaseTabComponent {
     // "Eye" toggle on the API Key field so users can verify what they
     // pasted. Resets to hidden on every profile/provider switch.
     apiKeyVisible = false
+
+    // Chat-search state. filteredMessages is the view the pug loop
+    // binds to; it falls back to the full list when the search is
+    // empty or closed.
+    chatSearchOpen = false
+    chatSearchQuery = ''
 
     /**
      * "Live" when the remote /models probe has returned results for the
@@ -7619,6 +7626,30 @@ export class ChatTabComponent extends BaseTabComponent {
         const additions = incoming.filter(s => !existing.has(s.command))
         if (!additions.length) { return }
         this.suggestedCommands = [...this.suggestedCommands, ...additions]
+    }
+
+    /**
+     * Visible message list — filtered when chat-search is active,
+     * full list otherwise. Case-insensitive substring match against
+     * the message content.
+     */
+    get filteredMessages (): ChatMessage[] {
+        const q = this.chatSearchOpen ? this.chatSearchQuery.trim().toLowerCase() : ''
+        if (!q) { return this.messages }
+        return this.messages.filter(message => message.content.toLowerCase().includes(q))
+    }
+
+    /**
+     * Open/close the chat-search input. Clears the query on close so
+     * reopening starts fresh. Auto-focuses on open.
+     */
+    toggleChatSearch (): void {
+        this.chatSearchOpen = !this.chatSearchOpen
+        if (!this.chatSearchOpen) {
+            this.chatSearchQuery = ''
+            return
+        }
+        setTimeout(() => this.chatSearchInputRef?.nativeElement?.focus(), 0)
     }
 
     /**

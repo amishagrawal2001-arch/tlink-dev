@@ -35,6 +35,24 @@
         | ⚠ Agent unsupported here
 
     .actions
+        //- Chat search. Filters the message list to turns whose content
+        //- contains the query (case-insensitive). Toggle collapses the
+        //- input back to an icon so the header stays tight by default.
+        .chat-search(*ngIf='messages.length')
+            input.form-control.form-control-sm.chat-search-input(
+                *ngIf='chatSearchOpen',
+                #chatSearchInput,
+                type='search',
+                placeholder='Filter messages...',
+                [(ngModel)]='chatSearchQuery',
+                (keydown.escape)='toggleChatSearch()'
+            )
+            button.btn.btn-icon(
+                type='button',
+                (click)='toggleChatSearch()',
+                [title]='chatSearchOpen ? "Hide search" : "Search chat"',
+                [attr.aria-pressed]='chatSearchOpen')
+                i.fa.fa-search
         .terminal-picker
             select.form-control.form-control-sm(
                 #terminalSelect,
@@ -651,7 +669,7 @@
 
 .chat-messages(#messagesContainer)
     .empty(*ngIf='!messages.length && !sending') Start a conversation to see replies here.
-    .message(*ngFor='let message of messages', [class.user]="message.role === 'user'", [class.assistant]="message.role === 'assistant'", [class.error]="message.role === 'error'")
+    .message(*ngFor='let message of filteredMessages', [class.user]="message.role === 'user'", [class.assistant]="message.role === 'assistant'", [class.error]="message.role === 'error'")
         .message-header
             .label {{ message.label }}
             span(
