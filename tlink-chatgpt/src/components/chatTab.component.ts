@@ -47,7 +47,7 @@ import {
 } from '../utils/connectionIntent.util'
 
 const DEFAULT_OPENAI_MODEL = 'gpt-4o-mini'
-const DEFAULT_GROQ_MODEL = 'llama-3.1-8b-instant'
+const DEFAULT_GROQ_MODEL = 'llama-3.3-70b-versatile'
 const DEFAULT_ANTHROPIC_MODEL = 'claude-3-5-sonnet-20240620'
 const DEFAULT_GEMINI_MODEL = 'gemini-1.5-pro'
 // Aligned with tlink-ai-assistant's default so the sidebar and the chat tab
@@ -764,10 +764,15 @@ const PROVIDER_BY_ID: Record<ChatProvider, ProviderDefinition> = {
         defaultBaseUrl: DEFAULT_GROQ_BASE_URL,
         requiresApiKey: true,
         envPrefix: 'GROQ',
+        // Groq rotates its catalog fast — these are the ids most likely
+        // to still be alive as a seed. The live /models probe overrides
+        // them as soon as an API key is present, and a soft warning
+        // flags a selected model that isn't in the live list.
         knownModels: [
-            'llama-3.3-70b-versatile', 'llama-3.1-8b-instant', 'llama-3.1-70b-versatile',
-            'mixtral-8x7b-32768', 'gemma2-9b-it',
-            'deepseek-r1-distill-llama-70b', 'qwen-qwq-32b',
+            'llama-3.3-70b-versatile',
+            'gemma2-9b-it',
+            'deepseek-r1-distill-llama-70b',
+            'qwen-qwq-32b',
             'meta-llama/llama-4-scout-17b-16e-instruct',
             'meta-llama/llama-4-maverick-17b-128e-instruct',
         ],
@@ -2449,6 +2454,34 @@ export class ChatTabComponent extends BaseTabComponent {
     selectSuggestedModel (name: string): void {
         this.profileForm.model = name
         this.modelListExpanded = false
+    }
+
+    /**
+     * True when a live /models probe has returned results for the
+     * current provider AND the selected model isn't in that list. We
+     * only flag this once we have live truth — the static knownModels
+     * seed is best-effort and shouldn't drive warnings. Ollama has its
+     * own "not installed" warning further down.
+     */
+    get selectedModelNotInLiveList (): boolean {
+        if (this.profileForm.provider === 'ollama') { return false }
+        const remote = this.remoteModelsByProvider[this.profileForm.provider] ?? []
+        if (!remote.length) { return false }
+        const model = this.profileForm.model.trim()
+        if (!model) { return false }
+        return !remote.includes(model)
+    }
+
+    /**
+     * Switch to the first model in the live list — one click out of the
+     * "selected model was decommissioned" hole without the user having
+     * to scan 20+ model ids.
+     */
+    pickFirstLiveModel (): void {
+        const remote = this.remoteModelsByProvider[this.profileForm.provider] ?? []
+        if (remote.length) {
+            this.profileForm.model = remote[0]
+        }
     }
 
     /** True while a /models probe is in flight for the current provider. */

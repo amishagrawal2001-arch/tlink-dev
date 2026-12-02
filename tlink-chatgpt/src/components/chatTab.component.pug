@@ -320,6 +320,27 @@
                                     [class.is-active]='profileForm.model === name',
                                     (click)='selectSuggestedModel(name)',
                                     [title]='name') {{ name }}
+                        //- "Selected model not in live list" — surfaces when
+                            the user's saved model was decommissioned or they
+                            typo'd one. One-click switch to the first live
+                            model so they're not stuck reading 20+ chips.
+                        .model-inline-warning(*ngIf='selectedModelNotInLiveList')
+                            svg.model-inline-warning-icon(
+                                aria-hidden='true',
+                                xmlns='http://www.w3.org/2000/svg',
+                                width='12', height='12',
+                                viewBox='0 0 24 24',
+                                fill='none', stroke='currentColor',
+                                stroke-width='2', stroke-linecap='round', stroke-linejoin='round')
+                                path(d='M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z')
+                                line(x1='12', y1='9', x2='12', y2='13')
+                                line(x1='12', y1='17', x2='12.01', y2='17')
+                            span
+                                strong {{ profileForm.model }}
+                                |  isn't in the live model list for this provider.
+                            button.model-inline-warning-action(
+                                type='button',
+                                (click)='pickFirstLiveModel()') Use first live model
                         //- Inline error: surfaces when a /models probe fails so
                             the user knows why no suggestions appear. Inline SVG
                             keeps the warning glyph legible whatever FA subset
