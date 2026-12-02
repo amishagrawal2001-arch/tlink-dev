@@ -3914,6 +3914,11 @@ export class ChatTabComponent extends BaseTabComponent {
                     continue
                 }
 
+                // Fetch itself threw (network, CORS, DNS, TLS). Expose
+                // the specific error so silent:true callers (Test
+                // Connection) can show "Failed to fetch: ..." instead
+                // of the generic "No response payload returned."
+                this.lastRequestFailureReason = `Network error: ${String(err)}`
                 this.reportRequestFailure(`Chat request failed: ${String(err)}`, context?.silent, String(err))
                 return null
             }
@@ -3939,6 +3944,7 @@ export class ChatTabComponent extends BaseTabComponent {
                 }
                 if (abortReason === 'timeout') {
                     const detail = `Request timed out after ${Math.round(timeoutMs / 1000)}s`
+                    this.lastRequestFailureReason = detail
                     this.reportRequestFailure(detail, context?.silent)
                     return null
                 }
@@ -3949,6 +3955,7 @@ export class ChatTabComponent extends BaseTabComponent {
                     continue
                 }
 
+                this.lastRequestFailureReason = `Response read failed: ${String(err)}`
                 this.reportRequestFailure(`Chat request failed: ${String(err)}`, context?.silent, String(err))
                 return null
             }
@@ -4031,6 +4038,10 @@ export class ChatTabComponent extends BaseTabComponent {
 
                 cleanupAttempt()
                 this.activeRequestAbortReason = null
+                // Non-model-rejection HTTP error (401 bad key, 403
+                // forbidden, 429 rate limit, 5xx). Make the body
+                // readable in the Test Connection badge too.
+                this.lastRequestFailureReason = `HTTP ${response.status}: ${errorMessage.substring(0, 300)}`
                 this.reportRequestFailure(errorMessage, context?.silent, errorMessage)
                 return null
             }
