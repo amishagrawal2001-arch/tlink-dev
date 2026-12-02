@@ -5355,6 +5355,14 @@ export class ChatTabComponent extends BaseTabComponent {
             `Preferred command prefixes for this variant: ${safePrefixes}.`,
             'If more data is needed, include a "Suggested commands:" section with bullet points.',
             'Keep responses concise, highlight likely cause, and ask before running any command.',
+            // Anti-hallucination clause. Without this, models happily
+            // invent "Disabled / 0 / Up" tables for commands the user
+            // only agreed to run but never actually executed. Make it
+            // explicit: no output in context means no answer.
+            'CRITICAL: Never fabricate command output, interface counters, log lines, or device state.',
+            'Only reference values that appear verbatim in the "Recent terminal output" or "Parsed facts" sections of this prompt.',
+            'If the user confirms a plan ("yes", "yea", "go") but you do not yet have the command output in context, respond with exactly: "I don\'t have that output yet — please run the command and share the result" and stop.',
+            'Do not produce plausible-looking tables, statistics, or examples when the real data is missing.',
         ].join(' ')
     }
 
