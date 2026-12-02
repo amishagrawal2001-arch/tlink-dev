@@ -292,6 +292,34 @@
                             the active provider changes.
                         datalist#chatgpt-remote-models(*ngIf='currentProviderRemoteModels.length')
                             option(*ngFor='let name of currentProviderRemoteModels', [value]='name')
+                        //- Discoverable model picker: datalist is browser-
+                            native and most users don't know to arrow-down.
+                            This renders a collapsible chip list of every
+                            known/live model with a one-click "set as model"
+                            action, plus a live-vs-known badge.
+                        .model-suggest(*ngIf='currentProviderRemoteModels.length')
+                            button.model-suggest-toggle(
+                                type='button',
+                                [attr.aria-expanded]='modelListExpanded',
+                                (click)='modelListExpanded = !modelListExpanded')
+                                svg.model-suggest-chevron(
+                                    [class.is-open]='modelListExpanded',
+                                    aria-hidden='true',
+                                    xmlns='http://www.w3.org/2000/svg',
+                                    width='10', height='10',
+                                    viewBox='0 0 24 24',
+                                    fill='none', stroke='currentColor',
+                                    stroke-width='2.5', stroke-linecap='round', stroke-linejoin='round')
+                                    polyline(points='9 18 15 12 9 6')
+                                span {{ currentProviderRemoteModels.length }} suggested models
+                                span.model-suggest-source(*ngIf='modelListSourceLabel') · {{ modelListSourceLabel }}
+                            .model-suggest-chips(*ngIf='modelListExpanded')
+                                button.model-suggest-chip(
+                                    *ngFor='let name of currentProviderRemoteModels',
+                                    type='button',
+                                    [class.is-active]='profileForm.model === name',
+                                    (click)='selectSuggestedModel(name)',
+                                    [title]='name') {{ name }}
                         //- Inline error: surfaces when a /models probe fails so
                             the user knows why no suggestions appear. Inline SVG
                             keeps the warning glyph legible whatever FA subset

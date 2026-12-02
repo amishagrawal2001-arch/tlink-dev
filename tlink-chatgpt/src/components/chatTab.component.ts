@@ -2417,6 +2417,31 @@ export class ChatTabComponent extends BaseTabComponent {
         return [...new Set([...remote, ...known])]
     }
 
+    // Collapsible-chip picker state (see .model-suggest in the pug).
+    modelListExpanded = false
+
+    /**
+     * "Live" when the remote /models probe has returned results for the
+     * current provider; "Known" when only the static knownModels list is
+     * available. Empty when there is nothing to show (handled by the
+     * surrounding *ngIf).
+     */
+    get modelListSourceLabel (): string {
+        const remote = this.remoteModelsByProvider[this.profileForm.provider] ?? []
+        if (remote.length) { return 'live' }
+        const known = getProviderDefinition(this.profileForm.provider).knownModels ?? []
+        return known.length ? 'known' : ''
+    }
+
+    /**
+     * Fill the Model field from a suggestion chip. Closes the picker so
+     * the user doesn't have to.
+     */
+    selectSuggestedModel (name: string): void {
+        this.profileForm.model = name
+        this.modelListExpanded = false
+    }
+
     /** True while a /models probe is in flight for the current provider. */
     get currentProviderModelsLoading (): boolean {
         return !!this.remoteModelsLoading[this.profileForm.provider]
