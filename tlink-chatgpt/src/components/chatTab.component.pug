@@ -651,6 +651,10 @@
             (click)='handleAssistantClick($event)'
         )
         .content(*ngIf='message.role !== "assistant"') {{ message.content }}
+        //- Per-turn token usage. Hidden when the provider didn't
+            emit usage with the stream (older OpenAI-compat shims,
+            vanilla Ollama). formatMessageUsage returns '' then.
+        .message-usage(*ngIf='message.role === "assistant" && formatMessageUsage(message)') {{ formatMessageUsage(message) }}
     .message.assistant.thinking(*ngIf='sending')
         .label Assistant
         .content Thinking...

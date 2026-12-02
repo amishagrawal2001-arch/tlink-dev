@@ -99,6 +99,10 @@ interface ChatMessage {
     label: string
     content: string
     trust?: MessageTrust
+    usage?: {
+        input?: number
+        output?: number
+    }
 }
 
 interface ChatProfile {
@@ -1038,6 +1042,12 @@ export class ChatTabComponent extends BaseTabComponent {
     // of the generic "No response payload returned" that silent:true
     // otherwise collapses to.
     private lastRequestFailureReason = ''
+
+    // Per-turn token usage captured from the stream (Anthropic's
+    // message_delta or OpenAI's include_usage final chunk). Written
+    // to the newly-appended assistant message so the usage line
+    // persists with the chat history, not just the last turn.
+    private lastResponseUsage?: { input?: number, output?: number }
 
     private activeTerminal?: BaseTerminalTabComponent<any>
     private terminalOutputSubscription?: Subscription
@@ -2674,6 +2684,21 @@ export class ChatTabComponent extends BaseTabComponent {
     }
 
     /**
+     * One-line token usage for a message footer. Empty when the
+     * stream never emitted usage (older providers, non-OpenAI-compat
+     * shims that drop stream_options, etc.) so the footer stays
+     * invisible.
+     */
+    formatMessageUsage (message: ChatMessage): string {
+        const usage = message.usage
+        if (!usage) { return '' }
+        const parts: string[] = []
+        if (typeof usage.input === 'number') { parts.push(`${usage.input.toLocaleString()} in`) }
+        if (typeof usage.output === 'number') { parts.push(`${usage.output.toLocaleString()} out`) }
+        return parts.join(' · ')
+    }
+
+    /**
      * Tooltip text for a model chip — the model id plus any metadata
      * the /models probe surfaced. Format: id \n owner \n ctx N (max
      * M out). Falls back to just the id when no metadata is cached.
@@ -3937,6 +3962,10 @@ export class ChatTabComponent extends BaseTabComponent {
             temperature: settings.temperature,
             max_tokens: settings.maxTokens,
             stream: true,
+            // OpenAI/Groq only emit usage in a streamed response when
+            // stream_options.include_usage is true. Ollama and some
+            // compatibility shims ignore this field, which is fine.
+            stream_options: { include_usage: true },
             messages: this.buildOpenAiMessages(systemPrompt, redactor),
         }
         const intent = this.normalizeAgentIntent(this.agentForm.intent)
@@ -4469,6 +4498,29 @@ export class ChatTabComponent extends BaseTabComponent {
         const decoder = new TextDecoder()
         let buffer = ''
         let output = ''
+        // Reset per-request so the previous turn's numbers don't leak.
+        this.lastResponseUsage = undefined
+
+        const captureUsage = (payload: any): void => {
+            // OpenAI shape: { usage: { prompt_tokens, completion_tokens } }
+            // Anthropic shape: { usage: { input_tokens, output_tokens } }
+            const u = payload?.usage
+            if (!u) { return }
+            const inTokens = typeof u.prompt_tokens === 'number' ? u.prompt_tokens
+                : typeof u.input_tokens === 'number' ? u.input_tokens
+                    : undefined
+            const outTokens = typeof u.completion_tokens === 'number' ? u.completion_tokens
+                : typeof u.output_tokens === 'number' ? u.output_tokens
+                    : undefined
+            if (inTokens === undefined && outTokens === undefined) { return }
+            const existing = this.lastResponseUsage ?? {}
+            this.lastResponseUsage = {
+                input: inTokens ?? existing.input,
+                // Anthropic emits output_tokens incrementally in each
+                // message_delta — the last one wins, which is correct.
+                output: outTokens ?? existing.output,
+            }
+        }
 
         while (true) {
             const { done, value } = await reader.read()
@@ -4495,6 +4547,10 @@ export class ChatTabComponent extends BaseTabComponent {
                             output += delta
                             onStreamChunk?.(output)
                         }
+                        captureUsage(payload)
+                        // Anthropic nests usage under message in
+                        // message_start; look there too.
+                        if (payload?.message) { captureUsage(payload.message) }
                     } catch {
                         // Ignore malformed chunks and keep going.
                     }
@@ -5669,6 +5725,14 @@ export class ChatTabComponent extends BaseTabComponent {
                 } else {
                     this.removeMessageById(assistantMessageId)
                 }
+            }
+            // Stamp the assistant message with the per-turn token
+            // usage captured from the stream, so the usage footer
+            // survives chat-history reloads instead of only showing
+            // for the live turn.
+            const target = this.messages.find(message => message.id === assistantMessageId)
+            if (target && this.lastResponseUsage) {
+                target.usage = this.lastResponseUsage
             }
         } finally {
             this.sending = false

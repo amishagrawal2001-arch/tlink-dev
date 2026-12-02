@@ -2171,6 +2171,18 @@
             font-size: 13px;
         }
 
+        // Per-turn token usage footer. Compact, muted, right-aligned
+        // under the assistant content so it doesn't compete with the
+        // main text.
+        .message-usage {
+            font-size: 10px;
+            color: var(--chat-muted);
+            font-family: var(--chat-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+            text-align: right;
+            margin-top: 2px;
+            opacity: 0.7;
+        }
+
         // Rendered-markdown prose (assistant messages only). Overrides
         // the pre-wrap from .content so marked's <p>/<ul>/<pre> use
         // their natural whitespace rules instead of double-spacing.
