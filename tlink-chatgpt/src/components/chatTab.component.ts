@@ -48,7 +48,7 @@ import {
 
 const DEFAULT_OPENAI_MODEL = 'gpt-4o-mini'
 const DEFAULT_GROQ_MODEL = 'llama-3.3-70b-versatile'
-const DEFAULT_ANTHROPIC_MODEL = 'claude-3-5-sonnet-20240620'
+const DEFAULT_ANTHROPIC_MODEL = 'claude-sonnet-5-5'
 const DEFAULT_GEMINI_MODEL = 'gemini-1.5-pro'
 // Aligned with tlink-ai-assistant's default so the sidebar and the chat tab
 // pull/expect the same model by default. Users had two plugins fighting over
@@ -785,9 +785,11 @@ const PROVIDER_BY_ID: Record<ChatProvider, ProviderDefinition> = {
         requiresApiKey: true,
         envPrefix: 'ANTHROPIC',
         knownModels: [
-            'claude-opus-4-5', 'claude-sonnet-4-5', 'claude-haiku-5-5',
-            'claude-3-5-sonnet-20241022', 'claude-3-5-sonnet-20240620',
-            'claude-3-5-haiku-20241022', 'claude-3-opus-20240229',
+            'claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5',
+            'claude-fable-5-2',
+            'claude-opus-4-5', 'claude-sonnet-4-5', 'claude-haiku-4-5',
+            'claude-3-5-sonnet-20241022', 'claude-3-5-haiku-20241022',
+            'claude-3-opus-20240229',
         ],
     },
     gemini: {
@@ -2095,12 +2097,13 @@ export class ChatTabComponent extends BaseTabComponent {
     }
 
     private async runAnthropicDiagnostics (settings: EffectiveChatSettings): Promise<string> {
+        this.lastRequestFailureReason = ''
         const payloadText = await this.fetchPayload(`${settings.baseUrl}/messages`, {
             method: 'POST',
             headers: {
                 'Content-Type': 'application/json',
                 'x-api-key': settings.apiKey,
-                'anthropic-version': '2023-06-01',
+                'anthropic-version': '2026-10-21',
             },
             body: JSON.stringify({
                 model: settings.model,
@@ -2118,7 +2121,7 @@ export class ChatTabComponent extends BaseTabComponent {
         })
 
         if (!payloadText) {
-            throw new Error('No response payload returned')
+            throw new Error(this.lastRequestFailureReason || 'No response payload returned')
         }
 
         try {
@@ -2142,6 +2145,7 @@ export class ChatTabComponent extends BaseTabComponent {
     private async runGeminiDiagnostics (settings: EffectiveChatSettings): Promise<string> {
         const queryKey = settings.apiKey ? `?key=${encodeURIComponent(settings.apiKey)}` : ''
         const url = `${settings.baseUrl}/models/${encodeURIComponent(settings.model)}:generateContent${queryKey}`
+        this.lastRequestFailureReason = ''
         const payloadText = await this.fetchPayload(url, {
             method: 'POST',
             headers: {
@@ -2164,7 +2168,7 @@ export class ChatTabComponent extends BaseTabComponent {
         })
 
         if (!payloadText) {
-            throw new Error('No response payload returned')
+            throw new Error(this.lastRequestFailureReason || 'No response payload returned')
         }
 
         try {
@@ -2635,7 +2639,7 @@ export class ChatTabComponent extends BaseTabComponent {
                 endpoint = `${rootBase}/v1/models`
                 headers = {
                     'x-api-key': apiKey,
-                    'anthropic-version': '2023-06-01',
+                    'anthropic-version': '2026-10-21',
                     'Content-Type': 'application/json',
                 }
             } else {
@@ -3741,7 +3745,7 @@ export class ChatTabComponent extends BaseTabComponent {
             headers: {
                 'Content-Type': 'application/json',
                 'x-api-key': settings.apiKey,
-                'anthropic-version': '2023-06-01',
+                'anthropic-version': '2026-10-21',
             },
             body: JSON.stringify({
                 model: settings.model,
@@ -4044,22 +4048,30 @@ export class ChatTabComponent extends BaseTabComponent {
      * Sniff a chat-completions error payload for the common "this model
      * can't be used at all" cases. Returns a short human message when
      * one is found; null for everything else (retry-worthy, network,
-     * malformed request, etc.).
+     * malformed request, etc.). Covers OpenAI/Groq (`model_*` codes
+     * plus prose), Anthropic (`not_found_error` / `invalid_request_error`
+     * with "model" in the message) and Gemini.
      */
     private extractModelRejection (payloadText: string, status: number): string | null {
-        if (status !== 400 && status !== 404) { return null }
+        if (status !== 400 && status !== 403 && status !== 404) { return null }
         const text = payloadText.toLowerCase()
         if (text.includes('model_decommissioned') || text.includes('has been decommissioned')) {
             return 'has been decommissioned'
-        }
-        if (text.includes('model_not_found') || text.includes('does not exist') || text.includes('do not have access')) {
-            return 'is not available on this account'
         }
         if (text.includes('model_terms_required') || text.includes('requires terms acceptance')) {
             return 'requires terms acceptance (open the provider console to accept)'
         }
         if (text.includes('does not support chat completions')) {
             return 'does not support chat completions'
+        }
+        if (text.includes('model_not_found')
+            || text.includes('does not exist')
+            || text.includes('do not have access')
+            || text.includes('not found for api version')
+            // Anthropic 404 shape: {"type":"error","error":{"type":"not_found_error","message":"model: claude-X not found"}}
+            || (text.includes('not_found_error') && text.includes('model'))
+            || /not found|no such model|unknown model|model.*unavailable/.test(text)) {
+            return 'is not available on this account'
         }
         return null
     }
