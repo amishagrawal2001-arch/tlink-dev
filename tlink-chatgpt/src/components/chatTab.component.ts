@@ -2227,6 +2227,18 @@ export class ChatTabComponent extends BaseTabComponent {
             }
             this.modelBlacklist = next
         }
+
+        // Warm the live-models cache on load when the active cloud
+        // profile already has an API key. Without this the first Test
+        // Connection after reload has no replacement to swap into if
+        // the saved model is dead, and the "Switched to X" message
+        // silently loses its suffix. Fire-and-forget.
+        const activeProvider = this.profileForm.provider
+        if (activeProvider !== 'ollama'
+            && activeProvider !== 'gemini'
+            && this.profileForm.apiKey?.trim()) {
+            void this.refreshModelsForCurrentProvider()
+        }
     }
 
     private loadActiveProfileForm (): void {
@@ -3978,11 +3990,21 @@ export class ChatTabComponent extends BaseTabComponent {
                     if (activeIsThisProvider) {
                         this.profileForm.model = replacement
                     }
+                    // Kick off a live /models probe in the background
+                    // if we don't have one yet, so the NEXT Test or
+                    // chat has a real list to pick from. Only for
+                    // providers whose active profile matches the
+                    // request context (otherwise the key may not match).
+                    if (!this.remoteModelsByProvider[context.provider]?.length
+                        && activeIsThisProvider
+                        && !this.remoteModelsLoading[context.provider]) {
+                        void this.refreshModelsForCurrentProvider()
+                    }
                     cleanupAttempt()
                     this.activeRequestAbortReason = null
                     const suffix = replacement
                         ? `. Switched to ${replacement}.`
-                        : '. Pick another from the Model dropdown.'
+                        : '. Loading model list — try Test Connection again.'
                     const combined = `${context.model}: ${modelRejection}${suffix}`
                     // Expose the specific reason to callers that passed
                     // silent:true (Test Connection) so their badge shows
