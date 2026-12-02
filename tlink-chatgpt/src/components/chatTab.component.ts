@@ -1754,6 +1754,7 @@ export class ChatTabComponent extends BaseTabComponent {
         this.loadChatHistory(this.activeProfileId)
         this.resetProviderDiagnostics()
         this.modelListExpanded = false
+        this.apiKeyVisible = false
         this.persistProfiles()
         this.refreshEffectiveSettings()
         // Context baseline captures profileForm.systemPrompt, so it has
@@ -1792,6 +1793,7 @@ export class ChatTabComponent extends BaseTabComponent {
         this.lastProvider = provider
         this.resetProviderDiagnostics()
         this.modelListExpanded = false
+        this.apiKeyVisible = false
 
         // Flip Agent Mode off automatically when switching to a
         // provider that can't run it (Anthropic, Gemini). The toggle
@@ -2556,6 +2558,10 @@ export class ChatTabComponent extends BaseTabComponent {
 
     // Collapsible-chip picker state (see .model-suggest in the pug).
     modelListExpanded = false
+
+    // "Eye" toggle on the API Key field so users can verify what they
+    // pasted. Resets to hidden on every profile/provider switch.
+    apiKeyVisible = false
 
     /**
      * "Live" when the remote /models probe has returned results for the
@@ -4175,6 +4181,58 @@ export class ChatTabComponent extends BaseTabComponent {
         if (next.length !== remote.length) {
             this.remoteModelsByProvider[provider] = next
         }
+    }
+
+    /**
+     * Blacklisted ids for the current provider, for the pug template's
+     * "cleared earlier" row.
+     */
+    get currentProviderBlacklist (): string[] {
+        return this.modelBlacklist[this.profileForm.provider] ?? []
+    }
+
+    /**
+     * Remove a single id from the persisted per-provider blacklist —
+     * the chip comes back on the next /models probe (one is fired
+     * right away so the user sees the change land).
+     */
+    unblacklistModel (model: string): void {
+        const provider = this.profileForm.provider
+        const current = this.modelBlacklist[provider]
+        if (!Array.isArray(current)) { return }
+        const next = current.filter(name => name !== model)
+        if (next.length === current.length) { return }
+        if (next.length) {
+            this.modelBlacklist[provider] = next
+        } else {
+            delete this.modelBlacklist[provider]
+        }
+        try {
+            const store = this.getChatStore() as Record<string, unknown>
+            store.modelBlacklist = this.modelBlacklist
+            this.config.save()
+        } catch {
+            // Non-fatal.
+        }
+        void this.refreshModelsForCurrentProvider()
+    }
+
+    /**
+     * Wipe every blacklisted id for the current provider in one go.
+     * Same persistence + re-probe as unblacklistModel.
+     */
+    clearBlacklist (): void {
+        const provider = this.profileForm.provider
+        if (!this.modelBlacklist[provider]?.length) { return }
+        delete this.modelBlacklist[provider]
+        try {
+            const store = this.getChatStore() as Record<string, unknown>
+            store.modelBlacklist = this.modelBlacklist
+            this.config.save()
+        } catch {
+            // Non-fatal.
+        }
+        void this.refreshModelsForCurrentProvider()
     }
 
     /**

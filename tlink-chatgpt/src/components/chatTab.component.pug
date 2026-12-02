@@ -200,11 +200,34 @@
                             option(*ngFor='let provider of providers', [value]='provider.id') {{ provider.label }}
                     .field.full
                         label.form-label API key
-                        input.form-control(
-                            type='password',
-                            [(ngModel)]='profileForm.apiKey',
-                            [placeholder]='envApiKeyPlaceholder',
-                            (blur)='onApiKeyBlur()')
+                        .api-key-input-wrap
+                            input.form-control(
+                                [type]='apiKeyVisible ? "text" : "password"',
+                                [(ngModel)]='profileForm.apiKey',
+                                [placeholder]='envApiKeyPlaceholder',
+                                (blur)='onApiKeyBlur()')
+                            button.api-key-toggle(
+                                type='button',
+                                (click)='apiKeyVisible = !apiKeyVisible',
+                                [attr.aria-label]='apiKeyVisible ? "Hide API key" : "Show API key"',
+                                [title]='apiKeyVisible ? "Hide" : "Show"')
+                                //- Eye / eye-off SVGs, toggled by state.
+                                svg(*ngIf='!apiKeyVisible', aria-hidden='true',
+                                    xmlns='http://www.w3.org/2000/svg',
+                                    width='14', height='14',
+                                    viewBox='0 0 24 24',
+                                    fill='none', stroke='currentColor',
+                                    stroke-width='2', stroke-linecap='round', stroke-linejoin='round')
+                                    path(d='M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z')
+                                    circle(cx='12', cy='12', r='3')
+                                svg(*ngIf='apiKeyVisible', aria-hidden='true',
+                                    xmlns='http://www.w3.org/2000/svg',
+                                    width='14', height='14',
+                                    viewBox='0 0 24 24',
+                                    fill='none', stroke='currentColor',
+                                    stroke-width='2', stroke-linecap='round', stroke-linejoin='round')
+                                    path(d='M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24')
+                                    line(x1='1', y1='1', x2='23', y2='23')
                         .form-text.field-inline-row
                             span {{ apiKeyHint }}
                             button.link-action-danger(
@@ -320,6 +343,22 @@
                                     [class.is-active]='profileForm.model === name',
                                     (click)='selectSuggestedModel(name)',
                                     [title]='name') {{ name }}
+                        //- Persisted blacklist viewer. Shows ids the auto-
+                            heal removed after a rejection so the user can
+                            see WHY a model they expected is missing from
+                            the picker, and restore it individually or
+                            clear the whole set if they regain access.
+                        .model-blacklist(*ngIf='currentProviderBlacklist.length')
+                            .model-blacklist-head
+                                span {{ currentProviderBlacklist.length }} id{{ currentProviderBlacklist.length === 1 ? '' : 's' }} hidden after errors
+                                button.model-blacklist-clear(type='button', (click)='clearBlacklist()') Clear all
+                            .model-blacklist-chips
+                                span.model-blacklist-chip(*ngFor='let name of currentProviderBlacklist', [title]='name')
+                                    | {{ name }}
+                                    button.model-blacklist-restore(
+                                        type='button',
+                                        (click)='unblacklistModel(name)',
+                                        title='Restore this model to the picker') &times;
                         //- "Selected model not in live list" — surfaces when
                             the user's saved model was decommissioned or they
                             typo'd one. One-click switch to the first live

@@ -1191,6 +1191,112 @@
         gap: 4px;
     }
 
+    // API-key visibility toggle. Wraps the input so the eye button
+    // overlays its right edge without pushing it off the grid column.
+    .api-key-input-wrap {
+        position: relative;
+        display: block;
+
+        .form-control {
+            padding-right: 32px;
+        }
+    }
+
+    .api-key-toggle {
+        position: absolute;
+        top: 50%;
+        right: 6px;
+        transform: translateY(-50%);
+        background: transparent;
+        border: 0;
+        padding: 4px;
+        margin: 0;
+        line-height: 0;
+        color: var(--chat-muted);
+        cursor: pointer;
+        border-radius: 4px;
+
+        &:hover {
+            color: var(--chat-fg);
+            background: color-mix(in srgb, var(--chat-fg) 8%, transparent);
+        }
+    }
+
+    // Persisted blacklist viewer — sits between picker and warnings.
+    // Makes the auto-heal visible + reversible so users don't
+    // perpetually wonder "where did model X go?"
+    .model-blacklist {
+        margin-top: 6px;
+        padding: 6px 8px;
+        border-left: 2px solid color-mix(in srgb, var(--chat-muted) 50%, transparent);
+        background: color-mix(in srgb, var(--chat-muted) 6%, transparent);
+        border-radius: 0 4px 4px 0;
+        font-size: 11px;
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+    }
+
+    .model-blacklist-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        color: var(--chat-muted);
+    }
+
+    .model-blacklist-clear {
+        background: transparent;
+        border: 0;
+        padding: 0;
+        margin: 0;
+        color: var(--chat-accent, #0b5fff);
+        font-size: 11px;
+        font-weight: 500;
+        cursor: pointer;
+        text-decoration: underline;
+        text-underline-offset: 2px;
+    }
+
+    .model-blacklist-chips {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 4px;
+    }
+
+    .model-blacklist-chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        background: color-mix(in srgb, var(--chat-fg) 4%, transparent);
+        border: 1px solid color-mix(in srgb, var(--chat-fg) 10%, transparent);
+        color: var(--chat-muted);
+        font-family: var(--chat-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+        padding: 2px 4px 2px 7px;
+        border-radius: 10px;
+        max-width: 100%;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    .model-blacklist-restore {
+        background: transparent;
+        border: 0;
+        padding: 0 4px;
+        margin: 0;
+        color: var(--chat-muted);
+        font-size: 13px;
+        line-height: 1;
+        cursor: pointer;
+        border-radius: 8px;
+
+        &:hover {
+            color: var(--chat-fg);
+            background: color-mix(in srgb, var(--chat-fg) 10%, transparent);
+        }
+    }
+
     .model-suggest-chip {
         background: color-mix(in srgb, var(--chat-fg) 6%, transparent);
         border: 1px solid color-mix(in srgb, var(--chat-fg) 12%, transparent);
