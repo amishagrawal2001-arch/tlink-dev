@@ -520,10 +520,11 @@
                         label.form-check-label Attach recent terminal output
                     .form-text Parsed facts remain included. Captured: {{ terminalOutput.length }} chars
                 .field
-                    label.form-label Allow run (confirm)
+                    label.form-label Suggested commands
                     .form-check
                         input.form-check-input(type='checkbox', [(ngModel)]='networkForm.allowCommandRun')
-                        label.form-check-label Require confirmation before running
+                        label.form-check-label Allow Run from suggestion cards
+                    .form-text When off, the Run button on every suggestion card is disabled. A confirmation dialog still appears before each command runs.
                 .field
                     label.form-label Dry-run mode
                     .form-check

@@ -6889,7 +6889,43 @@ export class ChatTabComponent extends BaseTabComponent {
         this.parseTimeout = window.setTimeout(() => {
             this.parseTimeout = undefined
             this.parsedSummary = this.buildParsedSummary()
+            this.autoDetectDeviceInfo()
         }, 300)
+    }
+
+    /**
+     * Sniff captured terminal output for banner-style device
+     * identifiers (JUNOS version, EVO marker, prompt hostname,
+     * hostname-derived model) and fill the Network Context fields the
+     * user hasn't set yet. Never clobbers values the user has typed —
+     * we only write into an empty field.
+     */
+    private autoDetectDeviceInfo (): void {
+        const text = this.terminalOutput
+        if (!text) { return }
+
+        // JUNOS 25.2X100-D20.6-EVO (Linux 5.15.164) → osVersion +
+        // variant hint. Works for banner, `show version`, and the
+        // "Device Info" section that `appendTerminalOutput` captures.
+        const junos = /\bJUNOS\s+([0-9][\w.\-]*)/i.exec(text)
+        if (junos && !this.networkForm.osVersion.trim()) {
+            this.networkForm.osVersion = junos[1]
+        }
+        if (junos) {
+            // JUNOS string implies a Juniper device.
+            this.networkForm.vendor = 'juniper'
+            // EVO is a distinct variant in the dropdown.
+            if (junos[1].toUpperCase().includes('EVO') && this.networkForm.variant === 'junos') {
+                this.networkForm.variant = 'evo'
+            }
+        }
+
+        // Hostname from a trailing prompt like
+        // "root@la-q5130-05:~#" or "la-q5130-05>"
+        const prompt = /(?:^|\n)[^\n]*?@?([a-z][a-z0-9-]{2,})[>:#$]/mi.exec(text)
+        if (prompt && !this.networkForm.deviceLabel.trim()) {
+            this.networkForm.deviceLabel = prompt[1]
+        }
     }
 
     private buildParsedSummary (): string {
