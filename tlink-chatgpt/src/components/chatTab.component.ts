@@ -1115,6 +1115,14 @@ export class ChatTabComponent extends BaseTabComponent {
     // persists with the chat history, not just the last turn.
     private lastResponseUsage?: { input?: number, output?: number }
 
+    // Terminal-output length at the moment the previous assistant
+    // reply completed. A bare-confirmation reply ("yea", "yes", "go")
+    // that arrives with the current length unchanged means the user
+    // agreed to run commands but never did — short-circuit the send
+    // so the model can't fabricate an analysis of output it doesn't
+    // have.
+    private terminalOutputLengthAfterLastReply = 0
+
     private activeTerminal?: BaseTerminalTabComponent<any>
     private terminalOutputSubscription?: Subscription
     private terminalIdByTab = new WeakMap<BaseTerminalTabComponent<any>, string>()
@@ -6029,8 +6037,55 @@ export class ChatTabComponent extends BaseTabComponent {
         return { outbound: prompt, matches, choice: 'kept' }
     }
 
+    /**
+     * Classify a reply as a bare confirmation ("yea", "yes", "go",
+     * "do it", "run it", "sure", "ok", "please", 1-3 words total,
+     * no new information). We use this to catch the "user confirmed
+     * your plan but never actually ran the commands" case where
+     * models tend to hallucinate.
+     */
+    private isBareConfirmation (text: string): boolean {
+        const trimmed = text.trim().toLowerCase().replace(/[.!?,;]+$/, '')
+        if (!trimmed || trimmed.split(/\s+/).length > 3) { return false }
+        return /^(yes|yea|yeah|yep|y|ok|okay|sure|go|do it|run it|run|please|proceed|affirmative|confirmed|k)$/.test(trimmed)
+    }
+
+    /**
+     * True when the most recent assistant message explicitly asked
+     * the user to run a command and paste the result — the shape that
+     * tempts models to fabricate when the user just says "yea".
+     */
+    private lastReplyExpectsCommandOutput (): boolean {
+        const lastAssistant = [...this.messages].reverse().find(message => message.role === 'assistant')
+        if (!lastAssistant) { return false }
+        const text = lastAssistant.content.toLowerCase()
+        // Signals that the model previously staged a run-and-report
+        // plan: it suggested commands, asked for paste, or outlined
+        // a "next step" involving execution.
+        return /\b(paste|share|run|execute)\b/.test(text)
+            && /\b(output|result|back|here|command)\b/.test(text)
+    }
+
     private async sendPrompt (prompt: string): Promise<void> {
         this.clearPendingCommandAnalysis()
+
+        // Deterministic hallucination guard. If the user said just
+        // "yea"/"yes"/"go" AND the last assistant message asked them
+        // to run commands AND no new terminal output has arrived
+        // since that message, do NOT call the model. It would fill
+        // in plausible-looking analysis for commands that never ran.
+        // Instead, surface a clear "no output yet" message as the
+        // assistant reply.
+        if (this.isBareConfirmation(prompt)
+            && this.lastReplyExpectsCommandOutput()
+            && this.terminalOutput.length === this.terminalOutputLengthAfterLastReply) {
+            this.appendMessage('user', prompt)
+            this.appendMessage(
+                'assistant',
+                'I don\'t have that output yet — please run the command(s) above and share the result (or paste the output). I\'ll analyse once I can see real data.',
+            )
+            return
+        }
 
         // Secret-scrubber pass: for cloud providers only, scan the user
         // text for credential shapes before any of it leaves the box.
@@ -6097,6 +6152,10 @@ export class ChatTabComponent extends BaseTabComponent {
                 target.model = this.profileForm.model
                 target.provider = this.profileForm.provider
             }
+            // Snapshot the terminal-output length at reply time.
+            // Used by the bare-confirmation guard on the NEXT send
+            // to detect "user agreed but never ran a command".
+            this.terminalOutputLengthAfterLastReply = this.terminalOutput.length
         } finally {
             this.sending = false
             this.activeRequestController = undefined
