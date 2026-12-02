@@ -1015,6 +1015,15 @@ export class ChatTabComponent extends BaseTabComponent {
     remoteModelsByProvider: Record<string, string[]> = {}
     remoteModelsLoading: Record<string, boolean> = {}
     remoteModelsError: Record<string, string> = {}
+    // Parallel map of per-model metadata from the /models probe —
+    // context_window, owned_by, max_completion_tokens. Powers the chip
+    // tooltip so users can compare models without leaving the picker.
+    // Keyed by provider id → model id → { ... }.
+    remoteModelsMetaByProvider: Record<string, Record<string, {
+        context?: number
+        maxOut?: number
+        ownedBy?: string
+    }>> = {}
 
     // Persistent per-provider blacklist of ids the server told us we
     // can't use (decommissioned, terms-locked, no chat completions,
@@ -2665,6 +2674,27 @@ export class ChatTabComponent extends BaseTabComponent {
     }
 
     /**
+     * Tooltip text for a model chip — the model id plus any metadata
+     * the /models probe surfaced. Format: id \n owner \n ctx N (max
+     * M out). Falls back to just the id when no metadata is cached.
+     */
+    modelChipTooltip (name: string): string {
+        const meta = this.remoteModelsMetaByProvider[this.profileForm.provider]?.[name]
+        if (!meta) { return name }
+        const lines: string[] = [name]
+        if (meta.ownedBy) { lines.push(meta.ownedBy) }
+        if (meta.context) {
+            const ctx = `ctx ${meta.context.toLocaleString()}`
+            if (meta.maxOut) {
+                lines.push(`${ctx} · max ${meta.maxOut.toLocaleString()} out`)
+            } else {
+                lines.push(ctx)
+            }
+        }
+        return lines.join('\n')
+    }
+
+    /**
      * Open/close the chip picker. On open, scrolls focus to the
      * currently-selected model so arrow keys start from the right
      * place.
@@ -2866,19 +2896,30 @@ export class ChatTabComponent extends BaseTabComponent {
             // and anything future with the same role.
             const nonChatPattern = /whisper|\btts\b|orpheus|playai|guard|moderation|embed(?:ding)?s?\b|dall-?e|stable-diffusion|realtime|\baudio\b|image-?gen/i
             const blacklist = new Set(this.modelBlacklist[provider] ?? [])
-            const raw: string[] = Array.isArray(data?.data)
-                ? data.data
-                    .filter((m: any) => {
-                        if (typeof m?.id !== 'string' || !m.id.trim()) { return false }
-                        if (m.active === false) { return false }
-                        if (nonChatPattern.test(m.id)) { return false }
-                        if (blacklist.has(m.id)) { return false }
-                        return true
-                    })
-                    .map((m: any) => m.id)
+            const filtered: any[] = Array.isArray(data?.data)
+                ? data.data.filter((m: any) => {
+                    if (typeof m?.id !== 'string' || !m.id.trim()) { return false }
+                    if (m.active === false) { return false }
+                    if (nonChatPattern.test(m.id)) { return false }
+                    if (blacklist.has(m.id)) { return false }
+                    return true
+                })
                 : []
-            const unique = Array.from(new Set(raw)).sort()
+            const unique = Array.from(new Set(filtered.map((m: any) => m.id as string))).sort()
             this.remoteModelsByProvider[provider] = unique
+            // Capture per-id metadata for the chip tooltip. Groq and
+            // newer Anthropic revisions include context_window /
+            // max_completion_tokens / owned_by; providers that don't
+            // simply leave entries sparse.
+            const meta: Record<string, { context?: number, maxOut?: number, ownedBy?: string }> = {}
+            for (const m of filtered) {
+                meta[m.id] = {
+                    context: typeof m.context_window === 'number' ? m.context_window : undefined,
+                    maxOut: typeof m.max_completion_tokens === 'number' ? m.max_completion_tokens : undefined,
+                    ownedBy: typeof m.owned_by === 'string' ? m.owned_by : undefined,
+                }
+            }
+            this.remoteModelsMetaByProvider[provider] = meta
             this.notifications.notice(`Loaded ${unique.length} ${getProviderDefinition(provider).label} models`)
         } catch (err) {
             const message = err instanceof Error ? err.message : String(err)

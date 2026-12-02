@@ -352,7 +352,7 @@
                                     [class.is-focused]='i === modelListFocusedIndex',
                                     [attr.data-chip-index]='i',
                                     (click)='selectSuggestedModel(name)',
-                                    [title]='name') {{ name }}
+                                    [title]='modelChipTooltip(name)') {{ name }}
                         //- Persisted blacklist viewer. Shows ids the auto-
                             heal removed after a rejection so the user can
                             see WHY a model they expected is missing from
