@@ -2449,15 +2449,16 @@ export class ChatTabComponent extends BaseTabComponent {
         // cap thinking-capable models at an unusable budget. Nudge any
         // saved value < 1024 up to the new 2048 default. Persist the
         // bump so the user doesn't see it drift back next load.
-        let maxTokensBumped = false
-        for (const profile of this.profiles) {
-            if (profile.maxTokens < 1024) {
-                profile.maxTokens = DEFAULT_MAX_TOKENS
-                maxTokensBumped = true
+        // Flagged so it runs once: without the flag it reset a deliberately
+        // chosen value below 1024 on every launch.
+        if (!store.maxTokensMigrated) {
+            for (const profile of this.profiles) {
+                if (profile.maxTokens < 1024) {
+                    profile.maxTokens = DEFAULT_MAX_TOKENS
+                }
             }
-        }
-        if (maxTokensBumped) {
             store.profiles = this.profiles
+            store.maxTokensMigrated = true
             this.config.save()
         }
 
@@ -3053,7 +3054,9 @@ export class ChatTabComponent extends BaseTabComponent {
         }
 
         const definition = getProviderDefinition(provider)
-        const apiKey = (this.profileForm.apiKey || '').trim()
+        // listModels uses the effective settings, which include an API key
+        // from the environment; the gate has to accept that key too.
+        const apiKey = (this.getEnvOverrides(provider).apiKey ?? this.profileForm.apiKey ?? '').trim()
         if (definition.requiresApiKey && !apiKey && provider !== 'gemini') {
             this.remoteModelsError[provider] = 'Enter an API key to load models.'
             return
@@ -5062,7 +5065,7 @@ export class ChatTabComponent extends BaseTabComponent {
             lines.push(this.parsedSummary.trim())
         }
         if (this.networkForm.includeLastOutput && this.terminalOutput.trim().length) {
-            lines.push('Recent output:')
+            lines.push('Recent terminal output:')
             lines.push(this.terminalOutput.trim())
         }
         const context = lines.length ? `Context:\n${lines.join('\n')}` : ''
@@ -5230,17 +5233,32 @@ export class ChatTabComponent extends BaseTabComponent {
             this.notifications.error('Selected terminal is not connected')
             return
         }
+        if (this.networkForm.dryRunCommandMode) {
+            // Dry run: hand over the commands instead of sending them.
+            this.platform.setClipboard({ text: pack.commands.join('\n') })
+            this.addActivity('info', `Dry run only: runbook ${pack.label}`, `${pack.commands.length} command(s) copied`)
+            this.notifications.notice('Dry-run mode enabled: runbook commands copied, not executed')
+            return
+        }
         this.runningRunbookId = pack.id
         this.runbookOutputBuffer = ''
         this.runbookOutputTruncated = false
         this.addActivity('runbook', `Runbook started: ${pack.label}`, `Terminal: ${terminal.title || 'Terminal'}`)
 
         try {
-            for (const command of pack.commands) {
+            for (const rawCommand of pack.commands) {
+                // Same preparation as Run: `| no-more`, and `cli -c` at a shell prompt.
+                const command = this.adaptToTerminalPrompt(this.applyPaginationBypass(rawCommand))
+                const safety = this.checkCommandSafety(command)
+                if (!safety.safe) {
+                    this.addActivity('info', `Runbook blocked: ${command}`, safety.reason)
+                    this.notifications.error(`Blocked: ${safety.reason ?? 'did not pass safety check'}`)
+                    continue
+                }
                 const response = await this.platform.showMessageBox({
                     type: 'warning',
                     message: `Run "${pack.label}" command?`,
-                    detail: command,
+                    detail: `Terminal: ${terminal.title || 'unnamed'}\n\n${command}`,
                     buttons: ['Run', 'Skip', 'Cancel'],
                     defaultId: 0,
                     cancelId: 2,

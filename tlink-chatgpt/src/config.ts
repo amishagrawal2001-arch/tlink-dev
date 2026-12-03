@@ -28,6 +28,10 @@ export class ChatGPTConfigProvider extends ConfigProvider {
             activityFiltersByProfile: {},
             chatHistoryByProfile: {},
             quickQuestions: [],
+            // Declared so the config proxy persists them (undeclared keys
+            // assigned on the proxy are not written to config.yaml).
+            modelBlacklist: {},
+            maxTokensMigrated: false,
             networkAssistant: {
                 enabled: true,
                 vendor: 'juniper',
