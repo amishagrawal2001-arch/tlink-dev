@@ -22,6 +22,7 @@ import * as path from 'path'
 import { AppService, BaseTabComponent, NotificationsService, PartialProfile, PlatformService, Profile, ProfilesService, SplitTabComponent } from 'tlink-core'
 import { isSafeChatLinkHref, renderChatMarkdown } from '../utils/markdown.utils'
 import { canAutoRunCommand, checkCommandSafety as checkCommandSafetyForPrefixes, CommandSafetyVerdict, matchesAllowedPrefix } from '../utils/commandSafety'
+import { parseWholeReplyToolCall } from '../utils/inlineToolCall'
 import { detectSecrets, redactSecrets, summarizeMatches, SecretMatch } from '../utils/secret-scrubber'
 import { PasswordStorageService, SSHProfile } from 'tlink-ssh'
 import { BaseTerminalTabComponent } from 'tlink-terminal'
@@ -3623,11 +3624,9 @@ export class ChatTabComponent extends BaseTabComponent {
             // printing `{"name": "<tool>", "parameters": {...}}` as plain
             // text instead of emitting a proper `tool_calls` field. The
             // agent loop would otherwise treat that JSON as a final reply
-            // and stop. Recover it: look for a strict shape, require the
-            // name to be in the known-tool allowlist (same set as the
-            // switch in executeAgentToolCall), require args to be an
-            // object, then synthesize a real tool_calls entry and drop
-            // the text so the user doesn't see raw JSON in chat.
+            // and stop. Recover it only when the whole reply is that JSON
+            // (never JSON quoted inside prose), with a known tool name and
+            // object args, then drop the text so raw JSON isn't shown.
             if (!toolCalls.length && assistantText.length) {
                 const recovered = this.recoverInlineToolCall(assistantText)
                 if (recovered) {
@@ -3757,54 +3756,22 @@ export class ChatTabComponent extends BaseTabComponent {
     ])
 
     /**
-     * Scan an assistant text reply for a tool call that was emitted as
-     * JSON prose instead of in the OpenAI `tool_calls` field. Returns a
-     * synthetic tool_call compatible with executeAgentToolCall, or null
-     * if nothing safe matched.
-     *
-     * Strict acceptance:
-     *   - A JSON object with a string `name` that exists in the
-     *     KNOWN_AGENT_TOOLS allowlist (prevents us from "executing"
-     *     hallucinated tool names).
-     *   - Arguments under `parameters` or `arguments` must be a plain
-     *     object (not an array, not a primitive, not null).
-     *   - Picks the first valid match; ignores anything that doesn't
-     *     cleanly parse or doesn't fit the shape.
+     * Synthesize a tool_call from a reply that is nothing but a tool-call
+     * JSON object (see parseWholeReplyToolCall). Returns null otherwise.
      */
     private recoverInlineToolCall (text: string): any | null {
-        if (!text) { return null }
-        const candidates: string[] = []
-        const fenceRe = /```(?:json)?\s*(\{[\s\S]*?\})\s*```/g
-        let m: RegExpExecArray | null
-        while ((m = fenceRe.exec(text)) !== null) {
-            candidates.push(m[1])
+        const call = parseWholeReplyToolCall(text, ChatTabComponent.KNOWN_AGENT_TOOLS)
+        if (!call) {
+            return null
         }
-        // Also catch un-fenced JSON blocks that mention a "name" key.
-        const inlineRe = /\{[^{}]*"name"\s*:\s*"[^"]+"[^{}]*(\{[^{}]*\}[^{}]*)?\}/g
-        while ((m = inlineRe.exec(text)) !== null) {
-            candidates.push(m[0])
+        return {
+            id: generateId(),
+            type: 'function',
+            function: {
+                name: call.name,
+                arguments: JSON.stringify(call.args),
+            },
         }
-        for (const raw of candidates) {
-            let parsed: any
-            try {
-                parsed = JSON.parse(raw)
-            } catch {
-                continue
-            }
-            const name = typeof parsed?.name === 'string' ? parsed.name.trim() : ''
-            if (!name || !ChatTabComponent.KNOWN_AGENT_TOOLS.has(name)) { continue }
-            const rawArgs = parsed.parameters ?? parsed.arguments ?? {}
-            if (typeof rawArgs !== 'object' || Array.isArray(rawArgs) || rawArgs === null) { continue }
-            return {
-                id: generateId(),
-                type: 'function',
-                function: {
-                    name,
-                    arguments: JSON.stringify(rawArgs),
-                },
-            }
-        }
-        return null
     }
 
     private async executeAgentToolCall (toolCall: any): Promise<AgentToolExecutionResult> {
