@@ -410,6 +410,9 @@ const DEVICE_VARIANTS: Record<DeviceVendor, NetworkOption[]> = {
 
 // Bare `request` is not allowlisted: on Junos/evo it reaches zeroize, halt,
 // software install, FPC offline and PFE/shell execution.
+// Covers Ollama loading the small extractor model on first use.
+const LOCAL_TARGET_EXTRACTOR_TIMEOUT_MS = 15_000
+
 const SAFE_COMMAND_PREFIXES: Record<DeviceVariant, string[]> = {
     junos: ['show', 'monitor', 'request support information', 'ping', 'traceroute'],
     evo: ['show', 'monitor', 'request support information', 'ping', 'traceroute', 'ip', 'ifconfig', 'ethtool', 'uname', 'uptime', 'dmesg'],
@@ -6604,6 +6607,14 @@ export class ChatTabComponent extends BaseTabComponent {
             provider: settings.provider,
             model: settings.model,
             baseUrl: settings.baseUrl,
+            // A best-effort helper: if Ollama is down, slow, or lacks the
+            // model, give up quietly (the caller asks which device) instead
+            // of posting "Chat request failed", stalling the chat for 45 s,
+            // or starting a ~2 GB model download (retry: true skips the pull).
+            silent: true,
+            retry: true,
+            maxRetries: 0,
+            timeoutMs: LOCAL_TARGET_EXTRACTOR_TIMEOUT_MS,
         })
 
         if (!payloadText) {
