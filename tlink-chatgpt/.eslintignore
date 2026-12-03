@@ -1,0 +1,5 @@
+# Unit tests use jest globals and run through ts-jest with
+# tsconfig.test.json; the plugin's main tsconfig.json excludes
+# them, so the root @typescript-eslint parser (which reads that
+# tsconfig) can't type-check them. Lint runs against src/ only.
+tests/

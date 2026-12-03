@@ -31,6 +31,11 @@ export function filterAndStructureModelsPayload (
     blacklist: readonly string[],
 ): ProviderModelsResult {
     const blacklistSet = new Set(blacklist)
+    // Callers hand us raw JSON.parse output or null, so guard the
+    // cast — a `data as {...}` on null throws at `.data` access.
+    if (data === null || typeof data !== 'object') {
+        return { models: [], meta: {} }
+    }
     const rows = (data as { data?: RawModel[] }).data
     const filtered = Array.isArray(rows)
         ? rows.filter((m): m is RawModel & { id: string } => {
