@@ -1133,6 +1133,7 @@ export class ChatTabComponent extends BaseTabComponent {
     private activeRequestAbortReason: 'cancelled' | 'timeout' | null = null
     /** Bumped on every Stop; lets a local intent detect Stop during its extractor call. */
     private stopRequestCount = 0
+    private tabClosed = false
     private lastAgentCompatibilityWarningForProvider = ''
 
     constructor (
@@ -1309,6 +1310,32 @@ export class ChatTabComponent extends BaseTabComponent {
             return
         }
         await this.runSuggestedCommand(trimmed, true, 'Code block', safety.risk, safety.reason)
+    }
+
+    ngOnDestroy (): void {
+        // Closing the tab must stop an agent run (it keeps issuing commands
+        // otherwise), stop following the terminal, and not lose pending saves.
+        this.tabClosed = true
+        this.cancelActiveRequest()
+        this.terminalOutputSubscription?.unsubscribe()
+        this.terminalOutputSubscription = undefined
+        const pendingSaves: [number | undefined, () => void][] = [
+            [this.chatHistoryPersistTimeout, () => this.persistChatHistory()],
+            [this.quickQuestionPersistTimeout, () => this.persistQuickQuestions()],
+            [this.activityFilterPersistTimeout, () => this.persistActivityFilters()],
+        ]
+        for (const [handle, save] of pendingSaves) {
+            if (handle) {
+                window.clearTimeout(handle)
+                save()
+            }
+        }
+        for (const handle of [this.commandAnalysisTimeout, this.parseTimeout]) {
+            if (handle) {
+                window.clearTimeout(handle)
+            }
+        }
+        super.ngOnDestroy()
     }
 
     ngOnInit (): void {
@@ -1629,13 +1656,20 @@ export class ChatTabComponent extends BaseTabComponent {
         this.scrollToBottom()
     }
 
+    /** A method, not an inline check, so TS doesn't narrow away a Stop that lands during an await. */
+    private isAgentRunCancelled (): boolean {
+        return this.activeRequestAbortReason === 'cancelled' || this.tabClosed
+    }
+
     cancelActiveRequest (): void {
-        if (!this.sending || !this.activeRequestController) {
+        // No in-flight request is normal while the agent runs tool calls
+        // between rounds; the cancelled flag still stops the next round.
+        if (!this.sending) {
             return
         }
         this.stopRequestCount++
         this.activeRequestAbortReason = 'cancelled'
-        this.activeRequestController.abort()
+        this.activeRequestController?.abort()
     }
 
     clearActivityLog (): void {
@@ -3576,7 +3610,7 @@ export class ChatTabComponent extends BaseTabComponent {
             // (we'd be in `if (payloadText === null) return null`
             // actually — but tool execution between fetch and the next
             // fetch can also race). Early-exit cleanly.
-            if (this.activeRequestAbortReason === 'cancelled') {
+            if (this.isAgentRunCancelled()) {
                 return latestAssistantText.length ? latestAssistantText : null
             }
             const payloadBody: Record<string, any> = {
@@ -3674,6 +3708,11 @@ export class ChatTabComponent extends BaseTabComponent {
             let taskCompleted = false
             let completionSummary = ''
             for (const toolCall of toolCalls) {
+                // Stop / tab close mid-round: don't run the remaining calls.
+                // The round-start check above then ends the loop.
+                if (this.isAgentRunCancelled()) {
+                    break
+                }
                 const toolName = String(toolCall?.function?.name || 'tool').trim()
                 onStreamChunk?.(`Agent: running ${toolName}...`)
                 const result = await this.executeAgentToolCall(toolCall)
