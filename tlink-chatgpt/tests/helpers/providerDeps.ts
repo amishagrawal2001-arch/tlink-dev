@@ -108,6 +108,7 @@ export function settings (overrides: Partial<EffectiveChatSettings>): EffectiveC
         systemPrompt: '',
         temperature: 0.2,
         maxTokens: 2048,
+        reasoningEffort: '',
         apiKeyRequired: true,
         ...overrides,
     }

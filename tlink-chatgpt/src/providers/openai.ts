@@ -12,6 +12,7 @@ import type {
 } from './chatProvider'
 import { CHAT_REQUEST_MAX_RETRIES, CHAT_REQUEST_TIMEOUT_MS } from './constants'
 import { filterAndStructureModelsPayload } from './modelsPayload'
+import { applyReasoningEffort } from './reasoning'
 
 export function createOpenAiProvider (deps: ChatProviderDeps): ChatProviderClient {
     return {
@@ -38,6 +39,7 @@ export function createOpenAiProvider (deps: ChatProviderDeps): ChatProviderClien
                 stream_options: { include_usage: true },
                 messages: deps.buildOpenAiMessages(systemPrompt, redactor),
             }
+            applyReasoningEffort(payloadBody, settings)
             if (settings.provider === 'tlink-agentic') {
                 const intent = deps.getAgentIntent()
                 if (intent !== 'auto') {

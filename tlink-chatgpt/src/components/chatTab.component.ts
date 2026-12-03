@@ -24,6 +24,7 @@ import { isSafeChatLinkHref, renderChatMarkdown } from '../utils/markdown.utils'
 import { canAutoRunCommand, checkCommandSafety as checkCommandSafetyForPrefixes, CommandSafetyVerdict, matchesAllowedPrefix } from '../utils/commandSafety'
 import { parseWholeReplyToolCall } from '../utils/inlineToolCall'
 import { interpretRawCompletion } from '../utils/rawCompletion'
+import { applyReasoningEffort, normalizeReasoningEffort, REASONING_EFFORT_LEVELS, supportsReasoningEffort } from '../providers/reasoning'
 import { detectSecrets, redactSecrets, redactSecretsDeep, summarizeMatches, SecretMatch } from '../utils/secret-scrubber'
 import { PasswordStorageService, SSHProfile } from 'tlink-ssh'
 import { BaseTerminalTabComponent } from 'tlink-terminal'
@@ -184,6 +185,7 @@ interface ChatProfile {
     systemPrompt: string
     temperature: number
     maxTokens: number
+    reasoningEffort: ReasoningEffort
 }
 
 // Re-exported from src/types/chat.ts so modules under src/providers/
@@ -194,6 +196,7 @@ export type { EffectiveChatSettings, ChatProvider } from '../types/chat'
 import type {
     EffectiveChatSettings as _EffectiveChatSettings,
     ChatProvider as _ChatProvider,
+    ReasoningEffort,
 } from '../types/chat'
 type EffectiveChatSettings = _EffectiveChatSettings
 type ChatProvider = _ChatProvider
@@ -2243,6 +2246,7 @@ export class ChatTabComponent extends BaseTabComponent {
             systemPrompt: profile.systemPrompt,
             temperature: profile.temperature,
             maxTokens: profile.maxTokens,
+            reasoningEffort: profile.reasoningEffort,
         }))
         const json = JSON.stringify({ version: 1, profiles: scrubbed }, null, 2)
         try {
@@ -2355,6 +2359,7 @@ export class ChatTabComponent extends BaseTabComponent {
             systemPrompt: profile.systemPrompt ?? '',
             temperature: this.normalizeTemperature(profile.temperature),
             maxTokens: this.normalizeMaxTokens(profile.maxTokens),
+            reasoningEffort: normalizeReasoningEffort(profile.reasoningEffort),
             apiKeyRequired: definition.requiresApiKey,
         }
         return this.validateEffectiveSettings(settings)
@@ -3095,6 +3100,7 @@ export class ChatTabComponent extends BaseTabComponent {
             systemPrompt: '',
             temperature: DEFAULT_TEMPERATURE,
             maxTokens: DEFAULT_MAX_TOKENS,
+            reasoningEffort: '',
         }
     }
 
@@ -3194,6 +3200,7 @@ export class ChatTabComponent extends BaseTabComponent {
             systemPrompt: systemPromptValue,
             temperature: this.normalizeTemperature(Number(profile.temperature ?? DEFAULT_TEMPERATURE)),
             maxTokens: this.normalizeMaxTokens(Number(profile.maxTokens ?? DEFAULT_MAX_TOKENS)),
+            reasoningEffort: normalizeReasoningEffort(profile.reasoningEffort),
         }
     }
 
@@ -3327,6 +3334,7 @@ export class ChatTabComponent extends BaseTabComponent {
             systemPrompt: systemPrompt.trim(),
             temperature,
             maxTokens,
+            reasoningEffort: normalizeReasoningEffort(activeProfile.reasoningEffort),
             apiKeyRequired: providerDefinition.requiresApiKey,
         }
     }
@@ -3623,6 +3631,7 @@ export class ChatTabComponent extends BaseTabComponent {
                 tools,
                 tool_choice: 'auto',
             }
+            applyReasoningEffort(payloadBody, settings)
             const intent = this.normalizeAgentIntent(this.agentForm.intent)
             if (settings.provider === 'tlink-agentic' && intent !== 'auto') {
                 payloadBody.intent = intent
@@ -6633,6 +6642,7 @@ export class ChatTabComponent extends BaseTabComponent {
             systemPrompt: '',
             temperature: 0,
             maxTokens: 64,
+            reasoningEffort: '',
             apiKeyRequired: false,
         }
     }
@@ -7497,6 +7507,13 @@ export class ChatTabComponent extends BaseTabComponent {
         const additions = incoming.filter(s => !existing.has(s.command))
         if (!additions.length) { return }
         this.suggestedCommands = [...this.suggestedCommands, ...additions]
+    }
+
+    readonly reasoningEffortLevels = REASONING_EFFORT_LEVELS
+
+    /** Show the Reasoning effort field only for models that accept it (gpt-oss). */
+    get reasoningEffortSupported (): boolean {
+        return supportsReasoningEffort(normalizeProvider(this.profileForm.provider), this.profileForm.model)
     }
 
     /**

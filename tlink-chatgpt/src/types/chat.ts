@@ -14,6 +14,9 @@ export type ChatProvider =
     | 'ollama'
     | 'tlink-agentic'
 
+/** '' = not sent; the provider's default applies (medium for gpt-oss). */
+export type ReasoningEffort = '' | 'low' | 'medium' | 'high'
+
 export interface EffectiveChatSettings {
     provider: ChatProvider
     providerLabel: string
@@ -24,5 +27,6 @@ export interface EffectiveChatSettings {
     systemPrompt: string
     temperature: number
     maxTokens: number
+    reasoningEffort: ReasoningEffort
     apiKeyRequired: boolean
 }

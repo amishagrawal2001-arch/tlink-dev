@@ -451,6 +451,15 @@
                     .field
                         label.form-label Max tokens
                         input.form-control(type='number', min='1', [(ngModel)]='profileForm.maxTokens')
+                    //- gpt-oss thinks before answering; lower effort = shorter
+                        reasoning, faster replies, less chance of using the
+                        whole Max tokens budget on reasoning.
+                    .field(*ngIf='reasoningEffortSupported')
+                        label.form-label Reasoning effort
+                        select.form-control([(ngModel)]='profileForm.reasoningEffort')
+                            option(value='') Default (model decides)
+                            option(*ngFor='let level of reasoningEffortLevels', [value]='level') {{ level | titlecase }}
+                        .form-text Lower = shorter thinking and faster replies.
             //- AGENT MODE sub-group. The master toggle sits in the subgroup
                 header so the detail fields (max rounds / intent / auto-run)
                 collapse into the subgroup body cleanly — zero visual noise
