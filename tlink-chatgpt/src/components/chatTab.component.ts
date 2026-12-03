@@ -5023,21 +5023,38 @@ export class ChatTabComponent extends BaseTabComponent {
         const vendorLabel = this.getVendorLabel(this.networkForm.vendor)
         const variantLabel = this.getVariantLabel(this.networkForm.variant)
         const safePrefixes = this.getAllowlistForVariant(this.networkForm.variant).join(', ')
-        return [
+        const inAgentMode = this.agentForm.enabled && this.agentModeSupported
+        const parts = [
             `You are a network troubleshooting assistant for ${vendorLabel} devices (${variantLabel}).`,
             'Only suggest read-only or diagnostic commands. Never suggest configuration changes.',
             `Preferred command prefixes for this variant: ${safePrefixes}.`,
-            'If more data is needed, include a "Suggested commands:" section with bullet points.',
-            'Keep responses concise, highlight likely cause, and ask before running any command.',
-            // Anti-hallucination clause. Without this, models happily
-            // invent "Disabled / 0 / Up" tables for commands the user
-            // only agreed to run but never actually executed. Make it
-            // explicit: no output in context means no answer.
+            'Keep responses concise and highlight likely cause.',
+            // Anti-fabrication is load-bearing across both modes:
+            // without it, models invent plausible-looking tables for
+            // commands the user agreed to run but never executed.
             'CRITICAL: Never fabricate command output, interface counters, log lines, or device state.',
-            'Only reference values that appear verbatim in the "Recent terminal output" or "Parsed facts" sections of this prompt.',
-            'If the user confirms a plan ("yes", "yea", "go") but you do not yet have the command output in context, respond with exactly: "I don\'t have that output yet — please run the command and share the result" and stop.',
+            'Only reference values that appear verbatim in the "Recent terminal output" or "Parsed facts" sections of this prompt (or in a run_terminal_command tool result from THIS turn).',
             'Do not produce plausible-looking tables, statistics, or examples when the real data is missing.',
-        ].join(' ')
+        ]
+        if (inAgentMode) {
+            // Agent mode has tools. Teach it to USE them when data is
+            // missing instead of refusing — a "please run it and paste
+            // the output" reply here is a bug, not a safety feature.
+            parts.push(
+                'You have tools (list_terminal_targets, select_terminal_target, get_terminal_output, run_terminal_command). When you need data that is not in the current context, CALL run_terminal_command with the exact command instead of asking the user to run it. Only ask the user when the command would be destructive or when the user has disabled autorun.',
+                'If a tool returns an error or empty output, say so plainly — do not fill the gap with imagined values.',
+            )
+        } else {
+            // Chat-only mode: ask, suggest, wait. The deterministic
+            // bare-confirmation guard in sendPrompt catches the "user
+            // said yes but never ran it" case; no need to bake a
+            // narrow canned-reply rule into the prompt (models
+            // over-apply it to any under-informed request).
+            parts.push(
+                'If more data is needed, include a "Suggested commands:" section with bullet points and wait for the user to paste the output. Ask before suggesting the user run any command.',
+            )
+        }
+        return parts.join(' ')
     }
 
     private buildNetworkContext (redactor?: (value: string) => string): string {
