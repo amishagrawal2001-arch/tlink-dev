@@ -2417,6 +2417,22 @@
             color: var(--chat-user-fg);
             opacity: 0.7;
         }
+
+        // The default `.message-copy` color (--chat-muted gray) is
+        // nearly illegible on the blue user bubble. Override to use
+        // the bubble's own foreground with a translucent border, and
+        // give it a visible hover state.
+        .message-copy {
+            color: var(--chat-user-fg);
+            border-color: rgba(255, 255, 255, 0.45);
+            opacity: 0.9;
+        }
+        .message-copy:hover {
+            color: var(--chat-user-fg);
+            border-color: var(--chat-user-fg);
+            background: rgba(255, 255, 255, 0.18);
+            opacity: 1;
+        }
     }
 
     .message.assistant {
