@@ -20,7 +20,7 @@ import { DomSanitizer, SafeHtml } from '@angular/platform-browser'
 import { promises as fs } from 'fs'
 import * as path from 'path'
 import { AppService, BaseTabComponent, NotificationsService, PartialProfile, PlatformService, Profile, ProfilesService, SplitTabComponent } from 'tlink-core'
-import { renderChatMarkdown } from '../utils/markdown.utils'
+import { isSafeChatLinkHref, renderChatMarkdown } from '../utils/markdown.utils'
 import { detectSecrets, redactSecrets, summarizeMatches, SecretMatch } from '../utils/secret-scrubber'
 import { PasswordStorageService, SSHProfile } from 'tlink-ssh'
 import { BaseTerminalTabComponent } from 'tlink-terminal'
@@ -1269,6 +1269,18 @@ export class ChatTabComponent extends BaseTabComponent {
     handleAssistantClick (event: MouseEvent): void {
         const target = event.target as HTMLElement | null
         if (!target) {return}
+        // A plain link click would navigate the whole app window (which has
+        // Node integration) to a model-chosen page. Open it externally instead.
+        const link = target.closest('a[href]')
+        if (link) {
+            event.preventDefault()
+            event.stopPropagation()
+            const href = link.getAttribute('href') ?? ''
+            if (isSafeChatLinkHref(href)) {
+                this.platform.openExternal(href)
+            }
+            return
+        }
         const btn = target.closest('[data-chat-action]')
         if (!btn) {return}
         event.preventDefault()

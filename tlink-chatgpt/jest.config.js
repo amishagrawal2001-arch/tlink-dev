@@ -15,6 +15,11 @@ module.exports = {
     preset: 'ts-jest',
     testEnvironment: 'node',
     testMatch: ['<rootDir>/tests/**/*.spec.ts'],
+    // marked 17 ships ESM-only as its main entry; jest runs CJS, so use its
+    // UMD build (the plugin's webpack config separately aliases the ESM one).
+    moduleNameMapper: {
+        '^marked$': '<rootDir>/node_modules/marked/lib/marked.umd.js',
+    },
     transform: {
         '^.+\\.tsx?$': ['ts-jest', { tsconfig: '<rootDir>/tsconfig.test.json' }],
     },
