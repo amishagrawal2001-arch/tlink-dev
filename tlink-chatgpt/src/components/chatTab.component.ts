@@ -37,6 +37,7 @@ import {
     isBareConnectionSyntax as isIntentBareConnectionSyntax,
     isDisconnectAllPrompt as isIntentDisconnectAllPrompt,
     isReconnectIntent as isIntentReconnectIntent,
+    maskTypedCredentials,
     normalizeGroupTarget as normalizeIntentGroupTarget,
     normalizeOpenTargets as normalizeIntentOpenTargets,
     parseDisconnectTargets as parseIntentDisconnectTargets,
@@ -5695,20 +5696,28 @@ export class ChatTabComponent extends BaseTabComponent {
             return
         }
 
-        // Secret-scrubber pass: for cloud providers only, scan the user
-        // text for credential shapes before any of it leaves the box.
-        // Returns the (possibly redacted) outbound prompt plus the
-        // trust metadata to stamp on both messages.
         const settings = this.getEffectiveSettings()
-        const scrubResult = await this.maybeScrubBeforeSend(prompt, settings)
-        if (scrubResult === 'cancelled') {
-            return
-        }
-        const outboundPrompt = scrubResult.outbound
-        const userTrust = this.buildUserTrust(settings, scrubResult)
         const assistantTrust = this.buildAssistantTrust(settings)
 
-        this.appendMessage('user', outboundPrompt, { trust: userTrust })
+        // Connect/disconnect commands are handled on this machine and never
+        // reach the provider: skip the scrub dialog, give the handlers the
+        // original text (it may carry the SSH password), and store/show it
+        // with the password masked.
+        const localIntent = !!this.getDisconnectProtocol(prompt) || !!this.getConnectionProtocol(prompt)
+        let outboundPrompt = prompt
+        let userTrust: MessageTrust | undefined
+        if (!localIntent) {
+            // Secret-scrubber pass: for cloud providers only, scan the user
+            // text for credential shapes before any of it leaves the box.
+            const scrubResult = await this.maybeScrubBeforeSend(prompt, settings)
+            if (scrubResult === 'cancelled') {
+                return
+            }
+            outboundPrompt = scrubResult.outbound
+            userTrust = this.buildUserTrust(settings, scrubResult)
+        }
+
+        this.appendMessage('user', localIntent ? maskTypedCredentials(prompt) : outboundPrompt, { trust: userTrust })
         this.suggestedCommands = []
         this.sending = true
         const assistantMessageId = this.appendMessage('assistant', '', {
@@ -6613,7 +6622,9 @@ export class ChatTabComponent extends BaseTabComponent {
                     },
                     {
                         role: 'user',
-                        content: prompt,
+                        // The extractor only needs target names; the Ollama
+                        // profile may point at a remote host.
+                        content: maskTypedCredentials(prompt),
                     },
                 ],
             }),

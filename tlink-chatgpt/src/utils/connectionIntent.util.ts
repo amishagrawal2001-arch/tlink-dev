@@ -239,6 +239,9 @@ export function parseDisconnectTargets (prompt: string, protocol: ConnectionProt
     return []
 }
 
+/** Stands in for a typed SSH password in stored chat history. */
+export const MASKED_PASSWORD = '••••••'
+
 export function parseSshCredentials (prompt: string): ParsedSshCredentials {
     const credentials: ParsedSshCredentials = {}
 
@@ -273,7 +276,37 @@ export function parseSshCredentials (prompt: string): ParsedSshCredentials {
         credentials.port = Number(portMatch.groups.port)
     }
 
+    // A stored message has its password masked; re-sending it (Regenerate)
+    // must not try — or save to the keychain — the mask as a password.
+    if (credentials.password === MASKED_PASSWORD) {
+        delete credentials.password
+    }
+
     return credentials
+}
+
+// Same shapes parseSshCredentials accepts, with the password value in group 2.
+const PASSWORD_VALUE_PATTERNS = [
+    /(user(?:name)?\s*,?\s*pass(?:word)?\s*[-:=]\s*[^\s/]+\s*\/\s*)([^\s,]+)/i,
+    /(user\s*\/\s*pass(?:word)?\s*[:=]?\s*[^\s/]+\s*\/\s*)([^\s,]+)/i,
+    /(\bpass(?:word)?\b\s*[:=,-]?\s*)([^\s,]+)/i,
+]
+
+/**
+ * The prompt with a typed SSH password replaced by MASKED_PASSWORD, for
+ * storing in chat history (config.yaml) and anything sent off the local
+ * connect handler. Unchanged when no password was parsed.
+ */
+export function maskTypedCredentials (prompt: string): string {
+    if (!parseSshCredentials(prompt).password) {
+        return prompt
+    }
+    for (const pattern of PASSWORD_VALUE_PATTERNS) {
+        if (pattern.test(prompt)) {
+            return prompt.replace(pattern, (_match, lead: string) => `${lead}${MASKED_PASSWORD}`)
+        }
+    }
+    return prompt
 }
 
 export function parseHostToken (value: string): ParsedSshHost | null {

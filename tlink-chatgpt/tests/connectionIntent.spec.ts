@@ -7,6 +7,8 @@ import {
     isDisconnectAllPrompt,
     isDisconnectIntent,
     isReconnectIntent,
+    maskTypedCredentials,
+    MASKED_PASSWORD,
     isSshConnectionIntent,
     normalizeOpenTargets,
     parseDisconnectTargets,
@@ -393,5 +395,35 @@ describe('toIntentCommand', () => {
 
     it('treats a bare reconnect verb without a target as not a connect', () => {
         expect(isConnectionIntent('reconnect')).toBe(false)
+    })
+})
+
+describe('maskTypedCredentials', () => {
+    it.each([
+        ['ssh r1 user admin password Hunter2!x', 'ssh r1 user admin password ••••••'],
+        ['ssh r1 user admin pass: Hunter2!x port 2222', 'ssh r1 user admin pass: •••••• port 2222'],
+        ['ssh router1 user/pass admin/S3cr3t', 'ssh router1 user/pass admin/••••••'],
+        ['open ssh to r1 username, password - admin/S3cr3t', 'open ssh to r1 username, password - admin/••••••'],
+    ])('%p', (prompt, masked) => {
+        expect(maskTypedCredentials(prompt)).toBe(masked)
+    })
+
+    it('leaves a prompt without a password unchanged', () => {
+        expect(maskTypedCredentials('ssh r1 user admin')).toBe('ssh r1 user admin')
+        expect(maskTypedCredentials('open ssh connection to xai-qfx5240-01')).toBe('open ssh connection to xai-qfx5240-01')
+    })
+
+    it('does not change the username or host when masking', () => {
+        const masked = maskTypedCredentials('ssh admin@r1 password Hunter2!x')
+        expect(masked).toContain('admin@r1')
+        expect(masked).not.toContain('Hunter2!x')
+    })
+})
+
+describe('parseSshCredentials — a masked stored prompt', () => {
+    it('does not treat the mask as a password (Regenerate re-sends stored text)', () => {
+        const stored = maskTypedCredentials('ssh r1 user admin password Hunter2!x')
+        expect(stored).toContain(MASKED_PASSWORD)
+        expect(parseSshCredentials(stored)).toEqual({ user: 'admin' })
     })
 })
