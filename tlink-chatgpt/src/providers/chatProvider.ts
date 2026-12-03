@@ -1,26 +1,42 @@
 /**
  * ChatProvider contract for the AI chat tab.
  *
- * Today's chat tab inlines per-provider logic across three switch
- * statements — one for completions, one for Test Connection, one for
- * the /v1/models probe. Adding a new provider means touching ~10
- * call sites. This interface replaces the switches with a single
- * dispatch lookup.
+ * Phase 1 built the dispatch table from references to the
+ * component's private per-provider methods, so no logic moved.
+ * Phase 2 (this commit) moves each implementation into its own
+ * file under `src/providers/<provider>.ts`, invoked through a
+ * `ChatProviderDeps` context bundle in place of `this`-binding.
+ * The component builds the deps once in `buildProviderDeps()`
+ * and passes it to each factory from `buildProviderRegistry`.
  *
- * Phase 1 (this commit): the component builds the dispatch table from
- * references to its own private methods, so no logic moves. The
- * switch statements collapse to table lookups; adding a provider now
- * requires a new row in the table + 3 methods on the component.
- *
- * Phase 2 (deferred): move each implementation into its own file
- * under `src/providers/<provider>.ts` by passing a
- * `ChatProviderDeps` context bundle to the methods instead of
- * `this`-binding. Doing this today without the test coverage to
- * prove the move was behaviour-preserving would be reckless on code
- * that just absorbed ~75 commits of bug fixes.
+ * Adding a new provider:
+ *   1. add its id to the ChatProvider union + ProviderDefinition
+ *      table in chatTab.component.ts
+ *   2. implement `create<Name>Provider(deps)` in
+ *      `src/providers/<name>.ts`
+ *   3. wire it in `buildProviderRegistry`
  */
 
-import type { EffectiveChatSettings } from '../types/chat'
+import type { ChatProvider, EffectiveChatSettings } from '../types/chat'
+
+/** Redactor applied to every string sent to a provider before the
+ *  wire call — swaps terminal passwords / emails / IPs from the
+ *  Target Terminal for placeholders. Optional per-settings. */
+export type Redactor = (value: string) => string
+
+/** Options the component's `fetchPayload` understands. Re-exported
+ *  here so provider files can import it without a circular dep
+ *  through the component. */
+export interface FetchContext {
+    provider: ChatProvider
+    model: string
+    baseUrl: string
+    retry?: boolean
+    timeoutMs?: number
+    maxRetries?: number
+    silent?: boolean
+    onStreamChunk?: (content: string) => void
+}
 
 export interface ProviderModelsResult {
     /** List of chat-capable model ids, sorted. Empty when the probe
@@ -54,6 +70,72 @@ export interface ChatProviderClient {
      *  models + metadata, or an `error` field when the probe is
      *  unsupported or failed. Must not throw. */
     listModels: (settings: EffectiveChatSettings) => Promise<ProviderModelsResult>
+}
+
+/**
+ * Everything a provider implementation needs from its host (the
+ * chat component). Passed once to each `create<Name>Provider`
+ * factory. Keeping this interface narrow makes provider files
+ * testable in isolation — a unit test supplies a plain object with
+ * these callbacks, no Angular DI, no Tabby plugin graph.
+ */
+export interface ChatProviderDeps {
+    /** Resolve a Redactor for these settings (profile-scoped) or
+     *  undefined when no redaction is active. */
+    getRedactor: (settings: EffectiveChatSettings) => Redactor | undefined
+
+    /** Compose the final system prompt (user text + variable
+     *  substitution + redaction). */
+    buildEffectiveSystemPrompt: (systemPrompt: string, redactor?: Redactor) => string
+
+    /** Conversation history in OpenAI wire format, with the system
+     *  prompt prepended when non-empty. */
+    buildOpenAiMessages: (
+        systemPrompt: string,
+        redactor?: Redactor,
+    ) => { role: string, content: string }[]
+
+    /** Conversation history in Gemini's `contents[]` wire format
+     *  (role mapped 'assistant' → 'model'). */
+    buildGeminiContents: (
+        redactor?: Redactor,
+    ) => { role: string, parts: { text: string }[] }[]
+
+    /** Raw conversation history (user/assistant turns only). Used
+     *  by Anthropic, whose /messages shape mirrors it 1:1. */
+    getConversationHistory: () => { role: string, content: string }[]
+
+    /** Already-normalized agent intent for this turn. Only used by
+     *  the OpenAI-shape client when settings.provider is
+     *  'tlink-agentic'; other providers ignore it. */
+    getAgentIntent: () => string
+
+    /** Component's own fetch wrapper: retries + timeout + SSE
+     *  streaming. Writes failure reasons into the shared slot. */
+    fetchPayload: (
+        url: string,
+        init: RequestInit,
+        context?: FetchContext,
+    ) => Promise<string | null>
+
+    /** Read the last failure reason captured by fetchPayload. Used
+     *  by diagnose() paths that need a message to throw. */
+    getLastRequestFailureReason: () => string
+
+    /** Clear the failure-reason slot before starting a diagnose
+     *  call, so a stale reason from a prior attempt doesn't bleed
+     *  into this one's thrown error. */
+    resetLastRequestFailureReason: () => void
+
+    /** Last-resort "the payload isn't JSON or had no usable text"
+     *  handler. Component's implementation renders a snippet as an
+     *  error message. */
+    handleRawResponse: (payloadText: string) => string | null
+
+    /** Per-provider persisted blacklist of model ids. Used by the
+     *  models-payload filter to drop terms-locked or decommissioned
+     *  ids on the way out. */
+    getModelBlacklist: (provider: string) => string[]
 }
 
 // eslint-disable-next-line @typescript-eslint/no-type-alias

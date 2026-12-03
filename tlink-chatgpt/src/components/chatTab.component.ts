@@ -45,7 +45,20 @@ import {
     parseSshCredentials as parseIntentSshCredentials,
     splitTargets as splitIntentTargets,
 } from '../utils/connectionIntent.util'
-import type { ChatProviderClient, ChatProviderRegistry, ProviderModelsResult } from '../providers/chatProvider'
+import type {
+    ChatProviderClient,
+    ChatProviderDeps,
+    ChatProviderRegistry,
+    FetchContext,
+} from '../providers/chatProvider'
+import {
+    CHAT_REQUEST_MAX_RETRIES,
+    CHAT_REQUEST_RETRY_BASE_DELAY_MS,
+    CHAT_REQUEST_TIMEOUT_MS,
+} from '../providers/constants'
+import { createOpenAiProvider } from '../providers/openai'
+import { createAnthropicProvider } from '../providers/anthropic'
+import { createGeminiProvider } from '../providers/gemini'
 
 const DEFAULT_OPENAI_MODEL = 'gpt-4o-mini'
 const DEFAULT_GROQ_MODEL = 'llama-3.3-70b-versatile'
@@ -179,16 +192,9 @@ import type {
 type EffectiveChatSettings = _EffectiveChatSettings
 type ChatProvider = _ChatProvider
 
-interface FetchContext {
-    provider: ChatProvider
-    model: string
-    baseUrl: string
-    retry?: boolean
-    timeoutMs?: number
-    maxRetries?: number
-    silent?: boolean
-    onStreamChunk?: (content: string) => void
-}
+// FetchContext moved to src/providers/chatProvider.ts so provider
+// files can import it without pulling in this component. Imported
+// at the top of this file with the other provider types.
 
 type OllamaPullState = 'started' | 'in-progress' | 'failed'
 
@@ -356,9 +362,9 @@ const COMMAND_ANALYSIS_DEBOUNCE_MS = 800
 // slow reads without feeling dead.
 const COMMAND_ANALYSIS_MAX_WAIT_MS = 20000
 const SESSION_LOG_SUMMARY_MAX_BYTES = 120_000
-const CHAT_REQUEST_TIMEOUT_MS = 45_000
-const CHAT_REQUEST_RETRY_BASE_DELAY_MS = 1200
-const CHAT_REQUEST_MAX_RETRIES = 1
+// CHAT_REQUEST_* constants moved to src/providers/constants.ts so
+// provider files share the same timeout/retry budget. Imported at
+// the top of this file.
 const CHAT_HISTORY_MAX_MESSAGES = 200
 const CHAT_HISTORY_PERSIST_DEBOUNCE_MS = 250
 const AGENT_MAX_ROUNDS_LIMIT = 12
@@ -2344,152 +2350,10 @@ export class ChatTabComponent extends BaseTabComponent {
         return this.getProviderClient(settings.provider).diagnose(settings)
     }
 
-    private async runOpenAiDiagnostics (settings: EffectiveChatSettings): Promise<string> {
-        const headers: Record<string, string> = {
-            'Content-Type': 'application/json',
-        }
-        if (settings.apiKey) {
-            headers.Authorization = `Bearer ${settings.apiKey}`
-        }
-
-        this.lastRequestFailureReason = ''
-        const payloadText = await this.fetchPayload(`${settings.baseUrl}/chat/completions`, {
-            method: 'POST',
-            headers,
-            body: JSON.stringify({
-                model: settings.model,
-                temperature: 0,
-                max_tokens: 12,
-                stream: false,
-                messages: [{ role: 'user', content: 'Reply with the single word OK.' }],
-            }),
-        }, {
-            provider: settings.provider,
-            model: settings.model,
-            baseUrl: settings.baseUrl,
-            maxRetries: 0,
-            timeoutMs: 20_000,
-            silent: true,
-            retry: true,
-        })
-
-        if (!payloadText) {
-            throw new Error(this.lastRequestFailureReason || 'No response payload returned')
-        }
-
-        try {
-            const payload = JSON.parse(payloadText)
-            const content = payload?.choices?.[0]?.message?.content ?? payload?.choices?.[0]?.text
-            if (typeof content === 'string' && content.trim().length) {
-                return `Connection OK (${settings.providerLabel}, model ${settings.model})`
-            }
-        } catch {
-            // fall through
-        }
-
-        throw new Error('Provider responded without usable content')
-    }
-
-    private async runAnthropicDiagnostics (settings: EffectiveChatSettings): Promise<string> {
-        this.lastRequestFailureReason = ''
-        const payloadText = await this.fetchPayload(`${settings.baseUrl}/messages`, {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-                'x-api-key': settings.apiKey,
-                'anthropic-version': '2026-10-21',
-                // Required by Anthropic for direct browser-origin
-                // requests. Without it the API silently refuses from a
-                // renderer process and the response is empty, which this
-                // code path surfaces as "No response payload returned".
-                'anthropic-dangerous-direct-browser-access': 'true',
-            },
-            body: JSON.stringify({
-                // Anthropic's 2026-10-21 /v1/messages rejects temperature
-                // ("Extra inputs are not permitted"). Only pass the
-                // fields the current API spec accepts.
-                model: settings.model,
-                max_tokens: 12,
-                messages: [{ role: 'user', content: 'Reply with the single word OK.' }],
-            }),
-        }, {
-            provider: settings.provider,
-            model: settings.model,
-            baseUrl: settings.baseUrl,
-            maxRetries: 0,
-            timeoutMs: 20_000,
-            silent: true,
-        })
-
-        if (!payloadText) {
-            throw new Error(this.lastRequestFailureReason || 'No response payload returned')
-        }
-
-        try {
-            const payload = JSON.parse(payloadText)
-            const text = Array.isArray(payload?.content)
-                ? payload.content
-                    .map((part: { text?: string }) => part.text)
-                    .filter((part: string | undefined) => typeof part === 'string' && part.trim().length)
-                    .join('\n')
-                : ''
-            if (text.trim().length) {
-                return `Connection OK (${settings.providerLabel}, model ${settings.model})`
-            }
-        } catch {
-            // fall through
-        }
-
-        throw new Error('Provider responded without usable content')
-    }
-
-    private async runGeminiDiagnostics (settings: EffectiveChatSettings): Promise<string> {
-        const queryKey = settings.apiKey ? `?key=${encodeURIComponent(settings.apiKey)}` : ''
-        const url = `${settings.baseUrl}/models/${encodeURIComponent(settings.model)}:generateContent${queryKey}`
-        this.lastRequestFailureReason = ''
-        const payloadText = await this.fetchPayload(url, {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-            },
-            body: JSON.stringify({
-                contents: [{ role: 'user', parts: [{ text: 'Reply with the single word OK.' }] }],
-                generationConfig: {
-                    temperature: 0,
-                    maxOutputTokens: 12,
-                },
-            }),
-        }, {
-            provider: settings.provider,
-            model: settings.model,
-            baseUrl: settings.baseUrl,
-            maxRetries: 0,
-            timeoutMs: 20_000,
-            silent: true,
-        })
-
-        if (!payloadText) {
-            throw new Error(this.lastRequestFailureReason || 'No response payload returned')
-        }
-
-        try {
-            const payload = JSON.parse(payloadText)
-            const parts = payload?.candidates?.[0]?.content?.parts
-            const text = Array.isArray(parts)
-                ? parts
-                    .map((part: { text?: string }) => part.text)
-                    .filter((part: string | undefined) => typeof part === 'string' && part.trim().length)
-                    .join('')
-                : ''
-            if (text.trim().length) {
-                return `Connection OK (${settings.providerLabel}, model ${settings.model})`
-            }
-        } catch {
-            // fall through
-        }
-
-        throw new Error('Provider responded without usable content')
-    }
+    // Per-provider diagnose/request/probe methods now live under
+    // src/providers/<provider>.ts. The registry built by
+    // buildProviderRegistry wires them with the deps bundle from
+    // buildProviderDeps().
 
     private loadProfiles (): void {
         const store = this.getChatStore()
@@ -3143,92 +3007,9 @@ export class ChatTabComponent extends BaseTabComponent {
         }
     }
 
-    /**
-     * Fetch + filter the /models response from an OpenAI-shape
-     * endpoint (OpenAI, Groq, OpenAI-compatible, tlink-agentic).
-     * Shared filter: drops non-chat ids (whisper/orpheus/playai/
-     * guard/...) and active:false entries and anything blacklisted.
-     */
-    private async probeOpenAiModels (settings: EffectiveChatSettings): Promise<ProviderModelsResult> {
-        const baseUrl = settings.baseUrl.trim().replace(/\/+$/, '')
-        const apiKey = settings.apiKey.trim()
-        const cleanBase = baseUrl.replace(/\/v1$/, '')
-        const headers: Record<string, string> = { 'Content-Type': 'application/json' }
-        if (apiKey) { headers['Authorization'] = `Bearer ${apiKey}` }
-        const res = await fetch(`${cleanBase}/v1/models`, { method: 'GET', headers })
-        if (!res.ok) {
-            const text = await res.text()
-            throw new Error(`HTTP ${res.status}: ${text.substring(0, 200)}`)
-        }
-        const data = await res.json()
-        return this.filterAndStructureModelsPayload(settings.provider, data)
-    }
-
-    /**
-     * Anthropic variant: /v1/models with x-api-key +
-     * anthropic-version + the browser-access header. Response shape
-     * is close enough to OpenAI's that filterAndStructure handles it.
-     */
-    private async probeAnthropicModels (settings: EffectiveChatSettings): Promise<ProviderModelsResult> {
-        const baseUrl = settings.baseUrl.trim().replace(/\/+$/, '')
-        const apiKey = settings.apiKey.trim()
-        if (!apiKey) { return { models: [], error: 'Enter an API key to load models.' } }
-        const rootBase = baseUrl.replace(/\/v1$/, '')
-        const res = await fetch(`${rootBase}/v1/models`, {
-            method: 'GET',
-            headers: {
-                'x-api-key': apiKey,
-                'anthropic-version': '2026-10-21',
-                'anthropic-dangerous-direct-browser-access': 'true',
-                'Content-Type': 'application/json',
-            },
-        })
-        if (!res.ok) {
-            const text = await res.text()
-            throw new Error(`HTTP ${res.status}: ${text.substring(0, 200)}`)
-        }
-        const data = await res.json()
-        return this.filterAndStructureModelsPayload(settings.provider, data)
-    }
-
-    /**
-     * Parse+filter a /models payload into { models, meta }. Common to
-     * every provider whose response follows the "data: [{ id, active,
-     * context_window, max_completion_tokens, owned_by }]" shape (OpenAI,
-     * Groq, Anthropic). Honours the per-provider persisted blacklist
-     * and the non-chat id regex.
-     */
-    /**
-     * Pure transform: raw /models payload → { models, meta }. Shared
-     * filter: drops ids that aren't chat-completion models (whisper /
-     * orpheus / playai / guard / safeguard / moderation / embeddings /
-     * dalle / image-gen / audio / realtime / stable-diffusion), drops
-     * active:false entries (Groq marks deprecated this way), and
-     * drops anything on the per-provider persisted blacklist.
-     */
-    private filterAndStructureModelsPayload (provider: string, data: any): ProviderModelsResult {
-        const nonChatPattern = /whisper|\btts\b|orpheus|playai|guard|moderation|embed(?:ding)?s?\b|dall-?e|stable-diffusion|realtime|\baudio\b|image-?gen/i
-        const blacklist = new Set(this.modelBlacklist[provider] ?? [])
-        const filtered: any[] = Array.isArray(data?.data)
-            ? data.data.filter((m: any) => {
-                if (typeof m?.id !== 'string' || !m.id.trim()) { return false }
-                if (m.active === false) { return false }
-                if (nonChatPattern.test(m.id)) { return false }
-                if (blacklist.has(m.id)) { return false }
-                return true
-            })
-            : []
-        const models = Array.from(new Set(filtered.map((m: any) => m.id as string))).sort()
-        const meta: Record<string, { context?: number, maxOut?: number, ownedBy?: string }> = {}
-        for (const m of filtered) {
-            meta[m.id] = {
-                context: typeof m.context_window === 'number' ? m.context_window : undefined,
-                maxOut: typeof m.max_completion_tokens === 'number' ? m.max_completion_tokens : undefined,
-                ownedBy: typeof m.owned_by === 'string' ? m.owned_by : undefined,
-            }
-        }
-        return { models, meta }
-    }
+    // probeOpenAiModels, probeAnthropicModels and
+    // filterAndStructureModelsPayload moved under src/providers/
+    // (openai.ts, anthropic.ts and the pure modelsPayload.ts).
 
     /** CSS class for the header status dot. */
     getProviderDotClass (): string {
@@ -3593,41 +3374,24 @@ export class ChatTabComponent extends BaseTabComponent {
     private _providerRegistry?: ChatProviderRegistry
 
     /**
-     * Build the registry from references to this component's own
-     * per-provider methods. Phase-1 extraction: no logic moves, the
-     * dispatch surface just becomes explicit + table-driven.
+     * Build the registry by handing each per-provider factory the
+     * same deps bundle. Phase-2 extraction: implementations live in
+     * src/providers/<provider>.ts; this method only wires them.
      * Adding a new provider:
-     *   1. implement the 3 methods on the component (or in a new file)
-     *   2. add a row here
-     *   3. add its ProviderDefinition + ChatProvider union entry
+     *   1. add its id to the ChatProvider union + the
+     *      PROVIDER_BY_ID table
+     *   2. implement `create<Name>Provider(deps)` in
+     *      `src/providers/<name>.ts`
+     *   3. add its row here
      */
     private buildProviderRegistry (): ChatProviderRegistry {
+        const deps = this.buildProviderDeps()
         // OpenAI-shape client covers OpenAI, Groq, Ollama,
         // OpenAI-compatible, tlink-agentic — same /chat/completions
         // wire format, differentiated only by base URL + auth header.
-        const openAiLike: ChatProviderClient = {
-            id: 'openai',
-            complete: (settings, onStreamChunk) => this.requestOpenAi(settings, onStreamChunk),
-            diagnose: settings => this.runOpenAiDiagnostics(settings),
-            listModels: settings => this.probeOpenAiModels(settings),
-        }
-        const anthropic: ChatProviderClient = {
-            id: 'anthropic',
-            complete: (settings, onStreamChunk) => this.requestAnthropic(settings, onStreamChunk),
-            diagnose: settings => this.runAnthropicDiagnostics(settings),
-            listModels: settings => this.probeAnthropicModels(settings),
-        }
-        const gemini: ChatProviderClient = {
-            id: 'gemini',
-            complete: settings => this.requestGemini(settings),
-            diagnose: settings => this.runGeminiDiagnostics(settings),
-            // Gemini doesn't expose a stable /models endpoint the chat
-            // tab can speak — return the "enter manually" hint.
-            listModels: () => Promise.resolve({
-                models: [],
-                error: 'Model list not available for Gemini — enter the model id manually (e.g. gemini-1.5-pro).',
-            }),
-        }
+        const openAiLike = createOpenAiProvider(deps)
+        const anthropic = createAnthropicProvider(deps)
+        const gemini = createGeminiProvider(deps)
         return {
             openai: openAiLike,
             'openai-compatible': openAiLike,
@@ -3636,6 +3400,36 @@ export class ChatTabComponent extends BaseTabComponent {
             'tlink-agentic': openAiLike,
             anthropic,
             gemini,
+        }
+    }
+
+    /**
+     * Bundle of component-owned callbacks the provider factories
+     * need (conversation history, prompt building, redactor,
+     * fetchPayload, failure-reason slot, blacklist). Captured as
+     * arrow functions so `this` points at the component when the
+     * provider calls them later.
+     */
+    private buildProviderDeps (): ChatProviderDeps {
+        return {
+            getRedactor: settings => this.getRedactor(settings),
+            buildEffectiveSystemPrompt: (systemPrompt, redactor) =>
+                this.buildEffectiveSystemPrompt(systemPrompt, redactor),
+            buildOpenAiMessages: (systemPrompt, redactor) =>
+                this.buildOpenAiMessages(systemPrompt, redactor),
+            buildGeminiContents: redactor =>
+                this.buildGeminiContents(redactor),
+            getConversationHistory: () => this.getConversationHistory(),
+            getAgentIntent: () =>
+                this.normalizeAgentIntent(this.agentForm.intent),
+            fetchPayload: (url, init, context) =>
+                this.fetchPayload(url, init, context),
+            getLastRequestFailureReason: () => this.lastRequestFailureReason,
+            resetLastRequestFailureReason: () => {
+                this.lastRequestFailureReason = ''
+            },
+            handleRawResponse: payloadText => this.handleRawResponse(payloadText),
+            getModelBlacklist: provider => this.modelBlacklist[provider] ?? [],
         }
     }
 
@@ -4331,205 +4125,10 @@ export class ChatTabComponent extends BaseTabComponent {
         return `${reserialized.slice(0, AGENT_TOOL_RESULT_MAX_CHARS)}...(truncated)`
     }
 
-    private async requestOpenAi (
-        settings: EffectiveChatSettings,
-        onStreamChunk?: (content: string) => void,
-    ): Promise<string | null> {
-        const redactor = this.getRedactor(settings)
-        const systemPrompt = this.buildEffectiveSystemPrompt(settings.systemPrompt, redactor)
-        const headers: Record<string, string> = {
-            'Content-Type': 'application/json',
-        }
-        if (settings.apiKey) {
-            headers.Authorization = `Bearer ${settings.apiKey}`
-        }
-
-        const payloadBody: Record<string, any> = {
-            model: settings.model,
-            temperature: settings.temperature,
-            max_tokens: settings.maxTokens,
-            stream: true,
-            // OpenAI/Groq only emit usage in a streamed response when
-            // stream_options.include_usage is true. Ollama and some
-            // compatibility shims ignore this field, which is fine.
-            stream_options: { include_usage: true },
-            messages: this.buildOpenAiMessages(systemPrompt, redactor),
-        }
-        const intent = this.normalizeAgentIntent(this.agentForm.intent)
-        if (settings.provider === 'tlink-agentic' && intent !== 'auto') {
-            payloadBody.intent = intent
-        }
-
-        const payloadText = await this.fetchPayload(`${settings.baseUrl}/chat/completions`, {
-            method: 'POST',
-            headers,
-            body: JSON.stringify(payloadBody),
-        }, {
-            provider: settings.provider,
-            model: settings.model,
-            baseUrl: settings.baseUrl,
-            maxRetries: settings.provider === 'ollama' ? 0 : CHAT_REQUEST_MAX_RETRIES,
-            timeoutMs: CHAT_REQUEST_TIMEOUT_MS,
-            onStreamChunk,
-        })
-
-        if (payloadText === null) {
-            return null
-        }
-
-        try {
-            const payload = JSON.parse(payloadText)
-            const content = payload?.choices?.[0]?.message?.content ?? payload?.choices?.[0]?.text
-            if (typeof content === 'string' && content.trim().length) {
-                return content.trim()
-            }
-        } catch {
-            // fall through to raw text
-        }
-
-        return this.handleRawResponse(payloadText)
-    }
-
-    private async requestAnthropic (
-        settings: EffectiveChatSettings,
-        onStreamChunk?: (content: string) => void,
-    ): Promise<string | null> {
-        const redactor = this.getRedactor(settings)
-        const systemPrompt = this.buildEffectiveSystemPrompt(settings.systemPrompt, redactor)
-        const payloadText = await this.fetchPayload(`${settings.baseUrl}/messages`, {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-                'x-api-key': settings.apiKey,
-                'anthropic-version': '2026-10-21',
-                'anthropic-dangerous-direct-browser-access': 'true',
-            },
-            body: JSON.stringify({
-                // Anthropic's 2026-10-21 /v1/messages rejects temperature
-                // outright ("Extra inputs are not permitted"), so it is
-                // dropped here even though EffectiveChatSettings carries
-                // one. stream:true turns the reply into SSE text_delta
-                // events, which readEventStream handles alongside the
-                // OpenAI shape.
-                model: settings.model,
-                max_tokens: settings.maxTokens,
-                stream: true,
-                system: systemPrompt || undefined,
-                messages: this.getConversationHistory().map(message => ({
-                    role: message.role,
-                    content: redactor ? redactor(message.content) : message.content,
-                })),
-            }),
-        }, {
-            provider: settings.provider,
-            model: settings.model,
-            baseUrl: settings.baseUrl,
-            maxRetries: CHAT_REQUEST_MAX_RETRIES,
-            timeoutMs: CHAT_REQUEST_TIMEOUT_MS,
-            onStreamChunk,
-        })
-
-        if (payloadText === null) {
-            return null
-        }
-
-        // Streamed path: payloadText is the concatenated text_delta
-        // output accumulated by readEventStream, not a JSON envelope.
-        const trimmedStream = payloadText.trim()
-        if (trimmedStream.length && !trimmedStream.startsWith('{')) {
-            return trimmedStream
-        }
-
-        // Empty streamed output means the budget never produced
-        // visible text — almost always the thinking-exhaust case on
-        // opus-5-5/sonnet-5-5. Surface the "raise Max Tokens" hint
-        // instead of silently dropping the turn.
-        if (!trimmedStream.length) {
-            return `The model used all ${settings.maxTokens} output tokens on internal reasoning and didn't produce a visible reply. Raise **Max Tokens** in Settings → Generation (try 4096+) and resend.`
-        }
-
-        // Non-streamed fallback (or whole-JSON body that slipped
-        // through). Same parsing as before.
-        try {
-            const payload = JSON.parse(payloadText)
-            const parts = Array.isArray(payload?.content) ? payload.content : []
-            const text = parts
-                .filter((part: { type?: string }) => part?.type === 'text')
-                .map((part: { text?: string }) => part.text)
-                .filter((part: string | undefined) => typeof part === 'string' && part.trim().length)
-                .join('\n')
-
-            if (text.trim().length) {
-                return text.trim()
-            }
-
-            const stopReason = typeof payload?.stop_reason === 'string' ? payload.stop_reason : ''
-            const hadThinking = parts.some((part: { type?: string }) => part?.type === 'thinking')
-            if (hadThinking && stopReason === 'max_tokens') {
-                return `The model used all ${settings.maxTokens} output tokens on internal reasoning and didn't produce a visible reply. Raise **Max Tokens** in Settings → Generation (try 4096+) and resend.`
-            }
-            if (stopReason === 'max_tokens') {
-                return `Response was cut off at ${settings.maxTokens} tokens. Raise **Max Tokens** in Settings → Generation and resend.`
-            }
-        } catch {
-            // fall through to raw text
-        }
-
-        return this.handleRawResponse(payloadText)
-    }
-
-    private async requestGemini (settings: EffectiveChatSettings): Promise<string | null> {
-        const redactor = this.getRedactor(settings)
-        const systemPrompt = this.buildEffectiveSystemPrompt(settings.systemPrompt, redactor)
-        const queryKey = settings.apiKey ? `?key=${encodeURIComponent(settings.apiKey)}` : ''
-        const url = `${settings.baseUrl}/models/${encodeURIComponent(settings.model)}:generateContent${queryKey}`
-
-        const payloadText = await this.fetchPayload(url, {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-            },
-            body: JSON.stringify({
-                contents: this.buildGeminiContents(redactor),
-                generationConfig: {
-                    temperature: settings.temperature,
-                    maxOutputTokens: settings.maxTokens,
-                },
-                systemInstruction: systemPrompt
-                    ? { parts: [{ text: systemPrompt }] }
-                    : undefined,
-            }),
-        }, {
-            provider: settings.provider,
-            model: settings.model,
-            baseUrl: settings.baseUrl,
-            maxRetries: CHAT_REQUEST_MAX_RETRIES,
-            timeoutMs: CHAT_REQUEST_TIMEOUT_MS,
-        })
-
-        if (payloadText === null) {
-            return null
-        }
-
-        try {
-            const payload = JSON.parse(payloadText)
-            const parts = payload?.candidates?.[0]?.content?.parts
-            const text = Array.isArray(parts)
-                ? parts
-                    .map((part: { text?: string }) => part.text)
-                    .filter((part: string | undefined) => typeof part === 'string' && part.trim().length)
-                    .join('')
-                : ''
-
-            if (text.trim().length) {
-                return text.trim()
-            }
-        } catch {
-            // fall through to raw text
-        }
-
-        return this.handleRawResponse(payloadText)
-    }
+    // requestOpenAi / requestAnthropic / requestGemini moved to
+    // src/providers/openai.ts / anthropic.ts / gemini.ts. The
+    // component only exposes `fetchPayload` + friends via the deps
+    // bundle built in buildProviderDeps().
 
     private async fetchPayload (url: string, init: RequestInit, context?: FetchContext): Promise<string | null> {
         const timeoutMs = context?.timeoutMs ?? CHAT_REQUEST_TIMEOUT_MS
