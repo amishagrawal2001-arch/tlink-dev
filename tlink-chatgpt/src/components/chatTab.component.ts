@@ -28,6 +28,7 @@ import { adaptCommandForPrompt, currentPromptLine } from '../utils/terminalMode'
 import { matchTerminalTarget } from '../utils/terminalTargetMatch'
 import { extractSuggestedCommandLines } from '../utils/suggestedCommands'
 import { appendCapped } from '../utils/outputCapture'
+import { BAD_DEVICE_LABEL, detectDeviceInfo } from '../utils/deviceDetect'
 import { applyReasoningEffort, normalizeReasoningEffort, REASONING_EFFORT_LEVELS, supportsReasoningEffort } from '../providers/reasoning'
 import { describeStreamEnd, readEventStream as readChatEventStream } from '../providers/eventStream'
 import { createRequestTimers, describeTimeout } from '../providers/requestTimers'
@@ -1134,6 +1135,9 @@ export class ChatTabComponent extends BaseTabComponent {
     // so the model can't fabricate an analysis of output it doesn't
     // have.
     private terminalOutputReceived = 0
+    private readonly deviceContextByTab = new WeakMap<BaseTerminalTabComponent<any>, { output: string, parsedSummary: string }>()
+    private autoDetectedDeviceLabel = false
+    private autoDetectedOsVersion = false
     private terminalOutputReceivedAtLastReply = 0
 
     private activeTerminal?: BaseTerminalTabComponent<any>
@@ -4849,6 +4853,9 @@ export class ChatTabComponent extends BaseTabComponent {
     }
 
     private setActiveTerminal (tab?: BaseTerminalTabComponent<any>): void {
+        if (tab !== this.activeTerminal) {
+            this.switchDeviceContext(this.activeTerminal, tab)
+        }
         this.activeTerminal = tab
         this.activeTerminalId = tab ? this.getTerminalId(tab) : ''
         if (this.terminalOutputSubscription) {
@@ -4862,6 +4869,32 @@ export class ChatTabComponent extends BaseTabComponent {
         this.terminalOutputSubscription = tab.output$.subscribe(data => {
             this.appendTerminalOutput(data)
         })
+    }
+
+    /**
+     * Captured output, parsed facts and auto-detected label/OS belong to one
+     * device. Switching terminals used to keep the previous device's output
+     * as context for the new one; now each terminal keeps its own, restored
+     * when you switch back. Values the user typed are left alone.
+     */
+    private switchDeviceContext (from?: BaseTerminalTabComponent<any>, to?: BaseTerminalTabComponent<any>): void {
+        if (from) {
+            this.deviceContextByTab.set(from, { output: this.terminalOutput, parsedSummary: this.parsedSummary })
+        }
+        const saved = to ? this.deviceContextByTab.get(to) : undefined
+        this.terminalOutput = saved?.output ?? ''
+        this.parsedSummary = saved?.parsedSummary ?? ''
+        if (this.autoDetectedDeviceLabel) {
+            this.networkForm.deviceLabel = ''
+            this.autoDetectedDeviceLabel = false
+        }
+        if (this.autoDetectedOsVersion) {
+            this.networkForm.osVersion = ''
+            this.autoDetectedOsVersion = false
+        }
+        if (this.terminalOutput) {
+            this.autoDetectDeviceInfo()
+        }
     }
 
     private getTerminalId (tab: BaseTerminalTabComponent<any>): string {
@@ -6973,30 +7006,23 @@ export class ChatTabComponent extends BaseTabComponent {
      * we only write into an empty field.
      */
     private autoDetectDeviceInfo (): void {
-        const text = this.terminalOutput
-        if (!text) { return }
-
-        // JUNOS 25.2X100-D20.6-EVO (Linux 5.15.164) → osVersion +
-        // variant hint. Works for banner, `show version`, and the
-        // "Device Info" section that `appendTerminalOutput` captures.
-        const junos = /\bJUNOS\s+([0-9][\w.\-]*)/i.exec(text)
-        if (junos && !this.networkForm.osVersion.trim()) {
-            this.networkForm.osVersion = junos[1]
-        }
-        if (junos) {
-            // JUNOS string implies a Juniper device.
+        const { hostname, junosVersion } = detectDeviceInfo(this.terminalOutput)
+        if (junosVersion) {
+            if (!this.networkForm.osVersion.trim() || this.autoDetectedOsVersion) {
+                this.networkForm.osVersion = junosVersion
+                this.autoDetectedOsVersion = true
+            }
             this.networkForm.vendor = 'juniper'
-            // EVO is a distinct variant in the dropdown.
-            if (junos[1].toUpperCase().includes('EVO') && this.networkForm.variant === 'junos') {
+            if (junosVersion.toUpperCase().includes('EVO') && this.networkForm.variant === 'junos') {
                 this.networkForm.variant = 'evo'
             }
         }
-
-        // Hostname from a trailing prompt like
-        // "root@la-q5130-05:~#" or "la-q5130-05>"
-        const prompt = /(?:^|\n)[^\n]*?@?([a-z][a-z0-9-]{2,})[>:#$]/mi.exec(text)
-        if (prompt && !this.networkForm.deviceLabel.trim()) {
-            this.networkForm.deviceLabel = prompt[1]
+        // Fill an empty label, follow the prompt while the label is our own
+        // guess, and replace bad values the old detector saved ("login").
+        const label = this.networkForm.deviceLabel.trim()
+        if (hostname && (!label || this.autoDetectedDeviceLabel || BAD_DEVICE_LABEL.test(label))) {
+            this.networkForm.deviceLabel = hostname
+            this.autoDetectedDeviceLabel = true
         }
     }
 
