@@ -40,3 +40,9 @@ export function detectDeviceInfo (output: string): DetectedDeviceInfo {
     }
     return found
 }
+
+/** True for a shell/CLI prompt line such as `root@host:~#`, `admin@r1>` or `router1#`. */
+export function isPromptLine (line: string): boolean {
+    const trimmed = line.trim()
+    return USER_HOST_PROMPT.test(trimmed) || BARE_PROMPT.test(trimmed)
+}

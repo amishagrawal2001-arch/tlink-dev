@@ -1977,6 +1977,12 @@
         color: var(--chat-muted);
     }
 
+    .run-all-progress {
+        font-size: 11px;
+        font-weight: 600;
+        color: var(--chat-fg);
+    }
+
     .suggestion-list {
         display: flex;
         flex-direction: column;
@@ -2060,6 +2066,55 @@
             color: var(--chat-error-fg);
             border-color: rgba(187, 42, 42, 0.45);
             background: rgba(187, 42, 42, 0.14);
+        }
+
+        // Run-all status chip, same shape as the risk badge.
+        .run-status {
+            font-size: 9px;
+            font-weight: 700;
+            letter-spacing: 0.04em;
+            text-transform: uppercase;
+            border-radius: 999px;
+            border: 1px solid var(--chat-border);
+            padding: 1px 6px;
+            flex-shrink: 0;
+            color: var(--chat-muted);
+        }
+        .run-status-done {
+            color: #1f7a4c;
+            border-color: rgba(31, 122, 76, 0.4);
+        }
+        .run-status-timeout,
+        .run-status-skipped {
+            color: #9a6500;
+            border-color: rgba(154, 101, 0, 0.4);
+        }
+        .run-status-failed {
+            color: var(--chat-error-fg);
+            border-color: rgba(187, 42, 42, 0.45);
+        }
+
+        .output-toggle {
+            font-size: 11px;
+            padding: 0 4px;
+            text-decoration: none;
+        }
+
+        .suggestion-output {
+            grid-column: 1 / -1;
+            margin: 2px 0 0;
+            max-height: 220px;
+            overflow: auto;
+            padding: 6px 8px;
+            font-family: 'Source Code Pro', monospace;
+            font-size: 11px;
+            line-height: 1.4;
+            white-space: pre;
+            color: var(--chat-fg);
+            background: var(--chat-panel-bg);
+            border: 1px solid var(--chat-border);
+            border-radius: 4px;
+            user-select: text;
         }
 
         .suggestion-actions {

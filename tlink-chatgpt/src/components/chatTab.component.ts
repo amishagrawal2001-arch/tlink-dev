@@ -30,6 +30,7 @@ import { extractSuggestedCommandLines } from '../utils/suggestedCommands'
 import { appendCapped } from '../utils/outputCapture'
 import { BAD_DEVICE_LABEL, detectDeviceInfo } from '../utils/deviceDetect'
 import { stepPromptHistory } from '../utils/promptHistory'
+import { BatchCommandResult, BatchCommandStatus, buildBatchAnalysisPrompt, cleanCapturedOutput, commandFinished } from '../utils/runAll'
 import { applyReasoningEffort, normalizeReasoningEffort, REASONING_EFFORT_LEVELS, supportsReasoningEffort } from '../providers/reasoning'
 import { addUsage, describeStreamEnd, readEventStream as readChatEventStream, StreamUsage, usageFromPayload } from '../providers/eventStream'
 import { createRequestTimers, describeTimeout } from '../providers/requestTimers'
@@ -298,6 +299,11 @@ interface SuggestedCommand {
     safe: boolean
     risk: 'low' | 'medium' | 'high'
     reason?: string
+    /** Set by Run all. */
+    status?: BatchCommandStatus
+    /** Output captured by Run all (echo and trailing prompt removed). */
+    output?: string
+    outputOpen?: boolean
 }
 
 type CommandAllowlist = Partial<Record<DeviceVariant, string[]>>
@@ -419,6 +425,11 @@ const DEVICE_VARIANTS: Record<DeviceVendor, NetworkOption[]> = {
 // software install, FPC offline and PFE/shell execution.
 // Covers Ollama loading the small extractor model on first use.
 const LOCAL_TARGET_EXTRACTOR_TIMEOUT_MS = 15_000
+
+// Run all: a command is done when output has been idle 2.5 s, or 0.4 s after
+// it ends at a prompt; 30 s at most per command.
+const RUN_ALL_WAIT = { idleMs: 2500, promptSettleMs: 400, maxMs: 30_000 }
+const RUN_ALL_ANALYSIS_MAX_CHARS = 16_000
 
 const SAFE_COMMAND_PREFIXES: Record<DeviceVariant, string[]> = {
     junos: ['show', 'monitor', 'request support information', 'ping', 'traceroute'],
@@ -1137,6 +1148,12 @@ export class ChatTabComponent extends BaseTabComponent {
     // so the model can't fabricate an analysis of output it doesn't
     // have.
     private terminalOutputReceived = 0
+    runAllInProgress = false
+    runAllDone = 0
+    runAllTotal = 0
+    private runAllStopRequested = false
+    /** Output of the Run-all command currently executing. */
+    private runAllCapture: { output: string, lastDataAt: number, startedAt: number } | null = null
     private readonly deviceContextByTab = new WeakMap<BaseTerminalTabComponent<any>, { output: string, parsedSummary: string }>()
     private autoDetectedDeviceLabel = false
     private autoDetectedOsVersion = false
@@ -4943,6 +4960,10 @@ export class ChatTabComponent extends BaseTabComponent {
         if (this.pendingCommandAnalysis) {
             this.pendingCommandAnalysis.output = appendCapped(this.pendingCommandAnalysis.output, cleaned, COMMAND_OUTPUT_MAX_CHARS)
         }
+        if (this.runAllCapture) {
+            this.runAllCapture.output = appendCapped(this.runAllCapture.output, cleaned, COMMAND_OUTPUT_MAX_CHARS)
+            this.runAllCapture.lastDataAt = Date.now()
+        }
         if (this.runningRunbookId) {
             this.appendRunbookOutput(cleaned)
         }
@@ -5293,6 +5314,171 @@ export class ChatTabComponent extends BaseTabComponent {
             this.addActivity('runbook', `Runbook finished: ${pack.label}`)
             this.runningRunbookId = ''
         }
+    }
+
+    /** Cards Run all executes: those that pass the safety check and aren't blocked. */
+    get runAllCandidates (): SuggestedCommand[] {
+        return this.suggestedCommands.filter(card => card.safe && !this.getRunBlockReason(card))
+    }
+
+    /**
+     * Run every runnable suggested command in order, capturing each one's
+     * output on its card, then send ONE combined analysis — instead of a
+     * model call per command, each re-sending the full context.
+     */
+    async runAllSuggestedCommands (): Promise<void> {
+        if (this.runAllInProgress) {
+            return
+        }
+        const cards = this.runAllCandidates
+        if (!cards.length) {
+            this.notifications.error('No runnable suggested commands')
+            return
+        }
+        if (!this.networkForm.allowCommandRun) {
+            this.notifications.error('Blocked: "Allow command run" is off in settings (Network Context card).')
+            return
+        }
+        const prepare = (card: SuggestedCommand): string =>
+            this.adaptToTerminalPrompt(this.applyPaginationBypass(this.stripInlineDescription(this.stripWrappingQuotes(card.command))))
+        if (this.networkForm.dryRunCommandMode) {
+            const commands = cards.map(prepare)
+            this.platform.setClipboard({ text: commands.join('\n') })
+            this.addActivity('info', `Dry run only: Run all (${commands.length})`, 'Commands copied')
+            this.notifications.notice('Dry-run mode enabled: commands copied, not executed')
+            return
+        }
+        const terminal = this.getTerminalForRun()
+        if (!terminal) {
+            this.notifications.error('No terminal selected. Open or pick a terminal tab from the header picker, then retry.')
+            return
+        }
+        if (!terminal.session?.open) {
+            this.notifications.error(`Selected terminal (${terminal.title || 'unnamed'}) is not connected. Reconnect it and retry.`)
+            return
+        }
+        if (this.networkForm.requireConfirmation) {
+            const response = await this.platform.showMessageBox({
+                type: 'warning',
+                message: `Run ${cards.length} commands in the selected terminal?`,
+                detail: [
+                    `Terminal: ${terminal.title || 'unnamed'}`,
+                    'Each runs after the previous one finishes; one analysis at the end.',
+                    '',
+                    ...cards.map(card => card.command),
+                ].join('\n'),
+                buttons: ['Run all', 'Cancel'],
+                defaultId: 0,
+                cancelId: 1,
+            })
+            if (response.response !== 0) {
+                this.notifications.notice('Run all cancelled.')
+                return
+            }
+        }
+
+        this.clearPendingCommandAnalysis()
+        this.runAllInProgress = true
+        this.runAllStopRequested = false
+        this.runAllDone = 0
+        this.runAllTotal = cards.length
+        for (const card of cards) {
+            card.status = undefined
+            card.output = undefined
+            card.outputOpen = false
+        }
+        const results: BatchCommandResult[] = []
+        this.addActivity('command', `Run all: ${cards.length} commands`, `Terminal: ${terminal.title || 'Terminal'}`)
+        try {
+            for (const card of cards) {
+                if (this.runAllStopRequested || this.tabClosed) {
+                    card.status = 'skipped'
+                    results.push({ command: card.command, output: '', status: 'skipped' })
+                    continue
+                }
+                const command = prepare(card)
+                card.status = 'running'
+                const startedAt = Date.now()
+                this.runAllCapture = { output: '', lastDataAt: startedAt, startedAt }
+                try {
+                    terminal.sendInput(`${command}\r`)
+                } catch (err) {
+                    card.status = 'failed'
+                    card.output = String((err as Error | undefined)?.message ?? err)
+                    results.push({ command, output: '', status: 'failed' })
+                    // The terminal is gone; skip the rest.
+                    this.runAllStopRequested = true
+                    continue
+                }
+                this.addActivity('command', `Run all: ${command}`, `Terminal: ${terminal.title || 'Terminal'}`)
+                const finished = await this.waitForRunAllCommand()
+                const output = cleanCapturedOutput(this.runAllCapture.output, command)
+                this.runAllCapture = null
+                const status: BatchCommandStatus = finished ? 'done' : 'timeout'
+                card.output = output
+                card.status = status
+                results.push({ command, output, status })
+                this.runAllDone += 1
+            }
+        } finally {
+            this.runAllCapture = null
+            this.runAllInProgress = false
+        }
+        await this.analyzeRunAllResults(results)
+    }
+
+    stopRunAll (): void {
+        this.runAllStopRequested = true
+    }
+
+    toggleSuggestionOutput (card: SuggestedCommand): void {
+        card.outputOpen = !card.outputOpen
+    }
+
+    /** Wait for the current Run-all command's output to settle. False on timeout, Stop, or tab close. */
+    private async waitForRunAllCommand (): Promise<boolean> {
+        while (!this.tabClosed && !this.runAllStopRequested) {
+            await this.delay(150)
+            const capture = this.runAllCapture
+            if (!capture) {
+                return false
+            }
+            const now = Date.now()
+            const state = { output: capture.output, msSinceLastData: now - capture.lastDataAt, msSinceStart: now - capture.startedAt }
+            if (commandFinished(state, RUN_ALL_WAIT)) {
+                return state.msSinceStart < RUN_ALL_WAIT.maxMs
+            }
+        }
+        return false
+    }
+
+    private async analyzeRunAllResults (results: BatchCommandResult[]): Promise<void> {
+        if (this.runAllStopRequested || this.tabClosed) {
+            this.addActivity('info', 'Run all stopped; no analysis sent.')
+            return
+        }
+        if (!this.networkForm.autoTroubleshootAfterCommand) {
+            return
+        }
+        if (!results.some(result => result.output.trim())) {
+            this.addActivity('info', 'Run all captured no output; skipping analysis.')
+            return
+        }
+        // A reply may still be streaming; wait for it before sending.
+        const waitStart = Date.now()
+        while (this.sending && Date.now() - waitStart < COMMAND_ANALYSIS_MAX_WAIT_MS) {
+            await this.delay(500)
+        }
+        if (this.sending) {
+            this.addActivity('info', 'Run all analysis skipped: a reply was still in progress.')
+            return
+        }
+        this.addActivity('summary', `Analyze Run all output (${results.length} commands)`)
+        await this.sendPrompt(buildBatchAnalysisPrompt(results, {
+            maxCharsPerCommand: COMMAND_OUTPUT_MAX_CHARS,
+            maxTotalChars: RUN_ALL_ANALYSIS_MAX_CHARS,
+            device: this.networkForm.deviceLabel.trim() || undefined,
+        }))
     }
 
     async runQuickAction (action: QuickAction): Promise<void> {

@@ -736,6 +736,18 @@
             span Suggested commands
             span.hint Read-only commands only. Confirm before running.
         .suggestions-actions
+            //- Run all: runs every runnable card in order, then one analysis.
+            ng-container(*ngIf='!runAllInProgress')
+                button.btn.btn-primary.btn-sm(
+                    *ngIf='runAllCandidates.length > 1',
+                    type='button',
+                    (click)='runAllSuggestedCommands()',
+                    [disabled]='sending',
+                    title='Run the runnable commands in order, then send one analysis of all their output'
+                ) Run all ({{ runAllCandidates.length }})
+            ng-container(*ngIf='runAllInProgress')
+                span.run-all-progress Running {{ runAllDone + 1 > runAllTotal ? runAllTotal : runAllDone + 1 }}/{{ runAllTotal }}
+                button.btn.btn-outline-danger.btn-sm(type='button', (click)='stopRunAll()') Stop
             span.suggestions-count {{ suggestedCommands.length }} item{{ suggestedCommands.length === 1 ? '' : 's' }}
             button.btn.btn-outline-secondary.btn-sm(type='button', (click)='toggleSuggestedCommands()')
                 | {{ suggestedCommandsCollapsed ? 'Expand' : 'Collapse' }}
@@ -754,7 +766,14 @@
                     [class.high]='suggestion.risk === "high"'
                 ) {{ suggestion.risk | uppercase }}
                 code {{ suggestion.command }}
+                span.run-status(*ngIf='suggestion.status', [ngClass]='"run-status-" + suggestion.status')
+                    | {{ suggestion.status === 'running' ? 'running…' : suggestion.status === 'timeout' ? 'incomplete' : suggestion.status }}
             .suggestion-actions
+                button.btn.btn-link.btn-sm.output-toggle(
+                    *ngIf='suggestion.output',
+                    type='button',
+                    (click)='toggleSuggestionOutput(suggestion)'
+                ) {{ suggestion.outputOpen ? 'Hide output' : 'Output' }}
                 button.btn.btn-outline-secondary.btn-sm(type='button', (click)='copyCommand(suggestion.command)') Copy
                 span.d-inline-block([ngbTooltip]='getRunBlockReason(suggestion)', [disableTooltip]='!getRunBlockReason(suggestion)')
                     button.btn.btn-outline-primary.btn-sm(
@@ -769,6 +788,7 @@
             //- Run-block hint ("Allow command run is off", "No terminal
             //- selected", …) when the Run button is disabled.
             .suggestion-block(*ngIf='getRunBlockReason(suggestion)') {{ getRunBlockReason(suggestion) }}
+            pre.suggestion-output(*ngIf='suggestion.outputOpen && suggestion.output') {{ suggestion.output }}
 
 .chat-input
     .chat-quick-questions(*ngIf='quickQuestions.length')
