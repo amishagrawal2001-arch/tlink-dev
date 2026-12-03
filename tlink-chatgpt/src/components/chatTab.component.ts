@@ -28,6 +28,7 @@ import { adaptCommandForPrompt, currentPromptLine } from '../utils/terminalMode'
 import { applyReasoningEffort, normalizeReasoningEffort, REASONING_EFFORT_LEVELS, supportsReasoningEffort } from '../providers/reasoning'
 import { describeStreamEnd, readEventStream as readChatEventStream } from '../providers/eventStream'
 import { createRequestTimers, describeTimeout } from '../providers/requestTimers'
+import { classifyModelRejection } from '../providers/modelRejection'
 import { detectSecrets, redactSecrets, redactSecretsDeep, summarizeMatches, SecretMatch } from '../utils/secret-scrubber'
 import { PasswordStorageService, SSHProfile } from 'tlink-ssh'
 import { BaseTerminalTabComponent } from 'tlink-terminal'
@@ -4325,7 +4326,7 @@ export class ChatTabComponent extends BaseTabComponent {
                 // and the next chat request keep sending the dead id.
                 // If a live list has a replacement, swap in the first
                 // entry so the user has a working default.
-                const modelRejection = this.extractModelRejection(payloadText, response.status)
+                const modelRejection = classifyModelRejection(payloadText, response.status, context?.model ?? '')
                 if (modelRejection && context?.provider && context.provider !== 'ollama') {
                     this.pruneRemoteModel(context.provider, context.model)
                     this.blacklistRemoteModel(context.provider, context.model)
@@ -4395,38 +4396,6 @@ export class ChatTabComponent extends BaseTabComponent {
         }
         this.appendMessage('error', message)
         this.notifications.error('Chat request failed', detail ?? message)
-    }
-
-    /**
-     * Sniff a chat-completions error payload for the common "this model
-     * can't be used at all" cases. Returns a short human message when
-     * one is found; null for everything else (retry-worthy, network,
-     * malformed request, etc.). Covers OpenAI/Groq (`model_*` codes
-     * plus prose), Anthropic (`not_found_error` / `invalid_request_error`
-     * with "model" in the message) and Gemini.
-     */
-    private extractModelRejection (payloadText: string, status: number): string | null {
-        if (status !== 400 && status !== 403 && status !== 404) { return null }
-        const text = payloadText.toLowerCase()
-        if (text.includes('model_decommissioned') || text.includes('has been decommissioned')) {
-            return 'has been decommissioned'
-        }
-        if (text.includes('model_terms_required') || text.includes('requires terms acceptance')) {
-            return 'requires terms acceptance (open the provider console to accept)'
-        }
-        if (text.includes('does not support chat completions')) {
-            return 'does not support chat completions'
-        }
-        if (text.includes('model_not_found')
-            || text.includes('does not exist')
-            || text.includes('do not have access')
-            || text.includes('not found for api version')
-            // Anthropic 404 shape: {"type":"error","error":{"type":"not_found_error","message":"model: claude-X not found"}}
-            || (text.includes('not_found_error') && text.includes('model'))
-            || /not found|no such model|unknown model|model.*unavailable/.test(text)) {
-            return 'is not available on this account'
-        }
-        return null
     }
 
     /**
