@@ -30,6 +30,7 @@ import { extractSuggestedCommandLines } from '../utils/suggestedCommands'
 import { appendCapped } from '../utils/outputCapture'
 import { BAD_DEVICE_LABEL, detectDeviceInfo } from '../utils/deviceDetect'
 import { stepPromptHistory } from '../utils/promptHistory'
+import { ConversationMeta, ConversationStore, deferredSwitchAction, deviceConversationKey, GENERAL_DEVICE_KEY } from '../utils/conversationStore'
 import { BatchCommandResult, BatchCommandStatus, buildBatchAnalysisPrompt, cleanCapturedOutput, commandFinished } from '../utils/runAll'
 import { applyReasoningEffort, normalizeReasoningEffort, REASONING_EFFORT_LEVELS, supportsReasoningEffort } from '../providers/reasoning'
 import { addUsage, describeStreamEnd, readEventStream as readChatEventStream, StreamUsage, usageFromPayload } from '../providers/eventStream'
@@ -931,6 +932,17 @@ function generateId (): string {
     return Math.random().toString(36).slice(2, 10)
 }
 
+/** Time-ordered and unique enough for a file name (matches the store's id check). */
+function newConversationId (): string {
+    return `${Date.now().toString(36)}-${generateId()}`
+}
+
+/** First line of the first prompt, shortened, as the conversation's name. */
+function conversationTitle (text: string): string {
+    const firstLine = text.trim().split(/\r?\n/)[0].replace(/\s+/g, ' ')
+    return firstLine.length > 60 ? `${firstLine.slice(0, 57)}…` : firstLine || 'New conversation'
+}
+
 function getEnvValue (name: string): string | null {
     const value = process.env[name]
     if (!value) {
@@ -1169,8 +1181,18 @@ export class ChatTabComponent extends BaseTabComponent {
     private activityFilterPersistTimeout?: number
     private quickQuestionPersistTimeout?: number
     private chatHistoryPersistTimeout?: number
-    /** Profile whose history is in `messages` (set by loadChatHistory). */
-    private chatHistoryProfileId = ''
+    private conversationStore?: ConversationStore
+    /** Conversation shown in the chat (may be new and not yet written). */
+    currentConversation?: ConversationMeta
+    /** Picker contents: this device's conversations, and General/earlier ones. */
+    deviceConversations: ConversationMeta[] = []
+    otherConversations: ConversationMeta[] = []
+    /** The device changed during a reply or Run all; settled once idle. */
+    private conversationSwitchPending = false
+    /** That change (or one of them) was the user's own terminal pick. */
+    private pendingSwitchPickedByUser = false
+    /** True while the user changes the target terminal themselves. */
+    private terminalPickInProgress = false
     private lastProvider: ChatProvider = 'openai'
     private ollamaPullInProgress = false
     private activeRequestController?: AbortController
@@ -2051,7 +2073,6 @@ export class ChatTabComponent extends BaseTabComponent {
         }
         this.loadActiveProfileForm()
         this.loadActivityFilters(this.activeProfileId)
-        this.loadChatHistory(this.activeProfileId)
         this.resetProviderDiagnostics()
         this.modelListExpanded = false
         this.apiKeyVisible = false
@@ -2164,12 +2185,12 @@ export class ChatTabComponent extends BaseTabComponent {
 
     onTerminalTargetChange (): void {
         const target = this.terminalTargets.find(candidate => candidate.id === this.activeTerminalId)
-        this.setActiveTerminal(target?.tab)
+        this.pickTerminal(target?.tab)
     }
 
     useLastTerminal (): void {
         if (this.lastTerminalTab) {
-            this.setActiveTerminal(this.lastTerminalTab)
+            this.pickTerminal(this.lastTerminalTab)
         }
     }
 
@@ -2198,7 +2219,6 @@ export class ChatTabComponent extends BaseTabComponent {
         this.profileForm = { ...newProfile }
         this.lastProvider = newProfile.provider
         this.loadActivityFilters(newProfile.id)
-        this.loadChatHistory(newProfile.id)
         this.resetProviderDiagnostics()
         this.persistProfiles('Chat profile added')
         this.refreshEffectiveSettings()
@@ -2225,16 +2245,12 @@ export class ChatTabComponent extends BaseTabComponent {
         if (index === -1) {
             return
         }
-        const deletedProfileId = this.profiles[index].id
-
         this.profiles.splice(index, 1)
         const nextProfile = this.profiles[Math.max(0, index - 1)]
         this.activeProfileId = nextProfile.id
         this.profileForm = { ...nextProfile }
         this.lastProvider = nextProfile.provider
-        this.removeChatHistoryForProfile(deletedProfileId)
         this.loadActivityFilters(this.activeProfileId)
-        this.loadChatHistory(this.activeProfileId)
         this.resetProviderDiagnostics()
         this.persistProfiles('Chat profile removed')
         this.refreshEffectiveSettings()
@@ -2594,29 +2610,196 @@ export class ChatTabComponent extends BaseTabComponent {
         }
     }
 
-    private loadChatHistory (profileId: string): void {
-        // Flush the outgoing profile's pending save (it was dropped when the
-        // switch came within the 250 ms debounce of the last message). It
-        // saves under chatHistoryProfileId — activeProfileId is already the
-        // new profile here.
-        if (this.chatHistoryPersistTimeout) {
-            window.clearTimeout(this.chatHistoryPersistTimeout)
-            this.chatHistoryPersistTimeout = undefined
-            this.persistChatHistory()
+    private getConversationStore (): ConversationStore | undefined {
+        if (!this.conversationStore) {
+            const configPath = this.platform.getConfigPath()
+            const root = configPath ? path.dirname(configPath) : process.env.TLINK_CONFIG_DIRECTORY
+            if (!root) {
+                return undefined
+            }
+            this.conversationStore = new ConversationStore(path.join(root, 'ai-chat'))
         }
-        this.chatHistoryProfileId = profileId
-        const store = this.getChatStore()
-        const historyByProfile = (store.chatHistoryByProfile ?? {}) as Record<string, ChatMessage[]>
-        const rawHistory = Array.isArray(historyByProfile[profileId]) ? historyByProfile[profileId] : []
-        const parsed = rawHistory
-            .map(entry => this.normalizeChatMessage(entry))
+        return this.conversationStore
+    }
+
+    /** Device of the active terminal (SSH host, else its profile), or General. */
+    private currentDevice (): { key: string, label: string } {
+        const tab = this.activeTerminal
+        const profile = tab?.profile as PartialProfile<Profile> | undefined
+        return deviceConversationKey(tab ? { host: profile?.options?.host, profileId: profile?.id, title: tab.title } : null)
+    }
+
+    private initConversations (): void {
+        this.migrateHistoryFromConfig()
+        this.openLatestConversation(this.currentDevice())
+    }
+
+    /** Show the device's most recent conversation, or a new one. */
+    private openLatestConversation (device: { key: string, label: string }): void {
+        const store = this.getConversationStore()
+        if (!store) {
+            return
+        }
+        this.flushChatHistory()
+        this.currentConversation = store.latestForDevice(device.key)
+            ?? store.create(newConversationId(), device)
+        this.loadConversationMessages()
+    }
+
+    openConversation (id: string): void {
+        const store = this.getConversationStore()
+        const meta = [...this.deviceConversations, ...this.otherConversations].find(entry => entry.id === id)
+        if (!store || !meta || meta.id === this.currentConversation?.id || this.sending || this.runAllInProgress) {
+            return
+        }
+        this.flushChatHistory()
+        this.currentConversation = meta
+        this.loadConversationMessages()
+    }
+
+    get otherConversationsLabel (): string {
+        return this.otherConversations.every(entry => entry.deviceKey === GENERAL_DEVICE_KEY) ? 'General / earlier chats' : 'Other conversations'
+    }
+
+    /**
+     * Keeps <option>s alive across list re-reads; rebuilding them left the
+     * <select> showing the first conversation instead of the one picked.
+     */
+    trackConversation (_index: number, conversation: ConversationMeta): string {
+        return conversation.id
+    }
+
+    startNewConversation (): void {
+        const store = this.getConversationStore()
+        if (!store || this.sending || this.runAllInProgress) {
+            return
+        }
+        this.flushChatHistory()
+        const device = this.currentDevice()
+        this.currentConversation = store.create(newConversationId(), device)
+        this.loadConversationMessages()
+        this.draftInputRef?.nativeElement.focus()
+    }
+
+    private loadConversationMessages (): void {
+        const store = this.getConversationStore()
+        const meta = this.currentConversation
+        const raw = store && meta ? store.load(meta.id) : []
+        this.messages = raw
+            .map(entry => this.normalizeChatMessage(entry as Partial<ChatMessage>))
             .filter((entry): entry is ChatMessage => !!entry)
             .slice(-CHAT_HISTORY_MAX_MESSAGES)
-
-        this.messages = parsed
         const lastAssistant = [...this.messages].reverse().find(message => message.role === 'assistant')
         this.suggestedCommands = lastAssistant ? this.parseSuggestedCommands(lastAssistant.content) : []
+        this.refreshConversationLists()
         this.scrollToBottom()
+    }
+
+    private refreshConversationLists (): void {
+        const store = this.getConversationStore()
+        const current = this.currentConversation
+        if (!store || !current) {
+            this.deviceConversations = []
+            this.otherConversations = []
+            return
+        }
+        const device = this.currentDevice()
+        const own = store.listForDevice(device.key)
+        const others = device.key === GENERAL_DEVICE_KEY ? [] : store.listForDevice(GENERAL_DEVICE_KEY)
+        // A new conversation isn't on disk yet; still show it as selected.
+        const listed = [...own, ...others].some(entry => entry.id === current.id)
+        this.deviceConversations = listed || current.deviceKey !== device.key ? own : [current, ...own]
+        this.otherConversations = listed || current.deviceKey === device.key ? others : [current, ...others]
+    }
+
+    /**
+     * Terminal changed. Show that device's conversation — but not during a
+     * reply or Run all (swapping the message list would drop the reply);
+     * then it happens once they finish.
+     */
+    private onDeviceChanged (): void {
+        if (!this.currentConversation) {
+            return
+        }
+        const device = this.currentDevice()
+        if (device.key === this.currentConversation.deviceKey) {
+            this.conversationSwitchPending = false
+            this.pendingSwitchPickedByUser = false
+            this.refreshConversationLists()
+            return
+        }
+        if (this.sending || this.runAllInProgress) {
+            this.conversationSwitchPending = true
+            this.pendingSwitchPickedByUser ||= this.terminalPickInProgress
+            return
+        }
+        this.conversationSwitchPending = false
+        this.pendingSwitchPickedByUser = false
+        this.openLatestConversation(device)
+    }
+
+    private applyPendingConversationSwitch (): void {
+        const current = this.currentConversation
+        if (!this.conversationSwitchPending || this.sending || this.runAllInProgress || !current) {
+            return
+        }
+        const pickedByUser = this.pendingSwitchPickedByUser
+        this.conversationSwitchPending = false
+        this.pendingSwitchPickedByUser = false
+        const device = this.currentDevice()
+        const action = deferredSwitchAction(pickedByUser, current.deviceKey, device.key)
+        if (action === 'switch') {
+            this.openLatestConversation(device)
+            return
+        }
+        if (action === 'adopt') {
+            this.currentConversation = { ...current, deviceKey: device.key, deviceLabel: device.label }
+            this.persistChatHistory()
+        }
+        this.refreshConversationLists()
+    }
+
+    /** The user's own terminal pick (dropdown, "Use last terminal"). */
+    private pickTerminal (tab?: BaseTerminalTabComponent<any>): void {
+        this.terminalPickInProgress = true
+        try {
+            this.setActiveTerminal(tab)
+        } finally {
+            this.terminalPickInProgress = false
+        }
+    }
+
+    /**
+     * One-time move of the per-AI-profile history in config.yaml into
+     * conversation files (as General conversations), then drop it from the
+     * config. If any write fails, the config copy is kept.
+     */
+    private migrateHistoryFromConfig (): void {
+        const chatStore = this.getChatStore()
+        const conversations = this.getConversationStore()
+        if (chatStore.historyMigratedToFiles || !conversations) {
+            return
+        }
+        const byProfile = (chatStore.chatHistoryByProfile ?? {}) as Record<string, unknown>
+        try {
+            for (const [profileId, raw] of Object.entries(byProfile)) {
+                const messages = (Array.isArray(raw) ? raw : [])
+                    .map(entry => this.normalizeChatMessage(entry as Partial<ChatMessage>))
+                    .filter((entry): entry is ChatMessage => !!entry)
+                if (!messages.length) {
+                    continue
+                }
+                const name = this.findProfile(profileId)?.name ?? 'Earlier chat'
+                const meta = conversations.create(newConversationId(), { key: GENERAL_DEVICE_KEY, label: 'General' })
+                conversations.save({ ...meta, title: `${name} (before conversations)` }, messages.map(message => this.toStoredMessage(message)))
+            }
+        } catch (err) {
+            console.warn('[chat-tab] chat history migration failed; keeping it in config.yaml', err)
+            return
+        }
+        chatStore.chatHistoryByProfile = {}
+        chatStore.historyMigratedToFiles = true
+        this.config.save()
     }
 
     private normalizeChatMessage (message: Partial<ChatMessage>): ChatMessage | null {
@@ -2658,46 +2841,56 @@ export class ChatTabComponent extends BaseTabComponent {
         }, CHAT_HISTORY_PERSIST_DEBOUNCE_MS)
     }
 
-    private persistChatHistory (): void {
-        const profileId = this.chatHistoryProfileId || this.activeProfileId
-        if (!profileId) {
-            return
+    /** Write a pending debounced save now (before switching conversation or closing). */
+    private flushChatHistory (): void {
+        if (this.chatHistoryPersistTimeout) {
+            window.clearTimeout(this.chatHistoryPersistTimeout)
+            this.chatHistoryPersistTimeout = undefined
+            this.persistChatHistory()
         }
-        const store = this.getChatStore()
-        const historyByProfile = (store.chatHistoryByProfile ?? {}) as Record<string, ChatMessage[]>
-        const compactHistory = this.messages
-            .filter(message => message.content.trim().length > 0)
-            .slice(-CHAT_HISTORY_MAX_MESSAGES)
-            .map(message => ({
-                id: message.id || generateId(),
-                role: message.role,
-                label: message.label,
-                content: message.content,
-                // Keep the metadata the per-turn footer + cost estimate
-                // + trust chip rely on; normalizeChatMessage reads them
-                // back on reload.
-                ...(message.trust ? { trust: message.trust } : {}),
-                ...(message.model ? { model: message.model } : {}),
-                ...(message.provider ? { provider: message.provider } : {}),
-                ...(message.usage ? { usage: message.usage } : {}),
-            }))
-
-        historyByProfile[profileId] = compactHistory
-        store.chatHistoryByProfile = historyByProfile
-        this.config.save()
     }
 
-    private removeChatHistoryForProfile (profileId: string): void {
-        if (!profileId) {
+    private toStoredMessage (message: ChatMessage): Record<string, unknown> {
+        return {
+            id: message.id || generateId(),
+            role: message.role,
+            label: message.label,
+            content: message.content,
+            // Metadata the per-turn footer, cost estimate and trust chip rely
+            // on; normalizeChatMessage reads them back.
+            ...(message.trust ? { trust: message.trust } : {}),
+            ...(message.model ? { model: message.model } : {}),
+            ...(message.provider ? { provider: message.provider } : {}),
+            ...(message.usage ? { usage: message.usage } : {}),
+        }
+    }
+
+    private persistChatHistory (): void {
+        const store = this.getConversationStore()
+        const meta = this.currentConversation
+        if (!store || !meta) {
             return
         }
-        const store = this.getChatStore()
-        const historyByProfile = (store.chatHistoryByProfile ?? {}) as Record<string, ChatMessage[]>
-        if (historyByProfile[profileId]) {
-            delete historyByProfile[profileId]
-            store.chatHistoryByProfile = historyByProfile
-            this.config.save()
+        const stored = this.messages
+            .filter(message => message.content.trim().length > 0)
+            .slice(-CHAT_HISTORY_MAX_MESSAGES)
+            .map(message => this.toStoredMessage(message))
+        // A new conversation is written only once it has messages.
+        if (!stored.length && !meta.messageCount) {
+            return
         }
+        const firstUser = this.messages.find(message => message.role === 'user')
+        try {
+            this.currentConversation = store.save({
+                ...meta,
+                title: firstUser ? conversationTitle(firstUser.content) : meta.title,
+                updatedAt: Date.now(),
+            }, stored)
+        } catch (err) {
+            console.error('[chat-tab] saving conversation failed', err)
+            return
+        }
+        this.refreshConversationLists()
     }
 
     private createProfileFromLegacy (store: Record<string, unknown>): ChatProfile {
@@ -4896,8 +5089,12 @@ export class ChatTabComponent extends BaseTabComponent {
         if (tab !== this.activeTerminal) {
             this.switchDeviceContext(this.activeTerminal, tab)
         }
+        const switched = tab !== this.activeTerminal
         this.activeTerminal = tab
         this.activeTerminalId = tab ? this.getTerminalId(tab) : ''
+        if (switched) {
+            this.onDeviceChanged()
+        }
         if (this.terminalOutputSubscription) {
             this.terminalOutputSubscription.unsubscribe()
             this.terminalOutputSubscription = undefined
@@ -4960,10 +5157,7 @@ export class ChatTabComponent extends BaseTabComponent {
         if (this.pendingCommandAnalysis) {
             this.pendingCommandAnalysis.output = appendCapped(this.pendingCommandAnalysis.output, cleaned, COMMAND_OUTPUT_MAX_CHARS)
         }
-        if (this.runAllCapture) {
-            this.runAllCapture.output = appendCapped(this.runAllCapture.output, cleaned, COMMAND_OUTPUT_MAX_CHARS)
-            this.runAllCapture.lastDataAt = Date.now()
-        }
+
         if (this.runningRunbookId) {
             this.appendRunbookOutput(cleaned)
         }
@@ -5389,6 +5583,15 @@ export class ChatTabComponent extends BaseTabComponent {
         }
         const results: BatchCommandResult[] = []
         this.addActivity('command', `Run all: ${cards.length} commands`, `Terminal: ${terminal.title || 'Terminal'}`)
+        // Capture from the terminal the commands go to, not whichever one is
+        // active — focusing another terminal mid-run must not break it.
+        const captureSubscription = terminal.output$.subscribe(data => {
+            const cleaned = this.stripAnsi(data)
+            if (cleaned && this.runAllCapture) {
+                this.runAllCapture.output = appendCapped(this.runAllCapture.output, cleaned, COMMAND_OUTPUT_MAX_CHARS)
+                this.runAllCapture.lastDataAt = Date.now()
+            }
+        })
         try {
             for (const card of cards) {
                 if (this.runAllStopRequested || this.tabClosed) {
@@ -5421,10 +5624,12 @@ export class ChatTabComponent extends BaseTabComponent {
                 this.runAllDone += 1
             }
         } finally {
+            captureSubscription.unsubscribe()
             this.runAllCapture = null
             this.runAllInProgress = false
         }
         await this.analyzeRunAllResults(results)
+        this.applyPendingConversationSwitch()
     }
 
     stopRunAll (): void {
@@ -5994,6 +6199,7 @@ export class ChatTabComponent extends BaseTabComponent {
             this.activeRequestController = undefined
             this.activeRequestAbortReason = null
             this.scrollToBottom()
+            this.applyPendingConversationSwitch()
         }
     }
 
@@ -7062,7 +7268,7 @@ export class ChatTabComponent extends BaseTabComponent {
     private initializeFromConfig (): void {
         this.loadProfiles()
         this.loadActivityFilters(this.activeProfileId)
-        this.loadChatHistory(this.activeProfileId)
+        this.initConversations()
         this.loadAgentSettings()
         this.loadNetworkSettings()
         this.loadQuickQuestions()

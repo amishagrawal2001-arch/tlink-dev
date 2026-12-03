@@ -35,6 +35,27 @@
         | ⚠ Agent unsupported here
 
     .actions
+        //- Conversation for the current device (follows the terminal
+        //- picker). Earlier ones for this device, plus General/imported
+        //- chats, are in the list; + starts a fresh one.
+        .conversation-picker(*ngIf='currentConversation')
+            select.form-control.form-control-sm(
+                [ngModel]='currentConversation.id',
+                (ngModelChange)='openConversation($event)',
+                [disabled]='sending || runAllInProgress',
+                [title]='"Conversation: " + currentConversation.title')
+                optgroup(*ngIf='deviceConversations.length', [label]='currentConversation.deviceKey === "general" && !otherConversations.length ? "General" : "This device"')
+                    option(*ngFor='let conversation of deviceConversations; trackBy: trackConversation', [ngValue]='conversation.id')
+                        | {{ conversation.title }}{{ conversation.messageCount ? ' · ' + (conversation.updatedAt | date:'MMM d, HH:mm') : '' }}
+                optgroup(*ngIf='otherConversations.length', [label]='otherConversationsLabel')
+                    option(*ngFor='let conversation of otherConversations; trackBy: trackConversation', [ngValue]='conversation.id')
+                        | {{ conversation.title }}{{ conversation.deviceKey !== 'general' ? ' (' + conversation.deviceLabel + ')' : '' }}{{ conversation.messageCount ? ' · ' + (conversation.updatedAt | date:'MMM d, HH:mm') : '' }}
+            button.btn.btn-icon(
+                type='button',
+                (click)='startNewConversation()',
+                [disabled]='sending || runAllInProgress || !messages.length',
+                title='New conversation for this device')
+                i.fa.fa-plus
         //- Chat search. Filters the message list to turns whose content
         //- contains the query (case-insensitive). Toggle collapses the
         //- input back to an icon so the header stays tight by default.

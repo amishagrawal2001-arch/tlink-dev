@@ -32,6 +32,7 @@ export class ChatGPTConfigProvider extends ConfigProvider {
             // assigned on the proxy are not written to config.yaml).
             modelBlacklist: {},
             maxTokensMigrated: false,
+            historyMigratedToFiles: false,
             networkAssistant: {
                 enabled: true,
                 vendor: 'juniper',

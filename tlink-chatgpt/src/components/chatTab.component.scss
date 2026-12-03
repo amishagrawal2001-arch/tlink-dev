@@ -234,6 +234,23 @@
         flex-wrap: wrap;
         align-items: center;
 
+        .conversation-picker {
+            display: inline-flex;
+            align-items: center;
+            gap: 2px;
+
+            select {
+                height: 30px;
+                max-width: 220px;
+                padding: 3px 8px;
+                background: var(--chat-panel-bg);
+                color: var(--chat-fg);
+                border-color: var(--chat-border);
+                font-size: 12px;
+                text-overflow: ellipsis;
+            }
+        }
+
         .terminal-picker {
             min-width: 180px;
 
