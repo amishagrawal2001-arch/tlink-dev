@@ -2209,6 +2209,13 @@
             word-break: break-word;
             line-height: 1.5;
             font-size: 13px;
+            // Opt back into text selection — the Tabby app shell sets
+            // user-select: none on :host so you don't drag-highlight
+            // chrome, but chat messages are prose and need to be
+            // selectable + copyable with the mouse.
+            user-select: text;
+            -webkit-user-select: text;
+            cursor: text;
         }
 
         // Per-turn token usage footer. Compact, muted, right-aligned

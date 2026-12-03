@@ -693,10 +693,13 @@
                 type='button',
                 (click)='retryErrorMessage(message.id)',
                 title='Resend the prompt that failed') Retry
+            //- Copy — available on every message (user included).
+            //- Handy for grabbing a long prompt back, or the full
+            //- assistant answer before markdown rendering.
             button.message-copy(
-                *ngIf='message.role !== "user"',
                 type='button',
-                (click)='copyMessage(message)'
+                (click)='copyMessage(message)',
+                title='Copy message text to the clipboard'
             ) Copy
         // Assistant text runs through marked (markdown + fenced code
         // wrappers via renderChatMarkdown). User + error messages stay
