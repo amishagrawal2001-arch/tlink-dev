@@ -25,6 +25,7 @@ import { canAutoRunCommand, checkCommandSafety as checkCommandSafetyForPrefixes,
 import { parseWholeReplyToolCall } from '../utils/inlineToolCall'
 import { interpretRawCompletion } from '../utils/rawCompletion'
 import { adaptCommandForPrompt, currentPromptLine } from '../utils/terminalMode'
+import { matchTerminalTarget } from '../utils/terminalTargetMatch'
 import { applyReasoningEffort, normalizeReasoningEffort, REASONING_EFFORT_LEVELS, supportsReasoningEffort } from '../providers/reasoning'
 import { describeStreamEnd, readEventStream as readChatEventStream } from '../providers/eventStream'
 import { createRequestTimers, describeTimeout } from '../providers/requestTimers'
@@ -3905,22 +3906,21 @@ export class ChatTabComponent extends BaseTabComponent {
             }
         }
 
-        const normalizedLookup = lookup.toLowerCase()
-        const byId = this.terminalTargets.find(target => target.id === lookup)
-        const byText = this.terminalTargets.find(target => {
+        const match = matchTerminalTarget(lookup, this.terminalTargets.map(target => {
             const profile = target.tab.profile as PartialProfile<Profile> | undefined
-            const candidates = [
-                target.title,
-                profile?.name ?? '',
-                profile?.options?.host ?? '',
-                profile?.id ?? '',
-            ]
-                .map(value => String(value || '').toLowerCase())
-                .filter(Boolean)
-            return candidates.some(value => value.includes(normalizedLookup))
-        })
-        const selected = byId ?? byText
-
+            return {
+                id: target.id,
+                fields: [target.title, profile?.name, profile?.options?.host, profile?.id].map(value => String(value ?? '')),
+            }
+        }))
+        if (match.kind === 'ambiguous') {
+            const titles = this.terminalTargets.filter(t => match.ids.includes(t.id)).map(t => `"${t.title}" (${t.id})`)
+            return {
+                ok: false,
+                message: `"${lookup}" matches several terminals: ${titles.join(', ')}. Call select_terminal_target again with an exact title or id.`,
+            }
+        }
+        const selected = match.kind === 'match' ? this.terminalTargets.find(t => t.id === match.id) : undefined
         if (!selected) {
             return {
                 ok: false,
@@ -5660,6 +5660,7 @@ export class ChatTabComponent extends BaseTabComponent {
         // Instead, surface a clear "no output yet" message as the
         // assistant reply.
         if (this.isBareConfirmation(prompt)
+            && !(this.agentForm.enabled && this.agentModeSupported)
             && this.lastReplyExpectsCommandOutput()
             && this.terminalOutput.length === this.terminalOutputLengthAfterLastReply) {
             this.appendMessage('user', prompt)
@@ -7588,6 +7589,7 @@ export class ChatTabComponent extends BaseTabComponent {
                 type: 'warning',
                 message: 'Run command in selected terminal?',
                 detail: [
+                    `Terminal: ${terminal.title || 'unnamed'}`,
                     `Risk: ${risk.toUpperCase()}`,
                     reason ? `Safety note: ${reason}` : 'Safety note: Command passed allowlist checks.',
                     '',
