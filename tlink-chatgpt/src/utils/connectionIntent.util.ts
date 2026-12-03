@@ -412,8 +412,43 @@ export function normalizeOpenTargets (targets: string[]): { directTargets: strin
     return { directTargets, patternTargets }
 }
 
+// Connect/disconnect prompts are handled locally, before the model sees
+// them, so detection only fires on an explicit command at the start of a
+// single-line prompt. Questions ("why did my BGP session end?", "how do I
+// ssh to a box?") and pasted output (a Cisco config ends with `end`) go to
+// the model instead.
+const POLITE_PREFIX = /^(?:please\s+|kindly\s+|(?:can|could|would|will)\s+you\s+(?:please\s+)?)/i
+const DISCONNECT_VERB = /^(close|disconnect|terminate|end|kill|stop)\b/i
+const CONNECTION_NOUN = /\b(ssh|telnet|connections?|sessions?|tabs?)\b/i
+const OPEN_PROTOCOL = /^(?:open|start|launch|establish|create)\s+(?:an?\s+)?(?:new\s+)?(?:ssh|telnet)\b/i
+const PROTOCOL_FIRST = /^(?:ssh|telnet)\s+\S/i
+const OPEN_GENERIC = /^(?:open|start|establish)\s+(?:an?\s+)?(?:new\s+)?(?:connection|session)s?\b/i
+const CONNECT_TO = /^connect\s+(?:to\s+)?(\S+)/i
+const RECONNECT_VERB = /^(?:reconnect|re-open|reopen)\b/i
+const NOT_A_TARGET = new Set(['the', 'a', 'an', 'my', 'our', 'this', 'that', 'these', 'those', 'it', 'them', 'there', 'here'])
+
+/**
+ * The prompt as a local intent command (politeness prefix and trailing
+ * punctuation removed), or null when it is multi-line — pasted output is
+ * never a command.
+ */
+export function toIntentCommand (prompt: string): string | null {
+    const trimmed = prompt.trim()
+    if (!trimmed || /[\r\n]/.test(trimmed)) {
+        return null
+    }
+    return trimmed.replace(POLITE_PREFIX, '').replace(/[?.!\s]+$/, '').trim()
+}
+
 export function isDisconnectIntent (prompt: string): boolean {
-    return /\b(close|disconnect|terminate|end|kill|stop)\b/i.test(prompt)
+    const command = toIntentCommand(prompt)
+    const verb = command ? DISCONNECT_VERB.exec(command) : null
+    if (!command || !verb) {
+        return false
+    }
+    // "disconnect" is unambiguous; close/end/kill/stop/terminate also need a
+    // connection noun ("stop the flapping", "kill the process" are not commands).
+    return verb[1].toLowerCase() === 'disconnect' || CONNECTION_NOUN.test(command)
 }
 
 export function isReconnectIntent (prompt: string): boolean {
@@ -421,38 +456,39 @@ export function isReconnectIntent (prompt: string): boolean {
 }
 
 export function isDisconnectAllPrompt (prompt: string): boolean {
-    return /\b(all|everything|all\s+connections|all\s+sessions|all\s+devices?)\b/i.test(prompt)
+    return /\ball\s+(?:the\s+|my\s+)?(?:open\s+)?(?:ssh\s+|telnet\s+)?(?:connections|sessions|tabs|devices)\b/i.test(prompt)
+        || /\beverything\b/i.test(prompt)
+}
+
+export function isConnectionIntent (prompt: string): boolean {
+    const command = toIntentCommand(prompt)
+    if (!command) {
+        return false
+    }
+    if (OPEN_PROTOCOL.test(command) || PROTOCOL_FIRST.test(command) || OPEN_GENERIC.test(command)) {
+        return true
+    }
+    if (RECONNECT_VERB.test(command)) {
+        return CONNECTION_NOUN.test(command) || /\b(?:to|with)\s+\S/i.test(command)
+    }
+    const connectTo = CONNECT_TO.exec(command)
+    return !!connectTo && !NOT_A_TARGET.has(connectTo[1].toLowerCase())
 }
 
 export function isSshConnectionIntent (prompt: string): boolean {
-    return /open\s+(?:an?\s+)?ssh\s+connection/i.test(prompt)
-        || /open\s+(?:an?\s+)?ssh\s+session/i.test(prompt)
-        || /\bssh\s+(?:to|into)\b/i.test(prompt)
-        || /\bssh\s+\S+/i.test(prompt)
-        || /\bconnect\s+to\b/i.test(prompt)
-        || /\bopen\s+connection\b/i.test(prompt)
-        || /\bopen\s+session\b/i.test(prompt)
+    return isConnectionIntent(prompt) && !/\btelnet\b/i.test(prompt)
 }
 
 export function getConnectionProtocol (prompt: string): ConnectionProtocol | null {
-    if (/\btelnet\b/i.test(prompt)) {
-        return 'telnet'
+    if (!isConnectionIntent(prompt)) {
+        return null
     }
-    if (isSshConnectionIntent(prompt)) {
-        return 'ssh'
-    }
-    return null
+    return /\btelnet\b/i.test(prompt) ? 'telnet' : 'ssh'
 }
 
 export function getDisconnectProtocol (prompt: string): ConnectionProtocol | null {
     if (!isDisconnectIntent(prompt)) {
         return null
     }
-    if (/\btelnet\b/i.test(prompt)) {
-        return 'telnet'
-    }
-    if (/\bssh\b/i.test(prompt)) {
-        return 'ssh'
-    }
-    return 'ssh'
+    return /\btelnet\b/i.test(prompt) ? 'telnet' : 'ssh'
 }

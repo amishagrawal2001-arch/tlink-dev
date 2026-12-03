@@ -1129,6 +1129,8 @@ export class ChatTabComponent extends BaseTabComponent {
     private ollamaPullInProgress = false
     private activeRequestController?: AbortController
     private activeRequestAbortReason: 'cancelled' | 'timeout' | null = null
+    /** Bumped on every Stop; lets a local intent detect Stop during its extractor call. */
+    private stopRequestCount = 0
     private lastAgentCompatibilityWarningForProvider = ''
 
     constructor (
@@ -1629,6 +1631,7 @@ export class ChatTabComponent extends BaseTabComponent {
         if (!this.sending || !this.activeRequestController) {
             return
         }
+        this.stopRequestCount++
         this.activeRequestAbortReason = 'cancelled'
         this.activeRequestController.abort()
     }
@@ -5830,7 +5833,12 @@ export class ChatTabComponent extends BaseTabComponent {
             }
         }
 
+        const stopsBefore = this.stopRequestCount
         let targetName = normalizedTargets.directTargets.length ? null : await this.extractTargetWithLocalLlm(prompt)
+        if (this.stopRequestCount !== stopsBefore) {
+            this.appendMessage('assistant', 'Stopped — no connections were opened.')
+            return true
+        }
         if (targetName && this.isGroupPhrasePrompt(prompt)) {
             targetName = this.normalizeGroupTarget(targetName)
         }
@@ -5890,7 +5898,14 @@ export class ChatTabComponent extends BaseTabComponent {
         }
 
         const hostTargets = this.parseDisconnectTargets(prompt, protocol)
+        const stopsBefore = this.stopRequestCount
         const targetName = hostTargets.length ? null : await this.extractTargetWithLocalLlm(prompt)
+        // Stop aborts the extractor, which then returns null — that must not
+        // fall into the "close the active tab" branch below.
+        if (this.stopRequestCount !== stopsBefore) {
+            this.appendMessage('assistant', 'Stopped — no connections were closed.')
+            return true
+        }
         if (targetName && this.isGroupPhrasePrompt(prompt)) {
             const normalized = this.normalizeGroupTarget(targetName)
             if (normalized) {
@@ -6299,7 +6314,22 @@ export class ChatTabComponent extends BaseTabComponent {
 
     private async disconnectTerminalTabs (tabs: BaseTerminalTabComponent<any>[], protocol: ConnectionProtocol): Promise<boolean> {
         const closingLabel = this.formatTabNames(tabs)
-        this.appendMessage('assistant', `Closing ${protocol.toUpperCase()} connection${tabs.length === 1 ? '' : 's'}: ${closingLabel}`)
+        const plural = tabs.length === 1 ? '' : 's'
+        // Every local and agent-driven close ends here; a session closed by
+        // a misread prompt can't be undone, so the user always confirms.
+        const response = await this.platform.showMessageBox({
+            type: 'warning',
+            message: `Close ${tabs.length} ${protocol.toUpperCase()} connection${plural}?`,
+            detail: closingLabel,
+            buttons: ['Close', 'Cancel'],
+            defaultId: 0,
+            cancelId: 1,
+        })
+        if (response.response !== 0) {
+            this.appendMessage('assistant', 'Cancelled — no connections were closed.')
+            return true
+        }
+        this.appendMessage('assistant', `Closing ${protocol.toUpperCase()} connection${plural}: ${closingLabel}`)
         await this.waitForAssistantResponseRender()
 
         for (const tab of tabs) {

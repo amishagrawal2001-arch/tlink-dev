@@ -3,6 +3,7 @@ import {
     getConnectionProtocol,
     getDisconnectProtocol,
     isBareConnectionSyntax,
+    isConnectionIntent,
     isDisconnectAllPrompt,
     isDisconnectIntent,
     isReconnectIntent,
@@ -14,6 +15,7 @@ import {
     parseSshCredentials,
     splitTargets,
     stripTrailingActionClause,
+    toIntentCommand,
 } from '../src/utils/connectionIntent.util'
 
 describe('parseHostTargets (ssh)', () => {
@@ -293,5 +295,103 @@ describe('stripTrailingActionClause', () => {
     it('leaves plain host lists untouched', () => {
         expect(stripTrailingActionClause('router1 and router2'))
             .toEqual('router1 and router2')
+    })
+})
+
+describe('local intent routing — questions and pastes are not commands', () => {
+    // These used to close or open SSH tabs before the model saw the prompt.
+    it.each([
+        'Why did my BGP session end?',
+        'When does the maintenance window end?',
+        'how do I make the flapping stop?',
+        'Did all the BGP sessions end after the reboot?',
+        'kill the process on port 8080',
+        'close the ticket once BGP is stable',
+        'check end-to-end latency',
+        'stop the flapping on xe-0/0/1',
+        'is the ssh session still up?',
+        'hostname r1\ninterface Gi0/1\n shutdown\n!\nend',
+    ])('%p is not a disconnect', (prompt) => {
+        expect(getDisconnectProtocol(prompt)).toBeNull()
+    })
+
+    it.each([
+        'how do I ssh to a box?',
+        'generate ssh keys for the lab',
+        'disable ssh root login on this switch',
+        'explain telnet',
+        'is telnet enabled on this switch?',
+        'why can\'t the router connect to 10.0.0.1?',
+        'connect to the BGP neighbor',
+        'what is ssh',
+        'ssh r1\nshow version',
+    ])('%p is not a connect', (prompt) => {
+        expect(getConnectionProtocol(prompt)).toBeNull()
+    })
+
+    it.each([
+        'Did all the BGP sessions end after the reboot?',
+        'spanning-tree vlan all',
+        'show all interfaces',
+    ])('%p is not "close all"', (prompt) => {
+        expect(isDisconnectAllPrompt(prompt)).toBe(false)
+    })
+})
+
+describe('local intent routing — explicit commands still work', () => {
+    it.each([
+        ['close ssh connection', 'ssh'],
+        ['close ssh connection to xai-qfx5240-01', 'ssh'],
+        ['close all ssh connections', 'ssh'],
+        ['close all connections', 'ssh'],
+        ['disconnect router1', 'ssh'],
+        ['disconnect telnet session to sw1', 'telnet'],
+        ['end the session with r1', 'ssh'],
+        ['kill the tab', 'ssh'],
+        ['please close the ssh tab', 'ssh'],
+        ['can you close all ssh sessions?', 'ssh'],
+    ])('%p → disconnect %s', (prompt, protocol) => {
+        expect(getDisconnectProtocol(prompt)).toBe(protocol)
+    })
+
+    it.each([
+        ['open ssh connection', 'ssh'],
+        ['open ssh la-q5230-03', 'ssh'],
+        ['open ssh connect for device in group mini_rack', 'ssh'],
+        ['open ssh connection for device in group/profile FA_UNIT', 'ssh'],
+        ['open a telnet session to sw1', 'telnet'],
+        ['ssh router1', 'ssh'],
+        ['ssh to r1', 'ssh'],
+        ['telnet 10.0.0.1', 'telnet'],
+        ['connect to r1', 'ssh'],
+        ['connect to spine', 'ssh'],
+        ['open connection to r1', 'ssh'],
+        ['reconnect ssh connection to xai-qfx5240-01', 'ssh'],
+        ['please ssh to r1', 'ssh'],
+        ['could you open ssh to r1?', 'ssh'],
+    ])('%p → connect %s', (prompt, protocol) => {
+        expect(getConnectionProtocol(prompt)).toBe(protocol)
+    })
+
+    it.each([
+        'close all ssh connections',
+        'close all the open telnet sessions',
+        'close everything',
+    ])('%p is "close all"', (prompt) => {
+        expect(isDisconnectAllPrompt(prompt)).toBe(true)
+    })
+})
+
+describe('toIntentCommand', () => {
+    it('strips politeness and trailing punctuation', () => {
+        expect(toIntentCommand('  Could you please ssh to r1?  ')).toBe('ssh to r1')
+    })
+
+    it('returns null for multi-line input', () => {
+        expect(toIntentCommand('ssh r1\nshow version')).toBeNull()
+    })
+
+    it('treats a bare reconnect verb without a target as not a connect', () => {
+        expect(isConnectionIntent('reconnect')).toBe(false)
     })
 })
