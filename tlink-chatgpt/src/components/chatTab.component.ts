@@ -32,6 +32,7 @@ import {
     extractPatternTargetFromPhrase as extractIntentPatternTargetFromPhrase,
     getConnectionProtocol as getIntentConnectionProtocol,
     getDisconnectProtocol as getIntentDisconnectProtocol,
+    isBareConnectionSyntax as isIntentBareConnectionSyntax,
     isDisconnectAllPrompt as isIntentDisconnectAllPrompt,
     isReconnectIntent as isIntentReconnectIntent,
     normalizeGroupTarget as normalizeIntentGroupTarget,
@@ -6622,7 +6623,14 @@ export class ChatTabComponent extends BaseTabComponent {
                 messages: [
                     {
                         role: 'system',
-                        content: 'Extract the SSH/Telnet target(s) from the user request. Reply with only the target names, comma-separated if multiple. If none, reply with an empty string.',
+                        // The old prompt said only "extract the target(s), if none
+                        // reply with an empty string". A small local model routinely
+                        // answered "ssh" or "connection" for prompts that named no
+                        // host, and the caller then opened "Opening SSH connection:
+                        // ssh". Spell out the no-host case and name the exact words
+                        // to avoid; the component-side isBareConnectionSyntax guard
+                        // still catches a model that ignores this.
+                        content: 'Extract only the HOST NAMES or DEVICE IDENTIFIERS from the user request (e.g. router1, sw-core-02, 10.0.0.5). Reply with only the host names, comma-separated if multiple. If the user did NOT name a specific host or device, reply with an empty string. NEVER reply with generic words like "ssh", "telnet", "connection", "session", "host", "device" — those are not host names.',
                     },
                     {
                         role: 'user',
@@ -6658,7 +6666,18 @@ export class ChatTabComponent extends BaseTabComponent {
         }
 
         const cleaned = this.cleanConnectionTarget(content)
-        return cleaned || null
+        if (!cleaned) {
+            return null
+        }
+        // Belt-and-suspenders: a small local model will sometimes
+        // ignore the system prompt and return "ssh" / "connection"
+        // anyway. Treat those as no-target so the caller falls into
+        // the "tell me which device" branch instead of trying to
+        // open a session to a host literally named "ssh".
+        if (isIntentBareConnectionSyntax(cleaned)) {
+            return null
+        }
+        return cleaned
     }
 
     private async resolveProfilesForTarget (targetName: string): Promise<PartialProfile<Profile>[]> {

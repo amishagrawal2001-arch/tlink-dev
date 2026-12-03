@@ -2,6 +2,7 @@ import {
     cleanConnectionTarget,
     getConnectionProtocol,
     getDisconnectProtocol,
+    isBareConnectionSyntax,
     isDisconnectAllPrompt,
     isDisconnectIntent,
     isReconnectIntent,
@@ -220,6 +221,54 @@ describe('cleanConnectionTarget', () => {
     it('returns null for an empty string', () => {
         expect(cleanConnectionTarget('')).toBeNull()
         expect(cleanConnectionTarget('   ')).toBeNull()
+    })
+})
+
+describe('isBareConnectionSyntax', () => {
+    // This predicate is shared by parseHostTargets (regex fallback
+    // guard) and the component's extractTargetWithLocalLlm (filter
+    // on the local 20B extractor's reply). Both paths used to let
+    // these words through and then opened a connection to a host
+    // literally named "ssh" / "connection".
+    it.each([
+        'ssh',
+        'SSH',
+        'telnet',
+        'connection',
+        'Connections',
+        'session',
+        'sessions',
+        'tab',
+        'tabs',
+        'host',
+        'device',
+        'devices',
+        'ssh connection',
+        'SSH Connection',
+        'telnet session',
+    ])('matches %p', (value) => {
+        expect(isBareConnectionSyntax(value)).toBe(true)
+    })
+
+    it.each([
+        'router1',
+        'xai-qfx5240-01',
+        '10.0.0.5',
+        'ssh-router1',
+        'router-ssh',
+        // Valid hosts that happen to contain a syntax word as a
+        // substring must still pass through.
+        'myssh',
+        'sshbox',
+    ])('does NOT match %p', (value) => {
+        expect(isBareConnectionSyntax(value)).toBe(false)
+    })
+
+    it('tolerates null, undefined, and empty strings', () => {
+        expect(isBareConnectionSyntax(null)).toBe(false)
+        expect(isBareConnectionSyntax(undefined)).toBe(false)
+        expect(isBareConnectionSyntax('')).toBe(false)
+        expect(isBareConnectionSyntax('   ')).toBe(false)
     })
 })
 

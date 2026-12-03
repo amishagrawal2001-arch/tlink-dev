@@ -24,6 +24,24 @@ export function cleanConnectionTarget (value: string): string | null {
     return target.length ? target : null
 }
 
+/**
+ * True when `value` is one of the syntax words that only name an
+ * SSH/Telnet concept, not an actual host. Shared by parseHostTargets
+ * (greedy last-resort regex fallback) and extractTargetWithLocalLlm
+ * (the local 20B extractor loves to answer "ssh" for "open ssh
+ * connection" when no device is named). Centralising the list keeps
+ * the open-side and extractor guards from drifting apart.
+ */
+export function isBareConnectionSyntax (value: string | null | undefined): boolean {
+    if (!value) {
+        return false
+    }
+    const trimmed = value.trim()
+    return /^(?:ssh|telnet)$/i.test(trimmed)
+        || /^(?:connection|connections|session|sessions|tab|tabs|host|hosts|device|devices)$/i.test(trimmed)
+        || /^(?:ssh|telnet)\s+(?:connection|connections|session|sessions|tab|tabs)$/i.test(trimmed)
+}
+
 export function stripLeadingStopwords (value: string): string {
     const stopwords = [
         'to',
@@ -178,8 +196,7 @@ export function parseHostTargets (prompt: string, protocol: ConnectionProtocol):
         // either, and the empty result makes the handler prompt the
         // user for a real target. parseDisconnectTargets already has
         // the twin of this guard.
-        if (/^(?:connection|connections|session|sessions|tab|tabs)$/i.test(cleaned)
-            || /^(?:ssh|telnet)\s*(?:connection|connections|session|sessions|tab|tabs)?$/i.test(cleaned)) {
+        if (isBareConnectionSyntax(cleaned)) {
             continue
         }
         return splitTargets(cleaned)
