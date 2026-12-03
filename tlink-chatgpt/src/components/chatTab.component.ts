@@ -24,6 +24,7 @@ import { isSafeChatLinkHref, renderChatMarkdown } from '../utils/markdown.utils'
 import { canAutoRunCommand, checkCommandSafety as checkCommandSafetyForPrefixes, cleanModelCommand, CommandSafetyVerdict, matchesAllowedPrefix } from '../utils/commandSafety'
 import { parseWholeReplyToolCall } from '../utils/inlineToolCall'
 import { interpretRawCompletion } from '../utils/rawCompletion'
+import { adaptCommandForPrompt, currentPromptLine } from '../utils/terminalMode'
 import { applyReasoningEffort, normalizeReasoningEffort, REASONING_EFFORT_LEVELS, supportsReasoningEffort } from '../providers/reasoning'
 import { detectSecrets, redactSecrets, redactSecretsDeep, summarizeMatches, SecretMatch } from '../utils/secret-scrubber'
 import { PasswordStorageService, SSHProfile } from 'tlink-ssh'
@@ -4016,7 +4017,7 @@ export class ChatTabComponent extends BaseTabComponent {
                     message: `Selected terminal (${terminal.title || 'unnamed'}) is disconnected or was closed. Call select_terminal_target to pick a connected one.`,
                 }
             }
-            const prepared = this.applyPaginationBypass(command)
+            const prepared = this.adaptToTerminalPrompt(this.applyPaginationBypass(command))
             try {
                 terminal.sendInput(`${prepared}\r`)
             } catch (err) {
@@ -7628,7 +7629,7 @@ export class ChatTabComponent extends BaseTabComponent {
             this.notifications.error('Blocked: "Allow command run" is off in settings (Network Context card).')
             return false
         }
-        const prepared = this.applyPaginationBypass(this.stripInlineDescription(this.stripWrappingQuotes(command)))
+        const prepared = this.adaptToTerminalPrompt(this.applyPaginationBypass(this.stripInlineDescription(this.stripWrappingQuotes(command))))
         const label = source ? `${source} - ${prepared}` : `Run: ${prepared}`
 
         if (this.networkForm.dryRunCommandMode) {
@@ -7689,6 +7690,19 @@ export class ChatTabComponent extends BaseTabComponent {
             return `${command} | no-more`
         }
         return command
+    }
+
+    /**
+     * A Junos/EVO root login sits at the Linux shell, where `show …` fails
+     * with "command not found"; send it as `cli -c '…'` there instead.
+     */
+    private adaptToTerminalPrompt (command: string): string {
+        const prompt = currentPromptLine(this.terminalOutput)
+        const adapted = adaptCommandForPrompt(command, prompt, this.networkForm.variant)
+        if (adapted.wrapped) {
+            this.addActivity('info', 'Terminal is at a shell prompt — sent via Junos CLI', `${prompt} → ${adapted.command}`)
+        }
+        return adapted.command
     }
 
     private getTerminalForRun (): BaseTerminalTabComponent<any> | undefined {
