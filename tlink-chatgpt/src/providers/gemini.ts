@@ -16,7 +16,7 @@ import type {
     ChatProviderClient,
     ChatProviderDeps,
 } from './chatProvider'
-import { CHAT_REQUEST_MAX_RETRIES, CHAT_REQUEST_TIMEOUT_MS } from './constants'
+import { CHAT_NONSTREAM_TIMEOUT_MS, CHAT_REQUEST_MAX_RETRIES } from './constants'
 
 export function createGeminiProvider (deps: ChatProviderDeps): ChatProviderClient {
     return {
@@ -48,7 +48,8 @@ export function createGeminiProvider (deps: ChatProviderDeps): ChatProviderClien
                 model: settings.model,
                 baseUrl: settings.baseUrl,
                 maxRetries: CHAT_REQUEST_MAX_RETRIES,
-                timeoutMs: CHAT_REQUEST_TIMEOUT_MS,
+                // generateContent is not streamed: headers arrive only after the whole reply.
+                timeoutMs: CHAT_NONSTREAM_TIMEOUT_MS,
             })
 
             if (payloadText === null) {

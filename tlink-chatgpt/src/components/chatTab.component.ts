@@ -27,6 +27,7 @@ import { interpretRawCompletion } from '../utils/rawCompletion'
 import { adaptCommandForPrompt, currentPromptLine } from '../utils/terminalMode'
 import { applyReasoningEffort, normalizeReasoningEffort, REASONING_EFFORT_LEVELS, supportsReasoningEffort } from '../providers/reasoning'
 import { describeStreamEnd, readEventStream as readChatEventStream } from '../providers/eventStream'
+import { createRequestTimers, describeTimeout } from '../providers/requestTimers'
 import { detectSecrets, redactSecrets, redactSecretsDeep, summarizeMatches, SecretMatch } from '../utils/secret-scrubber'
 import { PasswordStorageService, SSHProfile } from 'tlink-ssh'
 import { BaseTerminalTabComponent } from 'tlink-terminal'
@@ -62,7 +63,9 @@ import type {
 import {
     CHAT_REQUEST_MAX_RETRIES,
     CHAT_REQUEST_RETRY_BASE_DELAY_MS,
+    CHAT_NONSTREAM_TIMEOUT_MS,
     CHAT_REQUEST_TIMEOUT_MS,
+    CHAT_STREAM_IDLE_TIMEOUT_MS,
 } from '../providers/constants'
 import { createOpenAiProvider } from '../providers/openai'
 import { createAnthropicProvider } from '../providers/anthropic'
@@ -3648,7 +3651,7 @@ export class ChatTabComponent extends BaseTabComponent {
                 model: settings.model,
                 baseUrl: settings.baseUrl,
                 maxRetries: settings.provider === 'ollama' ? 0 : CHAT_REQUEST_MAX_RETRIES,
-                timeoutMs: CHAT_REQUEST_TIMEOUT_MS,
+                timeoutMs: CHAT_NONSTREAM_TIMEOUT_MS,
             })
 
             if (payloadText === null) {
@@ -4181,13 +4184,13 @@ export class ChatTabComponent extends BaseTabComponent {
                 }
             }
 
-            const timeoutHandle = window.setTimeout(() => {
+            const timers = createRequestTimers(timeoutMs, CHAT_STREAM_IDLE_TIMEOUT_MS, () => {
                 this.activeRequestAbortReason = 'timeout'
                 controller.abort()
-            }, timeoutMs)
+            })
 
             const cleanupAttempt = (): void => {
-                window.clearTimeout(timeoutHandle)
+                timers.clear()
                 if (inputSignal) {
                     inputSignal.removeEventListener('abort', onInputAbort)
                 }
@@ -4214,7 +4217,8 @@ export class ChatTabComponent extends BaseTabComponent {
                     return null
                 }
                 if (abortReason === 'timeout') {
-                    const detail = `Request timed out after ${Math.round(timeoutMs / 1000)}s`
+                    const detail = describeTimeout(timers.firedKind, timeoutMs, CHAT_STREAM_IDLE_TIMEOUT_MS)
+                    this.lastRequestFailureReason = detail
                     this.reportRequestFailure(detail, context?.silent)
                     return null
                 }
@@ -4234,12 +4238,13 @@ export class ChatTabComponent extends BaseTabComponent {
                 return null
             }
 
+            timers.headersReceived()
             let payloadText = ''
             let streamFailure: string | undefined
             try {
                 const contentType = response.headers.get('content-type') ?? ''
                 if (contentType.includes('text/event-stream') && response.body) {
-                    const stream = await readChatEventStream(response.body, { onText: context?.onStreamChunk })
+                    const stream = await readChatEventStream(response.body, { onText: context?.onStreamChunk, onBytes: () => timers.bytesReceived() })
                     this.lastResponseUsage = stream.usage
                     // A stream cut off at Max tokens, blocked, or ended by an
                     // in-stream error used to look like a complete answer
@@ -4265,7 +4270,7 @@ export class ChatTabComponent extends BaseTabComponent {
                     return null
                 }
                 if (abortReason === 'timeout') {
-                    const detail = `Request timed out after ${Math.round(timeoutMs / 1000)}s`
+                    const detail = describeTimeout(timers.firedKind, timeoutMs, CHAT_STREAM_IDLE_TIMEOUT_MS)
                     this.lastRequestFailureReason = detail
                     this.reportRequestFailure(detail, context?.silent)
                     return null
