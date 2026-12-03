@@ -1,4 +1,4 @@
-import { canAutoRunCommand, checkCommandSafety, matchesAllowedPrefix } from '../src/utils/commandSafety'
+import { canAutoRunCommand, checkCommandSafety, cleanModelCommand, matchesAllowedPrefix } from '../src/utils/commandSafety'
 
 // Mirrors the component's default allowlists (chatTab.component.ts SAFE_COMMAND_PREFIXES).
 const JUNOS = ['show', 'monitor', 'request support information', 'ping', 'traceroute']
@@ -167,5 +167,31 @@ describe('canAutoRunCommand', () => {
 
     it.each(['medium', 'high'] as const)('never auto-runs %s risk', (risk) => {
         expect(canAutoRunCommand({ ...base, risk })).toBe(false)
+    })
+})
+
+describe('cleanModelCommand — copied prompts and dangling pipes', () => {
+    it.each([
+        // The reported cards: blocked as "contains < or >" because of the prompt.
+        ['root@la-q5130-05> show license| no-more', 'show license| no-more'],
+        ['root@la-q5130-05> show license |', 'show license'],
+        ['router1# show ip bgp summary', 'show ip bgp summary'],
+        ['user@host:~$ ip link show', 'ip link show'],
+        ['[root@onie ~]# onie-show', 'onie-show'],
+        ['$ dmesg | tail -n 50', 'dmesg | tail -n 50'],
+        ['R1> show interfaces Xe-0/0/1', 'show interfaces Xe-0/0/1'],
+        ['r1> show version\nr1> show chassis alarms', 'show version\nshow chassis alarms'],
+    ])('%p → %p', (input, output) => {
+        expect(cleanModelCommand(input)).toBe(output)
+    })
+
+    it.each(['show version', 'show log messages | match "a > b"', 'dmesg>/tmp/x'])('leaves %p alone', (input) => {
+        expect(cleanModelCommand(input)).toBe(input)
+    })
+
+    it('makes the reported cards runnable while a real redirect stays blocked', () => {
+        expect(checkCommandSafety(cleanModelCommand('root@la-q5130-05> show license| no-more'), JUNOS)).toEqual(expect.objectContaining({ safe: true, risk: 'low' }))
+        expect(checkCommandSafety(cleanModelCommand('root@la-q5130-05> show license |'), JUNOS)).toEqual(expect.objectContaining({ safe: true, risk: 'low' }))
+        expect(checkCommandSafety(cleanModelCommand('dmesg>/tmp/x'), EVO).safe).toBe(false)
     })
 })

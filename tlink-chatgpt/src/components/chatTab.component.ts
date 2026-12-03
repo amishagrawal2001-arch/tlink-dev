@@ -21,7 +21,7 @@ import { promises as fs } from 'fs'
 import * as path from 'path'
 import { AppService, BaseTabComponent, NotificationsService, PartialProfile, PlatformService, Profile, ProfilesService, SplitTabComponent } from 'tlink-core'
 import { isSafeChatLinkHref, renderChatMarkdown } from '../utils/markdown.utils'
-import { canAutoRunCommand, checkCommandSafety as checkCommandSafetyForPrefixes, CommandSafetyVerdict, matchesAllowedPrefix } from '../utils/commandSafety'
+import { canAutoRunCommand, checkCommandSafety as checkCommandSafetyForPrefixes, cleanModelCommand, CommandSafetyVerdict, matchesAllowedPrefix } from '../utils/commandSafety'
 import { parseWholeReplyToolCall } from '../utils/inlineToolCall'
 import { interpretRawCompletion } from '../utils/rawCompletion'
 import { applyReasoningEffort, normalizeReasoningEffort, REASONING_EFFORT_LEVELS, supportsReasoningEffort } from '../providers/reasoning'
@@ -1305,7 +1305,7 @@ export class ChatTabComponent extends BaseTabComponent {
         // Trim trailing whitespace but keep internal newlines - a
         // multi-line shell block (e.g. `cd foo\nnpm test`) goes to the
         // terminal as-is, letting the shell handle each line.
-        const trimmed = code.replace(/\s+$/, '')
+        const trimmed = cleanModelCommand(code.replace(/\s+$/, ''))
         // Every line is checked; a multi-line block comes back as 'medium'
         // so runSuggestedCommand always confirms it.
         const safety = this.checkCommandSafety(trimmed)
@@ -3965,7 +3965,7 @@ export class ChatTabComponent extends BaseTabComponent {
     }
 
     private async agentToolRunTerminalCommand (args: Record<string, any>): Promise<AgentToolExecutionResult> {
-        const command = this.stripWrappingQuotes(String(args.command || '').trim())
+        const command = cleanModelCommand(this.stripWrappingQuotes(String(args.command || '').trim()))
         if (!command.length) {
             return {
                 ok: false,
@@ -5121,7 +5121,7 @@ export class ChatTabComponent extends BaseTabComponent {
         }
 
         return [...candidates].map(command => {
-            const stripped = this.stripInlineDescription(this.stripWrappingQuotes(command))
+            const stripped = cleanModelCommand(this.stripInlineDescription(this.stripWrappingQuotes(command)))
             const check = this.checkCommandSafety(stripped)
             return {
                 id: generateId(),

@@ -196,6 +196,26 @@ function checkLine (line: string, allowedPrefixes: string[]): CommandSafetyVerdi
     return { safe: true, risk: 'low', reason: 'Allowlisted read-only command' }
 }
 
+// A device/shell prompt the model copied in front of a command:
+// `root@la-q5130-05> `, `router1# `, `user@host:~$ `, `[root@onie ~]# `, or a
+// bare `$ ` / `# ` / `> `. Requires whitespace after the prompt character,
+// so `dmesg>/tmp/x` stays a redirect.
+const COPIED_PROMPT = /^(?:\[[^\]\r\n]+\]|[\w.@:~/-]+)?[>#$%]\s+/
+
+/**
+ * Tidy a command written by the model before it is checked and sent: drop a
+ * copied prompt and a dangling trailing `|`, line by line. Case is kept.
+ * Without this, `root@r1> show version` was blocked for its `>` — and before
+ * the safety rewrite it was sent to the device prompt-and-all.
+ */
+export function cleanModelCommand (command: string): string {
+    return command
+        .split(/\r\n|\r|\n/)
+        .map(line => line.trimStart().replace(COPIED_PROMPT, '').replace(/\s*\|\s*$/, '').trimEnd())
+        .join('\n')
+        .trim()
+}
+
 export interface AutoRunSettings {
     autoRunSafeCommands: boolean
     allowCommandRun: boolean
