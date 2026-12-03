@@ -23,6 +23,7 @@ import { AppService, BaseTabComponent, NotificationsService, PartialProfile, Pla
 import { isSafeChatLinkHref, renderChatMarkdown } from '../utils/markdown.utils'
 import { canAutoRunCommand, checkCommandSafety as checkCommandSafetyForPrefixes, CommandSafetyVerdict, matchesAllowedPrefix } from '../utils/commandSafety'
 import { parseWholeReplyToolCall } from '../utils/inlineToolCall'
+import { interpretRawCompletion } from '../utils/rawCompletion'
 import { detectSecrets, redactSecrets, redactSecretsDeep, summarizeMatches, SecretMatch } from '../utils/secret-scrubber'
 import { PasswordStorageService, SSHProfile } from 'tlink-ssh'
 import { BaseTerminalTabComponent } from 'tlink-terminal'
@@ -4566,13 +4567,14 @@ export class ChatTabComponent extends BaseTabComponent {
     }
 
     private handleRawResponse (payloadText: string): string | null {
-        if (payloadText.trim().length) {
-            return payloadText.trim()
+        const result = interpretRawCompletion(payloadText)
+        if ('text' in result) {
+            return result.text
         }
-
-        const fallback = 'Chat response was empty'
-        this.appendMessage('error', fallback)
-        this.notifications.error(fallback)
+        // An API envelope with no answer (empty content after a reasoning
+        // loop, a content filter, a Gemini block) used to be shown raw.
+        this.appendMessage('error', result.problem)
+        this.notifications.error(result.problem)
         return null
     }
 
