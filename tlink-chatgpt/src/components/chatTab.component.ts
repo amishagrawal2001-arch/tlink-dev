@@ -21,6 +21,7 @@ import { promises as fs } from 'fs'
 import * as path from 'path'
 import { AppService, BaseTabComponent, NotificationsService, PartialProfile, PlatformService, Profile, ProfilesService, SplitTabComponent } from 'tlink-core'
 import { isSafeChatLinkHref, renderChatMarkdown } from '../utils/markdown.utils'
+import { checkCommandSafety as checkCommandSafetyForPrefixes, CommandSafetyVerdict, matchesAllowedPrefix } from '../utils/commandSafety'
 import { detectSecrets, redactSecrets, summarizeMatches, SecretMatch } from '../utils/secret-scrubber'
 import { PasswordStorageService, SSHProfile } from 'tlink-ssh'
 import { BaseTerminalTabComponent } from 'tlink-terminal'
@@ -395,9 +396,11 @@ const DEVICE_VARIANTS: Record<DeviceVendor, NetworkOption[]> = {
     ],
 }
 
+// Bare `request` is not allowlisted: on Junos/evo it reaches zeroize, halt,
+// software install, FPC offline and PFE/shell execution.
 const SAFE_COMMAND_PREFIXES: Record<DeviceVariant, string[]> = {
-    junos: ['show', 'monitor', 'request', 'ping', 'traceroute'],
-    evo: ['show', 'monitor', 'request', 'ping', 'traceroute', 'ip', 'ifconfig', 'ethtool', 'uname', 'uptime', 'dmesg'],
+    junos: ['show', 'monitor', 'request support information', 'ping', 'traceroute'],
+    evo: ['show', 'monitor', 'request support information', 'ping', 'traceroute', 'ip', 'ifconfig', 'ethtool', 'uname', 'uptime', 'dmesg'],
     onie: ['onie-show', 'ip', 'ifconfig', 'ethtool', 'uname', 'uptime', 'dmesg', 'ls', 'cat'],
     ios: ['show', 'ping', 'traceroute'],
     'ios-xe': ['show', 'ping', 'traceroute'],
@@ -405,28 +408,6 @@ const SAFE_COMMAND_PREFIXES: Record<DeviceVariant, string[]> = {
     'nx-os': ['show', 'ping', 'traceroute'],
     eos: ['show', 'ping', 'traceroute'],
 }
-
-const UNSAFE_COMMAND_START_PATTERNS = [
-    /^\s*configure\b/i,
-    /^\s*conf\b/i,
-    /^\s*edit\b/i,
-    /^\s*set\b/i,
-    /^\s*delete\b/i,
-    /^\s*commit\b/i,
-    /^\s*rollback\b/i,
-    /^\s*save\b/i,
-    /^\s*load\b/i,
-    /^\s*clear\b/i,
-    /^\s*write\b/i,
-]
-
-const UNSAFE_COMMAND_ANYWHERE_PATTERNS = [
-    /\breboot\b/i,
-    /\breload\b/i,
-    /\bshutdown\b/i,
-    /\bpoweroff\b/i,
-    /\bupgrade\b/i,
-]
 
 const QUICK_ACTIONS_BY_VARIANT: Record<DeviceVariant, QuickAction[]> = {
     junos: [
@@ -1316,11 +1297,9 @@ export class ChatTabComponent extends BaseTabComponent {
         // multi-line shell block (e.g. `cd foo\nnpm test`) goes to the
         // terminal as-is, letting the shell handle each line.
         const trimmed = code.replace(/\s+$/, '')
-        // Safety on the first line only - our allowlist is prefix-based
-        // and a multi-line block's safety is dominated by the first
-        // command. `runSuggestedCommand` still prompts before sending.
-        const firstLine = trimmed.split('\n', 1)[0]
-        const safety = this.checkCommandSafety(firstLine)
+        // Every line is checked; a multi-line block comes back as 'medium'
+        // so runSuggestedCommand always confirms it.
+        const safety = this.checkCommandSafety(trimmed)
         if (!safety.safe) {
             this.notifications.error(`Blocked: ${safety.reason || 'did not pass safety check'}`)
             return
@@ -5189,27 +5168,11 @@ export class ChatTabComponent extends BaseTabComponent {
         if (normalized.startsWith('cli -c')) {
             return normalized.includes('show ')
         }
-        const prefixes = this.getAllowlistForVariant(this.networkForm.variant)
-            .map(prefix => prefix.toLowerCase().trim())
-            .filter(Boolean)
-        return prefixes.some(prefix => normalized.startsWith(prefix))
+        return matchesAllowedPrefix(normalized, this.getAllowlistForVariant(this.networkForm.variant))
     }
 
-    private checkCommandSafety (command: string): { safe: boolean, risk: 'low' | 'medium' | 'high', reason?: string } {
-        for (const pattern of UNSAFE_COMMAND_START_PATTERNS) {
-            if (pattern.test(command)) {
-                return { safe: false, risk: 'high', reason: 'Matches a config-changing keyword' }
-            }
-        }
-        for (const pattern of UNSAFE_COMMAND_ANYWHERE_PATTERNS) {
-            if (pattern.test(command)) {
-                return { safe: false, risk: 'high', reason: 'Contains a disruptive action keyword' }
-            }
-        }
-        if (!this.looksLikeCommand(command)) {
-            return { safe: false, risk: 'medium', reason: 'Not in allowed command prefixes' }
-        }
-        return { safe: true, risk: 'low', reason: 'Allowlisted read-only command prefix' }
+    private checkCommandSafety (command: string): CommandSafetyVerdict {
+        return checkCommandSafetyForPrefixes(command, this.getAllowlistForVariant(this.networkForm.variant))
     }
 
     private refreshAllowlistText (): void {
@@ -7587,10 +7550,9 @@ export class ChatTabComponent extends BaseTabComponent {
             return false
         }
         // Skip the confirm dialog only when the user has explicitly
-        // opted out AND the command isn't high-risk. High-risk sends
-        // always prompt — an un-reviewable high-risk send is the kind
-        // of foot-gun that doesn't deserve a toggle.
-        const needsConfirm = this.networkForm.requireConfirmation || risk === 'high'
+        // opted out AND the command is low-risk. Anything else — e.g. a
+        // multi-line block — always prompts.
+        const needsConfirm = this.networkForm.requireConfirmation || risk !== 'low'
         if (needsConfirm) {
             const response = await this.platform.showMessageBox({
                 type: 'warning',
