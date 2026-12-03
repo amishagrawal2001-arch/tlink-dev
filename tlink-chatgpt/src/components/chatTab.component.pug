@@ -65,7 +65,7 @@
                 option(*ngIf='!terminalTargets.length', [value]='') No terminal tabs available
                 option(*ngFor='let target of terminalTargets', [value]='target.id') {{ target.title }}
         button.btn.btn-icon(type='button', (click)='toggleSettings()',
-            [title]='showSettings ? "Hide settings" : "Open settings"',
+            [title]='(showSettings ? "Hide settings" : "Open settings") + " (Ctrl/Cmd+Shift+,)"',
             [attr.aria-pressed]='showSettings')
             i.fa.fa-cog
         button.btn.btn-icon.btn-icon-danger(type='button', (click)='clear()',
@@ -188,7 +188,9 @@
             .profile-bar
                 .field
                     label.form-label Active profile
-                    select.form-control([(ngModel)]='activeProfileId', (change)='onProfileChange()')
+                    //- Disabled mid-reply: switching swaps the message list and the
+                        streaming reply would be dropped.
+                    select.form-control([(ngModel)]='activeProfileId', (change)='onProfileChange()', [disabled]='sending')
                         option(*ngFor='let profile of profiles', [value]='profile.id') {{ formatProfileOptionLabel(profile) }}
                 .profile-actions
                     //- Tighter ghost + danger-ghost buttons replace the heavy
@@ -265,7 +267,7 @@
                             button.btn.btn-ghost.btn-sm(
                                 type='button',
                                 (click)='testProviderConnection()',
-                                [disabled]='providerDiagnosticsRunning')
+                                [disabled]='providerDiagnosticsRunning || sending')
                                 i.fas.fa-spinner.fa-spin.mr-1(aria-hidden='true', *ngIf='providerDiagnosticsRunning')
                                 svg.test-connection-icon(
                                     *ngIf='!providerDiagnosticsRunning',

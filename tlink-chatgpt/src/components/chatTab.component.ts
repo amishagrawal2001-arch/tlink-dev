@@ -29,6 +29,7 @@ import { matchTerminalTarget } from '../utils/terminalTargetMatch'
 import { extractSuggestedCommandLines } from '../utils/suggestedCommands'
 import { appendCapped } from '../utils/outputCapture'
 import { BAD_DEVICE_LABEL, detectDeviceInfo } from '../utils/deviceDetect'
+import { stepPromptHistory } from '../utils/promptHistory'
 import { applyReasoningEffort, normalizeReasoningEffort, REASONING_EFFORT_LEVELS, supportsReasoningEffort } from '../providers/reasoning'
 import { addUsage, describeStreamEnd, readEventStream as readChatEventStream, StreamUsage, usageFromPayload } from '../providers/eventStream'
 import { createRequestTimers, describeTimeout } from '../providers/requestTimers'
@@ -1151,6 +1152,8 @@ export class ChatTabComponent extends BaseTabComponent {
     private activityFilterPersistTimeout?: number
     private quickQuestionPersistTimeout?: number
     private chatHistoryPersistTimeout?: number
+    /** Profile whose history is in `messages` (set by loadChatHistory). */
+    private chatHistoryProfileId = ''
     private lastProvider: ChatProvider = 'openai'
     private ollamaPullInProgress = false
     private activeRequestController?: AbortController
@@ -1376,6 +1379,11 @@ export class ChatTabComponent extends BaseTabComponent {
 
     @HostListener('document:keydown', ['$event'])
     onGlobalKeydown (event: KeyboardEvent): void {
+        // These are document-level listeners; act only while this chat tab
+        // is the focused tab, not from a terminal or another tab.
+        if (!this.hasFocus) {
+            return
+        }
         if (event.key === 'Escape' && this.exportMenuOpen) {
             this.closeExportMenu()
             return
@@ -1387,9 +1395,10 @@ export class ChatTabComponent extends BaseTabComponent {
             }
             return
         }
-        // Ctrl+, / Cmd+, toggles the Settings drawer — matches the
-        // Preferences convention used by most Mac apps and VS Code.
-        if ((event.ctrlKey || event.metaKey) && event.key === ',') {
+        // Ctrl/Cmd+Shift+, toggles the chat Settings drawer. Plain Ctrl/Cmd+,
+        // is the app's Settings hotkey, and the hotkey service ignores
+        // preventDefault, so binding it here opened both.
+        if ((event.ctrlKey || event.metaKey) && event.shiftKey && event.code === 'Comma') {
             event.preventDefault()
             this.toggleSettings()
             return
@@ -1604,17 +1613,14 @@ export class ChatTabComponent extends BaseTabComponent {
         if (!this.promptHistory.length) { return }
         if (this.promptHistoryCursor === -1) {
             this.promptHistoryStash = this.draft
-            this.promptHistoryCursor = direction === -1 ? this.promptHistory.length - 1 : -1
-        } else {
-            this.promptHistoryCursor += direction
         }
-        if (this.promptHistoryCursor < 0) {
-            this.promptHistoryCursor = -1
-            this.draft = this.promptHistoryStash
+        const step = stepPromptHistory(this.promptHistory.length, this.promptHistoryCursor, direction)
+        this.promptHistoryCursor = step.cursor
+        if (step.cursor === -1) {
+            if (step.restoreDraft) {
+                this.draft = this.promptHistoryStash
+            }
             return
-        }
-        if (this.promptHistoryCursor >= this.promptHistory.length) {
-            this.promptHistoryCursor = this.promptHistory.length - 1
         }
         this.draft = this.promptHistory[this.promptHistoryCursor]
         // Move caret to end after recall.
@@ -2314,7 +2320,9 @@ export class ChatTabComponent extends BaseTabComponent {
             if (!raw || typeof raw !== 'object') { skipped += 1; continue }
             const incoming = raw as Partial<ChatProfile>
             if (!incoming.name || existingNames.has(incoming.name)) { skipped += 1; continue }
-            const normalized = this.normalizeProfile(incoming)
+            // Fresh id: a reused id would alias an existing profile's
+            // chat history (and deleting one would wipe the other's).
+            const normalized = this.normalizeProfile({ ...incoming, id: generateId() })
             this.profiles = [...this.profiles, normalized]
             existingNames.add(normalized.name)
             added += 1
@@ -2569,10 +2577,16 @@ export class ChatTabComponent extends BaseTabComponent {
     }
 
     private loadChatHistory (profileId: string): void {
+        // Flush the outgoing profile's pending save (it was dropped when the
+        // switch came within the 250 ms debounce of the last message). It
+        // saves under chatHistoryProfileId — activeProfileId is already the
+        // new profile here.
         if (this.chatHistoryPersistTimeout) {
             window.clearTimeout(this.chatHistoryPersistTimeout)
             this.chatHistoryPersistTimeout = undefined
+            this.persistChatHistory()
         }
+        this.chatHistoryProfileId = profileId
         const store = this.getChatStore()
         const historyByProfile = (store.chatHistoryByProfile ?? {}) as Record<string, ChatMessage[]>
         const rawHistory = Array.isArray(historyByProfile[profileId]) ? historyByProfile[profileId] : []
@@ -2627,7 +2641,7 @@ export class ChatTabComponent extends BaseTabComponent {
     }
 
     private persistChatHistory (): void {
-        const profileId = this.activeProfileId
+        const profileId = this.chatHistoryProfileId || this.activeProfileId
         if (!profileId) {
             return
         }
@@ -5691,6 +5705,9 @@ export class ChatTabComponent extends BaseTabComponent {
         const settings = this.getEffectiveSettings()
         const assistantTrust = this.buildAssistantTrust(settings)
         this.turnUsage = undefined
+        // fetchPayload clears activeRequestAbortReason before returning, so
+        // Stop is detected by its counter instead.
+        const stopsAtStart = this.stopRequestCount
 
         // Connect/disconnect commands are handled on this machine and never
         // reach the provider: skip the scrub dialog, give the handlers the
@@ -5741,7 +5758,7 @@ export class ChatTabComponent extends BaseTabComponent {
                     // Mark the salvaged partial so the user can see
                     // the response was cut short rather than finished
                     // — retry via Regenerate recovers the full one.
-                    const marker = this.activeRequestAbortReason === 'cancelled'
+                    const marker = this.stopRequestCount !== stopsAtStart
                         ? '\n\n_— stopped —_'
                         : '\n\n_— response truncated (stream interrupted) —_'
                     const salvaged = partial.content.trimEnd() + marker
