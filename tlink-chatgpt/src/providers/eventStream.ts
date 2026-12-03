@@ -153,3 +153,33 @@ export function describeStreamEnd (result: EventStreamResult): { notice?: string
     }
     return {}
 }
+
+/** Usage from a non-streamed JSON response: OpenAI/Anthropic `usage`, Gemini `usageMetadata`. */
+export function usageFromPayload (payloadText: string): StreamUsage | undefined {
+    let payload: any = null
+    try {
+        payload = JSON.parse(payloadText)
+    } catch {
+        return undefined
+    }
+    const fromUsage = captureUsage(payload, undefined)
+    if (fromUsage) {
+        return fromUsage
+    }
+    const meta = payload?.usageMetadata
+    const input = typeof meta?.promptTokenCount === 'number' ? meta.promptTokenCount : undefined
+    const output = typeof meta?.candidatesTokenCount === 'number' ? meta.candidatesTokenCount : undefined
+    return input === undefined && output === undefined ? undefined : { input, output }
+}
+
+/** Sum two usage records (agent mode makes several requests per turn). */
+export function addUsage (a: StreamUsage | undefined, b: StreamUsage | undefined): StreamUsage | undefined {
+    if (!a) {
+        return b
+    }
+    if (!b) {
+        return a
+    }
+    const sum = (x?: number, y?: number): number | undefined => x === undefined && y === undefined ? undefined : (x ?? 0) + (y ?? 0)
+    return { input: sum(a.input, b.input), output: sum(a.output, b.output) }
+}

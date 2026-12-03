@@ -30,7 +30,7 @@ import { extractSuggestedCommandLines } from '../utils/suggestedCommands'
 import { appendCapped } from '../utils/outputCapture'
 import { BAD_DEVICE_LABEL, detectDeviceInfo } from '../utils/deviceDetect'
 import { applyReasoningEffort, normalizeReasoningEffort, REASONING_EFFORT_LEVELS, supportsReasoningEffort } from '../providers/reasoning'
-import { describeStreamEnd, readEventStream as readChatEventStream } from '../providers/eventStream'
+import { addUsage, describeStreamEnd, readEventStream as readChatEventStream, StreamUsage, usageFromPayload } from '../providers/eventStream'
 import { createRequestTimers, describeTimeout } from '../providers/requestTimers'
 import { classifyModelRejection } from '../providers/modelRejection'
 import { applySamplingParams } from '../providers/openaiParams'
@@ -1126,7 +1126,8 @@ export class ChatTabComponent extends BaseTabComponent {
     // message_delta or OpenAI's include_usage final chunk). Written
     // to the newly-appended assistant message so the usage line
     // persists with the chat history, not just the last turn.
-    private lastResponseUsage?: { input?: number, output?: number }
+    /** Token usage summed over every request of the current turn (agent mode makes several). */
+    private turnUsage?: StreamUsage
 
     // Terminal-output length at the moment the previous assistant
     // reply completed. A bare-confirmation reply ("yea", "yes", "go")
@@ -2836,9 +2837,8 @@ export class ChatTabComponent extends BaseTabComponent {
      * Ollama/tlink-agentic return '' because they're local/free.
      */
     private estimateMessageCost (message: ChatMessage): string {
-        const { usage, model, provider } = message
-        if (!usage || !model) { return '' }
-        if (provider === 'ollama') { return '' }
+        const { usage, model } = message
+        if (!usage || !model || !this.isBilledMessage(message)) { return '' }
         const rate = PRICING_PER_MTOK.find(entry => entry.match.test(model))
         if (!rate) { return '' }
         const inCost = (usage.input ?? 0) * rate.input / 1_000_000
@@ -2851,6 +2851,13 @@ export class ChatTabComponent extends BaseTabComponent {
         return `$${total.toFixed(2)}`
     }
 
+    /** Local models (Ollama, any localhost endpoint) and tlink-agentic are not billed. */
+    private isBilledMessage (message: ChatMessage): boolean {
+        return message.provider !== 'ollama'
+            && message.provider !== 'tlink-agentic'
+            && message.trust?.kind !== 'local'
+    }
+
     /**
      * Running session total across all assistant messages that carry
      * usage. Powers the small chip in the context row.
@@ -2858,8 +2865,7 @@ export class ChatTabComponent extends BaseTabComponent {
     get sessionCostEstimate (): string {
         let total = 0
         for (const message of this.messages) {
-            if (message.role !== 'assistant' || !message.usage || !message.model) { continue }
-            if (message.provider === 'ollama') { continue }
+            if (message.role !== 'assistant' || !message.usage || !message.model || !this.isBilledMessage(message)) { continue }
             const rate = PRICING_PER_MTOK.find(entry => entry.match.test(message.model!))
             if (!rate) { continue }
             total += (message.usage.input ?? 0) * rate.input / 1_000_000
@@ -4174,9 +4180,6 @@ export class ChatTabComponent extends BaseTabComponent {
         const timeoutMs = context?.timeoutMs ?? CHAT_REQUEST_TIMEOUT_MS
         const maxRetries = Math.max(0, context?.maxRetries ?? CHAT_REQUEST_MAX_RETRIES)
         let attempt = 0
-        // Only a streamed reply reports usage; don't let a non-streamed one
-        // inherit the previous turn's numbers.
-        this.lastResponseUsage = undefined
 
         while (attempt <= maxRetries) {
             const controller = new AbortController()
@@ -4257,7 +4260,7 @@ export class ChatTabComponent extends BaseTabComponent {
                 const contentType = response.headers.get('content-type') ?? ''
                 if (contentType.includes('text/event-stream') && response.body) {
                     const stream = await readChatEventStream(response.body, { onText: context?.onStreamChunk, onBytes: () => timers.bytesReceived() })
-                    this.lastResponseUsage = stream.usage
+                    this.turnUsage = addUsage(this.turnUsage, stream.usage)
                     // A stream cut off at Max tokens, blocked, or ended by an
                     // in-stream error used to look like a complete answer
                     // (or, when empty, like "used all tokens reasoning").
@@ -4269,6 +4272,9 @@ export class ChatTabComponent extends BaseTabComponent {
                     }
                 } else {
                     payloadText = await response.text()
+                    if (response.ok) {
+                        this.turnUsage = addUsage(this.turnUsage, usageFromPayload(payloadText))
+                    }
                 }
             } catch (err) {
                 const abortReason = this.activeRequestAbortReason
@@ -5684,6 +5690,7 @@ export class ChatTabComponent extends BaseTabComponent {
 
         const settings = this.getEffectiveSettings()
         const assistantTrust = this.buildAssistantTrust(settings)
+        this.turnUsage = undefined
 
         // Connect/disconnect commands are handled on this machine and never
         // reach the provider: skip the scrub dialog, give the handlers the
@@ -5749,11 +5756,13 @@ export class ChatTabComponent extends BaseTabComponent {
             // instead of only showing for the live turn (and so cost
             // estimates use the model that actually answered, not
             // whatever the user switched to since).
+            // Stamp with the settings this turn was sent with — the drawer's
+            // profileForm can show a different profile or ignore env overrides.
             const target = this.messages.find(message => message.id === assistantMessageId)
             if (target) {
-                if (this.lastResponseUsage) { target.usage = this.lastResponseUsage }
-                target.model = this.profileForm.model
-                target.provider = this.profileForm.provider
+                if (this.turnUsage) { target.usage = this.turnUsage }
+                target.model = settings.model
+                target.provider = settings.provider
             }
             // Snapshot the terminal-output length at reply time.
             // Used by the bare-confirmation guard on the NEXT send

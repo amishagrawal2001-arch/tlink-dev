@@ -1,4 +1,4 @@
-import { describeStreamEnd, readEventStream } from '../src/providers/eventStream'
+import { addUsage, describeStreamEnd, readEventStream, usageFromPayload } from '../src/providers/eventStream'
 
 /** A body that delivers the given chunks one read() at a time. */
 function streamOf (...chunks: string[]): ReadableStream<Uint8Array> {
@@ -122,5 +122,38 @@ describe('describeStreamEnd', () => {
     it('handles the content filter', () => {
         expect(describeStreamEnd({ text: 'x', finishReason: 'content_filter' }).notice).toMatch(/content filter/)
         expect(describeStreamEnd({ text: '', finishReason: 'content_filter' }).failure).toMatch(/content filter/)
+    })
+})
+
+describe('usageFromPayload — non-streamed replies (agent mode, Gemini)', () => {
+    it('reads OpenAI-dialect usage', () => {
+        expect(usageFromPayload(JSON.stringify({ choices: [], usage: { prompt_tokens: 900, completion_tokens: 40 } }))).toEqual({ input: 900, output: 40 })
+    })
+
+    it('reads Anthropic usage', () => {
+        expect(usageFromPayload(JSON.stringify({ type: 'message', content: [], usage: { input_tokens: 70, output_tokens: 12 } }))).toEqual({ input: 70, output: 12 })
+    })
+
+    it('reads Gemini usageMetadata', () => {
+        expect(usageFromPayload(JSON.stringify({ candidates: [], usageMetadata: { promptTokenCount: 300, candidatesTokenCount: 25, totalTokenCount: 325 } }))).toEqual({ input: 300, output: 25 })
+    })
+
+    it('returns undefined for streamed text or a body without usage', () => {
+        expect(usageFromPayload('plain streamed answer')).toBeUndefined()
+        expect(usageFromPayload(JSON.stringify({ choices: [] }))).toBeUndefined()
+    })
+})
+
+describe('addUsage', () => {
+    it('sums the rounds of an agent turn', () => {
+        const rounds = [{ input: 1000, output: 50 }, { input: 1400, output: 80 }, { input: 1900, output: 300 }]
+        expect(rounds.reduce<ReturnType<typeof addUsage>>((total, u) => addUsage(total, u), undefined)).toEqual({ input: 4300, output: 430 })
+    })
+
+    it('handles missing sides', () => {
+        expect(addUsage(undefined, { input: 5 })).toEqual({ input: 5 })
+        expect(addUsage({ output: 3 }, undefined)).toEqual({ output: 3 })
+        expect(addUsage({ input: 1 }, { output: 2 })).toEqual({ input: 1, output: 2 })
+        expect(addUsage(undefined, undefined)).toBeUndefined()
     })
 })
