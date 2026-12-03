@@ -2192,16 +2192,23 @@
             border-radius: 6px;
             padding: 2px 8px;
             background: transparent;
-            color: var(--chat-muted);
+            // Default (assistant / error bubbles): use the bubble's
+            // foreground color, not --chat-muted. The muted gray was
+            // low-contrast enough to read as "no button" on both the
+            // assistant panel and the user bubble. The user-bubble
+            // scope later in this file overrides for the blue case.
+            color: var(--chat-fg);
             font-size: 10px;
             cursor: pointer;
-            transition: border-color 0.2s ease, color 0.2s ease, background 0.2s ease;
+            opacity: 0.85;
+            transition: border-color 0.2s ease, color 0.2s ease, background 0.2s ease, opacity 0.2s ease;
         }
 
         .message-copy:hover {
             color: var(--chat-fg);
             border-color: var(--chat-fg);
             background: rgba(0, 0, 0, 0.08);
+            opacity: 1;
         }
 
         .content {
