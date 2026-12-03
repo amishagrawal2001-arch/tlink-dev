@@ -12,8 +12,10 @@
  * miss an exotic token than redact "sunny" inside "my API is sunny
  * today". Each pattern has a distinctive prefix / structural anchor.
  *
- * Trust model: the scrubber only runs for *cloud* providers. Local
- * Ollama endpoints get the text verbatim - local is trusted.
+ * Trust model: the scrubber only runs for non-local providers — on the
+ * typed prompt (with a confirmation dialog) and on everything else sent
+ * (terminal context, history, agent tool results). Localhost endpoints
+ * get the text verbatim - local is trusted.
  */
 
 export type SecretKind =
@@ -29,6 +31,13 @@ export type SecretKind =
     | 'private_key'
     | 'url_password'
     | 'env_secret'
+    | 'device_secret_hash'
+    | 'device_password'
+    | 'cisco_type7'
+    | 'snmp_community'
+    | 'aaa_key'
+    | 'pre_shared_key'
+    | 'auth_header'
 
 export interface SecretMatch {
     kind: SecretKind
@@ -44,6 +53,9 @@ interface PatternDef {
     // Exec-style RegExp so we can read .index + match[0] without
     // worrying about matchAll iterator quirks.
     pattern: RegExp
+    // Redact only capture group 1 (the secret value), keeping the keyword
+    // around it so the model still sees e.g. `enable secret [REDACTED:…]`.
+    valueOnly?: boolean
 }
 
 const PATTERNS: PatternDef[] = [
@@ -78,6 +90,31 @@ const PATTERNS: PatternDef[] = [
         label: 'Environment secret',
         pattern: /\b(?:API[_-]?KEY|SECRET[_-]?KEY|ACCESS[_-]?TOKEN|AUTH[_-]?TOKEN|PRIVATE[_-]?KEY|CLIENT[_-]?SECRET|DB[_-]?PASSWORD|DATABASE[_-]?URL|BEARER[_-]?TOKEN|PASSWORD)\s*[:=]\s*["']?([^\s"'`]{8,})["']?/gi,
     },
+    // ---- Network-device secrets (show configuration / show running-config output) ----
+    // crypt-style hashes and encrypted secrets: Junos $9$ and $1$/$5$/$6$,
+    // Cisco type 5/8/9, EOS sha512 — whole token is the secret.
+    { kind: 'device_secret_hash', label: 'Encrypted password / device secret', pattern: /\$(?:1|2[aby]?|5|6|8|9|y)\$[A-Za-z0-9./+=$-]{6,}/g },
+    // Cisco type 7 (reversible): `password 7 0822455D0A16`, `key 7 …`.
+    { kind: 'cisco_type7', label: 'Cisco type 7 password', pattern: /\b(?:password|secret|key)\s+7\s+([0-9A-Fa-f]{4,})\b/gi, valueOnly: true },
+    // Config-line passwords: `enable password x`, `username u privilege 15 secret x`,
+    // a bare `password x` / `secret "x"` line. Skips a type digit and hash-algorithm word.
+    {
+        kind: 'device_password',
+        label: 'Device password',
+        pattern: /^[ \t]*(?:enable\s+(?:password|secret)|username\s+\S+(?:\s+privilege\s+\d+)?\s+(?:password|secret)|password|secret)\s+(?:\d\s+)?(?:sha512\s+|sha256\s+|md5\s+)?(\S+)/gim,
+        valueOnly: true,
+    },
+    { kind: 'device_password', label: 'Device password', pattern: /\bneighbor\s+\S+\s+password\s+(?:\d\s+)?(\S+)/gi, valueOnly: true },
+    { kind: 'snmp_community', label: 'SNMP community', pattern: /^[ \t]*snmp-server\s+community\s+(\S+)/gim, valueOnly: true },
+    { kind: 'snmp_community', label: 'SNMP community', pattern: /\bset\s+snmp\s+community\s+"?([^\s"]+)/gi, valueOnly: true },
+    { kind: 'snmp_community', label: 'SNMP community', pattern: /^[ \t]*community\s+"?([^\s";{]+)"?\s*\{/gim, valueOnly: true },
+    { kind: 'aaa_key', label: 'TACACS/RADIUS key', pattern: /^[ \t]*(?:tacacs-server|radius-server)\s+(?:host\s+\S+\s+)?key\s+(?:\d\s+)?(\S+)/gim, valueOnly: true },
+    { kind: 'aaa_key', label: 'TACACS/RADIUS key', pattern: /^[ \t]*key\s+(?:\d\s+)?(\S+)[ \t]*$/gim, valueOnly: true },
+    { kind: 'pre_shared_key', label: 'Pre-shared key', pattern: /\bpre-shared-key\s+(?:ascii-text\s+|hexadecimal\s+|local\s+|remote\s+|\d\s+)?"?([^\s";]+)/gi, valueOnly: true },
+    { kind: 'pre_shared_key', label: 'Pre-shared key', pattern: /\bcrypto\s+isakmp\s+key\s+(?:\d\s+)?(\S+)/gi, valueOnly: true },
+    // HTTP auth headers and bearer tokens (curl -v output, API debugging).
+    { kind: 'auth_header', label: 'Authorization token', pattern: /\bAuthorization:\s*(?:Bearer|Basic|Token)\s+([A-Za-z0-9._~+/=-]{8,})/gi, valueOnly: true },
+    { kind: 'auth_header', label: 'Authorization token', pattern: /\bBearer\s+([A-Za-z0-9._~+/-]{20,}=*)/g, valueOnly: true },
 ]
 
 function makePreview (raw: string): string {
@@ -104,6 +141,13 @@ function kindToToken (kind: SecretKind): string {
         case 'private_key': return 'PRIVATE_KEY'
         case 'url_password': return 'URL_PASSWORD'
         case 'env_secret': return 'ENV_SECRET'
+        case 'device_secret_hash': return 'DEVICE_SECRET'
+        case 'device_password': return 'DEVICE_PASSWORD'
+        case 'cisco_type7': return 'TYPE7_PASSWORD'
+        case 'snmp_community': return 'SNMP_COMMUNITY'
+        case 'aaa_key': return 'AAA_KEY'
+        case 'pre_shared_key': return 'PRE_SHARED_KEY'
+        case 'auth_header': return 'AUTH_TOKEN'
     }
 }
 
@@ -120,12 +164,18 @@ export function detectSecrets (text: string): SecretMatch[] {
                 def.pattern.lastIndex++
                 continue
             }
+            const value = def.valueOnly ? m[1] : undefined
+            if (def.valueOnly && !value) {
+                continue
+            }
+            const start = value ? m.index + m[0].lastIndexOf(value) : m.index
+            const raw = value ?? m[0]
             matches.push({
                 kind: def.kind,
                 label: def.label,
-                start: m.index,
-                end: m.index + m[0].length,
-                preview: makePreview(m[0]),
+                start,
+                end: start + raw.length,
+                preview: makePreview(raw),
             })
         }
     }
@@ -178,4 +228,27 @@ export function summarizeMatches (matches: SecretMatch[]): string {
         parts.push(n === 1 ? `1 ${label}` : `${n} ${label}s`)
     }
     return parts.join(', ')
+}
+
+/**
+ * Redact secrets in every string inside a JSON-like value (objects and
+ * arrays are copied). Used on agent tool results before they are
+ * serialized: once serialized, line breaks become `\n` escapes and the
+ * line-anchored device-config patterns would no longer match.
+ */
+export function redactSecretsDeep<T> (value: T): T {
+    if (typeof value === 'string') {
+        return redactSecrets(value).redacted as unknown as T
+    }
+    if (Array.isArray(value)) {
+        return value.map(item => redactSecretsDeep(item)) as unknown as T
+    }
+    if (value !== null && typeof value === 'object') {
+        const out: Record<string, unknown> = {}
+        for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+            out[key] = redactSecretsDeep(item)
+        }
+        return out as T
+    }
+    return value
 }

@@ -23,7 +23,7 @@ import { AppService, BaseTabComponent, NotificationsService, PartialProfile, Pla
 import { isSafeChatLinkHref, renderChatMarkdown } from '../utils/markdown.utils'
 import { canAutoRunCommand, checkCommandSafety as checkCommandSafetyForPrefixes, CommandSafetyVerdict, matchesAllowedPrefix } from '../utils/commandSafety'
 import { parseWholeReplyToolCall } from '../utils/inlineToolCall'
-import { detectSecrets, redactSecrets, summarizeMatches, SecretMatch } from '../utils/secret-scrubber'
+import { detectSecrets, redactSecrets, redactSecretsDeep, summarizeMatches, SecretMatch } from '../utils/secret-scrubber'
 import { PasswordStorageService, SSHProfile } from 'tlink-ssh'
 import { BaseTerminalTabComponent } from 'tlink-terminal'
 import { Subscription } from 'rxjs'
@@ -3310,7 +3310,7 @@ export class ChatTabComponent extends BaseTabComponent {
     ): { role: string, content: string }[] {
         const history = this.getConversationHistory().map(message => ({
             role: message.role,
-            content: redactor ? redactor(message.content) : message.content,
+            content: this.redactHistoryContent(message, redactor),
         }))
 
         return [
@@ -3324,7 +3324,7 @@ export class ChatTabComponent extends BaseTabComponent {
     ): { role: string, parts: { text: string }[] }[] {
         return this.getConversationHistory().map(message => ({
             role: message.role === 'assistant' ? 'model' : 'user',
-            parts: [{ text: redactor ? redactor(message.content) : message.content }],
+            parts: [{ text: this.redactHistoryContent(message, redactor) }],
         }))
     }
 
@@ -3680,10 +3680,12 @@ export class ChatTabComponent extends BaseTabComponent {
                     taskCompleted = true
                     completionSummary = String(result.summary || '').trim()
                 }
+                // Tool results carry raw terminal output (config dumps etc.);
+                // scrub credentials before they reach a non-local provider.
                 messages.push({
                     role: 'tool',
                     tool_call_id: String(toolCall?.id || generateId()),
-                    content: this.serializeAgentToolResult(result),
+                    content: this.serializeAgentToolResult(redactor ? redactSecretsDeep(result) : result),
                 })
             }
 
@@ -5523,10 +5525,7 @@ export class ChatTabComponent extends BaseTabComponent {
 
     updateRedactionPreview (): void {
         const base = this.buildEffectiveSystemPrompt(this.profileForm.systemPrompt)
-        if (!this.networkForm.redactSensitiveData) {
-            this.redactionPreview = base
-            return
-        }
+        // Same redactor the request path uses, so the preview matches what is sent.
         const redactor = this.getRedactor(this.getEffectiveSettings())
         this.redactionPreview = redactor ? redactor(base) : base
     }
@@ -6924,14 +6923,39 @@ export class ChatTabComponent extends BaseTabComponent {
         this.networkForm.favoriteQuickActionsByVariant[variant] = ids
     }
 
+    /**
+     * Applied to everything sent to a non-local provider: system prompt
+     * (incl. terminal output context), history, and command analysis.
+     * Credentials/device secrets are always scrubbed; IP/hostname masking
+     * is the opt-in "Redact sensitive data" setting. Localhost is trusted.
+     */
     private getRedactor (settings: EffectiveChatSettings): ((value: string) => string) | undefined {
+        if (this.classifyProviderTrust(settings) === 'local') {
+            return undefined
+        }
+        return (value: string) => this.redactTopology(redactSecrets(value).redacted)
+    }
+
+    private redactTopology (value: string): string {
         if (!this.networkForm.enabled || !this.networkForm.redactSensitiveData) {
-            return undefined
+            return value
         }
-        if (this.isLocalEndpoint(settings.baseUrl)) {
-            return undefined
+        return this.redactSensitiveData(value)
+    }
+
+    /**
+     * A user message the user explicitly sent with "Send as-is" keeps its
+     * secrets (topology masking still applies); everything else gets the
+     * full redactor.
+     */
+    private redactHistoryContent (message: ChatMessage, redactor?: (value: string) => string): string {
+        if (!redactor) {
+            return message.content
         }
-        return (value: string) => this.redactSensitiveData(value)
+        if (message.role === 'user' && message.trust?.sentUnscrubbed) {
+            return this.redactTopology(message.content)
+        }
+        return redactor(message.content)
     }
 
     private isLocalEndpoint (baseUrl: string): boolean {
