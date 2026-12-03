@@ -2655,12 +2655,23 @@
             border-radius: 6px;
             cursor: pointer;
 
+            // The app theme sets `.btn { overflow: hidden }`, and tlink-core's
+            // profile icon leaks a global `svg { width: 100%; height: 100% }`,
+            // which blew the icon up to the button's height and clipped "Stop".
+            overflow: visible;
+            white-space: nowrap;
+            flex-shrink: 0;
+
             &:hover {
                 background: color-mix(in srgb, var(--chat-error-fg) 22%, transparent);
                 border-color: var(--chat-error-fg);
             }
 
-            svg { flex-shrink: 0; }
+            svg {
+                flex-shrink: 0;
+                width: 12px;
+                height: 12px;
+            }
         }
     }
 
