@@ -202,16 +202,29 @@ function checkLine (line: string, allowedPrefixes: string[]): CommandSafetyVerdi
 // so `dmesg>/tmp/x` stays a redirect.
 const COPIED_PROMPT = /^(?:\[[^\]\r\n]+\]|[\w.@:~/-]+)?[>#$%]\s+/
 
+// A markdown code span at the start of a line, followed by nothing or by a
+// description separator: "`show interfaces terse`: up/down summary".
+const LEADING_CODE_SPAN = /^`([^`]+)`(?:\s*$|\s*[:—–(]|\s+-\s)/
+
 /**
- * Tidy a command written by the model before it is checked and sent: drop a
- * copied prompt and a dangling trailing `|`, line by line. Case is kept.
- * Without this, `root@r1> show version` was blocked for its `>` — and before
- * the safety rewrite it was sent to the device prompt-and-all.
+ * Tidy a command written by the model before it is checked and sent: take
+ * the command out of a leading markdown code span, drop a copied prompt and
+ * a dangling trailing `|`, line by line. Case is kept. Without this,
+ * "`show version`: …" was blocked as command substitution and
+ * `root@r1> show version` for its `>` — and before the safety rewrite both
+ * were sent to the device verbatim.
  */
 export function cleanModelCommand (command: string): string {
     return command
         .split(/\r\n|\r|\n/)
-        .map(line => line.trimStart().replace(COPIED_PROMPT, '').replace(/\s*\|\s*$/, '').trimEnd())
+        .map(line => {
+            let cleaned = line.trim()
+            const span = LEADING_CODE_SPAN.exec(cleaned)
+            if (span) {
+                cleaned = span[1].trim()
+            }
+            return cleaned.replace(COPIED_PROMPT, '').replace(/\s*\|\s*$/, '').trimEnd()
+        })
         .join('\n')
         .trim()
 }

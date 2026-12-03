@@ -195,3 +195,43 @@ describe('cleanModelCommand — copied prompts and dangling pipes', () => {
         expect(checkCommandSafety(cleanModelCommand('dmesg>/tmp/x'), EVO).safe).toBe(false)
     })
 })
+
+describe('cleanModelCommand — markdown code spans with a description', () => {
+    it.each([
+        // The four reported cards.
+        ['`show interfaces terse`: up/down summary for all interfaces', 'show interfaces terse'],
+        ['`show interfaces terse | match down`: only the down entries', 'show interfaces terse | match down'],
+        ['`show interfaces descriptions`: maps ports to their purpose, to tell intentionally down from unexpectedly down', 'show interfaces descriptions'],
+        ['`show chassis alarms`: link or optic alarms', 'show chassis alarms'],
+        // Other separators models use.
+        ['`show bgp summary` — check peers', 'show bgp summary'],
+        ['`show bgp summary` – check peers', 'show bgp summary'],
+        ['`show bgp summary` - check peers', 'show bgp summary'],
+        ['`show bgp summary` (peer states)', 'show bgp summary'],
+        ['`root@r1> show version`: version info', 'show version'],
+    ])('%p → %p', (input, output) => {
+        expect(cleanModelCommand(input)).toBe(output)
+    })
+
+    it('makes the reported cards low risk', () => {
+        for (const card of [
+            '`show interfaces terse`: up/down summary for all interfaces',
+            '`show interfaces terse | match down`: only the down entries',
+            '`show chassis alarms`: link or optic alarms',
+        ]) {
+            expect(checkCommandSafety(cleanModelCommand(card), JUNOS)).toEqual(expect.objectContaining({ safe: true, risk: 'low' }))
+        }
+    })
+
+    it.each([
+        ['real command substitution', 'ls `id`'],
+        ['substitution at the start, then arguments', '`id` --foo'],
+        ['span with text glued after it', '`show version`foo'],
+    ])('does not unwrap %s', (_label, input) => {
+        expect(cleanModelCommand(input)).toBe(input)
+    })
+
+    it('a real substitution is still blocked', () => {
+        expect(checkCommandSafety(cleanModelCommand('ls `id`'), ONIE).safe).toBe(false)
+    })
+})
