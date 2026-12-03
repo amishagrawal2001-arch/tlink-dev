@@ -21,7 +21,7 @@ import { promises as fs } from 'fs'
 import * as path from 'path'
 import { AppService, BaseTabComponent, NotificationsService, PartialProfile, PlatformService, Profile, ProfilesService, SplitTabComponent } from 'tlink-core'
 import { isSafeChatLinkHref, renderChatMarkdown } from '../utils/markdown.utils'
-import { checkCommandSafety as checkCommandSafetyForPrefixes, CommandSafetyVerdict, matchesAllowedPrefix } from '../utils/commandSafety'
+import { canAutoRunCommand, checkCommandSafety as checkCommandSafetyForPrefixes, CommandSafetyVerdict, matchesAllowedPrefix } from '../utils/commandSafety'
 import { detectSecrets, redactSecrets, summarizeMatches, SecretMatch } from '../utils/secret-scrubber'
 import { PasswordStorageService, SSHProfile } from 'tlink-ssh'
 import { BaseTerminalTabComponent } from 'tlink-terminal'
@@ -3969,7 +3969,15 @@ export class ChatTabComponent extends BaseTabComponent {
         // command that happens to pass the regex allowlist. Medium /
         // high risk fall through to runSuggestedCommand which honors
         // the high-always-prompts invariant from commit bbcf408d.
-        if (this.agentForm.autoRunSafeCommands && safety.risk === 'low') {
+        // When auto-run is not allowed, runSuggestedCommand applies the
+        // "Allow command run" / dry-run gates and the confirm dialog.
+        const autoRun = canAutoRunCommand({
+            autoRunSafeCommands: this.agentForm.autoRunSafeCommands,
+            allowCommandRun: this.networkForm.allowCommandRun,
+            dryRunCommandMode: this.networkForm.dryRunCommandMode,
+            risk: safety.risk,
+        })
+        if (autoRun) {
             const terminal = this.getTerminalForRun()
             if (!terminal) {
                 return {

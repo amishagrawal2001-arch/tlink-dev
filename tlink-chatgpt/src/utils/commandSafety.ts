@@ -196,6 +196,25 @@ function checkLine (line: string, allowedPrefixes: string[]): CommandSafetyVerdi
     return { safe: true, risk: 'low', reason: 'Allowlisted read-only command' }
 }
 
+export interface AutoRunSettings {
+    autoRunSafeCommands: boolean
+    allowCommandRun: boolean
+    dryRunCommandMode: boolean
+    risk: CommandRisk
+}
+
+/**
+ * Whether the agent may send a command without any prompt. Auto-run is an
+ * opt-in on top of a manual Run, so it must also respect "Allow command run"
+ * and dry-run mode — not bypass them.
+ */
+export function canAutoRunCommand (settings: AutoRunSettings): boolean {
+    return settings.autoRunSafeCommands
+        && settings.allowCommandRun
+        && !settings.dryRunCommandMode
+        && settings.risk === 'low'
+}
+
 /**
  * Classify a command before it is sent to a device terminal.
  *

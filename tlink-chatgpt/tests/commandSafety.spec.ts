@@ -1,4 +1,4 @@
-import { checkCommandSafety, matchesAllowedPrefix } from '../src/utils/commandSafety'
+import { canAutoRunCommand, checkCommandSafety, matchesAllowedPrefix } from '../src/utils/commandSafety'
 
 // Mirrors the component's default allowlists (chatTab.component.ts SAFE_COMMAND_PREFIXES).
 const JUNOS = ['show', 'monitor', 'request support information', 'ping', 'traceroute']
@@ -143,5 +143,29 @@ describe('matchesAllowedPrefix', () => {
         expect(matchesAllowedPrefix('Request   Support Information', ['request support information'])).toBe(true)
         expect(matchesAllowedPrefix('request support', ['request support information'])).toBe(false)
         expect(matchesAllowedPrefix('admin show platform', ['admin show'])).toBe(true)
+    })
+})
+
+describe('canAutoRunCommand', () => {
+    const base = { autoRunSafeCommands: true, allowCommandRun: true, dryRunCommandMode: false, risk: 'low' as const }
+
+    it('auto-runs a low-risk command only when every gate is open', () => {
+        expect(canAutoRunCommand(base)).toBe(true)
+    })
+
+    it('does not bypass "Allow command run"', () => {
+        expect(canAutoRunCommand({ ...base, allowCommandRun: false })).toBe(false)
+    })
+
+    it('does not bypass dry-run mode', () => {
+        expect(canAutoRunCommand({ ...base, dryRunCommandMode: true })).toBe(false)
+    })
+
+    it('needs the auto-run opt-in', () => {
+        expect(canAutoRunCommand({ ...base, autoRunSafeCommands: false })).toBe(false)
+    })
+
+    it.each(['medium', 'high'] as const)('never auto-runs %s risk', (risk) => {
+        expect(canAutoRunCommand({ ...base, risk })).toBe(false)
     })
 })
