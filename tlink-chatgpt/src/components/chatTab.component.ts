@@ -26,6 +26,7 @@ import { parseWholeReplyToolCall } from '../utils/inlineToolCall'
 import { interpretRawCompletion } from '../utils/rawCompletion'
 import { adaptCommandForPrompt, currentPromptLine } from '../utils/terminalMode'
 import { applyReasoningEffort, normalizeReasoningEffort, REASONING_EFFORT_LEVELS, supportsReasoningEffort } from '../providers/reasoning'
+import { describeStreamEnd, readEventStream as readChatEventStream } from '../providers/eventStream'
 import { detectSecrets, redactSecrets, redactSecretsDeep, summarizeMatches, SecretMatch } from '../utils/secret-scrubber'
 import { PasswordStorageService, SSHProfile } from 'tlink-ssh'
 import { BaseTerminalTabComponent } from 'tlink-terminal'
@@ -4158,6 +4159,9 @@ export class ChatTabComponent extends BaseTabComponent {
         const timeoutMs = context?.timeoutMs ?? CHAT_REQUEST_TIMEOUT_MS
         const maxRetries = Math.max(0, context?.maxRetries ?? CHAT_REQUEST_MAX_RETRIES)
         let attempt = 0
+        // Only a streamed reply reports usage; don't let a non-streamed one
+        // inherit the previous turn's numbers.
+        this.lastResponseUsage = undefined
 
         while (attempt <= maxRetries) {
             const controller = new AbortController()
@@ -4231,10 +4235,21 @@ export class ChatTabComponent extends BaseTabComponent {
             }
 
             let payloadText = ''
+            let streamFailure: string | undefined
             try {
                 const contentType = response.headers.get('content-type') ?? ''
-                if (contentType.includes('text/event-stream')) {
-                    payloadText = await this.readEventStream(response, context?.onStreamChunk)
+                if (contentType.includes('text/event-stream') && response.body) {
+                    const stream = await readChatEventStream(response.body, { onText: context?.onStreamChunk })
+                    this.lastResponseUsage = stream.usage
+                    // A stream cut off at Max tokens, blocked, or ended by an
+                    // in-stream error used to look like a complete answer
+                    // (or, when empty, like "used all tokens reasoning").
+                    const end = describeStreamEnd(stream)
+                    streamFailure = end.failure
+                    payloadText = end.notice ? `${stream.text}\n\n_— ${end.notice} —_` : stream.text
+                    if (payloadText) {
+                        context?.onStreamChunk?.(payloadText)
+                    }
                 } else {
                     payloadText = await response.text()
                 }
@@ -4350,6 +4365,14 @@ export class ChatTabComponent extends BaseTabComponent {
                 // readable in the Test Connection badge too.
                 this.lastRequestFailureReason = `HTTP ${response.status}: ${errorMessage.substring(0, 300)}`
                 this.reportRequestFailure(errorMessage, context?.silent, errorMessage)
+                return null
+            }
+
+            if (streamFailure) {
+                cleanupAttempt()
+                this.activeRequestAbortReason = null
+                this.lastRequestFailureReason = streamFailure
+                this.reportRequestFailure(streamFailure, context?.silent)
                 return null
             }
 
@@ -4497,83 +4520,6 @@ export class ChatTabComponent extends BaseTabComponent {
 
     private async delay (milliseconds: number): Promise<void> {
         await new Promise(resolve => window.setTimeout(resolve, milliseconds))
-    }
-
-    private async readEventStream (response: Response, onStreamChunk?: (content: string) => void): Promise<string> {
-        if (!response.body) {
-            return ''
-        }
-
-        const reader = response.body.getReader()
-        const decoder = new TextDecoder()
-        let buffer = ''
-        let output = ''
-        // Reset per-request so the previous turn's numbers don't leak.
-        this.lastResponseUsage = undefined
-
-        const captureUsage = (payload: any): void => {
-            // OpenAI shape: { usage: { prompt_tokens, completion_tokens } }
-            // Anthropic shape: { usage: { input_tokens, output_tokens } }
-            const u = payload?.usage
-            if (!u) { return }
-            const inTokens = typeof u.prompt_tokens === 'number' ? u.prompt_tokens
-                : typeof u.input_tokens === 'number' ? u.input_tokens
-                    : undefined
-            const outTokens = typeof u.completion_tokens === 'number' ? u.completion_tokens
-                : typeof u.output_tokens === 'number' ? u.output_tokens
-                    : undefined
-            if (inTokens === undefined && outTokens === undefined) { return }
-            const existing = this.lastResponseUsage ?? {}
-            this.lastResponseUsage = {
-                input: inTokens ?? existing.input,
-                // Anthropic emits output_tokens incrementally in each
-                // message_delta — the last one wins, which is correct.
-                output: outTokens ?? existing.output,
-            }
-        }
-
-        while (true) {
-            const { done, value } = await reader.read()
-            if (done) {
-                break
-            }
-            buffer += decoder.decode(value, { stream: true })
-            let lineBreakIndex = buffer.indexOf('\n')
-            while (lineBreakIndex !== -1) {
-                const line = buffer.slice(0, lineBreakIndex).trim()
-                buffer = buffer.slice(lineBreakIndex + 1)
-                if (line.startsWith('data:')) {
-                    const data = line.slice(5).trim()
-                    if (data === '[DONE]') {
-                        return output.trim()
-                    }
-                    try {
-                        const payload = JSON.parse(data)
-                        const delta = payload?.choices?.[0]?.delta?.content
-                            ?? payload?.choices?.[0]?.message?.content
-                            ?? payload?.choices?.[0]?.text
-                            ?? payload?.delta?.text
-                        if (typeof delta === 'string') {
-                            output += delta
-                            onStreamChunk?.(output)
-                        }
-                        captureUsage(payload)
-                        // Anthropic nests usage under message in
-                        // message_start; look there too.
-                        if (payload?.message) { captureUsage(payload.message) }
-                    } catch {
-                        // Ignore malformed chunks and keep going.
-                    }
-                }
-                lineBreakIndex = buffer.indexOf('\n')
-            }
-        }
-
-        const finalOutput = output.trim()
-        if (finalOutput.length) {
-            onStreamChunk?.(finalOutput)
-        }
-        return finalOutput
     }
 
     private handleRawResponse (payloadText: string): string | null {
