@@ -29,6 +29,7 @@ import { applyReasoningEffort, normalizeReasoningEffort, REASONING_EFFORT_LEVELS
 import { describeStreamEnd, readEventStream as readChatEventStream } from '../providers/eventStream'
 import { createRequestTimers, describeTimeout } from '../providers/requestTimers'
 import { classifyModelRejection } from '../providers/modelRejection'
+import { applySamplingParams } from '../providers/openaiParams'
 import { detectSecrets, redactSecrets, redactSecretsDeep, summarizeMatches, SecretMatch } from '../utils/secret-scrubber'
 import { PasswordStorageService, SSHProfile } from 'tlink-ssh'
 import { BaseTerminalTabComponent } from 'tlink-terminal'
@@ -3633,13 +3634,12 @@ export class ChatTabComponent extends BaseTabComponent {
             }
             const payloadBody: Record<string, any> = {
                 model: settings.model,
-                temperature: settings.temperature,
-                max_tokens: settings.maxTokens,
                 stream: false,
                 messages,
                 tools,
                 tool_choice: 'auto',
             }
+            applySamplingParams(payloadBody, settings)
             applyReasoningEffort(payloadBody, settings)
             const intent = this.normalizeAgentIntent(this.agentForm.intent)
             if (settings.provider === 'tlink-agentic' && intent !== 'auto') {

@@ -13,6 +13,7 @@ import type {
 import { CHAT_REQUEST_MAX_RETRIES, CHAT_REQUEST_TIMEOUT_MS } from './constants'
 import { filterAndStructureModelsPayload } from './modelsPayload'
 import { applyReasoningEffort } from './reasoning'
+import { applySamplingParams, isOpenAiReasoningModel } from './openaiParams'
 
 export function createOpenAiProvider (deps: ChatProviderDeps): ChatProviderClient {
     return {
@@ -30,8 +31,6 @@ export function createOpenAiProvider (deps: ChatProviderDeps): ChatProviderClien
 
             const payloadBody: Record<string, any> = {
                 model: settings.model,
-                temperature: settings.temperature,
-                max_tokens: settings.maxTokens,
                 stream: true,
                 // OpenAI/Groq only emit usage in a streamed response when
                 // stream_options.include_usage is true. Ollama and some
@@ -39,6 +38,7 @@ export function createOpenAiProvider (deps: ChatProviderDeps): ChatProviderClien
                 stream_options: { include_usage: true },
                 messages: deps.buildOpenAiMessages(systemPrompt, redactor),
             }
+            applySamplingParams(payloadBody, settings)
             applyReasoningEffort(payloadBody, settings)
             if (settings.provider === 'tlink-agentic') {
                 const intent = deps.getAgentIntent()
@@ -88,16 +88,18 @@ export function createOpenAiProvider (deps: ChatProviderDeps): ChatProviderClien
             }
 
             deps.resetLastRequestFailureReason()
+            const probe: Record<string, unknown> = {
+                model: settings.model,
+                stream: false,
+                messages: [{ role: 'user', content: 'Reply with the single word OK.' }],
+            }
+            // A reasoning model spends a 12-token budget thinking and returns nothing.
+            const probeTokens = isOpenAiReasoningModel(settings.provider, settings.model) ? 512 : 12
+            applySamplingParams(probe, { provider: settings.provider, model: settings.model, maxTokens: probeTokens, temperature: 0 })
             const payloadText = await deps.fetchPayload(`${settings.baseUrl}/chat/completions`, {
                 method: 'POST',
                 headers,
-                body: JSON.stringify({
-                    model: settings.model,
-                    temperature: 0,
-                    max_tokens: 12,
-                    stream: false,
-                    messages: [{ role: 'user', content: 'Reply with the single word OK.' }],
-                }),
+                body: JSON.stringify(probe),
             }, {
                 provider: settings.provider,
                 model: settings.model,
