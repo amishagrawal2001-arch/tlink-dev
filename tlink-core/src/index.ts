@@ -163,7 +163,7 @@ const DEFAULT_LICENSE_SERVER_URL = LICENSE_SERVER_URL_OVERRIDE
             appName: 'NexTerm',
             appVersion: '1.0.1',
             serverUrl: DEFAULT_LICENSE_SERVER_URL,
-            purchaseUrl: 'https://nexterm.io/buy',
+            purchaseUrl: 'https://www.tyllink.net/',
             splashDurationMs: 2000,
             gracePeriodHours: 48,
             offlinePublicKey: OFFLINE_PUBLIC_KEY,

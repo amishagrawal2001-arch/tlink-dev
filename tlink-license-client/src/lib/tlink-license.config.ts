@@ -51,7 +51,7 @@ export const DEFAULT_LICENSE_CONFIG: Required<TlinkLicenseConfig> = {
     refreshSkewSec: 120,
     gracePeriodHours: 48,
     trialDurationDays: 30,
-    purchaseUrl: 'https://tlink.io/pricing',
+    purchaseUrl: 'https://www.tyllink.net/',
     appName: 'Tlink Dev',
     appLogoUrl: '',
     splashDurationMs: 2500,
