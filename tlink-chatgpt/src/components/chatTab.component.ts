@@ -26,6 +26,7 @@ import { parseWholeReplyToolCall } from '../utils/inlineToolCall'
 import { interpretRawCompletion } from '../utils/rawCompletion'
 import { adaptCommandForPrompt, currentPromptLine } from '../utils/terminalMode'
 import { matchTerminalTarget } from '../utils/terminalTargetMatch'
+import { extractSuggestedCommandLines } from '../utils/suggestedCommands'
 import { applyReasoningEffort, normalizeReasoningEffort, REASONING_EFFORT_LEVELS, supportsReasoningEffort } from '../providers/reasoning'
 import { describeStreamEnd, readEventStream as readChatEventStream } from '../providers/eventStream'
 import { createRequestTimers, describeTimeout } from '../providers/requestTimers'
@@ -5020,41 +5021,24 @@ export class ChatTabComponent extends BaseTabComponent {
         if (!this.networkForm.enabled) {
             return []
         }
-        const candidates = new Set<string>()
-        const lines = content.split(/\r?\n/)
-        let inCommandsSection = false
-        for (const rawLine of lines) {
-            const line = rawLine.trim()
-            if (!line) {
-                if (inCommandsSection) {
-                    break
-                }
+        const seen = new Set<string>()
+        const cards: SuggestedCommand[] = []
+        for (const line of extractSuggestedCommandLines(content, value => this.looksLikeCommand(value))) {
+            const command = cleanModelCommand(this.stripInlineDescription(this.stripWrappingQuotes(line)))
+            if (!command || seen.has(command)) {
                 continue
             }
-            if (/^(suggested commands|commands|next commands)\b[:]*$/i.test(line)) {
-                inCommandsSection = true
-                continue
-            }
-            const cleaned = line.replace(/^[-*•]+\s*/, '').replace(/^\d+[\.)]\s*/, '')
-            if (!cleaned) {
-                continue
-            }
-            if (inCommandsSection || this.looksLikeCommand(cleaned)) {
-                candidates.add(cleaned)
-            }
-        }
-
-        return [...candidates].map(command => {
-            const stripped = cleanModelCommand(this.stripInlineDescription(this.stripWrappingQuotes(command)))
-            const check = this.checkCommandSafety(stripped)
-            return {
+            seen.add(command)
+            const check = this.checkCommandSafety(command)
+            cards.push({
                 id: generateId(),
-                command: stripped,
+                command,
                 safe: check.safe,
                 risk: check.risk,
                 reason: check.reason,
-            }
-        })
+            })
+        }
+        return cards
     }
 
     /**
