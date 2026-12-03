@@ -1,0 +1,248 @@
+import {
+    cleanConnectionTarget,
+    getConnectionProtocol,
+    getDisconnectProtocol,
+    isDisconnectAllPrompt,
+    isDisconnectIntent,
+    isReconnectIntent,
+    isSshConnectionIntent,
+    normalizeOpenTargets,
+    parseDisconnectTargets,
+    parseGroupTarget,
+    parseHostTargets,
+    parseSshCredentials,
+    splitTargets,
+    stripTrailingActionClause,
+} from '../src/utils/connectionIntent.util'
+
+describe('parseHostTargets (ssh)', () => {
+    describe('bare "open ssh connection" — no target', () => {
+        // Regression: the last-resort `\bssh\s+(?<target>.+)$` pattern
+        // used to greedily capture the word "connection" as a host,
+        // so "open ssh connection" routed as a request to connect to
+        // a device literally named "connection". The handler then
+        // replied with "Opening SSH connection: connection" and tried
+        // to open it. These cases must return [] so the caller can
+        // ask the user which device to connect to.
+        it.each([
+            'open ssh connection',
+            'open ssh connections',
+            'open ssh session',
+            'open ssh sessions',
+            'open an ssh connection',
+            'open a ssh connection',
+            'ssh connection',
+            'ssh connections',
+            'ssh session',
+            'ssh sessions',
+        ])('returns [] for %p', (prompt) => {
+            expect(parseHostTargets(prompt, 'ssh')).toEqual([])
+        })
+    })
+
+    describe('real targets still parse', () => {
+        it('extracts a bare host after `ssh`', () => {
+            expect(parseHostTargets('ssh router1', 'ssh')).toEqual(['router1'])
+        })
+
+        it('extracts a host from "open ssh connection to X"', () => {
+            expect(parseHostTargets('open ssh connection to xai-qfx5240-01', 'ssh'))
+                .toEqual(['xai-qfx5240-01'])
+        })
+
+        it('extracts a host from "ssh to X"', () => {
+            expect(parseHostTargets('ssh to router1', 'ssh')).toEqual(['router1'])
+        })
+
+        it('extracts multiple hosts after "ssh"', () => {
+            expect(parseHostTargets('ssh router1, router2', 'ssh'))
+                .toEqual(['router1', 'router2'])
+        })
+
+        it('extracts hosts joined with "and"', () => {
+            expect(parseHostTargets('ssh router1 and router2', 'ssh'))
+                .toEqual(['router1', 'router2'])
+        })
+
+        it('does not confuse the trailing action clause with a host', () => {
+            // "and check interfaces" is a follow-up ask, not a second
+            // host (stripTrailingActionClause handles it).
+            expect(parseHostTargets('ssh router1 and check interfaces', 'ssh'))
+                .toEqual(['router1'])
+        })
+    })
+})
+
+describe('parseHostTargets (telnet)', () => {
+    it('extracts a bare host after `telnet`', () => {
+        expect(parseHostTargets('telnet router1', 'telnet')).toEqual(['router1'])
+    })
+
+    it('extracts a host from "open telnet connection to X"', () => {
+        expect(parseHostTargets('open telnet connection to switch42', 'telnet'))
+            .toEqual(['switch42'])
+    })
+})
+
+describe('parseDisconnectTargets', () => {
+    it('returns [] for the bare "close ssh connection" prompt', () => {
+        // The disconnect parser has had this guard for a while; the
+        // open-side guard mirrors it. Test both so the twins stay in
+        // sync.
+        expect(parseDisconnectTargets('close ssh connection', 'ssh')).toEqual([])
+        expect(parseDisconnectTargets('close ssh connections', 'ssh')).toEqual([])
+    })
+
+    it('extracts a host from "close ssh connection to X"', () => {
+        expect(parseDisconnectTargets('close ssh connection to router1', 'ssh'))
+            .toEqual(['router1'])
+    })
+})
+
+describe('getConnectionProtocol', () => {
+    it('detects ssh from "open ssh connection"', () => {
+        expect(getConnectionProtocol('open ssh connection')).toEqual('ssh')
+    })
+
+    it('detects telnet when the word telnet appears', () => {
+        expect(getConnectionProtocol('open telnet to switch')).toEqual('telnet')
+    })
+
+    it('returns null for an unrelated prompt', () => {
+        expect(getConnectionProtocol('check bgp summary')).toBeNull()
+    })
+})
+
+describe('getDisconnectProtocol', () => {
+    it('returns null when the intent is not a disconnect', () => {
+        expect(getDisconnectProtocol('open ssh connection')).toBeNull()
+    })
+
+    it('defaults to ssh when disconnecting with no protocol word', () => {
+        expect(getDisconnectProtocol('close all connections')).toEqual('ssh')
+    })
+
+    it('picks telnet when telnet is named', () => {
+        expect(getDisconnectProtocol('close telnet connection')).toEqual('telnet')
+    })
+})
+
+describe('intent flags', () => {
+    it('isSshConnectionIntent matches "open ssh connection"', () => {
+        expect(isSshConnectionIntent('open ssh connection')).toBe(true)
+    })
+
+    it('isSshConnectionIntent matches "ssh foo"', () => {
+        expect(isSshConnectionIntent('ssh router1')).toBe(true)
+    })
+
+    it('isDisconnectIntent matches close/disconnect/kill', () => {
+        expect(isDisconnectIntent('close connection')).toBe(true)
+        expect(isDisconnectIntent('disconnect ssh')).toBe(true)
+        expect(isDisconnectIntent('kill the tab')).toBe(true)
+        expect(isDisconnectIntent('open connection')).toBe(false)
+    })
+
+    it('isReconnectIntent matches reconnect/reopen/retry', () => {
+        expect(isReconnectIntent('reconnect ssh to router1')).toBe(true)
+        expect(isReconnectIntent('retry the connection')).toBe(true)
+        expect(isReconnectIntent('open ssh connection')).toBe(false)
+    })
+
+    it('isDisconnectAllPrompt matches "all connections"', () => {
+        expect(isDisconnectAllPrompt('close all connections')).toBe(true)
+        expect(isDisconnectAllPrompt('close ssh to router1')).toBe(false)
+    })
+})
+
+describe('parseGroupTarget', () => {
+    it('extracts a group name from "for device in group/profile X"', () => {
+        expect(parseGroupTarget('open ssh connection for device in group/profile FA_UNIT'))
+            .toEqual('FA_UNIT')
+    })
+
+    it('returns null when no group phrasing is present', () => {
+        expect(parseGroupTarget('open ssh connection')).toBeNull()
+    })
+})
+
+describe('parseSshCredentials', () => {
+    it('parses user/pass in slash form', () => {
+        expect(parseSshCredentials('ssh router1 user/pass admin/secret'))
+            .toEqual({ user: 'admin', password: 'secret' })
+    })
+
+    it('parses standalone user + password', () => {
+        expect(parseSshCredentials('ssh router1 user admin password secret'))
+            .toEqual({ user: 'admin', password: 'secret' })
+    })
+
+    it('parses a port', () => {
+        expect(parseSshCredentials('ssh router1 port 2222'))
+            .toEqual({ port: 2222 })
+    })
+
+    it('returns {} when no credentials are present', () => {
+        expect(parseSshCredentials('open ssh connection')).toEqual({})
+    })
+})
+
+describe('normalizeOpenTargets', () => {
+    it('splits direct hosts and glob patterns', () => {
+        expect(normalizeOpenTargets(['router1', 'router*', 'switch?']))
+            .toEqual({
+                directTargets: ['router1'],
+                patternTargets: ['router*', 'switch?'],
+            })
+    })
+
+    it('treats "starts with X" phrasing as a pattern', () => {
+        expect(normalizeOpenTargets(['devices starts with router']))
+            .toEqual({
+                directTargets: [],
+                patternTargets: ['router*'],
+            })
+    })
+})
+
+describe('cleanConnectionTarget', () => {
+    it('strips surrounding whitespace and wrapping quotes', () => {
+        expect(cleanConnectionTarget('  "router1"  ')).toEqual('router1')
+        expect(cleanConnectionTarget("'router1'")).toEqual('router1')
+    })
+
+    it('strips trailing punctuation and politeness words', () => {
+        expect(cleanConnectionTarget('router1.')).toEqual('router1')
+        expect(cleanConnectionTarget('router1 please')).toEqual('router1')
+        expect(cleanConnectionTarget('router1 now')).toEqual('router1')
+    })
+
+    it('returns null for an empty string', () => {
+        expect(cleanConnectionTarget('')).toBeNull()
+        expect(cleanConnectionTarget('   ')).toBeNull()
+    })
+})
+
+describe('splitTargets', () => {
+    it('splits on comma, semicolon, and "and"', () => {
+        expect(splitTargets('router1, router2; router3 and router4'))
+            .toEqual(['router1', 'router2', 'router3', 'router4'])
+    })
+
+    it('strips the trailing action clause before splitting', () => {
+        expect(splitTargets('router1, router2 and check interfaces'))
+            .toEqual(['router1', 'router2'])
+    })
+})
+
+describe('stripTrailingActionClause', () => {
+    it('removes a follow-up verb clause', () => {
+        expect(stripTrailingActionClause('router1 and check interfaces'))
+            .toEqual('router1')
+    })
+
+    it('leaves plain host lists untouched', () => {
+        expect(stripTrailingActionClause('router1 and router2'))
+            .toEqual('router1 and router2')
+    })
+})

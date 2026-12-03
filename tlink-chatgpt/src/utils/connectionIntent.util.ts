@@ -170,6 +170,18 @@ export function parseHostTargets (prompt: string, protocol: ConnectionProtocol):
         }
         const raw = match.groups?.target ?? match[1]
         const cleaned = stripCredentialSuffix(cleanConnectionTarget(raw) ?? '')
+        // The last-resort `\bssh\s+(?<target>.+)$` pattern greedily
+        // treats the bare word "connection"/"session" as a host name,
+        // so "open ssh connection" gets routed as "ssh connection"
+        // and opens a doomed connection to a host called "connection".
+        // Fall through to the next pattern — none of them will match
+        // either, and the empty result makes the handler prompt the
+        // user for a real target. parseDisconnectTargets already has
+        // the twin of this guard.
+        if (/^(?:connection|connections|session|sessions|tab|tabs)$/i.test(cleaned)
+            || /^(?:ssh|telnet)\s*(?:connection|connections|session|sessions|tab|tabs)?$/i.test(cleaned)) {
+            continue
+        }
         return splitTargets(cleaned)
     }
 
