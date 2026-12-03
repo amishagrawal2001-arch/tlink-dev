@@ -27,6 +27,7 @@ import { interpretRawCompletion } from '../utils/rawCompletion'
 import { adaptCommandForPrompt, currentPromptLine } from '../utils/terminalMode'
 import { matchTerminalTarget } from '../utils/terminalTargetMatch'
 import { extractSuggestedCommandLines } from '../utils/suggestedCommands'
+import { appendCapped } from '../utils/outputCapture'
 import { applyReasoningEffort, normalizeReasoningEffort, REASONING_EFFORT_LEVELS, supportsReasoningEffort } from '../providers/reasoning'
 import { describeStreamEnd, readEventStream as readChatEventStream } from '../providers/eventStream'
 import { createRequestTimers, describeTimeout } from '../providers/requestTimers'
@@ -301,7 +302,8 @@ type CommandAllowlist = Partial<Record<DeviceVariant, string[]>>
 
 interface PendingCommandAnalysis {
     command: string
-    startLineCount: number
+    /** Output received since the command was sent (its own buffer — see appendTerminalOutput). */
+    output: string
     startedAt: number
 }
 
@@ -1131,7 +1133,8 @@ export class ChatTabComponent extends BaseTabComponent {
     // agreed to run commands but never did — short-circuit the send
     // so the model can't fabricate an analysis of output it doesn't
     // have.
-    private terminalOutputLengthAfterLastReply = 0
+    private terminalOutputReceived = 0
+    private terminalOutputReceivedAtLastReply = 0
 
     private activeTerminal?: BaseTerminalTabComponent<any>
     private terminalOutputSubscription?: Subscription
@@ -4875,9 +4878,14 @@ export class ChatTabComponent extends BaseTabComponent {
         if (!cleaned) {
             return
         }
-        this.terminalOutput = `${this.terminalOutput}${cleaned}`
-        if (this.terminalOutput.length > NETWORK_OUTPUT_MAX_CHARS) {
-            this.terminalOutput = this.terminalOutput.slice(-NETWORK_OUTPUT_MAX_CHARS)
+        // terminalOutput is a rolling window, trimmed from the front once
+        // full, so neither its line count nor its length can tell how much
+        // output arrived. A Run's output goes into its own buffer, and
+        // terminalOutputReceived counts every character ever appended.
+        this.terminalOutput = appendCapped(this.terminalOutput, cleaned, NETWORK_OUTPUT_MAX_CHARS)
+        this.terminalOutputReceived += cleaned.length
+        if (this.pendingCommandAnalysis) {
+            this.pendingCommandAnalysis.output = appendCapped(this.pendingCommandAnalysis.output, cleaned, COMMAND_OUTPUT_MAX_CHARS)
         }
         if (this.runningRunbookId) {
             this.appendRunbookOutput(cleaned)
@@ -5383,10 +5391,9 @@ export class ChatTabComponent extends BaseTabComponent {
         if (!this.networkForm.enabled || !this.networkForm.autoTroubleshootAfterCommand) {
             return
         }
-        const startLineCount = this.terminalOutput.split(/\r?\n/).length
         this.pendingCommandAnalysis = {
             command,
-            startLineCount,
+            output: '',
             startedAt: Date.now(),
         }
         this.schedulePendingCommandAnalysis()
@@ -5426,8 +5433,8 @@ export class ChatTabComponent extends BaseTabComponent {
             }
             return
         }
-        const output = this.getCommandOutputSince(pending.startLineCount)
-        if (!output.trim().length && Date.now() - pending.startedAt < COMMAND_ANALYSIS_MAX_WAIT_MS) {
+        const output = pending.output.trim()
+        if (!output.length && Date.now() - pending.startedAt < COMMAND_ANALYSIS_MAX_WAIT_MS) {
             this.schedulePendingCommandAnalysis()
             return
         }
@@ -5447,19 +5454,6 @@ export class ChatTabComponent extends BaseTabComponent {
         this.addActivity('summary', `Analyze command output: ${pending.command}`)
         const prompt = this.buildCommandAnalysisPrompt(pending.command, output)
         await this.sendPrompt(prompt)
-    }
-
-    private getCommandOutputSince (startLineCount: number): string {
-        const lines = this.terminalOutput.split(/\r?\n/)
-        const safeStart = Math.min(startLineCount, lines.length)
-        const recent = lines.slice(safeStart).join('\n').trim()
-        if (!recent.length) {
-            return ''
-        }
-        if (recent.length > COMMAND_OUTPUT_MAX_CHARS) {
-            return recent.slice(-COMMAND_OUTPUT_MAX_CHARS)
-        }
-        return recent
     }
 
     private buildCommandAnalysisPrompt (command: string, output: string): string {
@@ -5646,7 +5640,7 @@ export class ChatTabComponent extends BaseTabComponent {
         if (this.isBareConfirmation(prompt)
             && !(this.agentForm.enabled && this.agentModeSupported)
             && this.lastReplyExpectsCommandOutput()
-            && this.terminalOutput.length === this.terminalOutputLengthAfterLastReply) {
+            && this.terminalOutputReceived === this.terminalOutputReceivedAtLastReply) {
             this.appendMessage('user', prompt)
             this.appendMessage(
                 'assistant',
@@ -5731,7 +5725,7 @@ export class ChatTabComponent extends BaseTabComponent {
             // Snapshot the terminal-output length at reply time.
             // Used by the bare-confirmation guard on the NEXT send
             // to detect "user agreed but never ran a command".
-            this.terminalOutputLengthAfterLastReply = this.terminalOutput.length
+            this.terminalOutputReceivedAtLastReply = this.terminalOutputReceived
         } finally {
             this.sending = false
             this.activeRequestController = undefined
