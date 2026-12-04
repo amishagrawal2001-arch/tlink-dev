@@ -30,6 +30,14 @@
                         </div>
                     </div>
 
+                    <!-- Live server status (same as the toolbar dot). -->
+                    <div class="tabby-server-status" [attr.data-state]="tabbyStatusState()" role="status" aria-live="polite">
+                        <span class="tss-dot" aria-hidden="true"></span>
+                        <span class="tss-text">{{ tabbyStatusText() }}</span>
+                        <span class="tss-checked" *ngIf="tabbyStatusCheckedAgo()">{{ tabbyStatusCheckedAgo() }}</span>
+                        <button type="button" class="btn btn-sm btn-link" (click)="refreshTabbyStatus()">Check now</button>
+                    </div>
+
                     <div class="tabby-current-url">
                         <span>Current URL</span>
                         <code>{{ getTabbyBaseUrl() }}</code>

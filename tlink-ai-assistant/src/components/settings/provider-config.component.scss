@@ -332,6 +332,49 @@
             margin-top: 6px;
         }
 
+        .tabby-server-status {
+            display: flex;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 6px;
+            margin-bottom: 8px;
+            padding: 6px 10px;
+            border-radius: 6px;
+            font-size: 12px;
+            color: var(--ai-text-primary);
+            border: 1px solid var(--ai-border, rgba(127, 127, 127, 0.3));
+            --tss-color: #9aa0a6;
+
+            &[data-state='running'] { --tss-color: #2fb344; }
+            &[data-state='locked'] { --tss-color: #f59f00; }
+            &[data-state='stopped'] { --tss-color: #e03131; }
+
+            .tss-dot {
+                width: 9px;
+                height: 9px;
+                border-radius: 50%;
+                flex-shrink: 0;
+                background: var(--tss-color);
+                box-shadow: 0 0 0 3px color-mix(in srgb, var(--tss-color) 22%, transparent);
+            }
+
+            .tss-text {
+                flex: 1 1 auto;
+                min-width: 0;
+                overflow-wrap: anywhere;
+            }
+
+            .tss-checked {
+                color: var(--ai-text-secondary);
+                font-size: 11px;
+            }
+
+            .btn-link {
+                padding: 0;
+                font-size: 11px;
+            }
+        }
+
         .tabby-current-url {
             display: inline-flex;
             align-items: center;

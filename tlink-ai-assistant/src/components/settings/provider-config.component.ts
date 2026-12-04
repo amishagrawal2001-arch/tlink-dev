@@ -15,6 +15,7 @@ import { OllamaModelService, OllamaModel, ModelPullProgress } from '../../servic
 import { CircuitBreakerSnapshot } from '../../services/providers/circuit-breaker';
 import { DocViewerComponent } from '../doc-viewer/doc-viewer.component';
 import { describeTabbyHealth, isTabbyUp, probeTabbyHealth, TabbyHealth, tabbyRootUrl } from '../../utils/tabby-health.utils';
+import { TabbyStatus, TabbyStatusService } from '../../services/core/tabby-status.service';
 // Bundled vLLM setup guide — webpack `asset/source` rule imports it as a
 // raw string. Shipping the text inside the plugin bundle means the in-app
 // viewer works in both dev and packaged installs with no filesystem lookup.
@@ -64,6 +65,8 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
     localStatus: { [key: string]: boolean } = {};
     /** Last Tabby health probe: says why a running Tabby can't be used (token). */
     tabbyHealth: TabbyHealth | null = null;
+    /** Shared Tabby status (TabbyStatusService), shown on the Tabby Server card. */
+    tabbyServerStatus: TabbyStatus | null = null;
     passwordVisibility: { [key: string]: { [fieldKey: string]: boolean } } = {};
 
     // Ollama model management
@@ -371,6 +374,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
         private providerManager: AiProviderManagerService,
         private chatHistory: ChatHistoryService,
         private usageAggregator: UsageAggregatorService,
+        private tabbyStatus: TabbyStatusService,
     ) {
         this.t = this.translate.t;
     }
@@ -522,6 +526,14 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
         ).subscribe(translation => {
             this.t = translation;
         });
+
+        // Same status the toolbar dot shows; check now so the card is current.
+        // (The token hint follows Test Connection, which uses the token as
+        // typed; this follows the saved settings.)
+        this.tabbyStatus.status$.pipe(takeUntil(this.destroy$)).subscribe(status => {
+            this.tabbyServerStatus = status;
+        });
+        void this.tabbyStatus.refresh();
 
         this.rebuildProviderUsageCache();
         this.loadConfigs();
@@ -831,6 +843,8 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             return false;
         } finally {
             this.tabbyStartInProgress = false;
+            // Check every few seconds for a minute so the card and toolbar catch up.
+            void this.tabbyStatus.refresh(true);
         }
     }
 
@@ -892,6 +906,8 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             return false;
         } finally {
             this.tabbyRestartInProgress = false;
+            // Check every few seconds for a minute so the card and toolbar catch up.
+            void this.tabbyStatus.refresh(true);
         }
     }
 
@@ -950,6 +966,8 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             return false;
         } finally {
             this.tabbyStopInProgress = false;
+            // Check every few seconds for a minute so the card and toolbar catch up.
+            void this.tabbyStatus.refresh(true);
         }
     }
 
@@ -1144,6 +1162,55 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             'TABBY_JOB="gui/$(id -u)/homebrew.mxcl.tabby"',
             `if [ -f "$TABBY_PLIST" ]; then ${run}; echo "${HOMEBREW_TABBY_SERVICE_MARKER}"; exit 0; fi`,
         ];
+    }
+
+    /** Status line on the Tabby Server card: checking, running, locked, or stopped. */
+    tabbyStatusState(): 'checking' | 'running' | 'locked' | 'stopped' {
+        const status = this.tabbyServerStatus;
+        if (!status?.checked) {
+            return 'checking';
+        }
+        if (!status.running) {
+            return 'stopped';
+        }
+        const state = status.health.state;
+        return state === 'auth-required' || state === 'token-rejected' ? 'locked' : 'running';
+    }
+
+    tabbyStatusText(): string {
+        const status = this.tabbyServerStatus;
+        if (this.tabbyStartInProgress) { return 'Starting Tabby…'; }
+        if (this.tabbyRestartInProgress) { return 'Restarting Tabby…'; }
+        if (this.tabbyStopInProgress) { return 'Stopping Tabby…'; }
+        if (!status?.checked) {
+            return 'Checking Tabby…';
+        }
+        const health = status.health;
+        switch (this.tabbyStatusState()) {
+            case 'locked':
+                return health.state === 'token-rejected'
+                    ? `Running at ${status.root}, but the API token was rejected. Update it under AI Assistant → Providers → Tabby.`
+                    : `Running at ${status.root}, but it needs an API token. Add it under AI Assistant → Providers → Tabby.`;
+            case 'running': {
+                const details = [health.version, health.chatModel ? `chat model ${health.chatModel}` : ''].filter(Boolean).join(', ');
+                return details ? `Running at ${status.root} (${details})` : `Running at ${status.root}`;
+            }
+            default:
+                return health.state === 'error'
+                    ? `Something else answered at ${status.root} (HTTP ${health.status}); Tabby is not running there.`
+                    : `Not running (nothing answers at ${status.root}).`;
+        }
+    }
+
+    tabbyStatusCheckedAgo(): string {
+        const at = this.tabbyServerStatus?.checkedAt;
+        if (!at) { return ''; }
+        const seconds = Math.max(0, Math.round((Date.now() - at) / 1000));
+        return seconds < 5 ? 'checked just now' : `checked ${seconds < 60 ? `${seconds}s` : `${Math.round(seconds / 60)}m`} ago`;
+    }
+
+    refreshTabbyStatus(): void {
+        void this.tabbyStatus.refresh();
     }
 
     /** Shown under API Token while Tabby answers 401 (no token, or a wrong one). */
@@ -2258,6 +2325,10 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             }
             this.config.setProviderConfig(providerName, providerConfig);
             this.aiService.refreshProvider(providerName);
+            if (providerName === 'tabby') {
+                // A new URL or token changes what the status check sees.
+                void this.tabbyStatus.refresh();
+            }
             this.logger.info('Provider config saved', { provider: providerName });
             this.toast.success(`${this.getProviderTemplate(providerName)?.name || providerName} ${this.t.providers.configSaved || 'Configuration saved'}`);
         }
