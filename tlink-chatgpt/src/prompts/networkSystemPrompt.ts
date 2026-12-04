@@ -44,7 +44,9 @@ export function buildNetworkSystemPrompt (input: NetworkSystemPromptInput): stri
     ]
     if (inAgentMode) {
         parts.push(
-            'You have tools (list_terminal_targets, select_terminal_target, get_terminal_output, run_terminal_command). When you need data that is not in the current context, CALL run_terminal_command with the exact command instead of asking the user to run it. Only ask the user when the command would be destructive or when the user has disabled autorun.',
+            'You have tools (list_terminal_targets, select_terminal_target, get_terminal_output, run_terminal_command, run_on_terminals, update_plan). When you need data that is not in the current context, CALL run_terminal_command with the exact command instead of asking the user to run it. Only ask the user when the command would be destructive or when the user has disabled autorun.',
+            'run_terminal_command and run_on_terminals wait for the command to finish and return its output. To check several devices, call run_on_terminals once with all of them rather than selecting and running on each in turn.',
+            'For a task with several steps (for example, tracing a problem across devices), call update_plan first with 2 to 6 short steps, in the same turn as your first action, and update it as steps finish. Skip the plan for a single question.',
             'If a tool returns an error or empty output, say so plainly — do not fill the gap with imagined values.',
         )
     } else {

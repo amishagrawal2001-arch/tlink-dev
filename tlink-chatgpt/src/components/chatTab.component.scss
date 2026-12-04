@@ -2309,6 +2309,86 @@
             opacity: 0.7;
         }
 
+        // Agent runs: the plan checklist and the list of tool calls,
+        // above the answer. Compact and muted so the answer stays primary.
+        .agent-trail {
+            display: flex;
+            flex-direction: column;
+            gap: 4px;
+            margin: 2px 0 6px;
+            font-size: 12px;
+            color: var(--chat-muted);
+
+            ul, ol {
+                list-style: none;
+                margin: 0;
+                padding: 0;
+                display: flex;
+                flex-direction: column;
+                gap: 2px;
+            }
+
+            li {
+                display: flex;
+                align-items: baseline;
+                gap: 6px;
+                min-width: 0;
+                flex-wrap: wrap;
+            }
+
+            .agent-mark {
+                width: 12px;
+                flex-shrink: 0;
+                text-align: center;
+            }
+
+            .agent-plan li[data-status='in_progress'] {
+                color: var(--chat-fg);
+                font-weight: 600;
+            }
+
+            .agent-plan li[data-status='done'] .agent-text {
+                text-decoration: line-through;
+                opacity: 0.75;
+            }
+
+            [data-status='done'] > .agent-mark {
+                color: #1f7a4c;
+            }
+
+            [data-status='failed'] > .agent-mark {
+                color: var(--chat-error-fg);
+            }
+
+            summary {
+                cursor: pointer;
+                user-select: none;
+                font-weight: 600;
+            }
+
+            details ol {
+                margin-top: 4px;
+                padding-left: 2px;
+            }
+
+            code {
+                font-size: 11px;
+                padding: 0 4px;
+                border-radius: 4px;
+                border: 1px solid var(--chat-border);
+                overflow-wrap: anywhere;
+            }
+
+            .agent-detail {
+                opacity: 0.8;
+                overflow-wrap: anywhere;
+
+                &::before {
+                    content: '— ';
+                }
+            }
+        }
+
         // Rendered-markdown prose (assistant messages only). Overrides
         // the pre-wrap from .content so marked's <p>/<ul>/<pre> use
         // their natural whitespace rules instead of double-spacing.

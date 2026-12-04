@@ -53,6 +53,8 @@ describe('buildNetworkSystemPrompt', () => {
             expect(prompt).toContain('list_terminal_targets')
             expect(prompt).toContain('select_terminal_target')
             expect(prompt).toContain('get_terminal_output')
+            expect(prompt).toContain('run_on_terminals')
+            expect(prompt).toContain('update_plan')
         })
 
         it('tells the model to CALL the tool instead of asking the user', () => {
@@ -99,6 +101,8 @@ describe('buildNetworkSystemPrompt', () => {
             expect(prompt).not.toContain('list_terminal_targets')
             expect(prompt).not.toContain('select_terminal_target')
             expect(prompt).not.toContain('get_terminal_output')
+            expect(prompt).not.toContain('run_on_terminals')
+            expect(prompt).not.toContain('update_plan')
         })
 
         it('does NOT contain the old canned-refusal phrase', () => {

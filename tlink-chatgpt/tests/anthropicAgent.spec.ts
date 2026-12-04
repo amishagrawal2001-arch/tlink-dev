@@ -56,6 +56,11 @@ describe('buildAnthropicAgentBody', () => {
         })
     })
 
+    it('asks for a stream when told to', () => {
+        expect(buildAnthropicAgentBody({ model: 'm', maxTokens: 2048, system: '', stream: true }, tools, []).stream).toBe(true)
+        expect('stream' in buildAnthropicAgentBody({ model: 'm', maxTokens: 2048, system: '' }, tools, [])).toBe(false)
+    })
+
     it('keeps a larger max_tokens and omits an empty system prompt', () => {
         const body = buildAnthropicAgentBody({ model: 'm', maxTokens: 32_000, system: '' }, tools, [])
         expect(body.max_tokens).toBe(32_000)

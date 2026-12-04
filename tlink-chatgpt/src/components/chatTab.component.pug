@@ -501,7 +501,7 @@
                         input.form-control(
                             type='number',
                             min='1',
-                            max='12',
+                            max='30',
                             [(ngModel)]='agentForm.maxRounds',
                             (change)='onAgentSettingsChange()'
                         )
@@ -733,6 +733,20 @@
                 (click)='copyMessage(message)',
                 title='Copy message text to the clipboard'
             ) Copy
+        //- Agent runs: the plan and each tool call, live while it works.
+        .agent-trail(*ngIf='message.agentTrail && (message.agentTrail.plan.length || message.agentTrail.steps.length)')
+            ul.agent-plan(*ngIf='message.agentTrail.plan.length')
+                li(*ngFor='let item of message.agentTrail.plan', [attr.data-status]='item.status')
+                    span.agent-mark {{ agentMark(item.status) }}
+                    span.agent-text {{ item.step }}
+            details.agent-steps(*ngIf='message.agentTrail.steps.length', [open]='sending && message === messages[messages.length - 1]')
+                summary {{ agentStepsSummary(message) }}
+                ol
+                    li(*ngFor='let step of message.agentTrail.steps', [attr.data-status]='step.status')
+                        span.agent-mark {{ agentMark(step.status) }}
+                        span.agent-text {{ step.text }}
+                        code(*ngIf='step.code') {{ step.code }}
+                        span.agent-detail(*ngIf='step.detail') {{ step.detail }}
         // Assistant text runs through marked (markdown + fenced code
         // wrappers via renderChatMarkdown). User + error messages stay
         // plain so prompts aren't accidentally markdown-interpreted and

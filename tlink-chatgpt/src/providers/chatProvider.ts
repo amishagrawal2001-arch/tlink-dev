@@ -36,6 +36,10 @@ export interface FetchContext {
     maxRetries?: number
     silent?: boolean
     onStreamChunk?: (content: string) => void
+    /** Every parsed event of a streamed response. */
+    onStreamEvent?: (payload: unknown) => void
+    /** A request attempt is starting (the first one, or a retry). */
+    onAttempt?: () => void
 }
 
 export interface ProviderModelsResult {

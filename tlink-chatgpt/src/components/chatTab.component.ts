@@ -89,6 +89,21 @@ import {
     toAnthropicMessages,
     toAnthropicTools,
 } from '../providers/anthropicAgent'
+import { createAnthropicStreamAssembler, createOpenAiStreamAssembler, StreamAssembler } from '../providers/streamAssembly'
+import {
+    AGENT_PLAN_MAX_STEPS,
+    AgentRunStatus,
+    AgentTrail,
+    AgentTrailStep,
+    describeAgentToolCall,
+    describeRunOutcome,
+    isClosingPlanUpdate,
+    normalizeAgentTrail,
+    normalizePlanSteps,
+    stepDetail,
+    summarizeAgentSteps,
+    trimMiddle,
+} from '../utils/agentProgress'
 import { createGeminiProvider } from '../providers/gemini'
 import { buildNetworkSystemPrompt } from '../prompts/networkSystemPrompt'
 
@@ -157,6 +172,8 @@ interface ChatMessage {
     // (which might have changed since this message was sent).
     model?: string
     provider?: string
+    /** Agent runs: the plan and the tool calls made for this answer. */
+    agentTrail?: AgentTrail
 }
 
 // Provider-model pricing per 1M tokens (USD, input/output). Rates are
@@ -278,10 +295,19 @@ interface AgentWire {
     messages: Record<string, any>[]
     /** Recover a tool call written as plain JSON text (small local models). */
     recoverInlineToolCalls: boolean
+    /** Rounds are requested as streams (text shows as it's written). */
+    streaming: boolean
     buildBody: (messages: Record<string, any>[]) => Record<string, any>
-    /** null when the payload isn't a reply this API sends. */
-    parseRound: (payloadText: string) => AgentRound | null
+    /** Rebuilds a streamed round into the non-streamed reply shape. */
+    createAssembler: () => StreamAssembler
+    /** Reads a reply in the non-streamed shape; null when it isn't one. */
+    parseRound: (reply: unknown) => AgentRound | null
     toolResultMessages: (results: AgentToolOutcome[]) => Record<string, any>[]
+}
+
+interface AgentRunProgress {
+    trail: AgentTrail
+    onTrail?: (trail: AgentTrail) => void
 }
 
 interface AgentToolExecutionResult {
@@ -409,7 +435,7 @@ const NETWORK_ASSISTANT_DEFAULTS: NetworkAssistantSettings = {
 
 const AGENT_DEFAULTS: AgentSettings = {
     enabled: false,
-    maxRounds: 12,
+    maxRounds: 10,
     intent: 'auto',
     autoRunSafeCommands: false,
 }
@@ -430,8 +456,19 @@ const SESSION_LOG_SUMMARY_MAX_BYTES = 120_000
 // the top of this file.
 const CHAT_HISTORY_MAX_MESSAGES = 200
 const CHAT_HISTORY_PERSIST_DEBOUNCE_MS = 250
-const AGENT_MAX_ROUNDS_LIMIT = 12
+const AGENT_MAX_ROUNDS_LIMIT = 30
+/** The config default before agent runs could plan and wait for output. */
+const LEGACY_AGENT_DEFAULT_ROUNDS = 4
 const AGENT_TOOL_RESULT_MAX_CHARS = 12000
+const AGENT_MULTI_RUN_MAX_TERMINALS = 20
+/** Plan and step markers shown in the agent trail. */
+const AGENT_STATUS_MARKS: Record<string, string> = {
+    pending: '○',
+    in_progress: '▸',
+    done: '✓',
+    running: '…',
+    failed: '✕',
+}
 
 const DEVICE_VENDORS: NetworkOption[] = [
     { id: 'juniper', label: 'Juniper' },
@@ -2705,6 +2742,15 @@ export class ChatTabComponent extends BaseTabComponent {
         this.loadConversationMessages()
     }
 
+    agentMark (status: string): string {
+        return AGENT_STATUS_MARKS[status] ?? '•'
+    }
+
+    agentStepsSummary (message: ChatMessage): string {
+        const running = this.sending && message === this.messages[this.messages.length - 1]
+        return message.agentTrail ? summarizeAgentSteps(message.agentTrail, running) : ''
+    }
+
     get otherConversationsLabel (): string {
         return this.otherConversations.every(entry => entry.deviceKey === GENERAL_DEVICE_KEY) ? 'General / earlier chats' : 'Other conversations'
     }
@@ -2867,6 +2913,7 @@ export class ChatTabComponent extends BaseTabComponent {
                 ...(typeof message.usage.output === 'number' ? { output: message.usage.output } : {}),
             }
             : undefined
+        const agentTrail = message.role === 'assistant' ? normalizeAgentTrail(message.agentTrail) : undefined
         return {
             id: message.id || generateId(),
             role: message.role,
@@ -2876,6 +2923,7 @@ export class ChatTabComponent extends BaseTabComponent {
             ...(typeof message.model === 'string' ? { model: message.model } : {}),
             ...(typeof message.provider === 'string' ? { provider: message.provider } : {}),
             ...(usage ? { usage } : {}),
+            ...agentTrail ? { agentTrail } : {},
         }
     }
 
@@ -2910,6 +2958,7 @@ export class ChatTabComponent extends BaseTabComponent {
             ...(message.model ? { model: message.model } : {}),
             ...(message.provider ? { provider: message.provider } : {}),
             ...(message.usage ? { usage: message.usage } : {}),
+            ...message.agentTrail ? { agentTrail: message.agentTrail } : {},
         }
     }
 
@@ -3673,7 +3722,10 @@ export class ChatTabComponent extends BaseTabComponent {
         }))
     }
 
-    private async requestCompletion (onStreamChunk?: (content: string) => void): Promise<string | null> {
+    private async requestCompletion (
+        onStreamChunk?: (content: string) => void,
+        onAgentTrail?: (trail: AgentTrail) => void,
+    ): Promise<string | null> {
         const settings = this.getEffectiveSettings()
         if (settings.apiKeyRequired && !settings.apiKey) {
             const message = `${settings.providerLabel} API key is not set`
@@ -3685,7 +3737,7 @@ export class ChatTabComponent extends BaseTabComponent {
         if (this.agentForm.enabled) {
             if (this.supportsAgentProvider(settings.provider)) {
                 this.lastAgentCompatibilityWarningForProvider = ''
-                return this.requestAgentCompletion(settings, onStreamChunk)
+                return this.requestAgentCompletion(settings, onStreamChunk, onAgentTrail)
             }
             if (this.lastAgentCompatibilityWarningForProvider !== settings.provider) {
                 const warning = `Agent mode supports OpenAI-compatible and Anthropic providers. ${settings.providerLabel} will use regular chat mode.`
@@ -3823,7 +3875,7 @@ export class ChatTabComponent extends BaseTabComponent {
                 type: 'function',
                 'function': {
                     name: 'run_terminal_command',
-                    description: 'Run a safe diagnostic command in the active terminal.',
+                    description: 'Run a read-only diagnostic command in the selected terminal. Waits for the command to finish and returns its output, so get_terminal_output is not needed afterwards.',
                     parameters: {
                         type: 'object',
                         properties: {
@@ -3831,6 +3883,56 @@ export class ChatTabComponent extends BaseTabComponent {
                             note: { type: 'string' },
                         },
                         required: ['command'],
+                        additionalProperties: false,
+                    },
+                },
+            },
+            {
+                type: 'function',
+                'function': {
+                    name: 'run_on_terminals',
+                    description: 'Run the same read-only command on several open terminals at once (e.g. check BGP on all core routers) and get each terminal\'s output. Use it instead of selecting and running on each device in turn. Call list_terminal_targets first for the ids, or pass ["all"] for every open terminal.',
+                    parameters: {
+                        type: 'object',
+                        properties: {
+                            command: { type: 'string' },
+                            targets: {
+                                type: 'array',
+                                description: 'Terminal ids, titles, or hosts; ["all"] for every open terminal.',
+                                items: { type: 'string' },
+                                minItems: 1,
+                                maxItems: AGENT_MULTI_RUN_MAX_TERMINALS,
+                            },
+                        },
+                        required: ['command', 'targets'],
+                        additionalProperties: false,
+                    },
+                },
+            },
+            {
+                type: 'function',
+                'function': {
+                    name: 'update_plan',
+                    description: 'Show the user your plan for a task with several steps, and update it as steps finish. Call it first (in the same turn as your first action) when the task needs 3 or more steps, e.g. a problem to check across devices; skip it for a single question.',
+                    parameters: {
+                        type: 'object',
+                        properties: {
+                            steps: {
+                                type: 'array',
+                                items: {
+                                    type: 'object',
+                                    properties: {
+                                        step: { type: 'string' },
+                                        status: { type: 'string', 'enum': ['pending', 'in_progress', 'done'] },
+                                    },
+                                    required: ['step', 'status'],
+                                    additionalProperties: false,
+                                },
+                                minItems: 1,
+                                maxItems: AGENT_PLAN_MAX_STEPS,
+                            },
+                        },
+                        required: ['steps'],
                         additionalProperties: false,
                     },
                 },
@@ -3891,6 +3993,7 @@ export class ChatTabComponent extends BaseTabComponent {
     private async requestAgentCompletion (
         settings: EffectiveChatSettings,
         onStreamChunk?: (content: string) => void,
+        onTrail?: (trail: AgentTrail) => void,
     ): Promise<string | null> {
         const redactor = this.getRedactor(settings)
         const systemPrompt = this.buildEffectiveSystemPrompt(settings.systemPrompt, redactor)
@@ -3899,6 +4002,8 @@ export class ChatTabComponent extends BaseTabComponent {
             : this.openAiAgentWire(settings, systemPrompt, redactor)
         const { messages } = wire
         const { maxRounds } = this.normalizeAgentSettings(this.agentForm)
+        const progress: AgentRunProgress = { trail: { plan: [], steps: [] }, onTrail }
+        onTrail?.(progress.trail)
 
         let latestAssistantText = ''
         // Guard against a confused model emitting the same tool call
@@ -3915,6 +4020,7 @@ export class ChatTabComponent extends BaseTabComponent {
                 return latestAssistantText.length ? latestAssistantText : null
             }
 
+            const assembler = wire.createAssembler()
             const payloadText = await this.fetchPayload(wire.endpoint, {
                 method: 'POST',
                 headers: wire.headers,
@@ -3925,13 +4031,18 @@ export class ChatTabComponent extends BaseTabComponent {
                 baseUrl: settings.baseUrl,
                 maxRetries: settings.provider === 'ollama' ? 0 : CHAT_REQUEST_MAX_RETRIES,
                 timeoutMs: CHAT_NONSTREAM_TIMEOUT_MS,
+                // Streamed rounds show their text while it is written.
+                ...wire.streaming && onStreamChunk ? { onStreamChunk } : {},
+                onStreamEvent: assembler.onEvent,
+                onAttempt: assembler.reset,
             })
 
             if (payloadText === null) {
                 return null
             }
 
-            const reply = wire.parseRound(payloadText)
+            // A server can ignore `stream: true` and answer with plain JSON.
+            const reply = wire.parseRound(assembler.hasEvents() ? assembler.result() : parseJsonPayload(payloadText))
             if (!reply) {
                 return this.handleRawResponse(payloadText)
             }
@@ -3951,6 +4062,8 @@ export class ChatTabComponent extends BaseTabComponent {
                 if (recovered) {
                     toolCalls = [recovered]
                     assistantText = ''
+                    // The JSON was already streamed to the screen.
+                    onStreamChunk?.(latestAssistantText)
                 }
             }
 
@@ -3986,36 +4099,17 @@ export class ChatTabComponent extends BaseTabComponent {
             lastToolCallSignature = callSignature
 
             messages.push(reply.assistantMessage(assistantText, toolCalls))
+            const execution = await this.runAgentToolCalls(toolCalls, redactor, progress)
+            messages.push(...wire.toolResultMessages(execution.outcomes))
 
-            let taskCompleted = false
-            let completionSummary = ''
-            const outcomes: AgentToolOutcome[] = []
-            for (const toolCall of toolCalls) {
-                // Stop / tab close mid-round: don't run the remaining calls.
-                // The round-start check above then ends the loop.
-                if (this.isAgentRunCancelled()) {
-                    break
-                }
-                const toolName = String(toolCall?.function?.name || 'tool').trim()
-                onStreamChunk?.(`Agent: running ${toolName}...`)
-                const result = await this.executeAgentToolCall(toolCall)
-                if (result.terminate) {
-                    taskCompleted = true
-                    completionSummary = String(result.summary || '').trim()
-                }
-                // Tool results carry raw terminal output (config dumps etc.);
-                // scrub credentials before they reach a non-local provider.
-                outcomes.push({
-                    id: String(toolCall?.id || generateId()),
-                    content: this.serializeAgentToolResult(redactor ? redactSecretsDeep(result) : result),
-                    isError: !result.ok,
-                })
+            const toolNames = toolCalls.map((call: any) => String(call?.function?.name ?? ''))
+            if (isClosingPlanUpdate(toolNames, assistantText, progress.trail.plan)) {
+                return latestAssistantText
             }
-            messages.push(...wire.toolResultMessages(outcomes))
 
-            if (taskCompleted) {
-                if (completionSummary.length) {
-                    return completionSummary
+            if (execution.taskCompleted) {
+                if (execution.completionSummary.length) {
+                    return execution.completionSummary
                 }
                 if (latestAssistantText.length) {
                     return latestAssistantText
@@ -4024,10 +4118,65 @@ export class ChatTabComponent extends BaseTabComponent {
             }
         }
 
-        if (latestAssistantText.length) {
-            return `${latestAssistantText}\n\n(Agent stopped after ${maxRounds} rounds.)`
+        const limitNote = `Agent stopped after ${maxRounds} rounds. Raise **Max rounds** in Settings → Agent mode to let it go further.`
+        return latestAssistantText.length ? `${latestAssistantText}\n\n_${limitNote}_` : limitNote
+    }
+
+    /** Runs one round's tool calls in order, listing each in the trail. */
+    private async runAgentToolCalls (
+        toolCalls: any[],
+        redactor: ((value: string) => string) | undefined,
+        progress: AgentRunProgress,
+    ): Promise<{ outcomes: AgentToolOutcome[], taskCompleted: boolean, completionSummary: string }> {
+        const outcomes: AgentToolOutcome[] = []
+        let taskCompleted = false
+        let completionSummary = ''
+        for (const toolCall of toolCalls) {
+            // Stop / tab close mid-round: don't run the remaining calls.
+            // The round-start check then ends the loop.
+            if (this.isAgentRunCancelled()) {
+                break
+            }
+            const toolName = String(toolCall?.function?.name || '').trim()
+            const args = this.parseAgentToolArgs(toolCall?.function?.arguments)
+            const shown = describeAgentToolCall(toolName, args)
+            const step: AgentTrailStep | undefined = shown ? { ...shown, status: 'running' } : undefined
+            if (step) {
+                progress.trail.steps.push(step)
+                progress.onTrail?.(progress.trail)
+            }
+            const result = toolName === 'update_plan'
+                ? this.applyAgentPlan(progress, args)
+                : await this.executeAgentToolCall(toolCall)
+            if (step) {
+                step.status = result.ok ? 'done' : 'failed'
+                step.detail = stepDetail(result.message)
+                progress.onTrail?.(progress.trail)
+            }
+            if (result.terminate) {
+                taskCompleted = true
+                completionSummary = String(result.summary || '').trim()
+            }
+            // Tool results carry raw terminal output (config dumps etc.);
+            // scrub credentials before they reach a non-local provider.
+            outcomes.push({
+                id: String(toolCall?.id || generateId()),
+                content: this.serializeAgentToolResult(redactor ? redactSecretsDeep(result) : result),
+                isError: !result.ok,
+            })
         }
-        return `Agent stopped after ${maxRounds} rounds without a final response.`
+        return { outcomes, taskCompleted, completionSummary }
+    }
+
+    /** update_plan: show the model's plan above its answer. */
+    private applyAgentPlan (progress: AgentRunProgress, args: Record<string, any>): AgentToolExecutionResult {
+        const plan = normalizePlanSteps(args.steps)
+        if (!plan) {
+            return { ok: false, message: 'steps must be a non-empty list of {step, status} items.' }
+        }
+        progress.trail.plan = plan
+        progress.onTrail?.(progress.trail)
+        return { ok: true, message: 'Plan shown to the user.' }
     }
 
     /** OpenAI chat-completions tool calling (OpenAI, Groq, Ollama, compatible servers). */
@@ -4044,15 +4193,21 @@ export class ChatTabComponent extends BaseTabComponent {
         }
         const tools = this.getAgentToolDefinitions()
         const intent = this.normalizeAgentIntent(this.agentForm.intent)
+        // tlink-agentic's server is only known to handle non-streamed
+        // tool calls; everything else streams.
+        const streaming = settings.provider !== 'tlink-agentic'
         return {
             endpoint: `${settings.baseUrl}/chat/completions`,
             headers,
             messages: this.buildOpenAiMessages(systemPrompt, redactor).map(message => ({ ...message })),
             recoverInlineToolCalls: true,
+            streaming,
             buildBody: messages => {
                 const body: Record<string, any> = {
                     model: settings.model,
-                    stream: false,
+                    stream: streaming,
+                    // OpenAI/Groq report usage in a stream only when asked.
+                    ...streaming ? { stream_options: { include_usage: true } } : {},
                     messages,
                     tools,
                     tool_choice: 'auto',
@@ -4064,12 +4219,12 @@ export class ChatTabComponent extends BaseTabComponent {
                 }
                 return body
             },
-            parseRound: payloadText => {
-                const payload = parseJsonPayload(payloadText)
-                if (payload === undefined) {
+            createAssembler: createOpenAiStreamAssembler,
+            parseRound: reply => {
+                if (!reply || typeof reply !== 'object') {
                     return null
                 }
-                const message = payload?.choices?.[0]?.message
+                const message = (reply as any).choices?.[0]?.message
                 return {
                     text: this.extractOpenAiMessageContent(message).trim(),
                     toolCalls: Array.isArray(message?.tool_calls) ? message.tool_calls : [],
@@ -4099,9 +4254,11 @@ export class ChatTabComponent extends BaseTabComponent {
             // from the same scrubbed builder the OpenAI shape uses.
             messages: toAnthropicMessages(this.buildOpenAiMessages('', redactor)),
             recoverInlineToolCalls: false,
-            buildBody: messages => buildAnthropicAgentBody({ model: settings.model, maxTokens, system: systemPrompt }, tools, messages),
-            parseRound: payloadText => {
-                const reply = parseAnthropicAgentReply(parseJsonPayload(payloadText))
+            streaming: true,
+            buildBody: messages => buildAnthropicAgentBody({ model: settings.model, maxTokens, system: systemPrompt, stream: true }, tools, messages),
+            createAssembler: createAnthropicStreamAssembler,
+            parseRound: payload => {
+                const reply = parseAnthropicAgentReply(payload)
                 if (!reply) {
                     return null
                 }
@@ -4163,8 +4320,10 @@ export class ChatTabComponent extends BaseTabComponent {
         'select_terminal_target',
         'get_terminal_output',
         'run_terminal_command',
+        'run_on_terminals',
         'open_connection',
         'disconnect_connection',
+        'update_plan',
         'task_complete',
     ])
 
@@ -4201,6 +4360,8 @@ export class ChatTabComponent extends BaseTabComponent {
                     return await this.agentToolGetTerminalOutput(args)
                 case 'run_terminal_command':
                     return await this.agentToolRunTerminalCommand(args)
+                case 'run_on_terminals':
+                    return await this.agentToolRunOnTerminals(args)
                 case 'open_connection':
                     return await this.agentToolOpenConnection(args)
                 case 'disconnect_connection':
@@ -4248,6 +4409,17 @@ export class ChatTabComponent extends BaseTabComponent {
         }
     }
 
+    /** Match candidates for each terminal: title, profile name, host, profile id. */
+    private terminalMatchCandidates (): { id: string, fields: string[] }[] {
+        return this.terminalTargets.map(target => {
+            const profile = target.tab.profile as PartialProfile<Profile> | undefined
+            return {
+                id: target.id,
+                fields: [target.title, profile?.name, profile?.options?.host, profile?.id].map(value => String(value ?? '')),
+            }
+        })
+    }
+
     private async agentToolSelectTerminalTarget (args: Record<string, any>): Promise<AgentToolExecutionResult> {
         const lookup = String(args.targetId || args.target || args.targetTitle || '').trim()
         if (!lookup.length) {
@@ -4257,13 +4429,7 @@ export class ChatTabComponent extends BaseTabComponent {
             }
         }
 
-        const match = matchTerminalTarget(lookup, this.terminalTargets.map(target => {
-            const profile = target.tab.profile as PartialProfile<Profile> | undefined
-            return {
-                id: target.id,
-                fields: [target.title, profile?.name, profile?.options?.host, profile?.id].map(value => String(value ?? '')),
-            }
-        }))
+        const match = matchTerminalTarget(lookup, this.terminalMatchCandidates())
         if (match.kind === 'ambiguous') {
             const titles = this.terminalTargets.filter(t => match.ids.includes(t.id)).map(t => `"${t.title}" (${t.id})`)
             return {
@@ -4324,89 +4490,216 @@ export class ChatTabComponent extends BaseTabComponent {
         }
     }
 
+    private agentCommandArg (args: Record<string, any>): string {
+        return cleanModelCommand(this.stripWrappingQuotes(String(args.command || '').trim()))
+    }
+
     private async agentToolRunTerminalCommand (args: Record<string, any>): Promise<AgentToolExecutionResult> {
-        const command = cleanModelCommand(this.stripWrappingQuotes(String(args.command || '').trim()))
+        const command = this.agentCommandArg(args)
         if (!command.length) {
+            return { ok: false, message: 'command is required.' }
+        }
+        const terminal = this.getTerminalForRun()
+        if (!terminal) {
+            return { ok: false, message: 'No terminal selected. Open a terminal tab and pick it from the header, then retry.' }
+        }
+        const target = this.terminalTargets.find(candidate => candidate.tab === terminal)
+        return this.agentRunCommand(command, [target ?? { id: '', title: terminal.title || 'Terminal', tab: terminal }])
+    }
+
+    private async agentToolRunOnTerminals (args: Record<string, any>): Promise<AgentToolExecutionResult> {
+        const command = this.agentCommandArg(args)
+        if (!command.length) {
+            return { ok: false, message: 'command is required.' }
+        }
+        const lookups: string[] = Array.isArray(args.targets)
+            ? args.targets.map((value: unknown) => String(value ?? '').trim()).filter(Boolean)
+            : []
+        if (!lookups.length) {
+            return { ok: false, message: 'targets is required: terminal ids, titles or hosts, or ["all"].' }
+        }
+        const resolved = this.resolveAgentTargets(lookups)
+        if (resolved.errors.length) {
             return {
                 ok: false,
-                message: 'command is required.',
+                message: `${resolved.errors.join(' ')} Open terminals: ${this.terminalTargets.map(t => `"${t.title}" (${t.id})`).join(', ') || 'none'}.`,
             }
         }
+        if (resolved.targets.length > AGENT_MULTI_RUN_MAX_TERMINALS) {
+            return { ok: false, message: `Too many terminals (${resolved.targets.length}); run on at most ${AGENT_MULTI_RUN_MAX_TERMINALS} at once.` }
+        }
+        return this.agentRunCommand(command, resolved.targets)
+    }
 
+    /** Terminal lookups to targets; "all" or "*" means every connected terminal. */
+    private resolveAgentTargets (lookups: string[]): { targets: TerminalTarget[], errors: string[] } {
+        if (lookups.length === 1 && /^(all|\*)$/i.test(lookups[0])) {
+            const connected = this.terminalTargets.filter(target => target.tab.session?.open)
+            return connected.length ? { targets: connected, errors: [] } : { targets: [], errors: ['No connected terminals.'] }
+        }
+        const candidates = this.terminalMatchCandidates()
+        const targets: TerminalTarget[] = []
+        const errors: string[] = []
+        for (const lookup of lookups) {
+            const match = matchTerminalTarget(lookup, candidates)
+            if (match.kind === 'match') {
+                const target = this.terminalTargets.find(candidate => candidate.id === match.id)
+                if (target && !targets.includes(target)) {
+                    targets.push(target)
+                }
+            } else if (match.kind === 'ambiguous') {
+                errors.push(`"${lookup}" matches several terminals; use an exact title or id.`)
+            } else {
+                errors.push(`No terminal matched "${lookup}".`)
+            }
+        }
+        return { targets, errors }
+    }
+
+    /**
+     * Runs one command on the given terminals in parallel and returns each
+     * one's output. Applies the same gates as a Run click: "Allow command
+     * run", dry-run, and the confirmation (one dialog for all terminals).
+     * The agent analyzes the output itself, so no separate auto-analysis is
+     * queued.
+     */
+    private async agentRunCommand (command: string, targets: TerminalTarget[]): Promise<AgentToolExecutionResult> {
         const safety = this.checkCommandSafety(command)
         if (!safety.safe) {
-            return {
-                ok: false,
-                message: safety.reason || 'Command blocked by safety checks.',
-                data: {
-                    command,
-                    risk: safety.risk,
-                },
-            }
+            return { ok: false, message: safety.reason || 'Command blocked by safety checks.', data: { command, risk: safety.risk } }
+        }
+        if (!this.networkForm.allowCommandRun) {
+            return { ok: false, message: 'Not run: "Allow command run" is off in settings. Tell the user, or give them the command to run themselves.' }
+        }
+        const live = targets.filter(target => target.tab.session?.open)
+        const offline = targets.filter(target => !target.tab.session?.open)
+        if (!live.length) {
+            return { ok: false, message: `Not run: ${offline.map(t => t.title).join(', ')} ${offline.length === 1 ? 'is' : 'are'} disconnected. Reconnect with open_connection or pick another terminal.` }
+        }
+        const runs = live.map(target => ({ target, sent: this.prepareCommandFor(target.tab, command) }))
+        const where = live.map(target => target.title).join(', ')
+
+        if (this.networkForm.dryRunCommandMode) {
+            this.platform.setClipboard({ text: [...new Set(runs.map(run => run.sent))].join('\n') })
+            this.addActivity('info', `Dry run only: Agent - ${command}`, `Terminals: ${where}`)
+            this.notifications.notice('Dry-run mode enabled: command copied, not executed')
+            return { ok: true, message: 'Dry-run mode is on: the command was copied for the user, not run. No output is available.', data: { command, mode: 'dry-run' } }
         }
 
-        // Autorun ONLY low-risk allowlisted commands. The toggle label
-        // says "Run allowlisted commands without prompt" and users
-        // reasonably expect that to mean low-risk reads, not any
-        // command that happens to pass the regex allowlist. Medium /
-        // high risk fall through to runSuggestedCommand which honors
-        // the high-always-prompts invariant from commit bbcf408d.
-        // When auto-run is not allowed, runSuggestedCommand applies the
-        // "Allow command run" / dry-run gates and the confirm dialog.
         const autoRun = canAutoRunCommand({
             autoRunSafeCommands: this.agentForm.autoRunSafeCommands,
             allowCommandRun: this.networkForm.allowCommandRun,
             dryRunCommandMode: this.networkForm.dryRunCommandMode,
             risk: safety.risk,
         })
-        if (autoRun) {
-            const terminal = this.getTerminalForRun()
-            if (!terminal) {
-                return {
-                    ok: false,
-                    message: 'No terminal selected. Open a terminal tab and pick it from the header, then retry.',
-                }
-            }
-            // A tab the user closed between rounds leaves this reference
-            // dangling; sendInput then throws a raw JS error. Give the
-            // model a recoverable message.
-            if (!terminal.session?.open) {
-                return {
-                    ok: false,
-                    message: `Selected terminal (${terminal.title || 'unnamed'}) is disconnected or was closed. Call select_terminal_target to pick a connected one.`,
-                }
-            }
-            const prepared = this.adaptToTerminalPrompt(this.applyPaginationBypass(command))
-            try {
-                terminal.sendInput(`${prepared}\r`)
-            } catch (err) {
-                return {
-                    ok: false,
-                    message: `Failed to send to terminal: ${String((err as Error)?.message || err)}. The tab may have been closed.`,
-                }
-            }
-            this.addActivity('command', `Agent run: ${prepared}`, `Terminal: ${terminal.title || 'Terminal'}`)
-            this.queueCommandAnalysis(prepared)
-            return {
-                ok: true,
-                message: `Command sent: ${prepared}`,
-                data: {
-                    command: prepared,
-                    mode: 'auto',
-                },
-            }
+        // Same rule as a Run click: confirm unless the user opted out and
+        // the command is low risk.
+        const needsConfirm = !autoRun && (this.networkForm.requireConfirmation || safety.risk !== 'low')
+        if (needsConfirm && !await this.confirmAgentRun(runs.map(run => run.sent), live, safety)) {
+            return { ok: false, message: `The user declined to run: ${command}`, data: { command, mode: 'declined' } }
         }
 
-        const executed = await this.runSuggestedCommand(command, true, 'Agent tool', safety.risk, safety.reason)
+        const captured = await Promise.all(runs.map(async run => {
+            this.addActivity('command', `Agent run: ${run.sent}`, `Terminal: ${run.target.title}`)
+            return { terminal: run.target.title, sent: run.sent, ...await this.captureCommandOutput(run.target.tab, run.sent) }
+        }))
+        const perTerminal = Math.floor((AGENT_TOOL_RESULT_MAX_CHARS - 1500) / Math.max(1, targets.length))
+        const results = [
+            ...captured.map(item => ({ terminal: item.terminal, sent: item.sent, status: item.status, output: trimMiddle(item.output, perTerminal) })),
+            ...offline.map(target => ({ terminal: target.title, sent: '', status: 'disconnected' as AgentRunStatus, output: '' })),
+        ]
+        const ran = captured.some(item => item.status === 'done' || item.status === 'timeout')
         return {
-            ok: executed,
-            message: executed
-                ? `Command executed: ${command}`
-                : `Command was not executed: ${command}`,
-            data: {
-                command,
-                mode: 'confirm',
-            },
+            ok: ran,
+            message: results.map(item => `${item.terminal}: ${describeRunOutcome(item.status, item.output)}`).join('; '),
+            data: { command, results },
+        }
+    }
+
+    private async confirmAgentRun (commands: string[], targets: TerminalTarget[], safety: CommandSafetyVerdict): Promise<boolean> {
+        const many = targets.length > 1
+        const response = await this.platform.showMessageBox({
+            type: 'warning',
+            message: many ? `Run this command on ${targets.length} terminals?` : 'Run command in selected terminal?',
+            detail: [
+                `${many ? 'Terminals' : 'Terminal'}: ${targets.map(target => target.title || 'unnamed').join(', ')}`,
+                `Risk: ${safety.risk.toUpperCase()}`,
+                safety.reason ? `Safety note: ${safety.reason}` : 'Safety note: Command passed allowlist checks.',
+                '',
+                ...new Set(commands),
+            ].join('\n'),
+            buttons: [many ? `Run on ${targets.length}` : 'Run once', 'Cancel'],
+            defaultId: 0,
+            cancelId: 1,
+        })
+        if (response.response !== 0) {
+            this.notifications.notice('Run cancelled.')
+            return false
+        }
+        return true
+    }
+
+    /** Pagination bypass, plus `cli -c` when that terminal sits at a Junos shell. */
+    private prepareCommandFor (tab: BaseTerminalTabComponent<any>, command: string): string {
+        const prompt = this.terminalPromptLine(tab)
+        const adapted = adaptCommandForPrompt(this.applyPaginationBypass(command), prompt, this.networkForm.variant)
+        if (adapted.wrapped) {
+            this.addActivity('info', 'Terminal is at a shell prompt — sent via Junos CLI', `${prompt} → ${adapted.command}`)
+        }
+        return adapted.command
+    }
+
+    /**
+     * The line the terminal's cursor is on (normally its prompt), read from
+     * the screen buffer so it works for terminals the chat isn't following.
+     */
+    private terminalPromptLine (tab: BaseTerminalTabComponent<any>): string {
+        const buffer = (tab as any).frontend?.xterm?.buffer?.active
+        if (buffer) {
+            const line = buffer.getLine(buffer.baseY + buffer.cursorY)?.translateToString(true)
+            if (typeof line === 'string' && line.trim()) {
+                return line
+            }
+        }
+        const output = tab === this.activeTerminal ? this.terminalOutput : this.deviceContextByTab.get(tab)?.output ?? ''
+        return currentPromptLine(output)
+    }
+
+    /** Send a command and collect what the terminal prints until it finishes. */
+    private async captureCommandOutput (tab: BaseTerminalTabComponent<any>, command: string): Promise<{ output: string, status: AgentRunStatus }> {
+        const startedAt = Date.now()
+        const capture = { output: '', lastDataAt: startedAt, startedAt }
+        const subscription = tab.output$.subscribe(data => {
+            const cleaned = this.stripAnsi(data)
+            if (cleaned) {
+                capture.output = appendCapped(capture.output, cleaned, COMMAND_OUTPUT_MAX_CHARS)
+                capture.lastDataAt = Date.now()
+            }
+        })
+        try {
+            try {
+                tab.sendInput(`${command}\r`)
+            } catch (err) {
+                return { output: String((err as Error | undefined)?.message ?? err), status: 'failed' }
+            }
+            const status = await this.waitForCapture(capture)
+            return { output: cleanCapturedOutput(capture.output, command), status }
+        } finally {
+            subscription.unsubscribe()
+        }
+    }
+
+    private async waitForCapture (capture: { output: string, lastDataAt: number, startedAt: number }): Promise<AgentRunStatus> {
+        for (;;) {
+            await this.delay(150)
+            if (this.isAgentRunCancelled()) {
+                return 'stopped'
+            }
+            const now = Date.now()
+            const state = { output: capture.output, msSinceLastData: now - capture.lastDataAt, msSinceStart: now - capture.startedAt }
+            if (commandFinished(state, RUN_ALL_WAIT)) {
+                return state.msSinceStart < RUN_ALL_WAIT.maxMs ? 'done' : 'timeout'
+            }
         }
     }
 
@@ -4519,6 +4812,7 @@ export class ChatTabComponent extends BaseTabComponent {
         let attempt = 0
 
         while (attempt <= maxRetries) {
+            context?.onAttempt?.()
             const controller = new AbortController()
             this.activeRequestController = controller
             this.activeRequestAbortReason = null
@@ -4596,7 +4890,11 @@ export class ChatTabComponent extends BaseTabComponent {
             try {
                 const contentType = response.headers.get('content-type') ?? ''
                 if (contentType.includes('text/event-stream') && response.body) {
-                    const stream = await readChatEventStream(response.body, { onText: context?.onStreamChunk, onBytes: () => timers.bytesReceived() })
+                    const stream = await readChatEventStream(response.body, {
+                        onText: context?.onStreamChunk,
+                        onBytes: () => timers.bytesReceived(),
+                        onEvent: context?.onStreamEvent,
+                    })
                     this.turnUsage = addUsage(this.turnUsage, stream.usage)
                     // A stream cut off at Max tokens, blocked, or ended by an
                     // in-stream error used to look like a complete answer
@@ -5005,6 +5303,16 @@ export class ChatTabComponent extends BaseTabComponent {
 
     private loadAgentSettings (): void {
         const store = this.getChatStore()
+        // One-time: the old default of 4 rounds stopped most multi-step
+        // checks half way; agents now plan and get output in one call.
+        // A value the user chose (anything but 4) is kept.
+        if (!store.agentRoundsMigrated) {
+            if (store.agent && Number(store.agent.maxRounds) === LEGACY_AGENT_DEFAULT_ROUNDS) {
+                store.agent.maxRounds = AGENT_DEFAULTS.maxRounds
+            }
+            store.agentRoundsMigrated = true
+            this.config.save()
+        }
         const raw = (store.agent ?? {}) as Partial<AgentSettings>
         this.agentForm = this.normalizeAgentSettings(raw)
     }
@@ -6267,6 +6575,12 @@ export class ChatTabComponent extends BaseTabComponent {
             }
             const response = await this.requestCompletion(streamChunk => {
                 this.updateMessageContent(assistantMessageId, streamChunk, false)
+                this.scrollToBottom()
+            }, trail => {
+                const target = this.messages.find(message => message.id === assistantMessageId)
+                if (target) {
+                    target.agentTrail = trail
+                }
                 this.scrollToBottom()
             })
             if (response) {

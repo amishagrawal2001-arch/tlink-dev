@@ -17,6 +17,8 @@ export interface EventStreamHooks {
     onText?: (text: string) => void
     /** Called whenever bytes arrive — used to reset a stall timer. */
     onBytes?: () => void
+    /** Called with every parsed event (agent rounds rebuild the full reply from them). */
+    onEvent?: (payload: unknown) => void
 }
 
 function captureUsage (payload: any, current: StreamUsage | undefined): StreamUsage | undefined {
@@ -78,6 +80,7 @@ export async function readEventStream (body: ReadableStream<Uint8Array>, hooks: 
         } catch {
             return false
         }
+        hooks.onEvent?.(payload)
         const choice = payload?.choices?.[0]
         const delta = choice?.delta?.content
             ?? choice?.message?.content

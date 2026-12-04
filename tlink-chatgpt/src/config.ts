@@ -19,7 +19,7 @@ export class ChatGPTConfigProvider extends ConfigProvider {
             maxTokens: DEFAULT_MAX_TOKENS,
             agent: {
                 enabled: false,
-                maxRounds: 4,
+                maxRounds: 10,
                 intent: 'auto',
                 autoRunSafeCommands: false,
             },
@@ -33,6 +33,7 @@ export class ChatGPTConfigProvider extends ConfigProvider {
             modelBlacklist: {},
             maxTokensMigrated: false,
             historyMigratedToFiles: false,
+            agentRoundsMigrated: false,
             networkAssistant: {
                 enabled: true,
                 vendor: 'juniper',

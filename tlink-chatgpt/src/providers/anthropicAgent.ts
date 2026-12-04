@@ -95,7 +95,7 @@ export function toAnthropicMessages (history: { role: string, content: string }[
 }
 
 export function buildAnthropicAgentBody (
-    request: { model: string, maxTokens: number, system: string },
+    request: { model: string, maxTokens: number, system: string, stream?: boolean },
     tools: AnthropicToolDefinition[],
     messages: unknown[],
 ): Record<string, unknown> {
@@ -104,7 +104,8 @@ export function buildAnthropicAgentBody (
     return {
         model: request.model,
         max_tokens: Math.max(request.maxTokens, ANTHROPIC_AGENT_MIN_MAX_TOKENS),
-        ...(request.system ? { system: request.system } : {}),
+        ...request.stream ? { stream: true } : {},
+        ...request.system ? { system: request.system } : {},
         tools,
         messages,
     }
