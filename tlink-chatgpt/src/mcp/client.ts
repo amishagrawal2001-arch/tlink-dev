@@ -96,7 +96,12 @@ export class McpClient {
         return new Promise((resolve, reject) => {
             const timeoutMs = options.timeoutMs ?? 30_000
             const timer = setTimeout(() => {
-                this.cancel(id, 'Timed out')
+                // The spec forbids cancelling initialize; just stop waiting.
+                if (method === 'initialize') {
+                    this.settle(id)
+                } else {
+                    this.cancel(id, 'Timed out')
+                }
                 reject(this.withDiagnostics(new Error(`No answer to ${method} within ${Math.round(timeoutMs / 1000)} s.`)))
             }, timeoutMs)
             const poll = options.shouldCancel

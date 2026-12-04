@@ -89,6 +89,11 @@ describe('McpClient over Streamable HTTP', () => {
                     response.writeHead(200).end()
                     return
                 }
+                // /expire: the server "restarted" and forgot every session.
+                if (request.url === '/expire' && request.headers['mcp-session-id'] && message.method !== 'initialize') {
+                    response.writeHead(message.id === undefined ? 202 : 404).end(message.id === undefined ? '' : 'Session not found')
+                    return
+                }
                 if (message.method === 'initialize') {
                     response.writeHead(200, { 'Content-Type': 'application/json', 'Mcp-Session-Id': 'session-42' })
                     response.end(JSON.stringify({ jsonrpc: '2.0', id: message.id, result: { protocolVersion: '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'http-fake' } } }))
@@ -131,6 +136,19 @@ describe('McpClient over Streamable HTTP', () => {
         for (const entry of seen.slice(1)) {
             expect(entry).toMatchObject({ session: 'session-42', version: '2025-06-18', auth: 'Bearer t0ken' })
         }
+    })
+
+    it('ends the connection when the server no longer knows the session (404), so the next use starts over', async () => {
+        const client = new McpClient(new HttpTransport({ url: url.replace('/mcp', '/expire'), headers: {} }))
+        await client.connect(5_000)
+        await expect(client.callTool('search', { q: 'x' })).rejects.toThrow('HTTP 404: Session not found')
+        expect(client.closed).toBe(true)
+    })
+
+    it('ends the connection when the server is unreachable', async () => {
+        const client = new McpClient(new HttpTransport({ url: 'http://127.0.0.1:1/mcp', headers: {} }))
+        await expect(client.connect(5_000)).rejects.toThrow(/ECONNREFUSED/)
+        expect(client.closed).toBe(true)
     })
 
     it('reports HTTP errors', async () => {

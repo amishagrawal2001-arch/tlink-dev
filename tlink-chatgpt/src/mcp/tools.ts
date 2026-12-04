@@ -18,9 +18,11 @@ function shortHash (value: string): string {
     return hash.toString(36)
 }
 
+export const MCP_SERVER_SLUG_MAX = 24
+
 /** A server name as it appears in tool names: lower-case letters, digits, `-` and `_`. */
 export function mcpServerSlug (name: string): string {
-    return sanitize(name.trim().toLowerCase()).slice(0, 24)
+    return sanitize(name.trim().toLowerCase()).slice(0, MCP_SERVER_SLUG_MAX)
 }
 
 /**

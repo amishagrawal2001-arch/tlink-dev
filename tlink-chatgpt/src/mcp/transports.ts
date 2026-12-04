@@ -1,4 +1,4 @@
-import { ChildProcessWithoutNullStreams, execFile, spawn } from 'child_process'
+import { ChildProcessWithoutNullStreams, spawn } from 'child_process'
 import * as http from 'http'
 import * as https from 'https'
 import * as os from 'os'
@@ -63,10 +63,45 @@ export function resolveLoginPath (): Promise<string> {
     loginPathPromise ??= new Promise(resolve => {
         const fallback = process.env.PATH ?? ''
         const marker = '__TLINK_MCP_PATH__'
-        execFile(userShell(), ['-ilc', `printf '${marker}%s${marker}' "$PATH"`], { timeout: 5000, env: process.env }, (error, stdout) => {
-            const match = new RegExp(`${marker}(.*)${marker}`).exec(stdout)
-            resolve(!error && match?.[1] ? match[1] : fallback)
+        const pattern = new RegExp(`${marker}(.*)${marker}`)
+        // stdin closed (an rc file that reads it can't wait for input), its
+        // own process group, and a hard 5 s limit with SIGKILL: an
+        // interactive zsh ignores SIGTERM, and a hang here would block every
+        // agent run.
+        let output = ''
+        let done = false
+        const child = spawn(userShell(), ['-ilc', `printf '${marker}%s${marker}' "$PATH"`], {
+            env: process.env,
+            detached: true,
+            stdio: ['ignore', 'pipe', 'ignore'],
         })
+        const finish = (path: string) => {
+            if (done) {
+                return
+            }
+            done = true
+            try {
+                process.kill(-(child.pid ?? 0), 'SIGKILL')
+            } catch {
+                // Already gone.
+            }
+            resolve(path)
+        }
+        // finish() ignores repeat calls, so this needn't be cleared. In Node
+        // (tests) it's unref'd so it doesn't keep the process alive; the
+        // renderer's setTimeout returns a plain number, without unref.
+        const timer = setTimeout(() => finish(fallback), 5000) as unknown as { unref?: () => void }
+        timer.unref?.()
+        child.stdout.setEncoding('utf8')
+        child.stdout.on('data', (chunk: string) => {
+            output += chunk
+            const match = pattern.exec(output)
+            if (match?.[1]) {
+                finish(match[1])
+            }
+        })
+        child.on('error', () => finish(fallback))
+        child.on('exit', () => finish(pattern.exec(output)?.[1] ?? fallback))
     })
     return loginPathPromise
 }
@@ -221,13 +256,15 @@ export class HttpTransport implements McpTransport {
     private sessionId?: string
     private protocolVersion?: string
     private onMessage?: (message: JsonRpcMessage) => void
+    private onClose?: (reason: string) => void
     private lastError = ''
 
     constructor (private options: HttpOptions) { }
 
-    async start (onMessage: (message: JsonRpcMessage) => void): Promise<void> {
+    async start (onMessage: (message: JsonRpcMessage) => void, onClose: (reason: string) => void): Promise<void> {
         new URL(this.options.url)
         this.onMessage = onMessage
+        this.onClose = onClose
     }
 
     setProtocolVersion (version: string): void {
@@ -235,10 +272,19 @@ export class HttpTransport implements McpTransport {
     }
 
     async send (message: JsonRpcMessage): Promise<void> {
-        const response = await this.request('POST', JSON.stringify(message), {
-            'Content-Type': 'application/json',
-            Accept: 'application/json, text/event-stream',
-        })
+        let response: http.IncomingMessage | null = null
+        try {
+            response = await this.request('POST', JSON.stringify(message), {
+                'Content-Type': 'application/json',
+                Accept: 'application/json, text/event-stream',
+            })
+        } catch (error) {
+            // Server unreachable: end this connection, so the next use opens
+            // a new one (and a new session) instead of reusing a dead one.
+            this.lastError = error instanceof Error ? error.message : String(error)
+            this.onClose?.(`unreachable: ${this.lastError}`)
+            throw error
+        }
         const sessionId = response.headers['mcp-session-id']
         if (typeof sessionId === 'string' && sessionId) {
             this.sessionId = sessionId
@@ -247,6 +293,11 @@ export class HttpTransport implements McpTransport {
         if (status >= 400) {
             const text = (await readBody(response, 2000)).trim()
             this.lastError = `HTTP ${status}${text ? `: ${text}` : ''}`
+            // The session ended on the server (it restarted, or expired it):
+            // the spec says to start a new one.
+            if (status === 404 && this.sessionId) {
+                this.onClose?.('the server ended the session')
+            }
             throw new Error(this.lastError)
         }
         if (status === 202 || status === 204) {

@@ -58,13 +58,40 @@ export class McpService {
         return normalizeMcpServers(this.config.store?.chatgpt?.mcp?.servers)
     }
 
-    /** Save the list and drop connections that no longer match it. */
+    /**
+     * Save the list and drop connections that no longer match it. A server
+     * whose command, URL or transport changed loses its "Always allow"
+     * tools: those approvals were for what it ran before.
+     */
     saveServers (servers: McpServerConfig[]): void {
+        const before = new Map(this.getServers().map(server => [server.id, connectionKey(server)]))
         const store = this.config.store.chatgpt
         store.mcp ??= {}
-        store.mcp.servers = normalizeMcpServers(servers)
+        store.mcp.servers = normalizeMcpServers(servers).map(server => {
+            const previous = before.get(server.id)
+            return previous !== undefined && previous !== connectionKey(server) && server.autoApprove.length
+                ? { ...server, autoApprove: [] }
+                : server
+        })
         this.config.save()
         this.sync()
+    }
+
+    /*
+     * Changes by server, applied to the saved list (not a settings tab's
+     * copy, which another tab or window may have made stale).
+     */
+
+    updateServer (server: McpServerConfig): void {
+        this.saveServers(this.getServers().map(item => item.id === server.id ? server : item))
+    }
+
+    addServers (servers: McpServerConfig[]): void {
+        this.saveServers([...this.getServers(), ...servers])
+    }
+
+    removeServer (serverId: string): void {
+        this.saveServers(this.getServers().filter(item => item.id !== serverId))
     }
 
     statusOf (serverId: string): McpServerStatus {
@@ -73,6 +100,11 @@ export class McpService {
 
     get hasEnabledServers (): boolean {
         return this.getServers().some(server => server.enabled)
+    }
+
+    /** Every enabled server is already connected (a run won't wait on any). */
+    get allEnabledConnected (): boolean {
+        return this.getServers().every(server => !server.enabled || this.statusOf(server.id).state === 'connected')
     }
 
     /** Connect every enabled server (in parallel); returns the ones that failed. */
@@ -96,7 +128,9 @@ export class McpService {
         let connection = this.connections.get(serverId)
         if (connection && (force || connection.key !== key || connection.client?.closed)) {
             await this.disconnect(serverId)
-            connection = undefined
+            // A call made while that closed (an agent run, a second click)
+            // may have opened a fresh connection: use it, don't start another.
+            connection = this.connections.get(serverId)
         }
         if (!connection) {
             connection = { key }
@@ -170,10 +204,10 @@ export class McpService {
 
     /** "Always allow" from the approval prompt: this tool runs without asking from now on. */
     allowAlways (serverId: string, toolName: string): void {
-        const servers = this.getServers().map(server => server.id === serverId
-            ? { ...server, autoApprove: [...new Set([...server.autoApprove, toolName])] }
-            : server)
-        this.saveServers(servers)
+        const server = this.getServers().find(item => item.id === serverId)
+        if (server) {
+            this.updateServer({ ...server, autoApprove: [...new Set([...server.autoApprove, toolName])] })
+        }
     }
 
     /** Close connections whose server was removed, turned off or changed how it runs. */
@@ -220,12 +254,22 @@ export class McpService {
             // A first `npx -y …` downloads the package, so allow time.
             await client.connect(90_000)
             const tools = await client.listTools()
+            if (this.connections.get(server.id) !== connection) {
+                // Turned off, removed or replaced while connecting.
+                await client.close().catch(() => null)
+                return
+            }
             this.setStatus(server.id, { state: 'connected', tools, serverName: client.serverName })
         } catch (error) {
-            if (this.connections.get(server.id) === connection) {
+            const current = this.connections.get(server.id) === connection
+            if (current) {
                 this.connections.delete(server.id)
             }
-            this.setStatus(server.id, { state: 'error', tools: [], error: error instanceof Error ? error.message : String(error) })
+            // Connected but tools/list failed: the server is still running.
+            await connection.client?.close().catch(() => null)
+            if (current) {
+                this.setStatus(server.id, { state: 'error', tools: [], error: error instanceof Error ? error.message : String(error) })
+            }
             throw error
         }
     }

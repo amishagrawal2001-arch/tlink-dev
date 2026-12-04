@@ -702,40 +702,40 @@
                     input.form-control.mcp-name(
                         type='text',
                         [(ngModel)]='server.name',
-                        (change)='onMcpServerChange()',
+                        (change)='onMcpServerChange(server)',
                         placeholder='Name',
                         title='Short name; tools appear to the model as mcp__<name>__<tool>'
                     )
-                    select.form-control.mcp-transport([(ngModel)]='server.transport', (change)='onMcpServerChange()')
+                    select.form-control.mcp-transport([(ngModel)]='server.transport', (change)='onMcpServerChange(server)')
                         option(value='stdio') Command
                         option(value='http') URL
                     label.inline-switch(title='Use this server')
-                        input(type='checkbox', [(ngModel)]='server.enabled', (change)='onMcpServerChange()')
+                        input(type='checkbox', [(ngModel)]='server.enabled', (change)='onMcpServerChange(server)')
                         span.inline-switch-slider
                 ng-container(*ngIf='server.transport === "stdio"')
                     input.form-control.mcp-mono(
                         type='text',
                         [(ngModel)]='server.command',
-                        (change)='onMcpServerChange()',
+                        (change)='onMcpServerChange(server)',
                         placeholder='npx -y @modelcontextprotocol/server-filesystem ~/projects'
                     )
                     textarea.form-control.mcp-mono(
                         rows='2',
                         [(ngModel)]='mcpEnvText[server.id]',
-                        (change)='onMcpServerChange()',
+                        (change)='onMcpServerChange(server)',
                         placeholder='Environment (optional), one KEY=value per line'
                     )
                 ng-container(*ngIf='server.transport === "http"')
                     input.form-control.mcp-mono(
                         type='text',
                         [(ngModel)]='server.url',
-                        (change)='onMcpServerChange()',
+                        (change)='onMcpServerChange(server)',
                         placeholder='http://localhost:8000/mcp'
                     )
                     textarea.form-control.mcp-mono(
                         rows='2',
                         [(ngModel)]='mcpHeadersText[server.id]',
-                        (change)='onMcpServerChange()',
+                        (change)='onMcpServerChange(server)',
                         placeholder='Headers (optional), one "Name: value" per line, e.g. Authorization: Bearer …'
                     )
                 .mcp-status {{ mcpStatusText(server) }}

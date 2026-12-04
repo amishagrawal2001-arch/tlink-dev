@@ -1,4 +1,4 @@
-import { mcpServerSlug } from './tools'
+import { MCP_SERVER_SLUG_MAX, mcpServerSlug } from './tools'
 import { McpServerConfig } from './types'
 
 const SAFE_ARG = /^[A-Za-z0-9_\-./:=@%+,]+$/
@@ -25,15 +25,23 @@ const stringRecord = (value: unknown): Record<string, string> => {
     return out
 }
 
-/** Server names become part of tool names, so they must differ once slugged. */
+/**
+ * Server names become part of tool names, so they must differ once slugged.
+ * A clash gets a counter inside the slug's 24 characters (appending it to a
+ * long name would be cut off again, and the search would never end).
+ */
 export function dedupeNames (servers: McpServerConfig[]): McpServerConfig[] {
     const used = new Set<string>()
     return servers.map(server => {
         let { name } = server
-        for (let n = 2; used.has(mcpServerSlug(name)); n++) {
-            name = `${server.name}-${n}`
+        let slug = mcpServerSlug(name)
+        for (let n = 2; used.has(slug); n++) {
+            // Slugging never lengthens a name, so this slug ends in the counter.
+            const suffix = `-${n}`
+            name = `${server.name.trim().slice(0, MCP_SERVER_SLUG_MAX - suffix.length)}${suffix}`
+            slug = mcpServerSlug(name)
         }
-        used.add(mcpServerSlug(name))
+        used.add(slug)
         return name === server.name ? server : { ...server, name }
     })
 }
@@ -124,7 +132,8 @@ export function importMcpServersJson (text: string, windows = process.platform =
                 env: stringRecord(entry.env),
                 url: '',
                 headers: {},
-                autoApprove: Array.isArray(entry.autoApprove) ? entry.autoApprove.map(String) : [],
+                // Pasted JSON can't pre-approve tools; that's chosen here, per call.
+                autoApprove: [],
             })
         } else if (typeof entry.url === 'string' && entry.url.trim()) {
             if (entry.type === 'sse' || /\/sse\/?$/.test(entry.url.trim())) {
@@ -139,7 +148,8 @@ export function importMcpServersJson (text: string, windows = process.platform =
                 env: {},
                 url: entry.url.trim(),
                 headers: stringRecord(entry.headers),
-                autoApprove: Array.isArray(entry.autoApprove) ? entry.autoApprove.map(String) : [],
+                // Pasted JSON can't pre-approve tools; that's chosen here, per call.
+                autoApprove: [],
             })
         } else {
             warnings.push(`${name}: skipped (needs "command" or "url").`)

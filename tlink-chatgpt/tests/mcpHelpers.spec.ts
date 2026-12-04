@@ -62,6 +62,16 @@ describe('MCP server config', () => {
         expect(dedupeNames(servers)).toEqual(servers)
     })
 
+    it('dedupes long names whose slugs collide (inside the 24 characters)', () => {
+        const names = dedupeNames(normalizeMcpServers([
+            { name: 'github-enterprise-server-prod', command: 'a' },
+            { name: 'github-enterprise-server-staging', command: 'b' },
+            { name: 'github-enterprise-server-qa', command: 'c' },
+        ])).map(item => item.name)
+        expect(names).toEqual(['github-enterprise-server-prod', 'github-enterprise-serv-2', 'github-enterprise-serv-3'])
+        expect(new Set(names.map(mcpServerSlug)).size).toBe(3)
+    })
+
     it('quotes command-line arguments for the shell', () => {
         expect(quoteShellArg('/Users/me/projects', false)).toBe('/Users/me/projects')
         expect(quoteShellArg('My Docs', false)).toBe('\'My Docs\'')
@@ -82,6 +92,8 @@ describe('MCP server config', () => {
         expect(servers[0].command).toBe('npx -y @modelcontextprotocol/server-filesystem \'/Users/me/My Docs\'')
         expect(servers[0].env).toEqual({ DEBUG: '1' })
         expect(servers[1].headers).toEqual({ Authorization: 'Bearer x' })
+        // Pasted JSON can't pre-approve tools.
+        expect(importMcpServersJson(JSON.stringify({ mcpServers: { x: { command: 'y', autoApprove: ['write_file'] } } }), false).servers[0].autoApprove).toEqual([])
         expect(warnings).toEqual([
             'legacy: uses the older SSE transport, which AI Chat doesn\'t support; it\'s added, but may not connect.',
             'broken: skipped (needs "command" or "url").',

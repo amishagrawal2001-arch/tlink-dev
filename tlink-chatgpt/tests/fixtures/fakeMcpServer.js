@@ -1,7 +1,15 @@
 // A small MCP server over stdio for the client tests: newline-delimited JSON-RPC.
 // Tools: echo, fail (isError), slow (never answers; reports cancellation on stderr),
 // pingme (pings the client first), crash (exits with a message on stderr).
+// Test switches (environment): FAKE_MCP_PID_FILE appends this process's pid
+// to a file; FAKE_MCP_LIST_ERROR makes tools/list fail; FAKE_MCP_SILENT_INIT
+// never answers initialize.
+const fs = require('fs')
 const readline = require('readline')
+
+if (process.env.FAKE_MCP_PID_FILE) {
+    fs.appendFileSync(process.env.FAKE_MCP_PID_FILE, `${process.pid}\n`)
+}
 
 const send = message => process.stdout.write(`${JSON.stringify(message)}\n`)
 // Servers sometimes log to stdout; the client must skip non-JSON lines.
@@ -22,6 +30,9 @@ rl.on('line', line => {
     }
     switch (message.method) {
         case 'initialize':
+            if (process.env.FAKE_MCP_SILENT_INIT) {
+                break
+            }
             send({
                 jsonrpc: '2.0',
                 id: message.id,
@@ -38,7 +49,9 @@ rl.on('line', line => {
             process.stderr.write(`cancelled ${message.params.requestId}: ${message.params.reason}\n`)
             break
         case 'tools/list':
-            if (!message.params || !message.params.cursor) {
+            if (process.env.FAKE_MCP_LIST_ERROR) {
+                send({ jsonrpc: '2.0', id: message.id, error: { code: -32000, message: 'Missing API token' } })
+            } else if (!message.params || !message.params.cursor) {
                 send({ jsonrpc: '2.0', id: message.id, result: { tools: [{ name: 'echo', description: 'Echo text', inputSchema: { type: 'object', properties: { text: { type: 'string' } } } }], nextCursor: 'page-2' } })
             } else {
                 send({ jsonrpc: '2.0', id: message.id, result: { tools: ['fail', 'slow', 'pingme', 'crash'].map(name => ({ name, inputSchema: { type: 'object' } })) } })

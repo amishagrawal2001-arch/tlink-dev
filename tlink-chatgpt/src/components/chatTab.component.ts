@@ -32,7 +32,7 @@ import { BAD_DEVICE_LABEL, detectDeviceInfo } from '../utils/deviceDetect'
 import { stepPromptHistory } from '../utils/promptHistory'
 import { buildTerminalAskPrompt, extractLastCommand, readTerminalTail, TerminalAskKind } from '../utils/terminalAsk'
 import { McpServerStatus, McpService } from '../mcp/mcp.service'
-import { dedupeNames, formatKeyValueLines, importMcpServersJson, parseKeyValueLines } from '../mcp/config'
+import { formatKeyValueLines, importMcpServersJson, parseKeyValueLines } from '../mcp/config'
 import { formatMcpResult, isMcpToolName } from '../mcp/tools'
 import { McpServerConfig, McpTool } from '../mcp/types'
 import { ConversationMeta, ConversationStore, deferredSwitchAction, deviceConversationKey, GENERAL_DEVICE_KEY } from '../utils/conversationStore'
@@ -2143,6 +2143,7 @@ export class ChatTabComponent extends BaseTabComponent {
     toggleSettings (): void {
         this.showSettings = !this.showSettings
         if (this.showSettings) {
+            this.loadMcpServers()
             // Re-opening always expands the drawer; leaving it closed
             // in a collapsed state would be confusing on next open.
             this.settingsCollapsed = false
@@ -4072,14 +4073,17 @@ export class ChatTabComponent extends BaseTabComponent {
     ): Promise<string | null> {
         const redactor = this.getRedactor(settings)
         const systemPrompt = this.buildEffectiveSystemPrompt(settings.systemPrompt, redactor)
+        const progress: AgentRunProgress = { trail: { plan: [], steps: [] }, onTrail }
         // The enabled MCP servers' tools join this run's (connecting them first).
-        const mcpProblems = this.mcp.hasEnabledServers ? await this.mcp.prepare() : []
+        const mcpProblems = this.mcp.hasEnabledServers ? await this.connectMcpServers(progress) : []
+        if (this.isAgentRunCancelled()) {
+            return null
+        }
         const wire = settings.provider === 'anthropic'
             ? this.anthropicAgentWire(settings, systemPrompt, redactor)
             : this.openAiAgentWire(settings, systemPrompt, redactor)
         const { messages } = wire
         const { maxRounds } = this.normalizeAgentSettings(this.agentForm)
-        const progress: AgentRunProgress = { trail: { plan: [], steps: [] }, onTrail }
         for (const problem of mcpProblems) {
             progress.trail.steps.push({ text: `MCP server ${problem.server} unavailable`, status: 'failed', detail: stepDetail(problem.error.split('\n')[0]) })
         }
@@ -4488,6 +4492,36 @@ export class ChatTabComponent extends BaseTabComponent {
         }
     }
 
+    /**
+     * Connect the enabled MCP servers before a run. A first `npx …` start
+     * can take a minute, so it shows in the trail, and Stop ends the wait.
+     */
+    private async connectMcpServers (progress: AgentRunProgress): Promise<{ server: string, error: string }[]> {
+        const step: AgentTrailStep | undefined = this.mcp.allEnabledConnected ? undefined : { text: 'Connect MCP servers', status: 'running' }
+        if (step) {
+            progress.trail.steps.push(step)
+            progress.onTrail?.(progress.trail)
+        }
+        let poll: ReturnType<typeof setInterval> | undefined
+        const stopped = new Promise<null>(resolve => {
+            poll = setInterval(() => {
+                if (this.isAgentRunCancelled()) {
+                    resolve(null)
+                }
+            }, 250)
+        })
+        try {
+            const problems = await Promise.race([this.mcp.prepare(), stopped]) ?? []
+            if (step) {
+                step.status = problems.length ? 'failed' : 'done'
+                progress.onTrail?.(progress.trail)
+            }
+            return problems
+        } finally {
+            clearInterval(poll)
+        }
+    }
+
     /** A tool from one of the user's MCP servers (Settings → MCP). Asks first unless "Always allow"ed. */
     private async agentToolMcpCall (name: string, args: Record<string, any>): Promise<AgentToolExecutionResult> {
         const resolved = this.mcp.resolveTool(name)
@@ -4600,26 +4634,27 @@ export class ChatTabComponent extends BaseTabComponent {
 
     private loadMcpServers (): void {
         this.mcpServers = this.mcp.getServers()
+        this.mcpEnvText = {}
+        this.mcpHeadersText = {}
         for (const server of this.mcpServers) {
             this.mcpEnvText[server.id] = formatKeyValueLines(server.env, '=')
             this.mcpHeadersText[server.id] = formatKeyValueLines(server.headers, ':')
         }
     }
 
-    /** Fields auto-save (like Shortcuts); a server whose name was cleared keeps a placeholder name. */
-    onMcpServerChange (): void {
-        const servers = this.mcpServers.map(server => ({
-            ...server,
-            name: server.name.trim() || 'server',
-            env: parseKeyValueLines(this.mcpEnvText[server.id] ?? '', '='),
-            headers: parseKeyValueLines(this.mcpHeadersText[server.id] ?? '', ':'),
-        }))
-        this.mcp.saveServers(servers)
+    /**
+     * A field of one server changed (they save on leaving the field, like
+     * Shortcuts). Saved by server, against the saved list, so a stale copy
+     * in another tab or window can't undo other changes. A cleared name gets
+     * a placeholder.
+     */
+    onMcpServerChange (server: McpServerConfig): void {
+        this.mcp.updateServer(this.mcpServerFromForm(server))
         this.loadMcpServers()
     }
 
     addMcpServer (): void {
-        const [server] = dedupeNames([...this.mcpServers, {
+        this.mcp.addServers([{
             id: `mcp-${Date.now().toString(36)}`,
             name: 'server',
             enabled: true,
@@ -4629,23 +4664,21 @@ export class ChatTabComponent extends BaseTabComponent {
             url: '',
             headers: {},
             autoApprove: [],
-        }]).slice(-1)
-        this.mcpServers = [...this.mcpServers, server]
-        this.onMcpServerChange()
+        }])
+        this.loadMcpServers()
     }
 
     removeMcpServer (server: McpServerConfig): void {
-        this.mcpServers = this.mcpServers.filter(item => item.id !== server.id)
-        this.onMcpServerChange()
+        this.mcp.removeServer(server.id)
+        this.loadMcpServers()
     }
 
     removeMcpAutoApprove (server: McpServerConfig, tool: string): void {
-        server.autoApprove = server.autoApprove.filter(item => item !== tool)
-        this.onMcpServerChange()
+        this.onMcpServerChange({ ...server, autoApprove: server.autoApprove.filter(item => item !== tool) })
     }
 
     async testMcpServer (server: McpServerConfig): Promise<void> {
-        this.onMcpServerChange()
+        this.onMcpServerChange(server)
         await this.mcp.connect(server.id, true)
     }
 
@@ -4656,13 +4689,25 @@ export class ChatTabComponent extends BaseTabComponent {
                 this.mcpImportMessage = warnings.join(' ') || 'No servers found in that JSON.'
                 return
             }
-            this.mcpServers = [...this.mcpServers, ...servers]
-            this.onMcpServerChange()
+            this.mcp.addServers(servers)
+            this.loadMcpServers()
             this.mcpImportText = ''
             this.mcpImportOpen = false
             this.mcpImportMessage = `Added ${servers.length} server${servers.length === 1 ? '' : 's'}.${warnings.length ? ` ${warnings.join(' ')}` : ''}`
         } catch (error) {
             this.mcpImportMessage = error instanceof Error ? error.message : String(error)
+        }
+    }
+
+    /** The server as edited: env / headers from their text areas once those exist for it. */
+    private mcpServerFromForm (server: McpServerConfig): McpServerConfig {
+        const envText = this.mcpEnvText[server.id] as string | undefined
+        const headersText = this.mcpHeadersText[server.id] as string | undefined
+        return {
+            ...server,
+            name: server.name.trim() || 'server',
+            env: envText === undefined ? server.env : parseKeyValueLines(envText, '='),
+            headers: headersText === undefined ? server.headers : parseKeyValueLines(headersText, ':'),
         }
     }
 
