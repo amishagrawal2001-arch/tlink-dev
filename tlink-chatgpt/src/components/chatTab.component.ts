@@ -30,6 +30,7 @@ import { extractSuggestedCommandLines } from '../utils/suggestedCommands'
 import { appendCapped } from '../utils/outputCapture'
 import { BAD_DEVICE_LABEL, detectDeviceInfo } from '../utils/deviceDetect'
 import { stepPromptHistory } from '../utils/promptHistory'
+import { buildTerminalAskPrompt, extractLastCommand, readTerminalTail, TerminalAskKind } from '../utils/terminalAsk'
 import { ConversationMeta, ConversationStore, deferredSwitchAction, deviceConversationKey, GENERAL_DEVICE_KEY } from '../utils/conversationStore'
 import { BatchCommandResult, BatchCommandStatus, buildBatchAnalysisPrompt, cleanCapturedOutput, commandFinished } from '../utils/runAll'
 import { applyReasoningEffort, normalizeReasoningEffort, REASONING_EFFORT_LEVELS, supportsReasoningEffort } from '../providers/reasoning'
@@ -1597,6 +1598,45 @@ export class ChatTabComponent extends BaseTabComponent {
             this.draftInputRef.nativeElement.focus()
         }
         this.send()
+    }
+
+    /**
+     * The Generate / Explain command hotkeys. Moves to the terminal they were
+     * pressed in (so to that device's conversation), builds the request from
+     * its selection, last command or recent output, and sends it. While a
+     * reply is still streaming the request waits in the input instead: the
+     * conversation switch is deferred until then too, and sending now would
+     * land in the previous device's conversation.
+     */
+    askAboutTerminal (kind: TerminalAskKind, source?: BaseTerminalTabComponent<any>): void {
+        if (source && source !== this.activeTerminal) {
+            this.pickTerminal(source)
+        }
+        const frontend = (source ?? this.activeTerminal)?.frontend
+        // The scrollback, or (a terminal still starting up has no frontend
+        // yet) the output this tab has recorded for it.
+        const tail = (lines: number) => readTerminalTail(frontend, lines)
+            || (this.terminalOutput || '').split('\n').filter(line => line.trim()).slice(-lines).join('\n')
+        const prompt = buildTerminalAskPrompt(kind, {
+            selection: String(frontend?.getSelection() ?? ''),
+            lastCommand: extractLastCommand(tail(10)),
+            recentOutput: tail(20),
+        })
+        if (!prompt) {
+            this.appendMessage('error', 'No terminal selection, command or output to work from. Select text in a terminal or run a command first.')
+            return
+        }
+        this.draft = prompt
+        const input = this.draftInputRef?.nativeElement
+        if (input) {
+            input.value = prompt
+            input.focus()
+        }
+        if (this.sending) {
+            this.notifications.notice('AI Chat is still answering. Your request is in the input; press Enter to send it.')
+            return
+        }
+        void this.send()
     }
 
     toggleQuickQuestionEditMode (): void {

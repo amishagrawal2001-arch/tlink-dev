@@ -143,10 +143,11 @@ export class AppRootComponent implements OnInit {
         'sftp',
         'ssh',
         'ai-chat',
-        'ai-assistant',
         'tabby-url',
     ]
 
+    // Saved orders are compared after unknown ids are dropped, so this
+    // leaves out 'ai-assistant' (the old second chat, merged into AI Chat).
     private readonly legacyDefaultLeftDockOrder = [
         'profiles',
         'sftp',
@@ -154,7 +155,6 @@ export class AppRootComponent implements OnInit {
         'remote-desktop',
         'ssh',
         'ai-chat',
-        'ai-assistant',
         'tabby-url',
         'share-all-sessions',
         'websocket',
@@ -172,12 +172,14 @@ export class AppRootComponent implements OnInit {
         'ssh',
     ]
 
+    // Compared with the saved group as stored, so it keeps 'ai-assistant'.
     private readonly legacyDefaultLeftDockGroup = [
         'profiles',
         'ai-assistant',
         'tabby-url',
     ]
 
+    // eslint-disable-next-line @typescript-eslint/max-params -- Angular dependency injection
     constructor (
         private hotkeys: HotkeysService,
         private commands: CommandService,
@@ -196,6 +198,7 @@ export class AppRootComponent implements OnInit {
         private workspaceService: WorkspaceService,
         private notifications: NotificationsService,
         private sessionSharing: SessionSharingService,
+        // eslint-disable-next-line @typescript-eslint/default-param-last -- Angular injects every parameter; the default covers no CLI handlers
         @Inject(CLIHandler) @Optional() private cliHandlers: CLIHandler[] = [],
         public licenseSvc: TlinkLicenseService,
         log: LogService,
@@ -308,11 +311,11 @@ export class AppRootComponent implements OnInit {
             this.activeTransfersDropdown.open()
         })
 
-        this.sidePanel.state$.subscribe(state => {
-            this.sidePanelVisible = state.visible
-            this.sidePanelComponent = state.component
-            this.sidePanelWidth = state.width
-            this.sidePanelId = state.id
+        this.sidePanel.state$.subscribe(panelState => {
+            this.sidePanelVisible = panelState.visible
+            this.sidePanelComponent = panelState.component
+            this.sidePanelWidth = panelState.width
+            this.sidePanelId = panelState.id
         })
         this.sidePanel.panels$.subscribe(panels => {
             this.sidePanels = panels.slice().sort((a, b) => a.label.localeCompare(b.label))
@@ -322,12 +325,13 @@ export class AppRootComponent implements OnInit {
             ) ?? null
             this.refreshLeftDockOrder()
         })
-        this.bottomPanel.state$.subscribe(state => {
-            this.bottomPanelVisible = state.visible
-            this.bottomPanelComponent = state.component
-            this.bottomPanelHeight = state.height
-            this.bottomPanelId = state.id
-            this.bottomPanelInputs = state.inputs ?? {}
+        this.bottomPanel.state$.subscribe(panelState => {
+            this.bottomPanelVisible = panelState.visible
+            this.bottomPanelComponent = panelState.component
+            this.bottomPanelHeight = panelState.height
+            this.bottomPanelId = panelState.id
+            // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- panels opened without inputs
+            this.bottomPanelInputs = panelState.inputs ?? {}
         })
         this.bottomPanel.panels$.subscribe(panels => {
             this.bottomPanels = panels
@@ -339,7 +343,9 @@ export class AppRootComponent implements OnInit {
                 this.rightToolbarButtons = await this.getToolbarButtons(true)
             } catch (error: any) {
                 this.logger.warn('Failed to load toolbar buttons', error?.message ?? error)
+                // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- an @Input, may be unset
                 this.leftToolbarButtons = this.leftToolbarButtons ?? []
+                // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- an @Input, may be unset
                 this.rightToolbarButtons = this.rightToolbarButtons ?? []
             }
             this.refreshLeftDockOrder()
@@ -488,6 +494,7 @@ export class AppRootComponent implements OnInit {
         try {
             const electron = require('electron')
             const { ipcRenderer } = electron
+            // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- missing outside Electron
             if (ipcRenderer) {
                 ipcRenderer.send('open-help-window')
             }
@@ -1029,7 +1036,6 @@ export class AppRootComponent implements OnInit {
         const buttons = all
             .filter(x => x.locations?.includes(aboveZero ? CommandLocation.RightToolbar : CommandLocation.LeftToolbar))
             .filter(x => !x.label.toLowerCase().includes('toggle ssh connections sidebar'))
-            .filter(x => !x.label.toLowerCase().includes('ai assistant')) // Filter AI Assistant from toolbar (only in dock)
             .filter(x => !x.label.toLowerCase().includes('open tabby url')) // Filter Open Tabby URL from toolbar (only in dock)
 
         if (!aboveZero) {
@@ -1201,6 +1207,7 @@ export class AppRootComponent implements OnInit {
     private buildLeftDockGroups (): string[][] {
         const groupsValue = this.config.store?.appearance?.leftDockGroups as string[][] | undefined
         const legacyValue = this.config.store?.appearance?.leftDockGroup as string[] | undefined
+        // eslint-disable-next-line @typescript-eslint/init-declarations -- assigned on every branch below
         let rawGroups: string[][]
         if (Array.isArray(groupsValue) && groupsValue.length) {
             rawGroups = groupsValue
@@ -1350,10 +1357,7 @@ export class AppRootComponent implements OnInit {
         let button: HTMLElement | null = null
         let forceGroupDrop = false
         for (const candidate of candidates) {
-            if (!candidate) {
-                continue
-            }
-            if (candidate.closest('.cdk-drag-preview') || candidate.closest('.cdk-drag-placeholder')) {
+            if (candidate.closest('.cdk-drag-preview') ?? candidate.closest('.cdk-drag-placeholder')) {
                 continue
             }
             const match = candidate.closest<HTMLElement>('[data-left-dock-item]')
@@ -1366,9 +1370,6 @@ export class AppRootComponent implements OnInit {
         if (!button) {
             // If user hovers over a grouped capsule (not directly over icon), add into that group.
             for (const candidate of candidates) {
-                if (!candidate) {
-                    continue
-                }
                 const groupEl = candidate.closest<HTMLElement>('[data-left-dock-group]')
                 const groupItemsRaw = groupEl?.dataset.leftDockGroup
                 if (!groupItemsRaw) {
@@ -1515,7 +1516,7 @@ export class AppRootComponent implements OnInit {
 
     isLeftDockItemVisible (item: string): boolean {
         if (item === 'ssh') {
-            return !!(this.sshSidePanel || this.sshSidebarCommand)
+            return !!(this.sshSidePanel ?? this.sshSidebarCommand)
         }
         if (item === 'tabby-url') {
             return !!this.tabbyUrlCommand
@@ -1563,12 +1564,12 @@ export class AppRootComponent implements OnInit {
             case 'remote-desktop':
                 return 'Remote desktop'
             case 'ssh':
+                // eslint-disable-next-line @typescript-eslint/prefer-nullish-coalescing -- an empty label falls back too
                 return this.sshSidePanel?.label || this.sshSidebarCommand?.label || 'SSH sidebar'
             case 'ai-chat':
                 return 'AI Chat'
-            case 'ai-assistant':
-                return 'AI Chat (Ollama / OpenAI / Claude)'
             case 'tabby-url':
+                // eslint-disable-next-line @typescript-eslint/prefer-nullish-coalescing -- an empty label falls back too
                 return this.tabbyUrlCommand?.label || 'Open Tabby URL'
             case 'share-all-sessions':
                 return this.shareAllSessionsInProgress
@@ -1606,9 +1607,6 @@ export class AppRootComponent implements OnInit {
                 break
             case 'ai-chat':
                 void this.openAIChat()
-                break
-            case 'ai-assistant':
-                this.openAIAssistant()
                 break
             case 'tabby-url':
                 if (this.tabbyUrlCommand?.run) {
@@ -1736,6 +1734,7 @@ export class AppRootComponent implements OnInit {
             return
         }
 
+        // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- empty clipboard on some platforms
         const clipboardText = String(this.platform.readClipboard() ?? '').trim()
         const modal = this.ngbModal.open(PromptModalComponent, {
             backdrop: 'static',
@@ -1773,7 +1772,9 @@ export class AppRootComponent implements OnInit {
     }
 
     private async dispatchShareLinkToCLIHandlers (shareUrl: string): Promise<boolean> {
+        // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- optional injection
         const handlers = [...(this.cliHandlers ?? [])]
+            // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- handlers may leave priority unset
             .sort((a, b) => (b.priority ?? 0) - (a.priority ?? 0))
         const event = {
             argv: { _: [shareUrl] },
@@ -1984,7 +1985,7 @@ export class AppRootComponent implements OnInit {
             return
         }
 
-        const upload = uploads[0]
+        const [upload] = uploads
         try {
             const data = await upload.readAll()
             const json = new TextDecoder().decode(data)
@@ -2019,6 +2020,7 @@ export class AppRootComponent implements OnInit {
         const sshProfiles = allProfiles.filter(p => p.type === 'ssh')
 
         const options: SelectorOption<void>[] = sshProfiles.map(p => {
+            // eslint-disable-next-line @typescript-eslint/no-unused-vars -- result is dropped on purpose
             const { result, ...opt } = this.profiles.selectorOptionForProfile(p)
             return {
                 ...opt,
@@ -2051,6 +2053,7 @@ export class AppRootComponent implements OnInit {
             }
         })
 
+        // eslint-disable-next-line @typescript-eslint/no-invalid-void-type -- the options carry no result
         await this.selector.show<void>('Open SFTP', options).catch(() => null)
     }
 
@@ -2063,32 +2066,6 @@ export class AppRootComponent implements OnInit {
             context.tab = tab
         }
         await this.commands.run('tlink-chatgpt:open', context)
-    }
-
-    openAIAssistant (): void {
-        // Open AI Assistant window directly via IPC (not command search)
-        try {
-            const electron = (window as any).require?.('electron')
-                ?? (window as any).nodeRequire?.('electron')
-            const ipcRenderer = electron?.ipcRenderer
-            if (ipcRenderer) {
-                ipcRenderer.send('app:open-ai-assistant-window')
-                return
-            }
-        } catch {
-            // Fallback to command search
-        }
-        this.commands.getCommands(this.buildCommandContext()).then(commands => {
-            const aiAssistantCmd = commands.find(cmd =>
-                cmd.label.toLowerCase() === 'ai assistant' ||
-                cmd.label.toLowerCase().includes('ai assistant'),
-            )
-            if (aiAssistantCmd) {
-                aiAssistantCmd.run()
-            }
-        }).catch((err) => {
-            this.logger.warn('Failed to find AI Assistant command:', err)
-        })
     }
 
     websocketServerRunning = false

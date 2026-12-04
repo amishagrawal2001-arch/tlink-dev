@@ -1,4 +1,4 @@
-import { ConfigProvider } from 'tlink-core'
+import { ConfigProvider, Platform } from 'tlink-core'
 
 // Keep this aligned with the AI Sidebar plugin's default (tlink-ai-assistant).
 // Users commonly run both plugins and are confused when each defaults to a
@@ -10,6 +10,12 @@ const DEFAULT_TEMPERATURE = 0.2
 /** @hidden */
 export class ChatGPTConfigProvider extends ConfigProvider {
     defaults = {
+        // Kept from the AI Assistant plugin, which owned these keys when it had its own chat.
+        hotkeys: {
+            'ai-assistant-toggle': ['Ctrl-Shift-A'],
+            'ai-command-generation': ['Ctrl-Shift-G'],
+            'ai-explain-command': ['Ctrl-Shift-E'],
+        },
         chatgpt: {
             apiKey: '',
             model: DEFAULT_MODEL,
@@ -50,6 +56,16 @@ export class ChatGPTConfigProvider extends ConfigProvider {
                 redactSensitiveData: false,
                 autoAppendRunbookOutput: false,
                 favoriteQuickActionsByVariant: {},
+            },
+        },
+    }
+
+    platformDefaults = {
+        [Platform.macOS]: {
+            hotkeys: {
+                'ai-assistant-toggle': ['⌘-Shift-A'],
+                'ai-command-generation': ['⌘-Shift-G'],
+                'ai-explain-command': ['⌘-Shift-E'],
             },
         },
     }

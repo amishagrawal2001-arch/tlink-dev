@@ -12,7 +12,7 @@ import './styles/ai-assistant.scss';
 import { TranslateService } from './i18n';
 
 // Tlink modules
-import TlinkCorePlugin, { AppService, ConfigService, HostAppService, ToolbarButtonProvider, ConfigProvider, HotkeyProvider, HotkeysService, CLIHandler } from 'tlink-core';
+import TlinkCorePlugin, { AppService, ConfigService, HostAppService, ToolbarButtonProvider, ConfigProvider, CLIHandler } from 'tlink-core';
 import TlinkTerminalPlugin from 'tlink-terminal';
 import { SettingsTabProvider } from 'tlink-settings';
 
@@ -109,12 +109,10 @@ import { ErrorMessageComponent } from './components/common/error-message.compone
 import { DocViewerComponent } from './components/doc-viewer/doc-viewer.component';
 
 // Tlink Integration Providers (enabled for proper integration)
-import { AiToolbarButtonProvider } from './providers/tlink/ai-toolbar-button.provider';
 import { TabbyToolbarButtonProvider } from './providers/tlink/tabby-toolbar-button.provider';
 import { AiSettingsTabProvider } from './providers/tlink/ai-settings-tab.provider';
 import { TabbyServerSettingsTabProvider } from './providers/tlink/tabby-server-settings-tab.provider';
 import { AiConfigProvider } from './providers/tlink/ai-config.provider';
-import { AiHotkeyProvider } from './providers/tlink/ai-hotkey.provider';
 import { AiAssistantCLIHandler } from './cli';
 
 @NgModule({
@@ -190,14 +188,13 @@ import { AiAssistantCLIHandler } from './cli';
         BufferAnalyzerService,
 
 
-        // Tlink Integration Providers
-        // Note: AI Assistant button moved to left dock, but provider still enabled to provide command
-        { provide: ToolbarButtonProvider, useClass: AiToolbarButtonProvider, multi: true },
+        // Tlink Integration Providers. The chat itself is AI Chat (tlink-chatgpt),
+        // which also owns the AI hotkeys; this plugin keeps the AI settings,
+        // the Tabby Server page and the Tabby status dot.
         { provide: ToolbarButtonProvider, useClass: TabbyToolbarButtonProvider, multi: true },
         { provide: SettingsTabProvider, useClass: AiSettingsTabProvider, multi: true },
         { provide: SettingsTabProvider, useClass: TabbyServerSettingsTabProvider, multi: true },
         { provide: ConfigProvider, useClass: AiConfigProvider, multi: true },
-        { provide: HotkeyProvider, useClass: AiHotkeyProvider, multi: true },
         { provide: CLIHandler, useClass: AiAssistantCLIHandler, multi: true },
     ],
     declarations: [
@@ -255,8 +252,6 @@ export default class AiAssistantModule {
         private config: ConfigService,
         private aiService: AiAssistantService,
         private sidebarService: AiSidebarService,
-        private terminalManager: TerminalManagerService,
-        hotkeys: HotkeysService,
         hostApp: HostAppService
     ) {
         console.log('[AiAssistantModule] Module initialized');
@@ -275,93 +270,9 @@ export default class AiAssistantModule {
             });
         });
 
-        // Subscribe to hotkey events
-        hotkeys.hotkey$.subscribe(hotkey => {
-            this.handleHotkey(hotkey);
-        });
-
         hostApp.aiAssistantRequest$.subscribe(() => {
             this.aiService.openChatInterface();
         });
-    }
-
-    /**
-     * Handle hotkey events
-     */
-    private handleHotkey(hotkey: string): void {
-        switch (hotkey) {
-            case 'ai-assistant-toggle':
-                this.aiService.openAssistantWindow();
-                break;
-
-            case 'ai-command-generation':
-                this.handleCommandGeneration();
-                break;
-
-            case 'ai-explain-command':
-                this.handleExplainCommand();
-                break;
-        }
-    }
-
-    /**
-     * Handle command generation hotkey (Ctrl+Shift+G)
-     * 1. Try to get selected text
-     * 2. Try to get last command
-     * 3. Get terminal context
-     * 4. Build prompt and send
-     */
-    private handleCommandGeneration(): void {
-        // 1. Try to get selected text
-        const selectedText = this.terminalManager.getSelectedText();
-
-        // 2. Try to get last command
-        const lastCommand = this.terminalManager.getLastCommand();
-
-        // 3. Get terminal context
-        const context = this.terminalManager.getRecentContext();
-
-        // 4. Build prompt
-        let prompt: string;
-        if (selectedText) {
-            prompt = `Please help me optimize or improve this command:\n\`\`\`\n${selectedText}\n\`\`\``;
-        } else if (lastCommand) {
-            prompt = `Based on the current terminal state, please help me generate the next command needed.\n\nRecently executed command: ${lastCommand}\n\nTerminal context:\n\`\`\`\n${context}\n\`\`\``;
-        } else {
-            prompt = `Please generate the command needed based on the current terminal state.\n\nTerminal context:\n\`\`\`\n${context}\n\`\`\``;
-        }
-
-        // 5. Send message (auto-send)
-        this.sidebarService.sendPresetMessage(prompt, true);
-    }
-
-    /**
-     * Handle command explanation hotkey (Ctrl+Shift+E)
-     * 1. Try to get selected text
-     * 2. Try to get last command
-     * 3. Build prompt and send
-     */
-    private handleExplainCommand(): void {
-        // 1. Try to get selected text
-        const selectedText = this.terminalManager.getSelectedText();
-
-        // 2. Try to get last command
-        const lastCommand = this.terminalManager.getLastCommand();
-
-        // 3. Build prompt
-        let prompt: string;
-        if (selectedText) {
-            prompt = `Please explain in detail what this command does and what each parameter means:\n\`\`\`\n${selectedText}\n\`\`\``;
-        } else if (lastCommand) {
-            prompt = `Please explain in detail what this command does and what each parameter means:\n\`\`\`\n${lastCommand}\n\`\`\``;
-        } else {
-            // Read more context for user selection
-            const context = this.terminalManager.getRecentContext();
-            prompt = `Please explain the recent terminal output:\n\`\`\`\n${context}\n\`\`\``;
-        }
-
-        // 4. Send message (auto-send)
-        this.sidebarService.sendPresetMessage(prompt, true);
     }
 
     static forRoot(): ModuleWithProviders<AiAssistantModule> {
