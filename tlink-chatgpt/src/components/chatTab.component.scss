@@ -670,6 +670,124 @@
         gap: 8px;
     }
 
+    .mcp-server {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        padding: 8px 10px;
+        margin-bottom: 8px;
+        border: 1px solid var(--theme-border, rgba(127, 127, 127, 0.3));
+        border-radius: 6px;
+        --mcp-color: #9aa0a6;
+
+        &[data-state='connected'] { --mcp-color: #2fb344; }
+        &[data-state='connecting'] { --mcp-color: #f59f00; }
+        &[data-state='error'] { --mcp-color: #e03131; }
+    }
+
+    .mcp-server-head {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+
+        .mcp-name {
+            flex: 1 1 140px;
+            min-width: 0;
+        }
+
+        .mcp-transport {
+            flex: 0 0 auto;
+            width: auto;
+        }
+    }
+
+    .mcp-dot {
+        width: 9px;
+        height: 9px;
+        flex-shrink: 0;
+        border-radius: 50%;
+        background: var(--mcp-color);
+    }
+
+    .mcp-mono {
+        font-family: var(--font-monospace, ui-monospace, SFMono-Regular, Menlo, monospace);
+        font-size: 12px;
+    }
+
+    .mcp-status {
+        font-size: 12px;
+        opacity: 0.8;
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+        max-height: 8em;
+        overflow: auto;
+    }
+
+    .mcp-server[data-state='error'] .mcp-status {
+        color: #e03131;
+        opacity: 1;
+    }
+
+    .mcp-chips {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 4px;
+        font-size: 11px;
+    }
+
+    .mcp-chips-label {
+        opacity: 0.75;
+    }
+
+    .mcp-chip {
+        padding: 1px 7px;
+        border-radius: 999px;
+        border: 1px solid var(--theme-border, rgba(127, 127, 127, 0.35));
+        font-family: var(--font-monospace, ui-monospace, SFMono-Regular, Menlo, monospace);
+
+        &.approved {
+            border-color: rgba(47, 179, 68, 0.6);
+        }
+    }
+
+    .mcp-chip-remove {
+        margin-left: 4px;
+        padding: 0;
+        border: 0;
+        background: none;
+        color: inherit;
+        cursor: pointer;
+        opacity: 0.7;
+
+        &:hover {
+            opacity: 1;
+        }
+    }
+
+    .mcp-actions {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 8px;
+    }
+
+    .mcp-remove {
+        color: #e03131;
+    }
+
+    .mcp-import {
+        display: flex;
+        flex-direction: column;
+        align-items: flex-start;
+        gap: 6px;
+        margin-top: 6px;
+
+        textarea {
+            width: 100%;
+        }
+    }
+
     .settings-card.full-width {
         grid-column: 1 / -1;
     }

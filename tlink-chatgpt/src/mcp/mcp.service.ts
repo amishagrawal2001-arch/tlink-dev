@@ -1,0 +1,245 @@
+import { Injectable, NgZone } from '@angular/core'
+import { BehaviorSubject } from 'rxjs'
+import { ConfigService } from 'tlink-core'
+
+import { McpClient } from './client'
+import { normalizeMcpServers } from './config'
+import { describeMcpTool, MCP_TOOLS_MAX, mcpServerSlug, mcpToolName, toParametersSchema } from './tools'
+import { HttpTransport, McpTransport, StdioTransport } from './transports'
+import { McpCallResult, McpServerConfig, McpTool } from './types'
+
+export interface McpServerStatus {
+    state: 'off' | 'connecting' | 'connected' | 'error'
+    tools: McpTool[]
+    /** "name version" the server reported. */
+    serverName?: string
+    error?: string
+}
+
+/** A tool definition in the OpenAI function shape the agent loop uses. */
+export interface McpToolDefinition {
+    type: 'function'
+    'function': { name: string, description: string, parameters: Record<string, any> }
+}
+
+interface Connection {
+    /** What the connection was made from; a change means reconnect. */
+    key: string
+    client?: McpClient
+    transport?: McpTransport
+    ready?: Promise<void>
+}
+
+/** What to reconnect on: how the server runs, not its name or approvals. */
+const connectionKey = (server: McpServerConfig): string => JSON.stringify(server.transport === 'stdio'
+    ? [server.transport, server.command, server.env]
+    : [server.transport, server.url, server.headers])
+
+/**
+ * AI Chat's MCP servers: one connection per enabled server, opened when an
+ * agent run (or Test in settings) needs it, kept while it lasts, and closed
+ * when its settings change, it's turned off, or the window closes.
+ */
+@Injectable({ providedIn: 'root' })
+export class McpService {
+    readonly status$ = new BehaviorSubject<Record<string, McpServerStatus>>({})
+    private connections = new Map<string, Connection>()
+    /** Model-facing tool name → server and tool. */
+    private toolIndex = new Map<string, { serverId: string, tool: McpTool }>()
+
+    constructor (
+        private config: ConfigService,
+        private zone: NgZone,
+    ) {
+        window.addEventListener('beforeunload', () => this.killAll())
+    }
+
+    getServers (): McpServerConfig[] {
+        return normalizeMcpServers(this.config.store?.chatgpt?.mcp?.servers)
+    }
+
+    /** Save the list and drop connections that no longer match it. */
+    saveServers (servers: McpServerConfig[]): void {
+        const store = this.config.store.chatgpt
+        store.mcp ??= {}
+        store.mcp.servers = normalizeMcpServers(servers)
+        this.config.save()
+        this.sync()
+    }
+
+    statusOf (serverId: string): McpServerStatus {
+        return this.status$.value[serverId] ?? { state: 'off', tools: [] }
+    }
+
+    get hasEnabledServers (): boolean {
+        return this.getServers().some(server => server.enabled)
+    }
+
+    /** Connect every enabled server (in parallel); returns the ones that failed. */
+    async prepare (): Promise<{ server: string, error: string }[]> {
+        this.sync()
+        const servers = this.getServers().filter(server => server.enabled)
+        const results = await Promise.all(servers.map(async server => {
+            const status = await this.connect(server.id)
+            return status.state === 'error' ? { server: server.name, error: status.error ?? 'unknown error' } : null
+        }))
+        return results.filter((item): item is { server: string, error: string } => !!item)
+    }
+
+    /** Connect one server (or reuse its connection) and list its tools. */
+    async connect (serverId: string, force = false): Promise<McpServerStatus> {
+        const server = this.getServers().find(item => item.id === serverId)
+        if (!server) {
+            return { state: 'off', tools: [] }
+        }
+        const key = connectionKey(server)
+        let connection = this.connections.get(serverId)
+        if (connection && (force || connection.key !== key || connection.client?.closed)) {
+            await this.disconnect(serverId)
+            connection = undefined
+        }
+        if (!connection) {
+            connection = { key }
+            this.connections.set(serverId, connection)
+            connection.ready = this.open(server, connection)
+        }
+        try {
+            await connection.ready
+        } catch {
+            // open() recorded the error in the status.
+        }
+        return this.statusOf(serverId)
+    }
+
+    async disconnect (serverId: string): Promise<void> {
+        const connection = this.connections.get(serverId)
+        this.connections.delete(serverId)
+        this.setStatus(serverId, { state: 'off', tools: [] })
+        await connection?.client?.close().catch(() => null)
+    }
+
+    /** Tool definitions for the connected servers' tools (capped at MCP_TOOLS_MAX). */
+    toolDefinitions (): McpToolDefinition[] {
+        this.toolIndex.clear()
+        const definitions: McpToolDefinition[] = []
+        for (const server of this.getServers()) {
+            // Undefined until the server is first connected.
+            const status = this.status$.value[server.id] as McpServerStatus | undefined
+            if (!server.enabled || status?.state !== 'connected') {
+                continue
+            }
+            const slug = mcpServerSlug(server.name)
+            for (const tool of status.tools) {
+                if (definitions.length >= MCP_TOOLS_MAX) {
+                    return definitions
+                }
+                const name = mcpToolName(slug, tool.name)
+                if (this.toolIndex.has(name)) {
+                    continue
+                }
+                this.toolIndex.set(name, { serverId: server.id, tool })
+                definitions.push({
+                    type: 'function',
+                    'function': { name, description: describeMcpTool(server.name, tool), parameters: toParametersSchema(tool.inputSchema) },
+                })
+            }
+        }
+        return definitions
+    }
+
+    /** Model-facing names from the last toolDefinitions(). */
+    toolNames (): string[] {
+        return [...this.toolIndex.keys()]
+    }
+
+    /** The server and tool behind a model-facing name (from the last toolDefinitions()). */
+    resolveTool (name: string): { server: McpServerConfig, tool: McpTool } | null {
+        const entry = this.toolIndex.get(name)
+        const server = entry && this.getServers().find(item => item.id === entry.serverId)
+        return entry && server ? { server, tool: entry.tool } : null
+    }
+
+    async callTool (serverId: string, call: { tool: string, args: Record<string, any>, shouldCancel?: () => boolean }): Promise<McpCallResult> {
+        await this.connect(serverId)
+        const client = this.connections.get(serverId)?.client
+        if (!client || client.closed) {
+            throw new Error(this.statusOf(serverId).error ?? 'The MCP server is not connected.')
+        }
+        return client.callTool(call.tool, call.args, { shouldCancel: call.shouldCancel })
+    }
+
+    /** "Always allow" from the approval prompt: this tool runs without asking from now on. */
+    allowAlways (serverId: string, toolName: string): void {
+        const servers = this.getServers().map(server => server.id === serverId
+            ? { ...server, autoApprove: [...new Set([...server.autoApprove, toolName])] }
+            : server)
+        this.saveServers(servers)
+    }
+
+    /** Close connections whose server was removed, turned off or changed how it runs. */
+    sync (): void {
+        const servers = new Map(this.getServers().map(server => [server.id, server]))
+        for (const [id, connection] of [...this.connections]) {
+            const server = servers.get(id)
+            if (!server?.enabled || connectionKey(server) !== connection.key) {
+                void this.disconnect(id)
+            }
+        }
+        const kept = Object.entries(this.status$.value).filter(([id]) => servers.has(id))
+        if (kept.length !== Object.keys(this.status$.value).length) {
+            this.zone.run(() => this.status$.next(Object.fromEntries(kept)))
+        }
+    }
+
+    private async open (server: McpServerConfig, connection: Connection): Promise<void> {
+        this.setStatus(server.id, { state: 'connecting', tools: [] })
+        try {
+            if (server.transport === 'stdio' && !server.command) {
+                throw new Error('No command set.')
+            }
+            if (server.transport === 'http' && !server.url) {
+                throw new Error('No URL set.')
+            }
+            const transport = server.transport === 'stdio'
+                ? new StdioTransport({ command: server.command, env: server.env })
+                : new HttpTransport({ url: server.url, headers: server.headers })
+            const client = new McpClient(transport)
+            connection.transport = transport
+            connection.client = client
+            client.onClose = reason => {
+                if (this.connections.get(server.id) === connection) {
+                    this.connections.delete(server.id)
+                    this.setStatus(server.id, { state: 'error', tools: [], error: `Disconnected (${reason}).` })
+                }
+            }
+            client.onToolsChanged = () => {
+                client.listTools()
+                    .then(tools => this.setStatus(server.id, { ...this.statusOf(server.id), tools }))
+                    .catch(() => null)
+            }
+            // A first `npx -y …` downloads the package, so allow time.
+            await client.connect(90_000)
+            const tools = await client.listTools()
+            this.setStatus(server.id, { state: 'connected', tools, serverName: client.serverName })
+        } catch (error) {
+            if (this.connections.get(server.id) === connection) {
+                this.connections.delete(server.id)
+            }
+            this.setStatus(server.id, { state: 'error', tools: [], error: error instanceof Error ? error.message : String(error) })
+            throw error
+        }
+    }
+
+    private setStatus (serverId: string, status: McpServerStatus): void {
+        this.zone.run(() => this.status$.next({ ...this.status$.value, [serverId]: status }))
+    }
+
+    private killAll (): void {
+        for (const connection of this.connections.values()) {
+            if (connection.transport instanceof StdioTransport) {
+                connection.transport.killNow()
+            }
+        }
+        this.connections.clear()
+    }
+}

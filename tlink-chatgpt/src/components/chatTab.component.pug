@@ -201,6 +201,15 @@
             [attr.tabindex]="activeSettingsTab === 'shortcuts' ? 0 : -1",
             (click)="activeSettingsTab = 'shortcuts'")
             span Shortcuts
+        button.chat-settings-tab(
+            type='button',
+            role='tab',
+            [class.active]="activeSettingsTab === 'mcp'",
+            [attr.aria-selected]="activeSettingsTab === 'mcp'",
+            [attr.aria-controls]="'chat-settings-panel-mcp'",
+            [attr.tabindex]="activeSettingsTab === 'mcp' ? 0 : -1",
+            (click)="activeSettingsTab = 'mcp'")
+            span MCP
     .settings-columns
         .settings-card(*ngIf="activeSettingsTab === 'provider'")
             .section-heading
@@ -680,12 +689,90 @@
                     .terminal-actions
                         button.btn.btn-ghost.btn-sm(type='button', (click)='addQuickQuestion()') Add question
                         button.btn.btn-ghost.btn-sm(type='button', (click)='resetQuickQuestions()') Reset defaults
+        //- MCP servers: tools Agent mode can call. Fields save as you leave
+            them (like Shortcuts), so this tab has no Save footer.
+        .settings-card(*ngIf="activeSettingsTab === 'mcp'", id='chat-settings-panel-mcp')
+            .section-heading
+                span MCP servers
+                span.section-hint Tools from Model Context Protocol servers, for Agent mode
+            .form-text.text-danger.full(*ngIf='!agentForm.enabled && mcpServers.length') Agent mode is off (Provider tab), so these tools aren't offered to the model.
+            .mcp-server(*ngFor='let server of mcpServers; trackBy: trackMcpServer', [attr.data-state]='mcpStatusOf(server).state')
+                .mcp-server-head
+                    span.mcp-dot([title]='mcpStatusText(server)')
+                    input.form-control.mcp-name(
+                        type='text',
+                        [(ngModel)]='server.name',
+                        (change)='onMcpServerChange()',
+                        placeholder='Name',
+                        title='Short name; tools appear to the model as mcp__<name>__<tool>'
+                    )
+                    select.form-control.mcp-transport([(ngModel)]='server.transport', (change)='onMcpServerChange()')
+                        option(value='stdio') Command
+                        option(value='http') URL
+                    label.inline-switch(title='Use this server')
+                        input(type='checkbox', [(ngModel)]='server.enabled', (change)='onMcpServerChange()')
+                        span.inline-switch-slider
+                ng-container(*ngIf='server.transport === "stdio"')
+                    input.form-control.mcp-mono(
+                        type='text',
+                        [(ngModel)]='server.command',
+                        (change)='onMcpServerChange()',
+                        placeholder='npx -y @modelcontextprotocol/server-filesystem ~/projects'
+                    )
+                    textarea.form-control.mcp-mono(
+                        rows='2',
+                        [(ngModel)]='mcpEnvText[server.id]',
+                        (change)='onMcpServerChange()',
+                        placeholder='Environment (optional), one KEY=value per line'
+                    )
+                ng-container(*ngIf='server.transport === "http"')
+                    input.form-control.mcp-mono(
+                        type='text',
+                        [(ngModel)]='server.url',
+                        (change)='onMcpServerChange()',
+                        placeholder='http://localhost:8000/mcp'
+                    )
+                    textarea.form-control.mcp-mono(
+                        rows='2',
+                        [(ngModel)]='mcpHeadersText[server.id]',
+                        (change)='onMcpServerChange()',
+                        placeholder='Headers (optional), one "Name: value" per line, e.g. Authorization: Bearer …'
+                    )
+                .mcp-status {{ mcpStatusText(server) }}
+                .mcp-chips(*ngIf='mcpStatusOf(server).tools.length')
+                    span.mcp-chip(*ngFor='let tool of mcpStatusOf(server).tools', [title]='tool.description || tool.name') {{ tool.name }}
+                .mcp-chips(*ngIf='server.autoApprove.length')
+                    span.mcp-chips-label Always allowed:
+                    span.mcp-chip.approved(*ngFor='let tool of server.autoApprove')
+                        | {{ tool }}
+                        button.mcp-chip-remove(type='button', (click)='removeMcpAutoApprove(server, tool)', title='Ask again before running it') ×
+                .mcp-actions
+                    button.btn.btn-sm.btn-secondary(
+                        type='button',
+                        (click)='testMcpServer(server)',
+                        [disabled]='mcpStatusOf(server).state === "connecting"'
+                    ) {{ mcpStatusOf(server).state === 'connected' ? 'Reconnect' : 'Test connection' }}
+                    button.btn.btn-sm.btn-link.mcp-remove(type='button', (click)='removeMcpServer(server)') Remove
+            .mcp-actions
+                button.btn.btn-sm.btn-secondary(type='button', (click)='addMcpServer()') Add server
+                button.btn.btn-sm.btn-link(type='button', (click)='mcpImportOpen = !mcpImportOpen') Paste JSON config…
+            .mcp-import(*ngIf='mcpImportOpen')
+                textarea.form-control.mcp-mono(
+                    rows='6',
+                    [(ngModel)]='mcpImportText',
+                    placeholder='{ "mcpServers": { "files": { "command": "npx", "args": ["-y", "@modelcontextprotocol/server-filesystem", "/Users/me/projects"] } } }'
+                )
+                button.btn.btn-sm.btn-secondary(type='button', (click)='importMcpJson()', [disabled]='!mcpImportText.trim()') Import
+            .form-text(*ngIf='mcpImportMessage') {{ mcpImportMessage }}
+            .form-text.full
+                | Each tool call asks first; "Always allow this tool" skips the prompt for that tool.
+                | Command servers run on this computer with your permissions: add only servers you trust.
     //- Persistent footer. One Save button whose target depends on the
-        active tab. Shortcuts auto-saves, so the footer stays hidden
-        there. Discard reverts the current tab's fields to the last
+        active tab. Shortcuts and MCP auto-save, so the footer stays
+        hidden there. Discard reverts the current tab's fields to the last
         saved baseline — safer than hoping the user remembers to save
         before switching tabs.
-    .chat-settings-footer(*ngIf="activeSettingsTab !== 'shortcuts'")
+    .chat-settings-footer(*ngIf="activeSettingsTab !== 'shortcuts' && activeSettingsTab !== 'mcp'")
         span.chat-settings-footer-status(*ngIf='activeTabDirty') Unsaved changes
         span.chat-settings-footer-status.is-clean(*ngIf='!activeTabDirty') All changes saved
         .chat-settings-footer-actions

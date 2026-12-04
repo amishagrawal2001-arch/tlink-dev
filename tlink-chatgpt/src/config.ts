@@ -17,6 +17,10 @@ export class ChatGPTConfigProvider extends ConfigProvider {
             'ai-explain-command': ['Ctrl-Shift-E'],
         },
         chatgpt: {
+            // MCP servers whose tools Agent mode can use (Settings → MCP).
+            mcp: {
+                servers: [],
+            },
             apiKey: '',
             model: DEFAULT_MODEL,
             baseUrl: 'http://localhost:11434/v1',

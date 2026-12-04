@@ -108,8 +108,14 @@ export function describeAgentToolCall (name: string, args: Record<string, unknow
             return { text: `Connect to ${stringArg(args, 'target', 'host') || 'host'}` }
         case 'disconnect_connection':
             return { text: args.all === true ? 'Disconnect all sessions' : `Disconnect ${stringArg(args, 'target') || 'active session'}` }
-        default:
+        default: {
+            // mcp__<server>__<tool>: a tool from one of the user's MCP servers.
+            const mcp = /^mcp__([^_].*?)__(.+)$/.exec(name)
+            if (mcp) {
+                return { text: `MCP ${mcp[1]}: ${mcp[2]}` }
+            }
             return { text: `Call ${name || 'tool'}` }
+        }
     }
 }
 

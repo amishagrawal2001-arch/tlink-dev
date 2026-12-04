@@ -1,0 +1,149 @@
+import { mcpServerSlug } from './tools'
+import { McpServerConfig } from './types'
+
+const SAFE_ARG = /^[A-Za-z0-9_\-./:=@%+,]+$/
+
+/** One argument for the shell that runs a stdio server's command line. */
+export function quoteShellArg (arg: string, windows = process.platform === 'win32'): string {
+    if (arg && SAFE_ARG.test(arg)) {
+        return arg
+    }
+    return windows ? `"${arg.replace(/"/g, '""')}"` : `'${arg.replace(/'/g, '\'\\\'\'')}'`
+}
+
+const newId = (): string => `mcp-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
+
+const stringRecord = (value: unknown): Record<string, string> => {
+    const out: Record<string, string> = {}
+    if (value && typeof value === 'object' && !Array.isArray(value)) {
+        for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+            if (key.trim() && (typeof item === 'string' || typeof item === 'number' || typeof item === 'boolean')) {
+                out[key.trim()] = String(item)
+            }
+        }
+    }
+    return out
+}
+
+/** Server names become part of tool names, so they must differ once slugged. */
+export function dedupeNames (servers: McpServerConfig[]): McpServerConfig[] {
+    const used = new Set<string>()
+    return servers.map(server => {
+        let { name } = server
+        for (let n = 2; used.has(mcpServerSlug(name)); n++) {
+            name = `${server.name}-${n}`
+        }
+        used.add(mcpServerSlug(name))
+        return name === server.name ? server : { ...server, name }
+    })
+}
+
+/** A saved server as a complete config (fills defaults, drops junk). */
+export function normalizeMcpServer (raw: Partial<McpServerConfig> | null | undefined): McpServerConfig | null {
+    if (!raw || typeof raw !== 'object') {
+        return null
+    }
+    const name = String(raw.name ?? '').trim()
+    if (!name) {
+        return null
+    }
+    return {
+        id: String(raw.id ?? '').trim() || newId(),
+        name,
+        enabled: raw.enabled !== false,
+        transport: raw.transport === 'http' ? 'http' : 'stdio',
+        command: String(raw.command ?? '').trim(),
+        env: stringRecord(raw.env),
+        url: String(raw.url ?? '').trim(),
+        headers: stringRecord(raw.headers),
+        autoApprove: Array.isArray(raw.autoApprove) ? [...new Set(raw.autoApprove.map(String).filter(Boolean))] : [],
+    }
+}
+
+export function normalizeMcpServers (raw: unknown): McpServerConfig[] {
+    const servers = (Array.isArray(raw) ? raw : [])
+        .map(item => normalizeMcpServer(item as Partial<McpServerConfig>))
+        .filter((item): item is McpServerConfig => !!item)
+    return dedupeNames(servers)
+}
+
+/** "KEY=value" lines (env) or "Name: value" lines (headers) ⇄ records, for the settings text areas. */
+export function parseKeyValueLines (text: string, separator: '=' | ':'): Record<string, string> {
+    const out: Record<string, string> = {}
+    for (const line of text.split('\n')) {
+        const at = line.indexOf(separator)
+        if (at > 0) {
+            const key = line.slice(0, at).trim()
+            if (key) {
+                out[key] = line.slice(at + 1).trim()
+            }
+        }
+    }
+    return out
+}
+
+export function formatKeyValueLines (record: Record<string, string>, separator: '=' | ':'): string {
+    return Object.entries(record).map(([key, value]) => separator === '=' ? `${key}=${value}` : `${key}: ${value}`).join('\n')
+}
+
+function parseJson (text: string): any {
+    try {
+        return JSON.parse(text)
+    } catch (error) {
+        throw new Error(`Not valid JSON: ${error instanceof Error ? error.message : String(error)}`)
+    }
+}
+
+/**
+ * Servers from the `mcpServers` JSON that Claude Desktop, Cursor and others
+ * use (VS Code's `servers` and a bare name → server map work too):
+ * { "mcpServers": { "files": { "command": "npx", "args": [...], "env": {...} },
+ *                   "remote": { "url": "https://…/mcp", "headers": {...} } } }
+ */
+export function importMcpServersJson (text: string, windows = process.platform === 'win32'): { servers: McpServerConfig[], warnings: string[] } {
+    const parsed = parseJson(text)
+    const map = parsed?.mcpServers ?? parsed?.servers ?? parsed
+    if (!map || typeof map !== 'object' || Array.isArray(map)) {
+        throw new Error('Expected an object like { "mcpServers": { "name": { "command": "…" } } }.')
+    }
+    const servers: McpServerConfig[] = []
+    const warnings: string[] = []
+    for (const [name, entry] of Object.entries(map as Record<string, any>)) {
+        if (!entry || typeof entry !== 'object') {
+            warnings.push(`${name}: skipped (not an object).`)
+            continue
+        }
+        if (typeof entry.command === 'string' && entry.command.trim()) {
+            const args = Array.isArray(entry.args) ? entry.args.map(String) : []
+            servers.push({
+                id: newId(),
+                name,
+                enabled: entry.disabled !== true,
+                transport: 'stdio',
+                command: [entry.command.trim(), ...args].map(arg => quoteShellArg(arg, windows)).join(' '),
+                env: stringRecord(entry.env),
+                url: '',
+                headers: {},
+                autoApprove: Array.isArray(entry.autoApprove) ? entry.autoApprove.map(String) : [],
+            })
+        } else if (typeof entry.url === 'string' && entry.url.trim()) {
+            if (entry.type === 'sse' || /\/sse\/?$/.test(entry.url.trim())) {
+                warnings.push(`${name}: uses the older SSE transport, which AI Chat doesn't support; it's added, but may not connect.`)
+            }
+            servers.push({
+                id: newId(),
+                name,
+                enabled: entry.disabled !== true,
+                transport: 'http',
+                command: '',
+                env: {},
+                url: entry.url.trim(),
+                headers: stringRecord(entry.headers),
+                autoApprove: Array.isArray(entry.autoApprove) ? entry.autoApprove.map(String) : [],
+            })
+        } else {
+            warnings.push(`${name}: skipped (needs "command" or "url").`)
+        }
+    }
+    return { servers, warnings }
+}

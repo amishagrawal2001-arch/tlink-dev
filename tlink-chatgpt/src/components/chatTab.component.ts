@@ -31,6 +31,10 @@ import { appendCapped } from '../utils/outputCapture'
 import { BAD_DEVICE_LABEL, detectDeviceInfo } from '../utils/deviceDetect'
 import { stepPromptHistory } from '../utils/promptHistory'
 import { buildTerminalAskPrompt, extractLastCommand, readTerminalTail, TerminalAskKind } from '../utils/terminalAsk'
+import { McpServerStatus, McpService } from '../mcp/mcp.service'
+import { dedupeNames, formatKeyValueLines, importMcpServersJson, parseKeyValueLines } from '../mcp/config'
+import { formatMcpResult, isMcpToolName } from '../mcp/tools'
+import { McpServerConfig, McpTool } from '../mcp/types'
 import { ConversationMeta, ConversationStore, deferredSwitchAction, deviceConversationKey, GENERAL_DEVICE_KEY } from '../utils/conversationStore'
 import { BatchCommandResult, BatchCommandStatus, buildBatchAnalysisPrompt, cleanCapturedOutput, commandFinished } from '../utils/runAll'
 import { applyReasoningEffort, normalizeReasoningEffort, REASONING_EFFORT_LEVELS, supportsReasoningEffort } from '../providers/reasoning'
@@ -1117,7 +1121,7 @@ export class ChatTabComponent extends BaseTabComponent {
     // Which tab the settings drawer shows. Lets the three cards
     // (AI Provider / Network Context / Quick Questions) coexist without
     // the user scrolling through all of them to find the one they want.
-    activeSettingsTab: 'provider' | 'context' | 'shortcuts' = 'provider'
+    activeSettingsTab: 'provider' | 'context' | 'shortcuts' | 'mcp' = 'provider'
     // Dirty-tracking baselines. JSON snapshot of the form at the last
     // save (or at open). The footer bar + per-tab dot indicator compare
     // the current form against this baseline to detect unsaved edits.
@@ -1307,6 +1311,7 @@ export class ChatTabComponent extends BaseTabComponent {
         private passwordStorage: PasswordStorageService,
         private sanitizer: DomSanitizer,
         private hostElement: ElementRef<HTMLElement>,
+        private mcp: McpService,
         injector: Injector,
     ) {
         super(injector)
@@ -1503,6 +1508,10 @@ export class ChatTabComponent extends BaseTabComponent {
 
     ngOnInit (): void {
         this.setupTerminalTracking()
+        this.loadMcpServers()
+        this.subscribeUntilDestroyed(this.mcp.status$, status => {
+            this.mcpStatus = status
+        })
         if (this.config.store) {
             this.initializeFromConfig()
         } else {
@@ -2147,7 +2156,7 @@ export class ChatTabComponent extends BaseTabComponent {
 
     // Arrow-key tab navigation per WAI-ARIA tabs pattern.
     onTabKeydown (event: KeyboardEvent): void {
-        const order: Array<'provider' | 'context' | 'shortcuts'> = ['provider', 'context', 'shortcuts']
+        const order: Array<'provider' | 'context' | 'shortcuts' | 'mcp'> = ['provider', 'context', 'shortcuts', 'mcp']
         const current = order.indexOf(this.activeSettingsTab)
         let next = current
         if (event.key === 'ArrowRight') {
@@ -3883,6 +3892,10 @@ export class ChatTabComponent extends BaseTabComponent {
     }
 
     private getAgentToolDefinitions (): OpenAiToolDefinition[] {
+        return [...this.builtinAgentToolDefinitions(), ...this.mcp.toolDefinitions()]
+    }
+
+    private builtinAgentToolDefinitions (): OpenAiToolDefinition[] {
         return [
             {
                 type: 'function',
@@ -4052,12 +4065,17 @@ export class ChatTabComponent extends BaseTabComponent {
     ): Promise<string | null> {
         const redactor = this.getRedactor(settings)
         const systemPrompt = this.buildEffectiveSystemPrompt(settings.systemPrompt, redactor)
+        // The enabled MCP servers' tools join this run's (connecting them first).
+        const mcpProblems = this.mcp.hasEnabledServers ? await this.mcp.prepare() : []
         const wire = settings.provider === 'anthropic'
             ? this.anthropicAgentWire(settings, systemPrompt, redactor)
             : this.openAiAgentWire(settings, systemPrompt, redactor)
         const { messages } = wire
         const { maxRounds } = this.normalizeAgentSettings(this.agentForm)
         const progress: AgentRunProgress = { trail: { plan: [], steps: [] }, onTrail }
+        for (const problem of mcpProblems) {
+            progress.trail.steps.push({ text: `MCP server ${problem.server} unavailable`, status: 'failed', detail: stepDetail(problem.error.split('\n')[0]) })
+        }
         onTrail?.(progress.trail)
 
         let latestAssistantText = ''
@@ -4387,7 +4405,7 @@ export class ChatTabComponent extends BaseTabComponent {
      * JSON object (see parseWholeReplyToolCall). Returns null otherwise.
      */
     private recoverInlineToolCall (text: string): any | null {
-        const call = parseWholeReplyToolCall(text, ChatTabComponent.KNOWN_AGENT_TOOLS)
+        const call = parseWholeReplyToolCall(text, new Set([...ChatTabComponent.KNOWN_AGENT_TOOLS, ...this.mcp.toolNames()]))
         if (!call) {
             return null
         }
@@ -4429,6 +4447,9 @@ export class ChatTabComponent extends BaseTabComponent {
                         summary: typeof args.summary === 'string' ? args.summary : '',
                     }
                 default:
+                    if (isMcpToolName(toolName)) {
+                        return await this.agentToolMcpCall(toolName, args)
+                    }
                     return {
                         ok: false,
                         message: `Unsupported tool: ${toolName || 'unknown'}`,
@@ -4439,6 +4460,169 @@ export class ChatTabComponent extends BaseTabComponent {
                 ok: false,
                 message: error instanceof Error ? error.message : String(error),
             }
+        }
+    }
+
+    /** A tool from one of the user's MCP servers (Settings → MCP). Asks first unless "Always allow"ed. */
+    private async agentToolMcpCall (name: string, args: Record<string, any>): Promise<AgentToolExecutionResult> {
+        const resolved = this.mcp.resolveTool(name)
+        if (!resolved) {
+            return { ok: false, message: `Unknown MCP tool: ${name}. Its server may have been turned off or removed.` }
+        }
+        const { server, tool } = resolved
+        if (!server.autoApprove.includes(tool.name)) {
+            const choice = await this.confirmMcpCall(server, tool, args)
+            if (choice === 'cancel') {
+                return { ok: false, message: `The user declined to run the MCP tool ${tool.name} (${server.name}).`, data: { server: server.name, tool: tool.name, mode: 'declined' } }
+            }
+            if (choice === 'always') {
+                this.mcp.allowAlways(server.id, tool.name)
+                this.loadMcpServers()
+            }
+        }
+        this.addActivity('info', `MCP tool: ${server.name} / ${tool.name}`, trimMiddle(JSON.stringify(args), 400))
+        try {
+            const result = await this.mcp.callTool(server.id, { tool: tool.name, args, shouldCancel: () => this.isAgentRunCancelled() })
+            const output = formatMcpResult(result)
+            const firstLine = output.split('\n').find(line => line.trim())?.trim() ?? ''
+            return {
+                ok: !result.isError,
+                message: result.isError ? `The tool reported an error: ${trimMiddle(firstLine, 300)}` : trimMiddle(firstLine || 'Done.', 300),
+                data: { server: server.name, tool: tool.name, output: trimMiddle(output, AGENT_TOOL_RESULT_MAX_CHARS - 1500) },
+            }
+        } catch (error) {
+            return { ok: false, message: `The MCP call failed: ${error instanceof Error ? error.message : String(error)}` }
+        }
+    }
+
+    private async confirmMcpCall (server: McpServerConfig, tool: McpTool, args: Record<string, any>): Promise<'run' | 'always' | 'cancel'> {
+        let argsText = '{}'
+        try {
+            argsText = JSON.stringify(args, null, 2)
+        } catch {
+            argsText = String(args)
+        }
+        const hints = tool.annotations ?? {}
+        const detail = [`Server: ${server.name} (${server.transport === 'stdio' ? 'runs on this computer' : server.url})`]
+        const description = (tool.description ?? '').trim().split('\n')[0]
+        if (description) {
+            detail.push(`Tool: ${trimMiddle(description, 300)}`)
+        }
+        if (hints.readOnlyHint === true) {
+            detail.push('The server marks this tool read-only.')
+        } else if (hints.destructiveHint === true) {
+            detail.push('The server marks this tool as able to change or delete data.')
+        }
+        detail.push('', 'Arguments:', trimMiddle(argsText, 2000))
+        const response = await this.platform.showMessageBox({
+            type: 'warning',
+            message: `Run the MCP tool "${tool.name}"?`,
+            detail: detail.join('\n'),
+            buttons: ['Run', 'Always allow this tool', 'Cancel'],
+            defaultId: 0,
+            cancelId: 2,
+        })
+        return response.response === 0 ? 'run' : response.response === 1 ? 'always' : 'cancel'
+    }
+
+    // --- Settings → MCP ---------------------------------------------------
+
+    mcpServers: McpServerConfig[] = []
+    mcpStatus: Record<string, McpServerStatus> = {}
+    /** The env / headers text areas, per server id. */
+    mcpEnvText: Record<string, string> = {}
+    mcpHeadersText: Record<string, string> = {}
+    mcpImportOpen = false
+    mcpImportText = ''
+    mcpImportMessage = ''
+
+    mcpStatusOf (server: McpServerConfig): McpServerStatus {
+        return this.mcpStatus[server.id] ?? { state: 'off', tools: [] }
+    }
+
+    mcpStatusText (server: McpServerConfig): string {
+        const status = this.mcpStatusOf(server)
+        switch (status.state) {
+            case 'connecting':
+                return 'Connecting…'
+            case 'connected':
+                return `Connected${status.serverName ? ` to ${status.serverName}` : ''}: ${status.tools.length} tool${status.tools.length === 1 ? '' : 's'}`
+            case 'error':
+                return status.error ?? 'Error'
+            default:
+                return server.enabled ? 'Not connected yet: connects when Agent mode first needs it, or use Test.' : 'Off'
+        }
+    }
+
+    trackMcpServer (_index: number, server: McpServerConfig): string {
+        return server.id
+    }
+
+    private loadMcpServers (): void {
+        this.mcpServers = this.mcp.getServers()
+        for (const server of this.mcpServers) {
+            this.mcpEnvText[server.id] = formatKeyValueLines(server.env, '=')
+            this.mcpHeadersText[server.id] = formatKeyValueLines(server.headers, ':')
+        }
+    }
+
+    /** Fields auto-save (like Shortcuts); a server whose name was cleared keeps a placeholder name. */
+    onMcpServerChange (): void {
+        const servers = this.mcpServers.map(server => ({
+            ...server,
+            name: server.name.trim() || 'server',
+            env: parseKeyValueLines(this.mcpEnvText[server.id] ?? '', '='),
+            headers: parseKeyValueLines(this.mcpHeadersText[server.id] ?? '', ':'),
+        }))
+        this.mcp.saveServers(servers)
+        this.loadMcpServers()
+    }
+
+    addMcpServer (): void {
+        const [server] = dedupeNames([...this.mcpServers, {
+            id: `mcp-${Date.now().toString(36)}`,
+            name: 'server',
+            enabled: true,
+            transport: 'stdio',
+            command: '',
+            env: {},
+            url: '',
+            headers: {},
+            autoApprove: [],
+        }]).slice(-1)
+        this.mcpServers = [...this.mcpServers, server]
+        this.onMcpServerChange()
+    }
+
+    removeMcpServer (server: McpServerConfig): void {
+        this.mcpServers = this.mcpServers.filter(item => item.id !== server.id)
+        this.onMcpServerChange()
+    }
+
+    removeMcpAutoApprove (server: McpServerConfig, tool: string): void {
+        server.autoApprove = server.autoApprove.filter(item => item !== tool)
+        this.onMcpServerChange()
+    }
+
+    async testMcpServer (server: McpServerConfig): Promise<void> {
+        this.onMcpServerChange()
+        await this.mcp.connect(server.id, true)
+    }
+
+    importMcpJson (): void {
+        try {
+            const { servers, warnings } = importMcpServersJson(this.mcpImportText)
+            if (!servers.length) {
+                this.mcpImportMessage = warnings.join(' ') || 'No servers found in that JSON.'
+                return
+            }
+            this.mcpServers = [...this.mcpServers, ...servers]
+            this.onMcpServerChange()
+            this.mcpImportText = ''
+            this.mcpImportOpen = false
+            this.mcpImportMessage = `Added ${servers.length} server${servers.length === 1 ? '' : 's'}.${warnings.length ? ` ${warnings.join(' ')}` : ''}`
+        } catch (error) {
+            this.mcpImportMessage = error instanceof Error ? error.message : String(error)
         }
     }
 
