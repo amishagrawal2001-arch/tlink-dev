@@ -121,7 +121,14 @@ describe('anthropicStopNotice', () => {
     it('lets normal turns through', () => {
         expect(anthropicStopNotice('tool_use', 8192)).toBeUndefined()
         expect(anthropicStopNotice('end_turn', 8192)).toBeUndefined()
-        expect(anthropicStopNotice('', 8192)).toBeUndefined()
+        expect(anthropicStopNotice('stop_sequence', 8192)).toBeUndefined()
+    })
+
+    it('blocks a turn whose stream ended early or stopped for another reason', () => {
+        // No stop reason: the stream broke off (e.g. overloaded_error mid tool_use).
+        expect(anthropicStopNotice('', 8192)).toMatch(/ended before it finished/)
+        expect(anthropicStopNotice('model_context_window_exceeded', 8192)).toMatch(/context window/)
+        expect(anthropicStopNotice('pause_turn', 8192)).toMatch(/stopped \(pause_turn\)/)
     })
 })
 

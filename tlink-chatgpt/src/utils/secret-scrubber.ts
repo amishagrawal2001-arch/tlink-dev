@@ -236,6 +236,27 @@ export function summarizeMatches (matches: SecretMatch[]): string {
  * serialized: once serialized, line breaks become `\n` escapes and the
  * line-anchored device-config patterns would no longer match.
  */
+/**
+ * `fn` applied to every string in a JSON-like value. Strings under a key in
+ * `keepKeys` stay as they are (ids the model must be able to quote back).
+ */
+export function mapStringsDeep<T> (value: T, fn: (text: string) => string, keepKeys: ReadonlySet<string> = new Set()): T {
+    if (typeof value === 'string') {
+        return fn(value) as unknown as T
+    }
+    if (Array.isArray(value)) {
+        return value.map(item => mapStringsDeep(item, fn, keepKeys)) as unknown as T
+    }
+    if (value !== null && typeof value === 'object') {
+        const out: Record<string, unknown> = {}
+        for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+            out[key] = keepKeys.has(key) && typeof item === 'string' ? item : mapStringsDeep(item, fn, keepKeys)
+        }
+        return out as T
+    }
+    return value
+}
+
 export function redactSecretsDeep<T> (value: T): T {
     if (typeof value === 'string') {
         return redactSecrets(value).redacted as unknown as T

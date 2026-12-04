@@ -42,7 +42,7 @@ import { addUsage, describeStreamEnd, readEventStream as readChatEventStream, St
 import { createRequestTimers, describeTimeout } from '../providers/requestTimers'
 import { classifyModelRejection } from '../providers/modelRejection'
 import { applySamplingParams } from '../providers/openaiParams'
-import { detectSecrets, redactSecrets, redactSecretsDeep, summarizeMatches, SecretMatch } from '../utils/secret-scrubber'
+import { detectSecrets, mapStringsDeep, redactSecrets, summarizeMatches, SecretMatch } from '../utils/secret-scrubber'
 import { PasswordStorageService, SSHProfile } from 'tlink-ssh'
 import { BaseTerminalTabComponent } from 'tlink-terminal'
 import { Subscription } from 'rxjs'
@@ -95,6 +95,7 @@ import {
     toAnthropicTools,
 } from '../providers/anthropicAgent'
 import { createAnthropicStreamAssembler, createOpenAiStreamAssembler, StreamAssembler } from '../providers/streamAssembly'
+import { incompleteToolCalls, openAiStopNotice } from '../providers/agentStops'
 import {
     AGENT_PLAN_MAX_STEPS,
     AgentRunStatus,
@@ -466,6 +467,10 @@ const AGENT_MAX_ROUNDS_LIMIT = 30
 /** The config default before agent runs could plan and wait for output. */
 const LEGACY_AGENT_DEFAULT_ROUNDS = 4
 const AGENT_TOOL_RESULT_MAX_CHARS = 12000
+/** How much of an MCP call's arguments the approval dialog shows. */
+const MCP_APPROVAL_ARGS_MAX = 6000
+/** Tool-result fields the redactor leaves alone (terminal ids the model passes back). */
+const AGENT_RESULT_ID_KEYS: ReadonlySet<string> = new Set(['id', 'activeTerminalId', 'targetId'])
 const AGENT_MULTI_RUN_MAX_TERMINALS = 20
 /** Plan and step markers shown in the agent trail. */
 const AGENT_STATUS_MARKS: Record<string, string> = {
@@ -1298,6 +1303,8 @@ export class ChatTabComponent extends BaseTabComponent {
     private ollamaPullInProgress = false
     private activeRequestController?: AbortController
     private activeRequestAbortReason: 'cancelled' | 'timeout' | null = null
+    /** The last disconnect confirmation was cancelled (read by the agent's disconnect tool). */
+    private lastDisconnectCancelled = false
     /** Bumped on every Stop; lets a local intent detect Stop during its extractor call. */
     private stopRequestCount = 0
     private tabClosed = false
@@ -4145,9 +4152,14 @@ export class ChatTabComponent extends BaseTabComponent {
                 onStreamChunk?.(latestAssistantText)
             }
 
-            // Cut off or declined mid-turn: never run a half-written call.
-            if (reply.stopNotice) {
-                return latestAssistantText.length ? `${latestAssistantText}\n\n_${reply.stopNotice}_` : reply.stopNotice
+            // Cut off or declined mid-turn, or a call whose arguments arrived
+            // incomplete: never run a half-written call.
+            const broken = incompleteToolCalls(toolCalls)
+            const stopNotice = reply.stopNotice ?? (broken.length
+                ? `A tool call (${broken.join(', ')}) arrived incomplete, so nothing from this turn was run. The reply was probably cut off; resend to try again.`
+                : undefined)
+            if (stopNotice) {
+                return latestAssistantText.length ? `${latestAssistantText}\n\n_${stopNotice}_` : stopNotice
             }
 
             if (!toolCalls.length) {
@@ -4171,11 +4183,19 @@ export class ChatTabComponent extends BaseTabComponent {
             }
             lastToolCallSignature = callSignature
 
+            // The last round's results would never reach the model: don't
+            // run calls with effects (commands on devices) for nothing.
+            const toolNames = toolCalls.map((call: any) => String(call?.function?.name ?? ''))
+            const acting = toolNames.filter(name => name !== 'update_plan' && name !== 'task_complete')
+            if (round === maxRounds && acting.length) {
+                const note = `Agent stopped after ${maxRounds} rounds, before running ${[...new Set(acting)].join(', ')}. Raise **Max rounds** in Settings → Agent mode to let it go further.`
+                return latestAssistantText.length ? `${latestAssistantText}\n\n_${note}_` : note
+            }
+
             messages.push(reply.assistantMessage(assistantText, toolCalls))
             const execution = await this.runAgentToolCalls(toolCalls, redactor, progress)
             messages.push(...wire.toolResultMessages(execution.outcomes))
 
-            const toolNames = toolCalls.map((call: any) => String(call?.function?.name ?? ''))
             if (isClosingPlanUpdate(toolNames, assistantText, progress.trail.plan)) {
                 return latestAssistantText
             }
@@ -4230,11 +4250,14 @@ export class ChatTabComponent extends BaseTabComponent {
                 taskCompleted = true
                 completionSummary = String(result.summary || '').trim()
             }
-            // Tool results carry raw terminal output (config dumps etc.);
-            // scrub credentials before they reach a non-local provider.
+            // Tool results carry raw terminal output (config dumps etc.):
+            // before they reach a non-local provider they get the same
+            // redaction as the history (secrets, and IPs / host names when
+            // "Redact sensitive data" is on). Terminal ids stay readable:
+            // an id like "k3j9x2ab" would otherwise be masked as a host.
             outcomes.push({
                 id: String(toolCall?.id || generateId()),
-                content: this.serializeAgentToolResult(redactor ? redactSecretsDeep(result) : result),
+                content: this.serializeAgentToolResult(redactor ? mapStringsDeep(result, redactor, AGENT_RESULT_ID_KEYS) : result),
                 isError: !result.ok,
             })
         }
@@ -4297,10 +4320,12 @@ export class ChatTabComponent extends BaseTabComponent {
                 if (!reply || typeof reply !== 'object') {
                     return null
                 }
-                const message = (reply as any).choices?.[0]?.message
+                const choice = (reply as any).choices?.[0]
+                const message = choice?.message
                 return {
                     text: this.extractOpenAiMessageContent(message).trim(),
                     toolCalls: Array.isArray(message?.tool_calls) ? message.tool_calls : [],
+                    stopNotice: openAiStopNotice(typeof choice?.finish_reason === 'string' ? choice.finish_reason : ''),
                     assistantMessage: (text, toolCalls) => ({ role: 'assistant', content: text, tool_calls: toolCalls }),
                 }
             },
@@ -4470,7 +4495,16 @@ export class ChatTabComponent extends BaseTabComponent {
             return { ok: false, message: `Unknown MCP tool: ${name}. Its server may have been turned off or removed.` }
         }
         const { server, tool } = resolved
-        if (!server.autoApprove.includes(tool.name)) {
+        // Dry-run means nothing runs. With "Allow command run" off, MCP tools
+        // still work but always ask, even ones the user chose to always allow.
+        if (this.networkForm.dryRunCommandMode) {
+            return {
+                ok: false,
+                message: `Dry-run mode is on, so the MCP tool ${tool.name} (${server.name}) was not called. Tell the user what you would call and with which arguments.`,
+                data: { server: server.name, tool: tool.name, mode: 'dry-run' },
+            }
+        }
+        if (!server.autoApprove.includes(tool.name) || !this.networkForm.allowCommandRun) {
             const choice = await this.confirmMcpCall(server, tool, args)
             if (choice === 'cancel') {
                 return { ok: false, message: `The user declined to run the MCP tool ${tool.name} (${server.name}).`, data: { server: server.name, tool: tool.name, mode: 'declined' } }
@@ -4513,13 +4547,19 @@ export class ChatTabComponent extends BaseTabComponent {
         } else if (hints.destructiveHint === true) {
             detail.push('The server marks this tool as able to change or delete data.')
         }
-        detail.push('', 'Arguments:', trimMiddle(argsText, 2000))
+        // Long arguments can't all be shown: say so up front (an injected
+        // payload could sit in the hidden middle) and default to Cancel.
+        const hidden = Math.max(0, argsText.length - MCP_APPROVAL_ARGS_MAX)
+        if (hidden) {
+            detail.push('', `The arguments are ${argsText.length} characters long; ${hidden} in the middle are not shown. Cancel unless you expected input this long.`)
+        }
+        detail.push('', 'Arguments:', trimMiddle(argsText, MCP_APPROVAL_ARGS_MAX))
         const response = await this.platform.showMessageBox({
             type: 'warning',
             message: `Run the MCP tool "${tool.name}"?`,
             detail: detail.join('\n'),
             buttons: ['Run', 'Always allow this tool', 'Cancel'],
-            defaultId: 0,
+            defaultId: hidden ? 2 : 0,
             cancelId: 2,
         })
         return response.response === 0 ? 'run' : response.response === 1 ? 'always' : 'cancel'
@@ -4987,7 +5027,11 @@ export class ChatTabComponent extends BaseTabComponent {
         const prompt = all
             ? `close all ${protocol} connections`
             : (target.length ? `close ${protocol} connection to ${target}` : `close ${protocol} connection`)
+        this.lastDisconnectCancelled = false
         const handled = await this.handleLocalDisconnectRequest(prompt)
+        if (this.lastDisconnectCancelled) {
+            return { ok: false, message: 'The user cancelled the disconnect; no connections were closed.' }
+        }
 
         return {
             ok: handled,
@@ -5044,6 +5088,21 @@ export class ChatTabComponent extends BaseTabComponent {
     // src/providers/openai.ts / anthropic.ts / gemini.ts. The
     // component only exposes `fetchPayload` + friends via the deps
     // bundle built in buildProviderDeps().
+
+    /**
+     * Stop pressed while waiting to retry: no request was in flight to
+     * abort, and the next attempt would reset the flag, so check it here.
+     */
+    private retryPauseCancelled (context?: FetchContext): boolean {
+        if (this.activeRequestAbortReason !== 'cancelled') {
+            return false
+        }
+        this.activeRequestAbortReason = null
+        if (!context?.silent) {
+            this.notifications.notice('Chat request cancelled')
+        }
+        return true
+    }
 
     private async fetchPayload (url: string, init: RequestInit, context?: FetchContext): Promise<string | null> {
         const timeoutMs = context?.timeoutMs ?? CHAT_REQUEST_TIMEOUT_MS
@@ -5111,6 +5170,9 @@ export class ChatTabComponent extends BaseTabComponent {
                 if (attempt < maxRetries) {
                     attempt += 1
                     await this.delay(this.getRetryDelayMs(attempt))
+                    if (this.retryPauseCancelled(context)) {
+                        return null
+                    }
                     continue
                 }
 
@@ -5171,6 +5233,9 @@ export class ChatTabComponent extends BaseTabComponent {
                 if (attempt < maxRetries) {
                     attempt += 1
                     await this.delay(this.getRetryDelayMs(attempt))
+                    if (this.retryPauseCancelled(context)) {
+                        return null
+                    }
                     continue
                 }
 
@@ -5205,6 +5270,9 @@ export class ChatTabComponent extends BaseTabComponent {
                     this.activeRequestAbortReason = null
                     attempt += 1
                     await this.delay(this.getRetryDelayMs(attempt))
+                    if (this.retryPauseCancelled(context)) {
+                        return null
+                    }
                     continue
                 }
 
@@ -6846,6 +6914,13 @@ export class ChatTabComponent extends BaseTabComponent {
                         : '\n\n_— response truncated (stream interrupted) —_'
                     const salvaged = partial.content.trimEnd() + marker
                     this.updateMessageContent(assistantMessageId, salvaged, true)
+                } else if (partial?.agentTrail?.steps.length) {
+                    // The agent already acted (commands may have run on
+                    // devices) before Stop or the failure: keep that record.
+                    const note = this.stopRequestCount !== stopsAtStart
+                        ? '_— stopped —_'
+                        : '_— the request failed before the agent finished —_'
+                    this.updateMessageContent(assistantMessageId, note, true)
                 } else {
                     this.removeMessageById(assistantMessageId)
                 }
@@ -7384,6 +7459,7 @@ export class ChatTabComponent extends BaseTabComponent {
     }
 
     private async disconnectTerminalTabs (tabs: BaseTerminalTabComponent<any>[], protocol: ConnectionProtocol): Promise<boolean> {
+        this.lastDisconnectCancelled = false
         const closingLabel = this.formatTabNames(tabs)
         const plural = tabs.length === 1 ? '' : 's'
         // Every local and agent-driven close ends here; a session closed by
@@ -7398,6 +7474,9 @@ export class ChatTabComponent extends BaseTabComponent {
         })
         if (response.response !== 0) {
             this.appendMessage('assistant', 'Cancelled — no connections were closed.')
+            // Still "handled" (nothing to send to the model in chat), but the
+            // agent's disconnect tool must not report the sessions closed.
+            this.lastDisconnectCancelled = true
             return true
         }
         this.appendMessage('assistant', `Closing ${protocol.toUpperCase()} connection${plural}: ${closingLabel}`)

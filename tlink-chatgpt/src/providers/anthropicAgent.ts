@@ -145,19 +145,33 @@ export function parseAnthropicAgentReply (payload: unknown): AnthropicAgentReply
     }
 }
 
+/** Stop reasons after which a turn is complete, so its tool calls may run. */
+const ANTHROPIC_COMPLETE_STOPS = new Set(['tool_use', 'end_turn', 'stop_sequence'])
+
 /**
  * Why this turn must not run its tool calls, or undefined when it may.
- * A turn cut off at max_tokens can hold a half-written call, and a refusal
- * can stop one mid-input.
+ * Only a turn that finished normally runs: one cut off at max_tokens, by a
+ * refusal, or by a stream that ended early (no stop reason; e.g. an
+ * overloaded_error mid-reply) can hold a half-written call, which would
+ * otherwise run with empty input.
  */
 export function anthropicStopNotice (stopReason: string, maxTokens: number): string | undefined {
+    if (ANTHROPIC_COMPLETE_STOPS.has(stopReason)) {
+        return undefined
+    }
     if (stopReason === 'max_tokens') {
         return `Claude's reply was cut off at ${maxTokens} tokens before it finished. Set **Max Tokens** above ${maxTokens} in Settings → Generation and resend.`
     }
     if (stopReason === 'refusal') {
         return 'Claude declined to continue this request.'
     }
-    return undefined
+    if (stopReason === 'model_context_window_exceeded') {
+        return 'The conversation no longer fits in this model\'s context window. Start a new conversation, or clear part of this one, and resend.'
+    }
+    if (!stopReason) {
+        return 'Claude\'s reply ended before it finished (the stream was cut off), so nothing from it was run. Resend to try again.'
+    }
+    return `Claude stopped (${stopReason}) before finishing, so nothing from this turn was run.`
 }
 
 /** All of a turn's tool results, in one user message. */
