@@ -154,8 +154,11 @@ describe('GPU without the NVIDIA Container Toolkit', () => {
     it('gives the apt or dnf install for the distribution', () => {
         const apt = toolkitInstallCommand(gpuServer)!;
         expect(apt).toContain('sudo apt-get install -y nvidia-container-toolkit');
+        // Only NVIDIA's list is refreshed, so another broken repository can't stop the chain.
+        expect(apt).toContain('sudo apt-get update -o Dir::Etc::sourcelist=sources.list.d/nvidia-container-toolkit.list -o Dir::Etc::sourceparts=-');
+        expect(apt).not.toMatch(/sudo apt-get update &&/);
         expect(apt).toMatch(/nvidia-ctk runtime configure --runtime=docker && sudo systemctl restart docker$/);
-        expect(toolkitInstallCommand({ ...gpuServer, distroId: 'rocky rhel centos fedora' })).toContain('sudo $(command -v dnf || command -v yum) install -y nvidia-container-toolkit');
+        expect(toolkitInstallCommand({ ...gpuServer, distroId: 'rocky rhel centos fedora' })).toContain('install -y --setopt=skip_if_unavailable=True nvidia-container-toolkit');
         expect(toolkitInstallCommand({ ...gpuServer, distroId: 'arch' })).toBeNull();
     });
 

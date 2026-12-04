@@ -168,6 +168,11 @@ export function gpuNeedsToolkit(check: RemoteTabbyCheck): boolean {
  * Commands that install the NVIDIA Container Toolkit (NVIDIA's documented
  * steps) for the server's distribution, or null when it isn't recognised.
  * They end by restarting Docker, which briefly restarts its other containers.
+ *
+ * The package refresh is limited to NVIDIA's repository (apt) or skips
+ * repositories that fail (dnf/yum): an unrelated broken repository on the
+ * server (seen: a Mellanox OFED repo with a missing signing key) otherwise
+ * fails the refresh and stops the whole chain before the install.
  */
 export function toolkitInstallCommand(check: RemoteTabbyCheck): string | null {
     const ids = check.distroId.split(/\s+/);
@@ -175,7 +180,7 @@ export function toolkitInstallCommand(check: RemoteTabbyCheck): string | null {
         return [
             'curl -fsSL https://nvidia.github.io/libnvidia-container/gpgkey | sudo gpg --dearmor --yes -o /usr/share/keyrings/nvidia-container-toolkit-keyring.gpg',
             'curl -s -L https://nvidia.github.io/libnvidia-container/stable/deb/nvidia-container-toolkit.list | sed \'s#deb https://#deb [signed-by=/usr/share/keyrings/nvidia-container-toolkit-keyring.gpg] https://#g\' | sudo tee /etc/apt/sources.list.d/nvidia-container-toolkit.list > /dev/null',
-            'sudo apt-get update',
+            'sudo apt-get update -o Dir::Etc::sourcelist=sources.list.d/nvidia-container-toolkit.list -o Dir::Etc::sourceparts=- -o APT::Get::List-Cleanup=0',
             'sudo apt-get install -y nvidia-container-toolkit',
             'sudo nvidia-ctk runtime configure --runtime=docker',
             'sudo systemctl restart docker',
@@ -184,7 +189,7 @@ export function toolkitInstallCommand(check: RemoteTabbyCheck): string | null {
     if (ids.some(id => ['rhel', 'centos', 'fedora', 'rocky', 'almalinux', 'amzn', 'ol'].includes(id))) {
         return [
             'curl -s -L https://nvidia.github.io/libnvidia-container/stable/rpm/nvidia-container-toolkit.repo | sudo tee /etc/yum.repos.d/nvidia-container-toolkit.repo > /dev/null',
-            'sudo $(command -v dnf || command -v yum) install -y nvidia-container-toolkit',
+            'sudo $(command -v dnf || command -v yum) install -y --setopt=skip_if_unavailable=True nvidia-container-toolkit',
             'sudo nvidia-ctk runtime configure --runtime=docker',
             'sudo systemctl restart docker',
         ].join(' && ');
