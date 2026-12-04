@@ -1,5 +1,5 @@
 import { Injectable } from '@angular/core';
-import { ToolbarButtonProvider, ToolbarButton, AppService } from 'tlink-core';
+import { ToolbarButtonProvider, ToolbarButton, AppService, SplitTabComponent } from 'tlink-core';
 import { ConfigProviderService } from '../../services/core/config-provider.service';
 import { LoggerService } from '../../services/core/logger.service';
 import { TabbyStatus, TabbyStatusService } from '../../services/core/tabby-status.service';
@@ -156,12 +156,13 @@ export class TabbyToolbarButtonProvider extends ToolbarButtonProvider {
             }
             const { SettingsTabComponent } = nodeRequire('tlink-settings');
             for (const tab of this.app.tabs) {
-                const inner = typeof (tab as any).getAllTabs === 'function' ? (tab as any).getAllTabs() : [tab];
+                // Only split tabs hold other tabs (AI Chat also has a getAllTabs()).
+                const inner = tab instanceof SplitTabComponent ? tab.getAllTabs() : [tab];
                 const settings = inner.find((t: any) => t instanceof SettingsTabComponent);
                 if (settings) {
                     this.app.selectTab(tab);
-                    if (tab !== settings && typeof (tab as any).focus === 'function') {
-                        (tab as any).focus(settings);
+                    if (tab instanceof SplitTabComponent) {
+                        tab.focus(settings);
                     }
                     settings.activeTab = 'tabby-server';
                     return;

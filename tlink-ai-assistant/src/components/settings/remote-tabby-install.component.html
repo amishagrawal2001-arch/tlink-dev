@@ -10,7 +10,7 @@
     <div class="rti-row">
         <label for="rti-server">Server</label>
         <select id="rti-server" class="form-control form-control-sm"
-                [(ngModel)]="targetId" (ngModelChange)="onTargetChange()"
+                [(ngModel)]="targetId" (ngModelChange)="onTargetChange()" (focus)="refreshTargets()"
                 [disabled]="busy || !targets.length">
             <option *ngIf="!targets.length" value="">No connected SSH tabs</option>
             <option *ngFor="let t of targets" [value]="t.id">{{ t.title }}{{ t.host && t.host !== t.title ? ' (' + t.host + ')' : '' }}</option>
@@ -27,11 +27,16 @@
     </div>
 
     <ul class="rti-check" *ngIf="check">
-        <li><span class="rti-k">System</span><span>{{ check.os || 'unknown' }}</span></li>
+        <li><span class="rti-k">System</span><span>{{ systemSummary() }}</span></li>
         <li [class.rti-bad]="check.docker !== 'ok'"><span class="rti-k">Docker</span><span>{{ dockerSummary() }}</span></li>
         <li><span class="rti-k">GPU</span><span>{{ gpuSummary() }}</span></li>
         <li [class.rti-good]="alreadyRunning"><span class="rti-k">Tabby</span><span>{{ containerSummary() }}</span></li>
     </ul>
+
+    <div class="rti-warning" *ngFor="let warning of warnings">
+        <i class="fa fa-exclamation-triangle"></i>
+        <span>{{ warning }}</span>
+    </div>
 
     <div class="rti-blocker" *ngIf="blocker">
         <div>{{ blocker.message }} Run this on the server (it may ask for your sudo password), then Check again:</div>

@@ -1,5 +1,6 @@
 import {
     blockerFor,
+    checkWarnings,
     buildCheckScript,
     buildDockerRunCommand,
     EXIT_MARKER,
@@ -32,6 +33,9 @@ describe('check script', () => {
     it('parses a GPU server with Docker', () => {
         const check = parseRemoteCheck([
             'os=Linux x86_64',
+            'distro=Ubuntu 22.04.4 LTS',
+            'mem_mb=63883',
+            'disk_free_mb=420113',
             'docker_version=Docker version 27.3.1, build ce12230',
             'docker=ok',
             'container=',
@@ -40,6 +44,9 @@ describe('check script', () => {
         ].join('\n'));
         expect(check).toEqual({
             os: 'Linux x86_64',
+            distro: 'Ubuntu 22.04.4 LTS',
+            memoryMiB: 63883,
+            diskFreeMiB: 420113,
             docker: 'ok',
             dockerVersion: 'Docker version 27.3.1, build ce12230',
             gpus: [{ name: 'NVIDIA L4', memoryMiB: 23034 }],
@@ -58,7 +65,7 @@ describe('check script', () => {
 });
 
 describe('recommendTabbyPlan', () => {
-    const base = { os: 'Linux x86_64', docker: 'ok' as const, dockerVersion: '', container: '', health: 0 };
+    const base = { os: 'Linux x86_64', distro: '', memoryMiB: 0, diskFreeMiB: 0, docker: 'ok' as const, dockerVersion: '', container: '', health: 0 };
 
     it('picks 7B models for a large GPU, 1.5B for a small one, and the smallest pair on CPU', () => {
         expect(recommendTabbyPlan({ ...base, gpus: [{ name: 'NVIDIA L4', memoryMiB: 23034 }] })).toMatchObject({ completionModel: 'Qwen2.5-Coder-7B', chatModel: 'Qwen2.5-Coder-7B-Instruct', device: 'cuda' });
@@ -88,7 +95,7 @@ describe('buildDockerRunCommand', () => {
 });
 
 describe('blockers and failures', () => {
-    const base = { os: '', dockerVersion: '', gpus: [], container: '', health: 0 };
+    const base = { os: '', distro: '', memoryMiB: 0, diskFreeMiB: 0, dockerVersion: '', gpus: [], container: '', health: 0 };
 
     it('gives the fix command for missing Docker and missing permission', () => {
         expect(blockerFor({ ...base, docker: 'missing' })?.fix).toBe('curl -fsSL https://get.docker.com | sudo sh');
@@ -101,5 +108,29 @@ describe('blockers and failures', () => {
         expect(explainDockerFailure('Bind for 127.0.0.1:8080 failed: port is already allocated.')).toMatch(/already in use on the server/);
         expect(explainDockerFailure('docker: Error response from daemon: Conflict. The container name "/tabby" is already in use by container "abc"')).toMatch(/already exists/);
         expect(explainDockerFailure('weird\nlast line here')).toBe('Docker failed: last line here');
+    });
+});
+
+describe('checkWarnings', () => {
+    const base = { os: 'Linux x86_64', distro: 'Ubuntu 22.04.4 LTS', memoryMiB: 65_536, diskFreeMiB: 400_000, docker: 'ok' as const, dockerVersion: '', gpus: [], container: '', health: 0 };
+    const small = { completionModel: 'StarCoder-1B', chatModel: 'Qwen2-1.5B-Instruct', device: 'cpu' as const, remotePort: 8080 };
+    const big = { completionModel: 'Qwen2.5-Coder-7B', chatModel: 'Qwen2.5-Coder-7B-Instruct', device: 'cuda' as const, remotePort: 8080 };
+
+    it('is quiet for a roomy Linux server', () => {
+        expect(checkWarnings(base, big)).toEqual([]);
+    });
+
+    it('flags a network device', () => {
+        expect(checkWarnings({ ...base, distro: 'Junos OS Evolved 23.4R2' }, small)[0]).toMatch(/network device \(Junos OS Evolved/);
+    });
+
+    it('flags too little RAM for the chosen models, and too little disk', () => {
+        expect(checkWarnings({ ...base, memoryMiB: 12_000 }, big)).toEqual(['The server has 12 GB of RAM; these models need about 16 GB or more.']);
+        expect(checkWarnings({ ...base, memoryMiB: 12_000 }, small)).toEqual([]);
+        expect(checkWarnings({ ...base, diskFreeMiB: 9_000 }, small)[0]).toMatch(/Only 9 GB is free/);
+    });
+
+    it('stays quiet when RAM and disk are unknown', () => {
+        expect(checkWarnings({ ...base, memoryMiB: 0, diskFreeMiB: 0 }, big)).toEqual([]);
     });
 });

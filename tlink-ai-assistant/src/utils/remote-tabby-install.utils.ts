@@ -31,6 +31,12 @@ export interface RemoteGpu {
 
 export interface RemoteTabbyCheck {
     os: string;
+    /** PRETTY_NAME from /etc/os-release, e.g. "Ubuntu 22.04.4 LTS". */
+    distro: string;
+    /** Total RAM in MiB (0 = unknown). */
+    memoryMiB: number;
+    /** Free space in the user's home folder in MiB (0 = unknown). */
+    diskFreeMiB: number;
     docker: 'ok' | 'missing' | 'denied';
     dockerVersion: string;
     gpus: RemoteGpu[];
@@ -68,6 +74,9 @@ export function buildCheckScript(remotePort: number): string {
     const port = Math.floor(remotePort);
     return [
         'echo "os=$(uname -sm 2>/dev/null)"',
+        'echo "distro=$( (. /etc/os-release 2>/dev/null && echo "$PRETTY_NAME") )"',
+        'echo "mem_mb=$(awk \'/^MemTotal:/ {printf "%d", $2/1024}\' /proc/meminfo 2>/dev/null)"',
+        'echo "disk_free_mb=$(df -Pm "$HOME" 2>/dev/null | awk \'NR==2 {print $4}\')"',
         'if command -v docker >/dev/null 2>&1; then',
         '  echo "docker_version=$(docker --version 2>/dev/null)"',
         '  if docker info >/dev/null 2>&1; then',
@@ -87,7 +96,8 @@ export function buildCheckScript(remotePort: number): string {
 }
 
 export function parseRemoteCheck(output: string): RemoteTabbyCheck {
-    const check: RemoteTabbyCheck = { os: '', docker: 'missing', dockerVersion: '', gpus: [], container: '', health: 0 };
+    const check: RemoteTabbyCheck = { os: '', distro: '', memoryMiB: 0, diskFreeMiB: 0, docker: 'missing', dockerVersion: '', gpus: [], container: '', health: 0 };
+    const number = (value: string) => /^\d+$/.test(value) ? Number(value) : 0;
     for (const line of output.split(/\r?\n/)) {
         const eq = line.indexOf('=');
         if (eq <= 0) {
@@ -97,10 +107,13 @@ export function parseRemoteCheck(output: string): RemoteTabbyCheck {
         const value = line.slice(eq + 1).trim();
         switch (key) {
             case 'os': check.os = value; break;
+            case 'distro': check.distro = value; break;
+            case 'mem_mb': check.memoryMiB = number(value); break;
+            case 'disk_free_mb': check.diskFreeMiB = number(value); break;
             case 'docker_version': check.dockerVersion = value; break;
             case 'docker': check.docker = value === 'ok' || value === 'denied' ? value : 'missing'; break;
             case 'container': check.container = value; break;
-            case 'health': check.health = /^\d+$/.test(value) ? Number(value) : 0; break;
+            case 'health': check.health = number(value); break;
             case 'gpu': {
                 const [name, memory] = value.split(',').map(part => part.trim());
                 if (name) {
@@ -162,6 +175,28 @@ export function buildDockerRunCommand(plan: RemoteTabbyPlan): string {
         `--chat-model ${plan.chatModel}`,
         gpu ? '--device cuda' : '',
     ].filter(Boolean).join(' ');
+}
+
+const NETWORK_OS = /\b(junos|evo|eos|arista|nx-?os|ios-?xr|cumulus|sonic|wind river|vyos|pan-?os|fortios)\b/i;
+
+/**
+ * Reasons this server may be the wrong place for Tabby (shown, not
+ * enforced): a network device, too little RAM, too little disk.
+ */
+export function checkWarnings(check: RemoteTabbyCheck, plan: RemoteTabbyPlan | null): string[] {
+    const warnings: string[] = [];
+    if (NETWORK_OS.test(check.distro) || NETWORK_OS.test(check.os)) {
+        warnings.push(`This looks like a network device (${check.distro || check.os}). Install Tabby on a general-purpose Linux server instead.`);
+    }
+    const large = !!plan && /-(7|14|32)B\b/.test(`${plan.completionModel} ${plan.chatModel}`);
+    const neededMiB = large ? 16_384 : 8_192;
+    if (check.memoryMiB > 0 && check.memoryMiB < neededMiB) {
+        warnings.push(`The server has ${(check.memoryMiB / 1024).toFixed(0)} GB of RAM; these models need about ${neededMiB / 1024} GB or more.`);
+    }
+    if (check.diskFreeMiB > 0 && check.diskFreeMiB < 20_480) {
+        warnings.push(`Only ${(check.diskFreeMiB / 1024).toFixed(0)} GB is free in your home folder on the server; the image and models need about 20 GB.`);
+    }
+    return warnings;
 }
 
 /** What the user should run themselves (in their SSH tab) to fix a blocker, if anything. */

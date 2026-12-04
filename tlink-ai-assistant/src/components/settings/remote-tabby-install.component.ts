@@ -1,5 +1,6 @@
 import { Component, NgZone, OnDestroy, OnInit } from '@angular/core';
-import { AppService, ConfigService, PlatformService, ProfilesService } from 'tlink-core';
+import { Subscription } from 'rxjs';
+import { AppService, ConfigService, PlatformService, ProfilesService, SplitTabComponent } from 'tlink-core';
 import { ConfigProviderService } from '../../services/core/config-provider.service';
 import { LoggerService } from '../../services/core/logger.service';
 import { ToastService } from '../../services/core/toast.service';
@@ -8,6 +9,7 @@ import { isTabbyUp, probeTabbyHealth } from '../../utils/tabby-health.utils';
 import {
     blockerFor,
     buildCheckScript,
+    checkWarnings,
     buildDockerRunCommand,
     EXIT_MARKER,
     explainDockerFailure,
@@ -73,6 +75,8 @@ export class RemoteTabbyInstallComponent implements OnInit, OnDestroy {
     readonly chatModels = REMOTE_CHAT_MODELS;
     private waitCancelled = false;
     private destroyed = false;
+    private tabsSubscription?: Subscription;
+    private targetsTimer?: ReturnType<typeof setInterval>;
 
     constructor(
         private app: AppService,
@@ -88,11 +92,23 @@ export class RemoteTabbyInstallComponent implements OnInit, OnDestroy {
 
     ngOnInit(): void {
         this.refreshTargets();
+        // A tab opened or closed while this page is open.
+        this.tabsSubscription = this.app.tabsChanged$.subscribe(() => this.refreshTargets());
+        // An SSH session finishes connecting after its tab appears, with no
+        // event to listen to: look again every 2 s (outside Angular, so it
+        // only redraws when the list actually changes).
+        this.zone.runOutsideAngular(() => {
+            this.targetsTimer = setInterval(() => this.refreshTargets(), 2000);
+        });
     }
 
     ngOnDestroy(): void {
         this.destroyed = true;
         this.waitCancelled = true;
+        this.tabsSubscription?.unsubscribe();
+        if (this.targetsTimer) {
+            clearInterval(this.targetsTimer);
+        }
     }
 
     get target(): SshTarget | undefined {
@@ -137,27 +153,52 @@ export class RemoteTabbyInstallComponent implements OnInit, OnDestroy {
         }
     }
 
+    /**
+     * Connected SSH tabs, one entry per server: split panes are looked into
+     * (only real split tabs; other tabs can also have a getAllTabs()), and a
+     * server open in several tabs, or through several profiles, is listed
+     * once. The list only changes when the set of servers does, so an open
+     * dropdown isn't disturbed.
+     */
     refreshTargets(): void {
         const tabs: any[] = [];
         for (const tab of this.app.tabs as any[]) {
-            tabs.push(...(typeof tab.getAllTabs === 'function' ? tab.getAllTabs() : [tab]));
+            tabs.push(...(tab instanceof SplitTabComponent ? tab.getAllTabs() : [tab]));
         }
-        this.targets = tabs
-            .filter(tab => tab?.sshSession?.open && tab.sshSession.ssh && tab.profile?.type === 'ssh')
-            .map((tab, index) => {
-                const host = String(tab.profile?.options?.host ?? '');
-                return {
-                    id: `${tab.profile?.id ?? 'ssh'}#${index}`,
+        const byServer = new Map<string, SshTarget>();
+        for (const tab of tabs) {
+            if (!tab?.sshSession?.open || !tab.sshSession.ssh || tab.profile?.type !== 'ssh') {
+                continue;
+            }
+            const host = String(tab.profile?.options?.host ?? '').trim();
+            const profileId = String(tab.profile?.id ?? '');
+            const key = host ? `host:${host.toLowerCase()}` : `profile:${profileId}`;
+            if (!byServer.has(key)) {
+                byServer.set(key, {
+                    id: key,
                     title: String(tab.title || tab.profile?.name || host || 'SSH'),
                     host,
-                    profileId: String(tab.profile?.id ?? ''),
+                    profileId,
                     tab,
-                };
-            });
-        if (!this.target) {
-            this.targetId = this.targets[0]?.id ?? '';
-            this.resetCheck();
+                });
+            }
         }
+        const targets = [...byServer.values()];
+        const unchanged = targets.length === this.targets.length
+            && targets.every((target, i) => target.id === this.targets[i].id && target.tab === this.targets[i].tab);
+        if (unchanged) {
+            return;
+        }
+        this.zone.run(() => {
+            this.targets = targets;
+            if (!this.target) {
+                // The selected server disconnected (or nothing was selected yet).
+                this.targetId = this.targets[0]?.id ?? '';
+                if (!this.busy) {
+                    this.resetCheck();
+                }
+            }
+        });
     }
 
     onTargetChange(): void {
@@ -171,6 +212,21 @@ export class RemoteTabbyInstallComponent implements OnInit, OnDestroy {
         this.statusText = '';
         this.error = '';
         this.log = [];
+    }
+
+    /** e.g. "Ubuntu 22.04.4 LTS (Linux x86_64), 62 GB RAM, 410 GB free" */
+    systemSummary(): string {
+        const check = this.check;
+        if (!check) { return ''; }
+        const name = check.distro ? `${check.distro} (${check.os || 'unknown'})` : (check.os || 'unknown');
+        const parts = [name];
+        if (check.memoryMiB) { parts.push(`${(check.memoryMiB / 1024).toFixed(0)} GB RAM`); }
+        if (check.diskFreeMiB) { parts.push(`${(check.diskFreeMiB / 1024).toFixed(0)} GB free`); }
+        return parts.join(', ');
+    }
+
+    get warnings(): string[] {
+        return this.check ? checkWarnings(this.check, this.alreadyRunning || this.stoppedContainer ? null : this.plan) : [];
     }
 
     dockerSummary(): string {

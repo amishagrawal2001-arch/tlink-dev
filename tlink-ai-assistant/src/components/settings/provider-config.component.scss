@@ -372,6 +372,12 @@
             .btn-link {
                 padding: 0;
                 font-size: 11px;
+                color: var(--ai-primary, #5b9dff);
+                text-decoration: none;
+
+                &:hover {
+                    text-decoration: underline;
+                }
             }
         }
 
@@ -778,6 +784,7 @@
     .btn-link {
         padding: 0;
         font-size: inherit;
+        color: var(--ai-primary, #5b9dff);
     }
 }
 
