@@ -1903,12 +1903,11 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
      * Return only the currently active Ollama model (if one is selected).
      * This keeps the list focused on the in-use model instead of all installed models.
      */
-    getActiveOllamaModels(): OllamaModel[] {
+    /** Every installed model, the one in use first (it carries the "Current" badge). */
+    getInstalledOllamaModels(): OllamaModel[] {
         const activeName = this.configs['ollama']?.model;
-        if (!activeName) {
-            return this.ollamaModels;
-        }
-        return this.ollamaModels.filter(m => m.name === activeName);
+        const active = this.ollamaModels.filter(m => m.name === activeName);
+        return [...active, ...this.ollamaModels.filter(m => m.name !== activeName)];
     }
 
     ngOnDestroy(): void {

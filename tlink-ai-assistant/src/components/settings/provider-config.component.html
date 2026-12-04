@@ -889,8 +889,8 @@
                                         <p>No models installed. Pull a model below to get started.</p>
                                     </div>
 
-                                    <div *ngIf="getActiveOllamaModels().length > 0" class="models-list">
-                                        <div *ngFor="let model of getActiveOllamaModels()" class="model-item" [class.active]="configs['ollama']?.model === model.name">
+                                    <div *ngIf="ollamaModels.length > 0" class="models-list">
+                                        <div *ngFor="let model of getInstalledOllamaModels()" class="model-item" [class.active]="configs['ollama']?.model === model.name">
                                             <div class="model-info">
                                                 <div class="model-name">
                                                     <strong>{{ model.name }}</strong>
