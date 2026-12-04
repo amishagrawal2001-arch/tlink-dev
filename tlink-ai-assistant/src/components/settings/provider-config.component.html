@@ -834,6 +834,12 @@
                                 <i class="fa" [ngClass]="validateApiKeyFormat(providerName, configs[providerName][field.key]).valid ? 'fa-check-circle' : 'fa-exclamation-circle'"></i>
                                 {{ validateApiKeyFormat(providerName, configs[providerName][field.key]).message || 'Format correct' }}
                             </div>
+                            <!-- Tabby is up but locked: say where the token comes from. -->
+                            <div *ngIf="providerName === 'tabby' && field.key === 'apiKey' && tabbyAuthHint()" class="tabby-auth-hint">
+                                <i class="fa fa-key"></i>
+                                <span>{{ tabbyAuthHint() }}</span>
+                                <button type="button" class="btn btn-sm btn-link" (click)="openTabbyServerUrl($event)">Open Tabby</button>
+                            </div>
                         </div>
 
                         <!-- Ollama Model Manager (only for Ollama provider) -->

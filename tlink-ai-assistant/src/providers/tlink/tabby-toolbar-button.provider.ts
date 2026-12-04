@@ -2,11 +2,14 @@ import { Injectable } from '@angular/core';
 import { ToolbarButtonProvider, ToolbarButton } from 'tlink-core';
 import { ConfigProviderService } from '../../services/core/config-provider.service';
 import { LoggerService } from '../../services/core/logger.service';
+import { isTabbyUp, probeTabbyHealth, TabbyHealthState } from '../../utils/tabby-health.utils';
 
 @Injectable()
 export class TabbyToolbarButtonProvider extends ToolbarButtonProvider {
     private tabbyRunning = false;
     private tabbyStatusChecked = false;
+    /** Running but locked: no token configured, or the token was rejected. */
+    private tabbyAuthState: TabbyHealthState | null = null;
     // When Tabby is reachable we poll every 30s. When it isn't (the common
     // case for users who don't run Tabby locally), we back off 30s -> 60s ->
     // 2m -> 5m so the browser isn't logging a fresh 401/ECONNREFUSED every
@@ -91,6 +94,12 @@ export class TabbyToolbarButtonProvider extends ToolbarButtonProvider {
         if (!this.tabbyStatusChecked) {
             return 'Tabby server status: checking...';
         }
+        if (this.tabbyRunning && this.tabbyAuthState === 'auth-required') {
+            return 'Tabby server status: running, needs an API token (AI Assistant settings → Tabby)';
+        }
+        if (this.tabbyRunning && this.tabbyAuthState === 'token-rejected') {
+            return 'Tabby server status: running, API token rejected (AI Assistant settings → Tabby)';
+        }
         return this.tabbyRunning
             ? 'Tabby server status: running'
             : 'Tabby server status: stopped';
@@ -100,12 +109,18 @@ export class TabbyToolbarButtonProvider extends ToolbarButtonProvider {
         if (!this.tabbyStatusChecked) {
             return '#9aa0a6';
         }
+        if (this.tabbyRunning && this.tabbyAuthState) {
+            return '#f59f00';
+        }
         return this.tabbyRunning ? '#2fb344' : '#e03131';
     }
 
     private getStatusRingColor(): string {
         if (!this.tabbyStatusChecked) {
             return '#9aa0a6';
+        }
+        if (this.tabbyRunning && this.tabbyAuthState) {
+            return '#f59f00';
         }
         return this.tabbyRunning ? '#2fb344' : '#a0a4aa';
     }
@@ -165,37 +180,28 @@ export class TabbyToolbarButtonProvider extends ToolbarButtonProvider {
             return false;
         }
 
-        try {
-            const controller = new AbortController();
-            const timer = setTimeout(() => controller.abort(), 2200);
-            try {
-                const healthUrl = baseUrl.replace(/\/+$/, '') + '/v1/health';
-                const res = await fetch(healthUrl, {
-                    method: 'GET',
-                    signal: controller.signal,
-                    // Tabby's /v1/health is public (no auth).
-                });
-                return res.ok;
-            } finally {
-                clearTimeout(timer);
-            }
-        } catch {
-            // Fetch rejected (CORS, DNS, TLS, abort). Fall back to a TCP
-            // accept so we still light up for the user who has Tabby
-            // behind a proxy that blocks /v1/health but is otherwise
-            // reachable. Noisier false positives are still better than
-            // showing "offline" for a working server.
-            const target = this.getTabbyHostPort();
-            if (!target) {
-                return false;
-            }
-            const win: any = window as any;
-            const net = win?.require?.('net');
-            if (!net?.createConnection) {
-                return false;
-            }
-            return this.checkTcpPort(net, target.host, target.port, 2200);
+        // /v1/health needs the token once Tabby has an admin account; a 401
+        // still means Tabby is up (see tabby-health.utils).
+        const health = await probeTabbyHealth(baseUrl, this.config.getProviderConfig('tabby')?.apiKey, 2200);
+        this.tabbyAuthState = health.state === 'auth-required' || health.state === 'token-rejected' ? health.state : null;
+        if (health.state !== 'offline') {
+            return isTabbyUp(health);
         }
+        // Fetch rejected (CORS, DNS, TLS, abort). Fall back to a TCP
+        // accept so we still light up for the user who has Tabby
+        // behind a proxy that blocks /v1/health but is otherwise
+        // reachable. Noisier false positives are still better than
+        // showing "offline" for a working server.
+        const target = this.getTabbyHostPort();
+        if (!target) {
+            return false;
+        }
+        const win: any = window as any;
+        const net = win?.require?.('net');
+        if (!net?.createConnection) {
+            return false;
+        }
+        return this.checkTcpPort(net, target.host, target.port, 2200);
     }
 
     private getTabbyHostPort(): { host: string; port: number } | null {

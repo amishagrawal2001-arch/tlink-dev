@@ -723,6 +723,21 @@
     }
 }
 
+.tabby-auth-hint {
+    font-size: 0.85em;
+    margin-top: 4px;
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 4px;
+    color: var(--ai-warning, #ff9800);
+
+    .btn-link {
+        padding: 0;
+        font-size: inherit;
+    }
+}
+
 .validation-feedback {
     font-size: 0.85em;
     margin-top: 4px;

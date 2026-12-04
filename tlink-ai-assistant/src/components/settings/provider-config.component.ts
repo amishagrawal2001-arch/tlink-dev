@@ -14,12 +14,16 @@ import { formatCost } from '../../utils/cost.utils';
 import { OllamaModelService, OllamaModel, ModelPullProgress } from '../../services/ollama/ollama-model.service';
 import { CircuitBreakerSnapshot } from '../../services/providers/circuit-breaker';
 import { DocViewerComponent } from '../doc-viewer/doc-viewer.component';
+import { describeTabbyHealth, isTabbyUp, probeTabbyHealth, TabbyHealth, tabbyRootUrl } from '../../utils/tabby-health.utils';
 // Bundled vLLM setup guide — webpack `asset/source` rule imports it as a
 // raw string. Shipping the text inside the plugin bundle means the in-app
 // viewer works in both dev and packaged installs with no filesystem lookup.
 import vllmGuideMarkdown from '../../../README-vllm.md';
 
 type TabbyModelKind = 'completion' | 'chat' | 'embedding';
+
+/** Echoed by the start/restart script when launchd (Homebrew) runs Tabby. */
+const HOMEBREW_TABBY_SERVICE_MARKER = 'TLINK_TABBY_HOMEBREW_SERVICE';
 
 interface TabbyCatalogModel {
     id: string;
@@ -58,6 +62,8 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
     configs: { [key: string]: any } = {};
     expandedProvider: string = '';
     localStatus: { [key: string]: boolean } = {};
+    /** Last Tabby health probe: says why a running Tabby can't be used (token). */
+    tabbyHealth: TabbyHealth | null = null;
     passwordVisibility: { [key: string]: { [fieldKey: string]: boolean } } = {};
 
     // Ollama model management
@@ -319,12 +325,12 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
     localProviderTemplates = {
         'tabby': {
             name: 'Tabby (Self-hosted)',
-            description: 'Self-hosted AI coding assistant from TabbyML (OpenAI-compatible). Auth optional — leave API Key blank for a stock local install.',
+            description: 'Self-hosted AI coding assistant from TabbyML (OpenAI-compatible). Once Tabby has an admin account (Tabby 0.11+), every request needs its API token: open the Tabby web page, sign in, and copy the token from the home page.',
             icon: 'fa-code',
             defaultURL: 'http://localhost:8080',
             fields: [
                 { key: 'baseURL', label: 'Base URL', type: 'text', default: 'http://localhost:8080', required: true, placeholder: 'e.g. http://localhost:8080' },
-                { key: 'apiKey', label: 'API Key (Optional)', type: 'password', required: false, placeholder: 'Only needed if your Tabby server has auth enabled' },
+                { key: 'apiKey', label: 'API Token', type: 'password', required: false, placeholder: 'From the Tabby web page (home page, after signing in)' },
                 { key: 'model', label: 'Model', type: 'text', default: 'default', required: false, placeholder: 'default (or specific model name, e.g. Qwen2-1.5B-Instruct)' },
                 { key: 'contextWindow', label: 'Context Window', type: 'number', default: 16384, required: false, placeholder: 'Default: 16384' }
             ]
@@ -771,6 +777,15 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             return false;
         }
 
+        // Already answering (a 401 counts): starting again would kill it or
+        // race it for the port. Restart is the explicit way to relaunch.
+        if (await this.checkTabbyReachability(true)) {
+            if (!silent) {
+                this.toast.info(`Tabby is already running at ${tabbyRootUrl(this.getTabbyServiceBaseUrl())}. Use Restart to relaunch it.`);
+            }
+            return true;
+        }
+
         this.runTabbyStartModelPrecheck(silent);
 
         this.tabbyStartInProgress = true;
@@ -798,6 +813,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             if (reachable) {
                 if (!silent) {
                     this.toast.success('Tabby server started and is reachable.');
+                    this.noteHomebrewTabbyService(result.output);
                 }
                 return true;
             }
@@ -863,6 +879,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             const reachable = await this.waitForTabbyReachability(20, 2000);
             if (reachable) {
                 this.toast.success('Tabby server restarted and is reachable.');
+                this.noteHomebrewTabbyService(result.output);
                 return true;
             }
 
@@ -1110,7 +1127,45 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
         throw new Error('Direct native install is supported on macOS and Windows. Use Docker on this platform.');
     }
 
-    private getTabbyStartCommandForCurrentPlatform(): string {
+    /**
+     * Shell lines that hand Tabby to launchd when Homebrew installed it as
+     * a service (`brew services start tabby`). That job has KeepAlive, so
+     * killing the process only makes launchd restart it, and a second Tabby
+     * started next to it crashes on the busy port ("Address already in
+     * use"). Stop uses `bootout`, which keeps the job registered to start
+     * at login (unlike `brew services stop`).
+     */
+    private homebrewTabbyServiceLines(action: 'start' | 'restart' | 'stop'): string[] {
+        const run = action === 'stop'
+            ? 'launchctl bootout "$TABBY_JOB" >/dev/null 2>&1 || true'
+            : `launchctl print "$TABBY_JOB" >/dev/null 2>&1 || launchctl bootstrap "gui/$(id -u)" "$TABBY_PLIST"; launchctl kickstart ${action === 'restart' ? '-k ' : ''}"$TABBY_JOB" || true`;
+        return [
+            'TABBY_PLIST="$HOME/Library/LaunchAgents/homebrew.mxcl.tabby.plist"',
+            'TABBY_JOB="gui/$(id -u)/homebrew.mxcl.tabby"',
+            `if [ -f "$TABBY_PLIST" ]; then ${run}; echo "${HOMEBREW_TABBY_SERVICE_MARKER}"; exit 0; fi`,
+        ];
+    }
+
+    /** Shown under API Token while Tabby answers 401 (no token, or a wrong one). */
+    tabbyAuthHint(): string {
+        const state = this.tabbyHealth?.state;
+        if (state === 'auth-required') {
+            return 'Tabby is running but needs its API token: open Tabby, sign in, and copy the token from the home page.';
+        }
+        if (state === 'token-rejected') {
+            return 'Tabby rejected this token. Copy the current one from the Tabby home page (after signing in).';
+        }
+        return '';
+    }
+
+    /** After a start/restart through launchd, say where Tabby's models come from. */
+    private noteHomebrewTabbyService(output: string): void {
+        if (output.includes(HOMEBREW_TABBY_SERVICE_MARKER)) {
+            this.toast.info('Tabby runs as a Homebrew service, so it uses the models in ~/.tabby/config.toml; the model choices here apply only when Tlink starts Tabby itself.', 9000);
+        }
+    }
+
+    private getTabbyStartCommandForCurrentPlatform(action: 'start' | 'restart' = 'start'): string {
         const platform = this.getPlatform();
         const completionModel = this.getPreferredTabbyCompletionModel();
         const chatModel = this.getPreferredTabbyChatModel();
@@ -1120,6 +1175,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             const escapedCompletionModel = this.quoteForPosixShell(completionModel);
             const escapedChatModel = this.quoteForPosixShell(chatModel);
             return [
+                ...this.homebrewTabbyServiceLines(action),
                 'TABBY_BIN="$(command -v tabby || true)"',
                 'if [ -z "$TABBY_BIN" ] && [ -x "/opt/homebrew/bin/tabby" ]; then TABBY_BIN="/opt/homebrew/bin/tabby"; fi',
                 'if [ -z "$TABBY_BIN" ] && [ -x "/usr/local/bin/tabby" ]; then TABBY_BIN="/usr/local/bin/tabby"; fi',
@@ -1147,7 +1203,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
         const platform = this.getPlatform();
 
         if (platform === 'darwin') {
-            return this.getTabbyStartCommandForCurrentPlatform();
+            return this.getTabbyStartCommandForCurrentPlatform('restart');
         }
 
         if (platform === 'win32') {
@@ -1164,6 +1220,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
 
         if (platform === 'darwin') {
             return [
+                ...this.homebrewTabbyServiceLines('stop'),
                 'pkill -f "tabby serve" >/dev/null 2>&1 || true',
                 'pkill -f "llama-server -m $HOME/.tabby/models/TabbyML/" >/dev/null 2>&1 || true',
                 'sleep 1',
@@ -2028,6 +2085,13 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
                     continue;
                 }
                 const trimmedBase = base.replace(/\/+$/, '');
+                if (name === 'tabby') {
+                    clearTimeout(timeoutId);
+                    const health = await probeTabbyHealth(trimmedBase, cfg?.apiKey, 2000);
+                    this.tabbyHealth = health;
+                    this.localStatus[name] = isTabbyUp(health);
+                    continue;
+                }
                 let url = trimmedBase;
                 if (name === 'ollama') {
                     if (/\/v1(\/|$)/.test(trimmedBase) || trimmedBase.endsWith('/models')) {
@@ -2035,11 +2099,6 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
                     } else {
                         url = `${trimmedBase}/api/tags`;
                     }
-                } else if (name === 'tabby') {
-                    // Tabby serves /v1/health unauthenticated; previously
-                    // this path hit a bare /models which 404s on Tabby
-                    // and permanently showed Offline.
-                    url = `${trimmedBase}/v1/health`;
                 } else {
                     url = trimmedBase.endsWith('/models') ? trimmedBase : `${trimmedBase}/models`;
                 }
@@ -2089,14 +2148,25 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
         try {
             const trimmedBase = baseURL.replace(/\/+$/, '');
             const isOllama = providerName === 'ollama';
-            const isTabby = providerName === 'tabby';
+            if (providerName === 'tabby') {
+                // /v1/health with the token: a 401 is a running server
+                // that needs one, not a failure to reach it.
+                const health = await probeTabbyHealth(trimmedBase, this.configs['tabby']?.apiKey, 5000);
+                const message = describeTabbyHealth(health, trimmedBase);
+                this.tabbyHealth = health;
+                this.localStatus[providerName] = isTabbyUp(health);
+                this.connectionTestResult[providerName] = { ok: health.state === 'ok', message };
+                if (health.state === 'ok') {
+                    this.toast.success(message);
+                } else if (isTabbyUp(health)) {
+                    this.toast.warning(message, 9000);
+                } else {
+                    this.toast.error(message);
+                }
+                return;
+            }
             let url: string;
-            if (isTabby) {
-                // Tabby's /v1/health is public and lightweight — use it
-                // for the Test Connection button so a stock localhost:8080
-                // install returns success (bare /models 404s on Tabby).
-                url = `${trimmedBase}/v1/health`;
-            } else if (isOllama && !/\/v1(\/|$)/.test(trimmedBase) && !trimmedBase.endsWith('/models')) {
+            if (isOllama && !/\/v1(\/|$)/.test(trimmedBase) && !trimmedBase.endsWith('/models')) {
                 url = `${trimmedBase}/api/tags`;
             } else {
                 url = trimmedBase.endsWith('/models') ? trimmedBase : `${trimmedBase}/models`;
