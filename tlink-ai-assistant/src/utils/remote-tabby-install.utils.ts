@@ -66,7 +66,10 @@ export interface RemoteTabbyCheck {
     memoryMiB: number;
     /** Free space in the user's home folder in MiB (0 = unknown). */
     diskFreeMiB: number;
-    docker: 'ok' | 'missing' | 'denied';
+    /** 'stopped': installed, but the Docker service isn't running. */
+    docker: 'ok' | 'missing' | 'denied' | 'stopped';
+    /** The host port an existing "tabby" container publishes (0 = none / no container). */
+    containerPort: number;
     dockerVersion: string;
     gpus: RemoteGpu[];
     /** `docker ps -a` status of a container named "tabby", or '' when none. */
@@ -110,12 +113,16 @@ export function buildCheckScript(remotePort: number): string {
         'echo "disk_free_mb=$(df -Pm "$HOME" 2>/dev/null | awk \'NR==2 {print $4}\')"',
         'if command -v docker >/dev/null 2>&1; then',
         '  echo "docker_version=$(docker --version 2>/dev/null)"',
-        '  if docker info >/dev/null 2>&1; then',
+        // docker info's error tells "no permission" from "service not running".
+        '  if docker_err=$(docker info 2>&1 >/dev/null); then',
         '    echo "docker=ok"',
         '    docker info --format \'{{json .SecurityOptions}}\' 2>/dev/null | grep -q rootless && echo "docker_rootless=yes"',
-        '    echo "container=$(docker ps -a --filter name=^/tabby$ --format \'{{.Status}}\' 2>/dev/null | head -n 1)"',
+        '    echo "container=$(docker ps -a --filter \'name=^/tabby$\' --format \'{{.Status}}\' 2>/dev/null | head -n 1)"',
+        // The port an existing container publishes; health is checked there.
+        '    tabby_port=$(docker port tabby 8080/tcp 2>/dev/null | head -n 1 | sed "s/.*://")',
+        '    [ -n "$tabby_port" ] && echo "container_port=$tabby_port"',
         '  else',
-        '    echo "docker=denied"',
+        '    case "$docker_err" in *"ermission denied"*) echo "docker=denied" ;; *) echo "docker=stopped" ;; esac',
         '  fi',
         'else',
         '  echo "docker=missing"',
@@ -153,15 +160,25 @@ export function buildCheckScript(remotePort: number): string {
         '  [ -n "$f" ] && [ "$(od -An -t u1 -j 4 -N 1 "$f" 2>/dev/null | tr -d " ")" = 1 ] && echo "secure_boot=on"',
         'fi',
         'command -v snap >/dev/null 2>&1 && snap list docker >/dev/null 2>&1 && echo "docker_snap=yes"',
-        `echo "health=$(curl -s -o /dev/null -m 3 -w '%{http_code}' http://127.0.0.1:${port}/v1/health 2>/dev/null)"`,
+        // --noproxy: a proxy set for the server (http_proxy) must not answer for 127.0.0.1.
+        `echo "health=$(curl --noproxy '*' -s -o /dev/null -m 3 -w '%{http_code}' "http://127.0.0.1:\${tabby_port:-${port}}/v1/health" 2>/dev/null)"`,
     ].join('\n');
+}
+
+/**
+ * A script as one `sh -c '…'` command. Exec channels run commands through
+ * the user's login shell, which may be zsh (where an unmatched glob or
+ * `extendedglob` aborts the script), fish or csh; the scripts are POSIX sh.
+ */
+export function viaSh(script: string): string {
+    return `sh -c '${script.replace(/'/g, '\'\\\'\'')}'`
 }
 
 export function parseRemoteCheck(output: string): RemoteTabbyCheck {
     const check: RemoteTabbyCheck = {
         os: '', distro: '', distroId: '', nvidiaToolkit: false, nvidiaKernelModule: false, dockerSnap: false, dockerRootless: false,
         nvidiaPciDrivers: [], nvidiaSmi: 'missing', kernel: '', nvidiaModuleOnDisk: null, nvidiaModuleVersion: '', nouveau: false, secureBoot: false,
-        memoryMiB: 0, diskFreeMiB: 0, docker: 'missing', dockerVersion: '', gpus: [], container: '', health: 0,
+        memoryMiB: 0, diskFreeMiB: 0, docker: 'missing', dockerVersion: '', gpus: [], container: '', containerPort: 0, health: 0,
     };
     const number = (value: string) => /^\d+$/.test(value) ? Number(value) : 0;
     for (const line of output.split(/\r?\n/)) {
@@ -191,7 +208,8 @@ export function parseRemoteCheck(output: string): RemoteTabbyCheck {
             case 'mem_mb': check.memoryMiB = number(value); break;
             case 'disk_free_mb': check.diskFreeMiB = number(value); break;
             case 'docker_version': check.dockerVersion = value; break;
-            case 'docker': check.docker = value === 'ok' || value === 'denied' ? value : 'missing'; break;
+            case 'docker': check.docker = value === 'ok' || value === 'denied' || value === 'stopped' ? value : 'missing'; break;
+            case 'container_port': check.containerPort = number(value); break;
             case 'container': check.container = value; break;
             case 'health': check.health = number(value); break;
             case 'gpu': {
@@ -244,8 +262,15 @@ export function hasNvidiaGpu(check: RemoteTabbyCheck): boolean {
  */
 export function gpuDriverProblem(check: RemoteTabbyCheck): string | null {
     // nvidia-smi listing the GPUs means the driver works.
-    if (check.gpus.length || !check.nvidiaPciDrivers.length || check.nvidiaKernelModule) {
+    if (check.gpus.length || !check.nvidiaPciDrivers.length) {
         return null;
+    }
+    if (check.nvidiaKernelModule) {
+        // Loaded, yet nvidia-smi fails: typically a driver update with the old
+        // module still loaded (driver/library version mismatch).
+        return check.nvidiaSmi === 'failed'
+            ? 'The NVIDIA kernel module is loaded, but nvidia-smi fails. This usually follows a driver update while the old module is still loaded (driver/library version mismatch): reboot the server, then Check again.'
+            : null;
     }
     const bound = check.nvidiaPciDrivers;
     if (bound.length && bound.every(driver => driver === 'vfio-pci')) {
@@ -301,6 +326,15 @@ export function gpuProblem(check: RemoteTabbyCheck): string | null {
 /** Docker can hand the GPU to a container: GPU, toolkit, and none of the known problems. */
 export function gpuUsable(check: RemoteTabbyCheck): boolean {
     return check.gpus.length > 0 && check.nvidiaToolkit && !gpuProblem(check);
+}
+
+/**
+ * GPU (CUDA) may be chosen: a working driver and the toolkit. Snap or
+ * rootless Docker only warn (rootless works after its setup); the plan
+ * still defaults to the CPU there, and a failed GPU start falls back to it.
+ */
+export function gpuSelectable(check: RemoteTabbyCheck): boolean {
+    return check.gpus.length > 0 && check.nvidiaToolkit && !gpuDriverProblem(check);
 }
 
 /**
@@ -374,8 +408,7 @@ export function buildDockerRunCommand(plan: RemoteTabbyPlan, replace: boolean | 
         throw new Error('The server port must be between 1 and 65535.');
     }
     const gpu = plan.device === 'cuda';
-    const remove = replace === 'force' ? 'docker rm -f tabby && ' : replace ? 'docker rm tabby && ' : '';
-    return remove + [
+    const run = [
         'docker run -d --name tabby --restart unless-stopped',
         gpu ? '--gpus all' : '',
         `-p 127.0.0.1:${port}:8080`,
@@ -385,6 +418,14 @@ export function buildDockerRunCommand(plan: RemoteTabbyPlan, replace: boolean | 
         `--chat-model ${plan.chatModel}`,
         gpu ? '--device cuda' : '',
     ].filter(Boolean).join(' ');
+    if (replace === 'force') {
+        // Force-removes a crash-looping container, but never one that has
+        // come up since the check (a stale check must not kill a working Tabby).
+        return 'if docker inspect -f \'{{.State.Status}}\' tabby 2>/dev/null | grep -qx running; then '
+            + 'echo "The tabby container is running now, so it was not replaced. Check the server again." >&2; false; '
+            + `else docker rm -f tabby && ${run}; fi`;
+    }
+    return (replace ? 'docker rm tabby && ' : '') + run;
 }
 
 const NETWORK_OS = /\b(junos|evo|eos|arista|nx-?os|ios-?xr|cumulus|sonic|wind river|vyos|pan-?os|fortios)\b/i;
@@ -421,6 +462,12 @@ export function blockerFor(check: RemoteTabbyCheck): { message: string; fix: str
         return {
             message: 'Your user can\'t run Docker without sudo. Add it to the docker group, then reconnect the SSH session.',
             fix: 'sudo usermod -aG docker $USER',
+        };
+    }
+    if (check.docker === 'stopped') {
+        return {
+            message: 'Docker is installed, but its service isn\'t running. Start it (and have it start at boot), then Check again.',
+            fix: 'sudo systemctl enable --now docker',
         };
     }
     return null;
@@ -483,7 +530,7 @@ export function buildWaitScript(remotePort: number, logLines = 30): string {
     return [
         'echo "state=$(docker inspect -f \'{{.State.Status}} {{.State.ExitCode}} {{.State.OOMKilled}} {{.RestartCount}}\' tabby 2>/dev/null)"',
         'if command -v curl >/dev/null 2>&1; then',
-        `  echo "health=$(curl -s -o /dev/null -m 3 -w '%{http_code}' http://127.0.0.1:${port}/v1/health 2>/dev/null)"`,
+        `  echo "health=$(curl --noproxy '*' -s -o /dev/null -m 3 -w '%{http_code}' http://127.0.0.1:${port}/v1/health 2>/dev/null)"`,
         'else',
         '  echo "health=nocurl"',
         'fi',

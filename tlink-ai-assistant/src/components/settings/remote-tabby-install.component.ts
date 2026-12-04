@@ -21,7 +21,8 @@ import {
     explainDockerFailure,
     gpuNeedsToolkit,
     gpuProblem,
-    gpuUsable,
+    gpuSelectable,
+    viaSh,
     hasStoppedContainer,
     isGpuFailure,
     isRemoteTabbyRunning,
@@ -169,7 +170,7 @@ export class RemoteTabbyInstallComponent implements OnInit, OnDestroy {
 
     /** GPU (CUDA) can be chosen. */
     get gpuSelectable(): boolean {
-        return !!this.check && gpuUsable(this.check);
+        return !!this.check && gpuSelectable(this.check);
     }
 
     get toolkitCommand(): string | null {
@@ -219,7 +220,11 @@ export class RemoteTabbyInstallComponent implements OnInit, OnDestroy {
             }
             const host = String(tab.profile?.options?.host ?? '').trim();
             const profileId = String(tab.profile?.id ?? '');
-            const key = host ? `host:${host.toLowerCase()}` : `profile:${profileId}`;
+            // user@host:port: servers behind one address on different ports
+            // (rented GPU boxes, NAT'd VMs) are different servers.
+            const port = Number(tab.profile?.options?.port) || 22;
+            const user = String(tab.profile?.options?.user ?? '').trim();
+            const key = host ? `host:${user}@${host.toLowerCase()}:${port}` : `profile:${profileId}`;
             if (!byServer.has(key)) {
                 byServer.set(key, {
                     id: key,
@@ -237,6 +242,7 @@ export class RemoteTabbyInstallComponent implements OnInit, OnDestroy {
             return;
         }
         this.zone.run(() => {
+            const previousTab = this.target?.tab;
             this.targets = targets;
             if (!this.target) {
                 // The selected server disconnected (or nothing was selected yet).
@@ -244,6 +250,9 @@ export class RemoteTabbyInstallComponent implements OnInit, OnDestroy {
                 if (!this.busy) {
                     this.resetCheck();
                 }
+            } else if (previousTab && this.target.tab !== previousTab && !this.busy) {
+                // Same server, other session: the check came from the old one.
+                this.resetCheck();
             }
         });
     }
@@ -281,6 +290,7 @@ export class RemoteTabbyInstallComponent implements OnInit, OnDestroy {
         if (!check) { return ''; }
         if (check.docker === 'missing') { return 'not installed'; }
         const version = check.dockerVersion.replace(/^Docker version\s*/i, '').replace(/,.*$/, '');
+        if (check.docker === 'stopped') { return `${version || 'installed'}, but its service isn't running`; }
         return check.docker === 'denied' ? `${version || 'installed'}, but your user can't use it without sudo` : (version || 'installed');
     }
 
@@ -327,14 +337,25 @@ export class RemoteTabbyInstallComponent implements OnInit, OnDestroy {
             this.gpuFailed = false;
         }
         this.reinstall = false;
+        const target = this.target;
+        if (!target) {
+            return;
+        }
         this.phase = 'checking';
         this.statusText = 'Checking the server…';
         try {
-            const { output, code } = await this.exec(buildCheckScript(this.remotePort), 30_000);
+            const { output, code } = await this.exec(target, buildCheckScript(this.remotePort), 30_000);
+            if (!this.isSelected(target)) {
+                return;
+            }
             if (code === null) {
                 throw new Error(`The check didn't finish.${output ? ` Output: ${output.slice(-300)}` : ''}`);
             }
             this.check = parseRemoteCheck(output);
+            // An existing container keeps the port it was started with.
+            if (this.check.containerPort && this.check.container) {
+                this.remotePort = this.check.containerPort;
+            }
             this.plan = recommendTabbyPlan(this.check, this.remotePort);
             if (this.gpuFailed && this.plan.device === 'cuda') {
                 // The GPU looked usable but failed: plan for the CPU so the next
@@ -352,6 +373,11 @@ export class RemoteTabbyInstallComponent implements OnInit, OnDestroy {
     async reinstallContainer(): Promise<void> {
         this.reinstall = true;
         await this.install();
+    }
+
+    /** `target` is still the selected server, on the same session. */
+    private isSelected(target: SshTarget): boolean {
+        return this.target?.id === target.id && this.target.tab === target.tab;
     }
 
     async install(): Promise<void> {
@@ -381,6 +407,14 @@ export class RemoteTabbyInstallComponent implements OnInit, OnDestroy {
                 command.startsWith('docker start') ? 'Start' : 'Install',
             );
             if (!confirmed) {
+                this.reinstall = false;
+                return;
+            }
+            // The dialog is async: the selection can change, or the session
+            // drop, while it's open. Never run the command anywhere else.
+            if (!this.isSelected(target) || !target.tab.sshSession?.open) {
+                this.resetCheck();
+                this.error = `${target.title} is no longer the selected, connected server, so nothing was run. Check the server again.`;
                 return;
             }
             this.phase = 'installing';
@@ -388,7 +422,8 @@ export class RemoteTabbyInstallComponent implements OnInit, OnDestroy {
                 ? 'Starting the existing container…'
                 : 'Downloading the Tabby image and starting the container (the first time takes a few minutes)…';
             try {
-                const { output, code } = await this.exec(command, 20 * 60_000, text => this.appendLog(text));
+                // An image pull can take long; this is a limit on silence, not on the whole run.
+                const { output, code } = await this.exec(target, command, 10 * 60_000, text => this.appendLog(text));
                 if (code !== 0) {
                     this.phase = 'failed';
                     this.statusText = '';
@@ -404,16 +439,17 @@ export class RemoteTabbyInstallComponent implements OnInit, OnDestroy {
                 return;
             }
         }
-        await this.connectAndWait();
+        await this.connectAndWait(target);
     }
 
     stopWaiting(): void {
         this.waitCancelled = true;
     }
 
-    private async connectAndWait(): Promise<void> {
-        const target = this.target;
-        if (!target) {
+    private async connectAndWait(target: SshTarget): Promise<void> {
+        const localPort = Number(this.localPort);
+        if (!Number.isInteger(localPort) || localPort < 1024 || localPort > 65535) {
+            this.fail(new Error('The local port must be a whole number from 1024 to 65535.'));
             return;
         }
         this.phase = 'connecting';
@@ -433,11 +469,15 @@ export class RemoteTabbyInstallComponent implements OnInit, OnDestroy {
         let restartsAtStart: number | null = null;
         let forwardMisses = 0;
         while (!this.waitCancelled && !this.destroyed && Date.now() < deadline) {
+            if (!target.tab.sshSession?.open) {
+                this.fail(new Error('The SSH session closed while waiting. Tabby may still be starting on the server: reconnect, then Check again.'));
+                return;
+            }
             // Ask the server first: the container's state, Tabby's health
             // there, and its latest output.
             let progress: RemoteTabbyProgress | null = null;
             try {
-                progress = parseWaitOutput((await this.exec(buildWaitScript(this.remotePort, LOG_LINES), 20_000)).output);
+                progress = parseWaitOutput((await this.exec(target, buildWaitScript(this.remotePort, LOG_LINES), 20_000)).output);
             } catch {
                 // No answer this round: fall back to asking through the forward.
             }
@@ -600,19 +640,28 @@ export class RemoteTabbyInstallComponent implements OnInit, OnDestroy {
         this.toast.success('Copied');
     }
 
-    /** Run a command on the server over a new exec channel of the SSH session. */
-    private async exec(command: string, timeoutMs: number, onData?: (text: string) => void): Promise<{ output: string; code: number | null }> {
-        const session = this.target?.tab?.sshSession;
+    /**
+     * Run a command on `target`'s server over a new exec channel of its SSH
+     * session (always that target's: the selection can change meanwhile).
+     * Run under sh, whatever the login shell is. `idleMs` is a limit on
+     * silence: output restarts it.
+     */
+    private async exec(target: SshTarget, command: string, idleMs: number, onData?: (text: string) => void): Promise<{ output: string; code: number | null }> {
+        const session = target.tab?.sshSession;
         const ssh = session?.ssh;
         if (!session?.open || typeof ssh?.openSessionChannel !== 'function') {
             throw new Error('The SSH session is closed. Reconnect it, then Refresh.');
         }
-        const channel = await ssh.activateChannel(await ssh.openSessionChannel());
+        const channel = await Promise.race([
+            ssh.openSessionChannel().then((opened: any) => ssh.activateChannel(opened)),
+            new Promise((_, reject) => setTimeout(() => reject(new Error('The server didn\'t open a channel within 20 s.')), 20_000)),
+        ]) as any;
         const decoder = new TextDecoder();
         let raw = '';
         return new Promise((resolve, reject) => {
             const subscriptions: { unsubscribe: () => void }[] = [];
             let settled = false;
+            let timer: ReturnType<typeof setTimeout> | undefined;
             const finish = (error?: unknown) => {
                 if (settled) { return; }
                 settled = true;
@@ -625,18 +674,27 @@ export class RemoteTabbyInstallComponent implements OnInit, OnDestroy {
                     resolve(parseExecOutput(raw + decoder.decode()));
                 }
             };
+            const armTimer = () => {
+                clearTimeout(timer);
+                timer = setTimeout(() => finish(new Error(`No output from the server for ${Math.round(idleMs / 1000)} s.`)), idleMs);
+            };
             const onChunk = (bytes: Uint8Array) => {
                 const text = decoder.decode(bytes, { stream: true });
                 raw += text;
+                armTimer();
                 if (onData) {
                     this.zone.run(() => onData(text));
                 }
             };
             subscriptions.push(channel.data$.subscribe(onChunk));
             subscriptions.push(channel.extendedData$.subscribe(([, bytes]: [number, Uint8Array]) => onChunk(bytes)));
-            subscriptions.push(channel.closed$.subscribe(() => finish()));
-            const timer = setTimeout(() => finish(new Error(`No answer from the server within ${Math.round(timeoutMs / 1000)} s.`)), timeoutMs);
-            channel.requestExec(withExitMarker(command)).catch((error: unknown) => finish(error));
+            // On a dropped connection the channel completes without a close event.
+            subscriptions.push(channel.closed$.subscribe({
+                next: () => finish(),
+                complete: () => finish(session.open ? undefined : new Error('The SSH session closed. Reconnect it, then Check again.')),
+            }));
+            armTimer();
+            channel.requestExec(viaSh(withExitMarker(command))).catch((error: unknown) => finish(error));
         });
     }
 

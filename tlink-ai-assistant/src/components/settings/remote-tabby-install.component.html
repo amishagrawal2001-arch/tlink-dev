@@ -105,7 +105,7 @@
         </div>
 
         <div class="rti-actions">
-            <button type="button" class="installer-action-btn rti-primary" (click)="install()" [disabled]="busy || !!command.error">
+            <button type="button" class="installer-action-btn rti-primary" *ngIf="phase !== 'ready'" (click)="install()" [disabled]="busy || !!command.error">
                 <i class="fa" [ngClass]="busy && phase !== 'checking' ? 'fa-spinner fa-spin' : (alreadyRunning ? 'fa-plug' : 'fa-download')"></i>
                 {{ primaryActionLabel }}
             </button>

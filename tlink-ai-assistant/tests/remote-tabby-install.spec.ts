@@ -24,6 +24,8 @@ import {
     tabbyContainerDown,
     explainTabbyExit,
     WAIT_LOG_MARKER,
+    viaSh,
+    gpuSelectable,
 } from '../src/utils/remote-tabby-install.utils';
 
 describe('exit marker', () => {
@@ -38,7 +40,9 @@ describe('exit marker', () => {
 describe('check script', () => {
     it('is read-only and probes the chosen port', () => {
         const script = buildCheckScript(8080);
-        expect(script).toContain('http://127.0.0.1:8080/v1/health');
+        // The existing container's published port, else the chosen one; never through a proxy.
+        expect(script).toContain('curl --noproxy \'*\'');
+        expect(script).toContain('"http://127.0.0.1:${tabby_port:-8080}/v1/health"');
         expect(script).not.toMatch(/docker (run|rm|start|stop|pull)\b/);
         expect(script).not.toMatch(/\bsudo\b/);
     });
@@ -79,6 +83,7 @@ describe('check script', () => {
             dockerVersion: 'Docker version 27.3.1, build ce12230',
             gpus: [{ name: 'NVIDIA L4', memoryMiB: 23034 }],
             container: '',
+            containerPort: 0,
             health: 0,
         });
     });
@@ -190,8 +195,9 @@ describe('GPU without the NVIDIA Container Toolkit', () => {
         expect(containerState({ ...gpuServer, container: 'Up 10 seconds' })).toBe('running');
         expect(containerState({ ...gpuServer, container: 'Restarting (1) 4 seconds ago' })).toBe('restarting');
         expect(hasStoppedContainer({ ...gpuServer, container: 'Restarting (1) 4 seconds ago' })).toBe(false);
+        // Force-replace refuses a container that is running by the time it runs.
         expect(buildDockerRunCommand({ completionModel: 'StarCoder-1B', chatModel: 'Qwen2-1.5B-Instruct', device: 'cpu', remotePort: 8080 }, 'force'))
-            .toMatch(/^docker rm -f tabby && docker run -d --name tabby /);
+            .toMatch(/^if docker inspect -f '\{\{\.State\.Status\}\}' tabby 2>\/dev\/null \| grep -qx running; then echo "The tabby container is running now.*" >&2; false; else docker rm -f tabby && docker run -d --name tabby .*; fi$/);
         expect(buildDockerRunCommand({ completionModel: 'StarCoder-1B', chatModel: 'Qwen2-1.5B-Instruct', device: 'cpu', remotePort: 8080 }, true))
             .toMatch(/^docker rm tabby && docker run -d --name tabby /);
     });
@@ -320,5 +326,40 @@ describe('waiting for Tabby to start on the server', () => {
         expect(explainTabbyExit(wait('exited 1 false 0', '000', 'No space left on device (os error 28)'))).toMatch(/disk space/);
         // Tabby's own model server refusing connections while it starts isn't a network problem.
         expect(explainTabbyExit(wait('exited 1 false 0', '000', 'WARN llama-server: connection refused (os error 111)'))).toBe('Tabby stopped on the server (exit code 1). Its latest output is above.');
+    });
+});
+
+describe('review fixes: shell, Docker service, ports, GPU', () => {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const { execFileSync } = require('child_process');
+
+    it('runs scripts under sh whatever the login shell, quoting intact', () => {
+        const script = `printf '%s|' 'it'"'"'s' "two words"; for f in /definitely/not/here/*; do :; done; echo ok`;
+        expect(viaSh(script)).toMatch(/^sh -c '/);
+        // As the user's login shell would run it (zsh aborts on an unmatched glob unless under sh).
+        const shell = require('fs').existsSync('/bin/zsh') ? '/bin/zsh' : '/bin/sh';
+        expect(execFileSync(shell, ['-c', viaSh(script)], { encoding: 'utf8' })).toBe("it's|two words|ok\n");
+    });
+
+    it('tells a stopped Docker service from a permission problem', () => {
+        const stopped = parseRemoteCheck('docker=stopped');
+        expect(stopped.docker).toBe('stopped');
+        expect(blockerFor(stopped)).toEqual({ message: expect.stringMatching(/service isn't running/), fix: 'sudo systemctl enable --now docker' });
+        expect(buildCheckScript(8080)).toContain('case "$docker_err" in *"ermission denied"*) echo "docker=denied" ;; *) echo "docker=stopped" ;; esac');
+    });
+
+    it('reads the port an existing container publishes', () => {
+        expect(parseRemoteCheck('docker=ok\ncontainer=Up 2 hours\ncontainer_port=9090').containerPort).toBe(9090);
+        expect(parseRemoteCheck('docker=ok').containerPort).toBe(0);
+    });
+
+    it('explains a loaded driver whose nvidia-smi fails, and keeps GPU selectable with snap/rootless Docker', () => {
+        const mismatch = parseRemoteCheck('nvidia_kmod=yes\nnvidia_smi=failed\nnvidia_pci=nvidia\nnvidia_toolkit=yes');
+        expect(gpuDriverProblem(mismatch)).toMatch(/version mismatch.*reboot/);
+        const snap = parseRemoteCheck('nvidia_kmod=yes\nnvidia_smi=ok\ngpu=NVIDIA L4, 23034\nnvidia_toolkit=yes\ndocker_snap=yes');
+        expect(gpuProblem(snap)).toMatch(/snap package/);
+        expect(gpuSelectable(snap)).toBe(true);
+        expect(recommendTabbyPlan(snap).device).toBe('cpu');
+        expect(gpuSelectable(mismatch)).toBe(false);
     });
 });
