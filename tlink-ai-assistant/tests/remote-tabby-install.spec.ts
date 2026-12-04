@@ -19,6 +19,11 @@ import {
     parseRemoteCheck,
     recommendTabbyPlan,
     withExitMarker,
+    buildWaitScript,
+    parseWaitOutput,
+    tabbyContainerDown,
+    explainTabbyExit,
+    WAIT_LOG_MARKER,
 } from '../src/utils/remote-tabby-install.utils';
 
 describe('exit marker', () => {
@@ -183,6 +188,10 @@ describe('GPU without the NVIDIA Container Toolkit', () => {
         expect(hasStoppedContainer(gpuServer)).toBe(false);
         expect(containerState({ ...gpuServer, container: 'Exited (1) 3 minutes ago' })).toBe('exited');
         expect(containerState({ ...gpuServer, container: 'Up 10 seconds' })).toBe('running');
+        expect(containerState({ ...gpuServer, container: 'Restarting (1) 4 seconds ago' })).toBe('restarting');
+        expect(hasStoppedContainer({ ...gpuServer, container: 'Restarting (1) 4 seconds ago' })).toBe(false);
+        expect(buildDockerRunCommand({ completionModel: 'StarCoder-1B', chatModel: 'Qwen2-1.5B-Instruct', device: 'cpu', remotePort: 8080 }, 'force'))
+            .toMatch(/^docker rm -f tabby && docker run -d --name tabby /);
         expect(buildDockerRunCommand({ completionModel: 'StarCoder-1B', chatModel: 'Qwen2-1.5B-Instruct', device: 'cpu', remotePort: 8080 }, true))
             .toMatch(/^docker rm tabby && docker run -d --name tabby /);
     });
@@ -264,5 +273,52 @@ describe('NVIDIA driver not loaded on the server', () => {
         expect(script).toContain('-F filename nvidia');
         expect(script).toContain('/sys/firmware/efi/efivars/SecureBoot-');
         expect(script).not.toMatch(/\b(sudo|modprobe|insmod)\b/);
+    });
+});
+
+describe('waiting for Tabby to start on the server', () => {
+    const wait = (state: string, health: string, log: string) => parseWaitOutput(`state=${state}\nhealth=${health}\n${WAIT_LOG_MARKER}\n${log}`);
+
+    it('asks the server, read-only, for the container state, health and log', () => {
+        const script = buildWaitScript(8080, 30);
+        expect(script).toContain("docker inspect -f '{{.State.Status}} {{.State.ExitCode}} {{.State.OOMKilled}} {{.RestartCount}}' tabby");
+        expect(script).toContain('http://127.0.0.1:8080/v1/health');
+        expect(script).toContain('docker logs --tail 30 tabby 2>&1');
+        expect(script).not.toMatch(/\b(sudo|docker (run|rm|start|stop|restart))\b/);
+    });
+
+    it('parses the state, health and log, splitting progress bars', () => {
+        expect(wait('running 0 false 0', '000', '2024-12-04 INFO tabby::serve\r 10% |███   | 100MB/1GB\r 20% |████  | 200MB/1GB\n')).toEqual({
+            status: 'running', exitCode: 0, oomKilled: false, restarts: 0, health: 0,
+            log: ['2024-12-04 INFO tabby::serve', '10% |███   | 100MB/1GB', '20% |████  | 200MB/1GB'],
+        });
+        expect(wait('', 'nocurl', '').status).toBe('');
+        expect(wait('', 'nocurl', '').health).toBeNull();
+        expect(wait('restarting 1 false 3', '000', '').restarts).toBe(3);
+    });
+
+    it('keeps waiting while the container runs or is being created', () => {
+        expect(tabbyContainerDown(wait('running 0 false 0', '000', ''), 0)).toBe(false);
+        expect(tabbyContainerDown(wait('created 0 false 0', '000', ''), 0)).toBe(false);
+        // A container restarted earlier (e.g. a reused one) isn't a new crash.
+        expect(tabbyContainerDown(wait('running 0 false 2', '000', ''), 2)).toBe(false);
+    });
+
+    it('stops at once when the container is gone, exited, restarting, or crashed since the wait began', () => {
+        expect(tabbyContainerDown(wait('', '000', ''), 0)).toBe(true);
+        expect(tabbyContainerDown(wait('exited 1 false 0', '000', ''), 0)).toBe(true);
+        expect(tabbyContainerDown(wait('restarting 1 false 4', '000', ''), 0)).toBe(true);
+        expect(tabbyContainerDown(wait('running 0 false 1', '000', ''), 0)).toBe(true);
+    });
+
+    it('explains why it stopped', () => {
+        expect(explainTabbyExit(wait('', '000', ''))).toMatch(/no longer on the server/);
+        const offline = 'ERROR tabby_download: Failed to fetch model registry: error sending request for url (https://raw.githubusercontent.com/TabbyML/registry-tabby/main/models.json)';
+        expect(explainTabbyExit(wait('restarting 1 false 3', '000', offline))).toMatch(/^Tabby keeps crashing on the server \(exit code 1; Docker restarted it 3 times\)\. It couldn't download its models.*-e HTTPS_PROXY=/);
+        expect(explainTabbyExit(wait('exited 137 true 0', '000', ''))).toMatch(/^Tabby stopped on the server \(exit code 137\)\. It was killed.*out of memory/);
+        expect(explainTabbyExit(wait('exited 132 false 0', '000', ''))).toMatch(/AVX2/);
+        expect(explainTabbyExit(wait('exited 1 false 0', '000', 'No space left on device (os error 28)'))).toMatch(/disk space/);
+        // Tabby's own model server refusing connections while it starts isn't a network problem.
+        expect(explainTabbyExit(wait('exited 1 false 0', '000', 'WARN llama-server: connection refused (os error 111)'))).toBe('Tabby stopped on the server (exit code 1). Its latest output is above.');
     });
 });

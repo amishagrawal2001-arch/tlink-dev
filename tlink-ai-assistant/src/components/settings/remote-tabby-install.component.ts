@@ -10,7 +10,12 @@ import {
     blockerFor,
     buildCheckScript,
     buildDockerRunCommand,
+    buildWaitScript,
     checkWarnings,
+    explainTabbyExit,
+    parseWaitOutput,
+    RemoteTabbyProgress,
+    tabbyContainerDown,
     containerState,
     EXIT_MARKER,
     explainDockerFailure,
@@ -147,6 +152,11 @@ export class RemoteTabbyInstallComponent implements OnInit, OnDestroy {
         return !!this.check && containerState(this.check) === 'created';
     }
 
+    /** A crash-looping container: starting it again won't help, so it's replaced. */
+    get crashingContainer(): boolean {
+        return !!this.check && containerState(this.check) === 'restarting';
+    }
+
     /** GPU present, but Docker can't use it until the NVIDIA Container Toolkit is installed. */
     get needsToolkit(): boolean {
         return !!this.check && gpuNeedsToolkit(this.check);
@@ -173,7 +183,7 @@ export class RemoteTabbyInstallComponent implements OnInit, OnDestroy {
     get primaryActionLabel(): string {
         if (this.alreadyRunning) { return 'Connect to it'; }
         if (this.stoppedContainer && !this.reinstall) { return 'Start the existing container'; }
-        if (this.stoppedContainer || this.leftoverContainer) { return 'Replace the container and install'; }
+        if (this.stoppedContainer || this.leftoverContainer || this.crashingContainer) { return 'Replace the container and install'; }
         return 'Install Tabby';
     }
 
@@ -183,7 +193,7 @@ export class RemoteTabbyInstallComponent implements OnInit, OnDestroy {
         if (this.stoppedContainer && !this.reinstall) { return { text: 'docker start tabby', error: '' }; }
         if (!this.plan) { return { text: '', error: '' }; }
         try {
-            const replace = this.stoppedContainer || this.leftoverContainer;
+            const replace = this.crashingContainer ? 'force' : this.stoppedContainer || this.leftoverContainer;
             return { text: buildDockerRunCommand({ ...this.plan, remotePort: this.remotePort }, replace), error: '' };
         } catch (error) {
             return { text: '', error: error instanceof Error ? error.message : String(error) };
@@ -299,6 +309,7 @@ export class RemoteTabbyInstallComponent implements OnInit, OnDestroy {
         switch (containerState(check)) {
             case 'running': return `container running (${check.container}), not answering on port ${this.remotePort} yet: it may still be loading models`;
             case 'created': return 'a "tabby" container from a failed install (never started); Install replaces it';
+            case 'restarting': return `crashing: Docker keeps restarting it (${check.container}); Replace removes it and installs again`;
             case 'exited': return `stopped container (${check.container})`;
             default: return 'not installed';
         }
@@ -365,7 +376,7 @@ export class RemoteTabbyInstallComponent implements OnInit, OnDestroy {
                     '',
                     command.startsWith('docker start')
                         ? 'Starts the Tabby container that is already on the server.'
-                        : `${command.startsWith('docker rm') ? 'Removes the stopped "tabby" container, then downloads' : 'Downloads'} the Tabby image (a few GB) and starts it. Tabby listens only on the server's 127.0.0.1:${this.remotePort}.`,
+                        : `${command.startsWith('docker rm -f') ? 'Removes the crashing "tabby" container, then downloads' : command.startsWith('docker rm') ? 'Removes the stopped "tabby" container, then downloads' : 'Downloads'} the Tabby image (a few GB) and starts it. Tabby listens only on the server's 127.0.0.1:${this.remotePort}.`,
                 ].join('\n'),
                 command.startsWith('docker start') ? 'Start' : 'Install',
             );
@@ -406,6 +417,7 @@ export class RemoteTabbyInstallComponent implements OnInit, OnDestroy {
             return;
         }
         this.phase = 'connecting';
+        this.error = '';
         this.statusText = `Forwarding localhost:${this.localPort} to the server's port ${this.remotePort}…`;
         try {
             await this.ensureForward(target);
@@ -418,8 +430,37 @@ export class RemoteTabbyInstallComponent implements OnInit, OnDestroy {
         this.statusText = 'Waiting for Tabby to answer. The first start downloads the models, which can take several minutes.';
         this.waitCancelled = false;
         const deadline = Date.now() + WAIT_LIMIT_MS;
-        let lastLogAt = 0;
+        let restartsAtStart: number | null = null;
+        let forwardMisses = 0;
         while (!this.waitCancelled && !this.destroyed && Date.now() < deadline) {
+            // Ask the server first: the container's state, Tabby's health
+            // there, and its latest output.
+            let progress: RemoteTabbyProgress | null = null;
+            try {
+                progress = parseWaitOutput((await this.exec(buildWaitScript(this.remotePort, LOG_LINES), 20_000)).output);
+            } catch {
+                // No answer this round: fall back to asking through the forward.
+            }
+            if (progress) {
+                const latest = progress;
+                restartsAtStart ??= latest.restarts;
+                this.zone.run(() => { this.log = latest.log.slice(-LOG_LINES); });
+                if (tabbyContainerDown(latest, restartsAtStart)) {
+                    this.zone.run(() => {
+                        this.phase = 'failed';
+                        this.statusText = '';
+                        this.error = explainTabbyExit(latest);
+                    });
+                    this.logger.warn('Remote Tabby container stopped while starting', { status: latest.status, exitCode: latest.exitCode, restarts: latest.restarts });
+                    return;
+                }
+                // Not listening on the server yet: leave the forward alone,
+                // whose connections the server would refuse.
+                if (latest.health !== null && !isRemoteTabbyRunning({ health: latest.health })) {
+                    await new Promise(resolve => setTimeout(resolve, 5000));
+                    continue;
+                }
+            }
             const health = await probeTabbyHealth(this.localUrl, undefined, 4000);
             if (isTabbyUp(health)) {
                 this.zone.run(() => {
@@ -430,14 +471,14 @@ export class RemoteTabbyInstallComponent implements OnInit, OnDestroy {
                 this.toast.success(`Tabby is running on ${target.title} and reachable at ${this.localUrl}.`);
                 return;
             }
-            if (Date.now() - lastLogAt > 15_000) {
-                lastLogAt = Date.now();
-                try {
-                    const { output } = await this.exec('docker logs --tail 4 tabby 2>&1', 15_000);
-                    this.zone.run(() => { this.log = output.split(/\r?\n/).filter(Boolean).slice(-LOG_LINES); });
-                } catch {
-                    // Progress lines are optional.
-                }
+            // Tabby answers on the server, but not through the forward.
+            if (progress?.health && ++forwardMisses >= 3) {
+                this.zone.run(() => {
+                    this.phase = 'failed';
+                    this.statusText = '';
+                    this.error = `Tabby answers on the server's port ${this.remotePort}, but not through localhost:${this.localPort}. Check the forward in the SSH tab's port forwarding (and that the server allows TCP forwarding), then Connect again.`;
+                });
+                return;
             }
             await new Promise(resolve => setTimeout(resolve, 5000));
         }

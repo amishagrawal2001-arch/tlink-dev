@@ -210,18 +210,21 @@ export function parseRemoteCheck(output: string): RemoteTabbyCheck {
 }
 
 /** Tabby already answers on the server (200, or 401 once an admin account exists). */
-export function isRemoteTabbyRunning(check: RemoteTabbyCheck): boolean {
+export function isRemoteTabbyRunning(check: Pick<RemoteTabbyCheck, 'health'>): boolean {
     return check.health === 200 || check.health === 401;
 }
 
 /**
  * The "tabby" container: running ("Up …"), created but never started (a
- * `docker run` whose start failed, e.g. no GPU support), or exited.
+ * `docker run` whose start failed, e.g. no GPU support), crash-looping
+ * ("Restarting …": it exits and Docker's restart policy starts it again), or
+ * exited.
  */
-export function containerState(check: RemoteTabbyCheck): 'none' | 'running' | 'created' | 'exited' {
+export function containerState(check: RemoteTabbyCheck): 'none' | 'running' | 'created' | 'restarting' | 'exited' {
     if (!check.container) { return 'none'; }
     if (/^Up\b/i.test(check.container)) { return 'running'; }
     if (/^Created\b/i.test(check.container)) { return 'created'; }
+    if (/^Restarting\b/i.test(check.container)) { return 'restarting'; }
     return 'exited';
 }
 
@@ -359,9 +362,10 @@ export function isGpuFailure(output: string): boolean {
 /**
  * The install command; throws on model names that aren't plain ids (they go
  * into a shell). With `replace`, an existing stopped "tabby" container is
- * removed first (`docker rm` refuses a running one).
+ * removed first (`docker rm` refuses a running one); 'force' also removes a
+ * crash-looping one, which plain `docker rm` refuses too.
  */
-export function buildDockerRunCommand(plan: RemoteTabbyPlan, replace = false): string {
+export function buildDockerRunCommand(plan: RemoteTabbyPlan, replace: boolean | 'force' = false): string {
     if (!MODEL_ID.test(plan.completionModel) || !MODEL_ID.test(plan.chatModel)) {
         throw new Error('Model names may only contain letters, digits, ".", "_" and "-".');
     }
@@ -370,7 +374,8 @@ export function buildDockerRunCommand(plan: RemoteTabbyPlan, replace = false): s
         throw new Error('The server port must be between 1 and 65535.');
     }
     const gpu = plan.device === 'cuda';
-    return (replace ? 'docker rm tabby && ' : '') + [
+    const remove = replace === 'force' ? 'docker rm -f tabby && ' : replace ? 'docker rm tabby && ' : '';
+    return remove + [
         'docker run -d --name tabby --restart unless-stopped',
         gpu ? '--gpus all' : '',
         `-p 127.0.0.1:${port}:8080`,
@@ -449,4 +454,109 @@ export function explainDockerFailure(output: string): string {
     }
     const lastLine = output.trim().split(/\r?\n/).filter(Boolean).pop();
     return lastLine ? `Docker failed: ${lastLine}` : 'Docker failed without output.';
+}
+
+export const WAIT_LOG_MARKER = '__TLINK_TABBY_LOG__';
+
+/** Where the "tabby" container is while Tabby starts, read on the server itself. */
+export interface RemoteTabbyProgress {
+    /** docker inspect .State.Status: running, restarting, exited, created, dead…; '' = no container. */
+    status: string;
+    exitCode: number;
+    oomKilled: boolean;
+    restarts: number;
+    /** HTTP status of /v1/health on the server (0 = nothing answered); null = no curl there to ask. */
+    health: number | null;
+    /** Its latest output, one line per entry (progress bars split on \r). */
+    log: string[];
+}
+
+/**
+ * Read-only status for the wait after `docker run`: the container's state,
+ * a health check made on the server, and its latest log lines. Checking on
+ * the server keeps the local forward idle until Tabby listens; until then
+ * every forwarded connection is refused (and logged in the SSH tab).
+ */
+export function buildWaitScript(remotePort: number, logLines = 30): string {
+    const port = Math.floor(remotePort);
+    const lines = Math.max(1, Math.floor(logLines));
+    return [
+        'echo "state=$(docker inspect -f \'{{.State.Status}} {{.State.ExitCode}} {{.State.OOMKilled}} {{.RestartCount}}\' tabby 2>/dev/null)"',
+        'if command -v curl >/dev/null 2>&1; then',
+        `  echo "health=$(curl -s -o /dev/null -m 3 -w '%{http_code}' http://127.0.0.1:${port}/v1/health 2>/dev/null)"`,
+        'else',
+        '  echo "health=nocurl"',
+        'fi',
+        `echo "${WAIT_LOG_MARKER}"`,
+        `docker logs --tail ${lines} tabby 2>&1`,
+    ].join('\n');
+}
+
+export function parseWaitOutput(output: string): RemoteTabbyProgress {
+    const progress: RemoteTabbyProgress = { status: '', exitCode: 0, oomKilled: false, restarts: 0, health: 0, log: [] };
+    const at = output.indexOf(WAIT_LOG_MARKER);
+    const head = at >= 0 ? output.slice(0, at) : output;
+    for (const line of head.split(/\r?\n/)) {
+        const eq = line.indexOf('=');
+        const key = line.slice(0, eq).trim();
+        const value = line.slice(eq + 1).trim();
+        if (key === 'state') {
+            const [status = '', exitCode = '0', oom = 'false', restarts = '0'] = value.split(/\s+/);
+            progress.status = status.toLowerCase();
+            progress.exitCode = Number(exitCode) || 0;
+            progress.oomKilled = oom === 'true';
+            progress.restarts = Number(restarts) || 0;
+        } else if (key === 'health') {
+            progress.health = value === 'nocurl' ? null : (/^\d+$/.test(value) ? Number(value) : 0);
+        }
+    }
+    if (at >= 0) {
+        progress.log = output.slice(at + WAIT_LOG_MARKER.length)
+            .split(/[\r\n]+/)
+            .map(line => line.trim())
+            .filter(Boolean)
+            .map(line => line.length > 300 ? `${line.slice(0, 297)}…` : line);
+    }
+    return progress;
+}
+
+/**
+ * The container stopped or keeps crashing: it's gone, not running, or Docker
+ * restarted it since the wait began (`restartsAtStart`).
+ */
+export function tabbyContainerDown(progress: RemoteTabbyProgress, restartsAtStart: number): boolean {
+    if (!progress.status) {
+        return true;
+    }
+    if (progress.status === 'running') {
+        return progress.restarts > restartsAtStart;
+    }
+    return progress.status !== 'created' || progress.exitCode !== 0;
+}
+
+/** Why Tabby's container stopped, from its state and latest output. */
+export function explainTabbyExit(progress: RemoteTabbyProgress): string {
+    if (!progress.status) {
+        return 'The "tabby" container is no longer on the server (it was removed). Check the server again, then install.';
+    }
+    const log = progress.log.join('\n');
+    const crashed = progress.status === 'restarting' || (progress.status === 'running' && progress.restarts > 0)
+        ? `Tabby keeps crashing on the server (exit code ${progress.exitCode}; Docker restarted it ${progress.restarts} time${progress.restarts === 1 ? '' : 's'})`
+        : `Tabby stopped on the server (exit code ${progress.exitCode})`;
+    let reason = 'Its latest output is above.';
+    if (progress.oomKilled || progress.exitCode === 137) {
+        reason = 'It was killed (exit 137), usually because the server ran out of memory. Pick smaller models, or free memory on the server.';
+    } else if (progress.exitCode === 132 || /illegal instruction/i.test(log)) {
+        reason = 'The CPU lacks an instruction set Tabby\'s model server needs (usually AVX2).';
+    } else if (/no space left on device/i.test(log)) {
+        reason = 'The server ran out of disk space while downloading the models.';
+    } else if (/error sending request for url|dns error|failed to lookup address|failed to (fetch|download)|unable to get local issuer|certificate verify failed/i.test(log)) {
+        // Download errors only: a bare "connection refused" can be Tabby's own model server starting.
+        reason = 'It couldn\'t download its models: the server can\'t reach the model registry (raw.githubusercontent.com, huggingface.co). If the server reaches the internet through a proxy, the container needs it too: Docker\'s own proxy settings don\'t apply inside containers. Add -e HTTPS_PROXY=http://<proxy>:<port> -e HTTP_PROXY=http://<proxy>:<port> to the docker run command (run it in the SSH tab).';
+    } else if (/libcuda|cuda driver|no cuda-capable device|cuda error/i.test(log)) {
+        reason = 'Its model server couldn\'t use CUDA: the GPU isn\'t available to the container.';
+    } else if (/permission denied/i.test(log)) {
+        reason = 'It couldn\'t write its data folder ($HOME/.tabby on the server, mounted at /data).';
+    }
+    return `${crashed}. ${reason}`;
 }
