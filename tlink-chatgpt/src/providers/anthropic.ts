@@ -23,7 +23,7 @@ import { filterAndStructureModelsPayload } from './modelsPayload'
 const ANTHROPIC_VERSION = '2026-10-21'
 const ANTHROPIC_BROWSER_HEADER = 'anthropic-dangerous-direct-browser-access'
 
-function anthropicHeaders (apiKey: string): Record<string, string> {
+export function anthropicHeaders (apiKey: string): Record<string, string> {
     return {
         'Content-Type': 'application/json',
         'x-api-key': apiKey,

@@ -77,7 +77,18 @@ import {
     CHAT_STREAM_IDLE_TIMEOUT_MS,
 } from '../providers/constants'
 import { createOpenAiProvider } from '../providers/openai'
-import { createAnthropicProvider } from '../providers/anthropic'
+import { anthropicHeaders, createAnthropicProvider } from '../providers/anthropic'
+import {
+    AgentToolOutcome,
+    ANTHROPIC_AGENT_MIN_MAX_TOKENS,
+    anthropicStopNotice,
+    anthropicToolResultsMessage,
+    buildAnthropicAgentBody,
+    OpenAiToolDefinition,
+    parseAnthropicAgentReply,
+    toAnthropicMessages,
+    toAnthropicTools,
+} from '../providers/anthropicAgent'
 import { createGeminiProvider } from '../providers/gemini'
 import { buildNetworkSystemPrompt } from '../prompts/networkSystemPrompt'
 
@@ -248,6 +259,29 @@ interface AgentSettings {
     maxRounds: number
     intent: AgentIntent
     autoRunSafeCommands: boolean
+}
+
+/** One agent round's reply, read from whichever API answered. */
+interface AgentRound {
+    text: string
+    toolCalls: any[]
+    /** Set when this turn's tool calls must not run (cut off, declined). */
+    stopNotice?: string
+    /** The message that records this assistant turn in the loop's history. */
+    assistantMessage: (text: string, toolCalls: any[]) => Record<string, any>
+}
+
+/** Request and response shapes of one provider API, for the agent loop. */
+interface AgentWire {
+    endpoint: string
+    headers: Record<string, string>
+    messages: Record<string, any>[]
+    /** Recover a tool call written as plain JSON text (small local models). */
+    recoverInlineToolCalls: boolean
+    buildBody: (messages: Record<string, any>[]) => Record<string, any>
+    /** null when the payload isn't a reply this API sends. */
+    parseRound: (payloadText: string) => AgentRound | null
+    toolResultMessages: (results: AgentToolOutcome[]) => Record<string, any>[]
 }
 
 interface AgentToolExecutionResult {
@@ -941,6 +975,20 @@ function newConversationId (): string {
 function conversationTitle (text: string): string {
     const firstLine = text.trim().split(/\r?\n/)[0].replace(/\s+/g, ' ')
     return firstLine.length > 60 ? `${firstLine.slice(0, 57)}…` : firstLine || 'New conversation'
+}
+
+/** Tool-call arguments as comparable text (OpenAI sends a JSON string, Anthropic an object). */
+function toolArgumentsSignature (args: unknown): string {
+    return typeof args === 'string' ? args : JSON.stringify(args ?? '')
+}
+
+/** Parsed JSON, or undefined when the text isn't JSON. */
+function parseJsonPayload (text: string): any {
+    try {
+        return JSON.parse(text)
+    } catch {
+        return undefined
+    }
 }
 
 function getEnvValue (name: string): string | null {
@@ -3493,6 +3541,7 @@ export class ChatTabComponent extends BaseTabComponent {
             || provider === 'groq'
             || provider === 'ollama'
             || provider === 'tlink-agentic'
+            || provider === 'anthropic'
     }
 
     private updateEnvStatus (providerDefinition: ProviderDefinition): void {
@@ -3639,7 +3688,7 @@ export class ChatTabComponent extends BaseTabComponent {
                 return this.requestAgentCompletion(settings, onStreamChunk)
             }
             if (this.lastAgentCompatibilityWarningForProvider !== settings.provider) {
-                const warning = `Agent mode currently supports OpenAI-compatible providers. ${settings.providerLabel} will use regular chat mode.`
+                const warning = `Agent mode supports OpenAI-compatible and Anthropic providers. ${settings.providerLabel} will use regular chat mode.`
                 this.notifications.notice(warning)
                 this.lastAgentCompatibilityWarningForProvider = settings.provider
             }
@@ -3726,7 +3775,7 @@ export class ChatTabComponent extends BaseTabComponent {
         }
     }
 
-    private getAgentToolDefinitions (): Record<string, any>[] {
+    private getAgentToolDefinitions (): OpenAiToolDefinition[] {
         return [
             {
                 type: 'function',
@@ -3845,17 +3894,11 @@ export class ChatTabComponent extends BaseTabComponent {
     ): Promise<string | null> {
         const redactor = this.getRedactor(settings)
         const systemPrompt = this.buildEffectiveSystemPrompt(settings.systemPrompt, redactor)
-        const headers: Record<string, string> = {
-            'Content-Type': 'application/json',
-        }
-        if (settings.apiKey) {
-            headers.Authorization = `Bearer ${settings.apiKey}`
-        }
-
+        const wire = settings.provider === 'anthropic'
+            ? this.anthropicAgentWire(settings, systemPrompt, redactor)
+            : this.openAiAgentWire(settings, systemPrompt, redactor)
+        const { messages } = wire
         const { maxRounds } = this.normalizeAgentSettings(this.agentForm)
-        const tools = this.getAgentToolDefinitions()
-        const messages: Record<string, any>[] = this.buildOpenAiMessages(systemPrompt, redactor)
-            .map(message => ({ ...message }))
 
         let latestAssistantText = ''
         // Guard against a confused model emitting the same tool call
@@ -3865,33 +3908,17 @@ export class ChatTabComponent extends BaseTabComponent {
         let lastToolCallSignature = ''
 
         for (let round = 1; round <= maxRounds; round++) {
-            // Stop between rounds. Without this check, pressing Stop
-            // only cancels the in-flight fetch; the NEXT round's chat
-            // call still goes out after the aborted one returns null
-            // (we'd be in `if (payloadText === null) return null`
-            // actually — but tool execution between fetch and the next
-            // fetch can also race). Early-exit cleanly.
+            // Stop between rounds. Pressing Stop only cancels the
+            // in-flight fetch; without this check the next round's call
+            // would still go out. Early-exit cleanly.
             if (this.isAgentRunCancelled()) {
                 return latestAssistantText.length ? latestAssistantText : null
             }
-            const payloadBody: Record<string, any> = {
-                model: settings.model,
-                stream: false,
-                messages,
-                tools,
-                tool_choice: 'auto',
-            }
-            applySamplingParams(payloadBody, settings)
-            applyReasoningEffort(payloadBody, settings)
-            const intent = this.normalizeAgentIntent(this.agentForm.intent)
-            if (settings.provider === 'tlink-agentic' && intent !== 'auto') {
-                payloadBody.intent = intent
-            }
 
-            const payloadText = await this.fetchPayload(`${settings.baseUrl}/chat/completions`, {
+            const payloadText = await this.fetchPayload(wire.endpoint, {
                 method: 'POST',
-                headers,
-                body: JSON.stringify(payloadBody),
+                headers: wire.headers,
+                body: JSON.stringify(wire.buildBody(messages)),
             }, {
                 provider: settings.provider,
                 model: settings.model,
@@ -3904,16 +3931,12 @@ export class ChatTabComponent extends BaseTabComponent {
                 return null
             }
 
-            let payload: any
-            try {
-                payload = JSON.parse(payloadText)
-            } catch {
+            const reply = wire.parseRound(payloadText)
+            if (!reply) {
                 return this.handleRawResponse(payloadText)
             }
-
-            const assistantMessage = payload?.choices?.[0]?.message
-            let assistantText = this.extractOpenAiMessageContent(assistantMessage).trim()
-            let toolCalls = Array.isArray(assistantMessage?.tool_calls) ? assistantMessage.tool_calls : []
+            let assistantText = reply.text
+            let toolCalls = reply.toolCalls
 
             // Small-model fallback: models below ~7B (qwen2.5-coder:3b was
             // the trigger case) sometimes "describe" a tool call by
@@ -3923,7 +3946,7 @@ export class ChatTabComponent extends BaseTabComponent {
             // and stop. Recover it only when the whole reply is that JSON
             // (never JSON quoted inside prose), with a known tool name and
             // object args, then drop the text so raw JSON isn't shown.
-            if (!toolCalls.length && assistantText.length) {
+            if (wire.recoverInlineToolCalls && !toolCalls.length && assistantText.length) {
                 const recovered = this.recoverInlineToolCall(assistantText)
                 if (recovered) {
                     toolCalls = [recovered]
@@ -3936,10 +3959,12 @@ export class ChatTabComponent extends BaseTabComponent {
                 onStreamChunk?.(latestAssistantText)
             }
 
+            // Cut off or declined mid-turn: never run a half-written call.
+            if (reply.stopNotice) {
+                return latestAssistantText.length ? `${latestAssistantText}\n\n_${reply.stopNotice}_` : reply.stopNotice
+            }
+
             if (!toolCalls.length) {
-                if (assistantText.length) {
-                    return assistantText
-                }
                 if (latestAssistantText.length) {
                     return latestAssistantText
                 }
@@ -3952,7 +3977,7 @@ export class ChatTabComponent extends BaseTabComponent {
             // the same call for 12 rounds; that's usually the point to
             // ask the user, not loop harder.
             const callSignature = toolCalls
-                .map((c: any) => `${c?.function?.name ?? ''}:${c?.function?.arguments ?? ''}`)
+                .map((c: any) => `${c?.function?.name ?? ''}:${toolArgumentsSignature(c?.function?.arguments)}`)
                 .join('|')
             if (callSignature && callSignature === lastToolCallSignature) {
                 const stuckMsg = `Agent stopped: model repeated the same tool call (${toolCalls[0]?.function?.name}). Rephrase or try a different approach.`
@@ -3960,14 +3985,11 @@ export class ChatTabComponent extends BaseTabComponent {
             }
             lastToolCallSignature = callSignature
 
-            messages.push({
-                role: 'assistant',
-                content: assistantText,
-                tool_calls: toolCalls,
-            })
+            messages.push(reply.assistantMessage(assistantText, toolCalls))
 
             let taskCompleted = false
             let completionSummary = ''
+            const outcomes: AgentToolOutcome[] = []
             for (const toolCall of toolCalls) {
                 // Stop / tab close mid-round: don't run the remaining calls.
                 // The round-start check above then ends the loop.
@@ -3983,12 +4005,13 @@ export class ChatTabComponent extends BaseTabComponent {
                 }
                 // Tool results carry raw terminal output (config dumps etc.);
                 // scrub credentials before they reach a non-local provider.
-                messages.push({
-                    role: 'tool',
-                    tool_call_id: String(toolCall?.id || generateId()),
+                outcomes.push({
+                    id: String(toolCall?.id || generateId()),
                     content: this.serializeAgentToolResult(redactor ? redactSecretsDeep(result) : result),
+                    isError: !result.ok,
                 })
             }
+            messages.push(...wire.toolResultMessages(outcomes))
 
             if (taskCompleted) {
                 if (completionSummary.length) {
@@ -4005,6 +4028,93 @@ export class ChatTabComponent extends BaseTabComponent {
             return `${latestAssistantText}\n\n(Agent stopped after ${maxRounds} rounds.)`
         }
         return `Agent stopped after ${maxRounds} rounds without a final response.`
+    }
+
+    /** OpenAI chat-completions tool calling (OpenAI, Groq, Ollama, compatible servers). */
+    private openAiAgentWire (
+        settings: EffectiveChatSettings,
+        systemPrompt: string,
+        redactor?: (value: string) => string,
+    ): AgentWire {
+        const headers: Record<string, string> = {
+            'Content-Type': 'application/json',
+        }
+        if (settings.apiKey) {
+            headers.Authorization = `Bearer ${settings.apiKey}`
+        }
+        const tools = this.getAgentToolDefinitions()
+        const intent = this.normalizeAgentIntent(this.agentForm.intent)
+        return {
+            endpoint: `${settings.baseUrl}/chat/completions`,
+            headers,
+            messages: this.buildOpenAiMessages(systemPrompt, redactor).map(message => ({ ...message })),
+            recoverInlineToolCalls: true,
+            buildBody: messages => {
+                const body: Record<string, any> = {
+                    model: settings.model,
+                    stream: false,
+                    messages,
+                    tools,
+                    tool_choice: 'auto',
+                }
+                applySamplingParams(body, settings)
+                applyReasoningEffort(body, settings)
+                if (settings.provider === 'tlink-agentic' && intent !== 'auto') {
+                    body.intent = intent
+                }
+                return body
+            },
+            parseRound: payloadText => {
+                const payload = parseJsonPayload(payloadText)
+                if (payload === undefined) {
+                    return null
+                }
+                const message = payload?.choices?.[0]?.message
+                return {
+                    text: this.extractOpenAiMessageContent(message).trim(),
+                    toolCalls: Array.isArray(message?.tool_calls) ? message.tool_calls : [],
+                    assistantMessage: (text, toolCalls) => ({ role: 'assistant', content: text, tool_calls: toolCalls }),
+                }
+            },
+            toolResultMessages: results => results.map(result => ({
+                role: 'tool',
+                tool_call_id: result.id,
+                content: result.content,
+            })),
+        }
+    }
+
+    /** Anthropic Messages API tool use (see providers/anthropicAgent.ts). */
+    private anthropicAgentWire (
+        settings: EffectiveChatSettings,
+        systemPrompt: string,
+        redactor?: (value: string) => string,
+    ): AgentWire {
+        const tools = toAnthropicTools(this.getAgentToolDefinitions())
+        const maxTokens = Math.max(settings.maxTokens, ANTHROPIC_AGENT_MIN_MAX_TOKENS)
+        return {
+            endpoint: `${settings.baseUrl}/messages`,
+            headers: anthropicHeaders(settings.apiKey),
+            // The system prompt is a top-level field here; history comes
+            // from the same scrubbed builder the OpenAI shape uses.
+            messages: toAnthropicMessages(this.buildOpenAiMessages('', redactor)),
+            recoverInlineToolCalls: false,
+            buildBody: messages => buildAnthropicAgentBody({ model: settings.model, maxTokens, system: systemPrompt }, tools, messages),
+            parseRound: payloadText => {
+                const reply = parseAnthropicAgentReply(parseJsonPayload(payloadText))
+                if (!reply) {
+                    return null
+                }
+                return {
+                    text: reply.text,
+                    toolCalls: reply.toolCalls,
+                    stopNotice: anthropicStopNotice(reply.stopReason, maxTokens),
+                    // Replayed exactly as returned, thinking blocks included.
+                    assistantMessage: () => reply.assistantMessage,
+                }
+            },
+            toolResultMessages: results => results.length ? [anthropicToolResultsMessage(results)] : [],
+        }
     }
 
     private extractOpenAiMessageContent (message: any): string {

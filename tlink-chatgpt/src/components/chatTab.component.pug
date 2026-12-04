@@ -31,7 +31,7 @@
     span.header-warning(*ngIf='missingApiKey', title='This provider needs an API key — open settings to add one.')
         | ⚠ API key missing
     span.header-warning(*ngIf='agentForm.enabled && !agentModeSupported',
-        title='The current provider does not support the agent loop. Switch to OpenAI/Groq/Ollama.')
+        title='The current provider does not support the agent loop. Switch to OpenAI/Anthropic/Groq/Ollama.')
         | ⚠ Agent unsupported here
 
     .actions
@@ -494,7 +494,7 @@
                         input(type='checkbox', [(ngModel)]='agentForm.enabled', (change)='onAgentSettingsChange()')
                         span.inline-switch-slider
                 .form-text.full Uses local tool calls for terminal and connection tasks.
-                .form-text.text-danger.full(*ngIf='agentForm.enabled && !agentModeSupported') Current provider does not support agent tools. Use OpenAI-compatible providers.
+                .form-text.text-danger.full(*ngIf='agentForm.enabled && !agentModeSupported') Current provider does not support agent tools. Use an OpenAI-compatible or Anthropic provider.
                 .settings-grid(*ngIf='agentForm.enabled')
                     .field
                         label.form-label Max rounds
