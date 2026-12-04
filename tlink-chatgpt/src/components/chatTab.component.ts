@@ -105,6 +105,7 @@ import {
     trimMiddle,
 } from '../utils/agentProgress'
 import { createGeminiProvider } from '../providers/gemini'
+import { createTabbyProvider, DEFAULT_TABBY_BASE_URL } from '../providers/tabby'
 import { buildNetworkSystemPrompt } from '../prompts/networkSystemPrompt'
 
 const DEFAULT_OPENAI_MODEL = 'gpt-4o-mini'
@@ -981,9 +982,19 @@ const PROVIDER_BY_ID: Record<ChatProvider, ProviderDefinition> = {
         requiresApiKey: false,
         envPrefix: 'TLINK_AGENTIC',
     },
+    tabby: {
+        id: 'tabby',
+        label: 'Tabby (self-hosted)',
+        // Tabby answers with the chat model it was started with.
+        defaultModel: 'default',
+        defaultBaseUrl: DEFAULT_TABBY_BASE_URL,
+        // Only once Tabby has an admin account; the hint says where to get it.
+        requiresApiKey: false,
+        envPrefix: 'TABBY',
+    },
 }
 
-const PROVIDER_ORDER: ChatProvider[] = ['ollama', 'tlink-agentic', 'openai', 'openai-compatible', 'groq', 'anthropic', 'gemini']
+const PROVIDER_ORDER: ChatProvider[] = ['ollama', 'tabby', 'tlink-agentic', 'openai', 'openai-compatible', 'groq', 'anthropic', 'gemini']
 
 function getProviderDefinition (provider: ChatProvider | string): ProviderDefinition {
     return PROVIDER_BY_ID[provider as ChatProvider] ?? PROVIDER_BY_ID.openai
@@ -3177,6 +3188,7 @@ export class ChatTabComponent extends BaseTabComponent {
     private isBilledMessage (message: ChatMessage): boolean {
         return message.provider !== 'ollama'
             && message.provider !== 'tlink-agentic'
+            && message.provider !== 'tabby'
             && message.trust?.kind !== 'local'
     }
 
@@ -3607,9 +3619,11 @@ export class ChatTabComponent extends BaseTabComponent {
             ? `Using ${prefix}_SYSTEM_PROMPT`
             : 'Optional system prompt'
 
-        const baseHint = providerDefinition.requiresApiKey
-            ? 'API key is stored per profile.'
-            : 'API key is optional for this provider.'
+        const baseHint = providerDefinition.id === 'tabby'
+            ? 'Tabby API token: open the Tabby web page, sign in, and copy it from the home page. Needed once Tabby has an admin account.'
+            : providerDefinition.requiresApiKey
+                ? 'API key is stored per profile.'
+                : 'API key is optional for this provider.'
 
         this.apiKeyHint = prefix
             ? `${baseHint} Environment variable ${prefix}_API_KEY overrides if set.`
@@ -3794,6 +3808,7 @@ export class ChatTabComponent extends BaseTabComponent {
             'tlink-agentic': openAiLike,
             anthropic,
             gemini,
+            tabby: createTabbyProvider(deps),
         }
     }
 
@@ -4967,6 +4982,17 @@ export class ChatTabComponent extends BaseTabComponent {
                     attempt += 1
                     await this.delay(this.getRetryDelayMs(attempt))
                     continue
+                }
+
+                // The provider knows what this status means (e.g. Tabby's
+                // 401 = "add your API token"); say that instead of the body.
+                const described = context?.describeHttpError?.(response.status, payloadText)
+                if (described) {
+                    cleanupAttempt()
+                    this.activeRequestAbortReason = null
+                    this.lastRequestFailureReason = described
+                    this.reportRequestFailure(described, context?.silent, errorMessage)
+                    return null
                 }
 
                 // Model-level rejections (decommissioned, not accessible

@@ -40,6 +40,11 @@ export interface FetchContext {
     onStreamEvent?: (payload: unknown) => void
     /** A request attempt is starting (the first one, or a retry). */
     onAttempt?: () => void
+    /**
+     * A clearer message for an HTTP error than the raw body, e.g. "add
+     * your Tabby token" for a 401. Undefined keeps the default handling.
+     */
+    describeHttpError?: (status: number, body: string) => string | undefined
 }
 
 export interface ProviderModelsResult {

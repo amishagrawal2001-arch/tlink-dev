@@ -13,6 +13,7 @@ export type ChatProvider =
     | 'gemini'
     | 'ollama'
     | 'tlink-agentic'
+    | 'tabby'
 
 /** '' = not sent; the provider's default applies (medium for gpt-oss). */
 export type ReasoningEffort = '' | 'low' | 'medium' | 'high'
