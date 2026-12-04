@@ -445,6 +445,8 @@
         }
 
         .tabby-model-manager {
+            // Lets the model grid below follow this card's width, not the window's.
+            container-type: inline-size;
             margin-bottom: 6px;
             padding: 7px 8px;
             border: 1px solid rgba(0, 123, 255, 0.25);
@@ -480,8 +482,25 @@
 
         .tabby-model-actions {
             display: flex;
+            flex-wrap: wrap;
             gap: 8px;
             margin-bottom: 8px;
+        }
+
+        .tabby-models-local-note {
+            margin-bottom: 8px;
+            padding: 6px 8px;
+            border-radius: 6px;
+            border: 1px solid rgba(245, 159, 0, 0.5);
+            background: rgba(245, 159, 0, 0.08);
+            font-size: 12px;
+            line-height: 1.45;
+            color: var(--ai-text-primary);
+
+            code {
+                padding: 0 4px;
+                white-space: nowrap;
+            }
         }
 
         .tabby-installed-empty {
@@ -518,11 +537,28 @@
             }
         }
 
+        // Wraps instead of a fixed grid: the card is often narrower than the
+        // grid's minimum widths (~630 px), and a viewport media query can't
+        // see that, so the Install button spilled out of the card.
         .tabby-model-install-row {
-            display: grid;
-            grid-template-columns: minmax(120px, 160px) minmax(200px, 1fr) minmax(200px, 1fr) auto;
+            display: flex;
+            flex-wrap: wrap;
             gap: 8px;
             align-items: center;
+
+            > .tabby-model-input {
+                flex: 1 1 200px;
+                width: auto;
+            }
+
+            > .tabby-model-input:first-child {
+                flex: 0 1 140px;
+            }
+
+            > .installer-action-btn {
+                flex: 0 0 auto;
+                white-space: nowrap;
+            }
         }
 
         .tabby-model-control-grid {
@@ -639,11 +675,8 @@
             }
         }
 
-        @media (max-width: 900px) {
-            .tabby-model-install-row {
-                grid-template-columns: 1fr;
-            }
-
+        // Label / model / Install needs ~450 px; stack below that card width.
+        @container (max-width: 520px) {
             .tabby-model-control-grid {
                 grid-template-columns: 1fr;
             }

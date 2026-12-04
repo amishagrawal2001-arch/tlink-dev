@@ -1231,6 +1231,11 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
         }
     }
 
+    /** The Tabby URL without its API path, e.g. http://localhost:18080. */
+    tabbyRootUrlForDisplay(): string {
+        return tabbyRootUrl(this.getTabbyServiceBaseUrl());
+    }
+
     private remoteTabbyNotice(): string {
         return `Start, Stop and Restart manage the Tabby on this Mac (http://localhost:8080). Your Tabby URL is ${tabbyRootUrl(this.getTabbyServiceBaseUrl())}; manage that server where it runs.`;
     }

@@ -123,6 +123,13 @@
                             </a>
                         </div>
 
+                        <div class="tabby-models-local-note" *ngIf="!isLocallyManagedTabby()">
+                            <i class="fa fa-info-circle"></i>
+                            These manage the Tabby models on this computer (<code>~/.tabby</code>). Your Tabby URL is
+                            <code>{{ tabbyRootUrlForDisplay() }}</code>, so installing here doesn't change that server:
+                            its models are the <code>--model</code> and <code>--chat-model</code> it was started with.
+                        </div>
+
                         <div class="tabby-model-actions">
                             <button
                                 type="button"
