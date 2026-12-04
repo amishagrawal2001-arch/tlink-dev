@@ -6,6 +6,8 @@ import {
     checkWarnings,
     containerState,
     gpuNeedsToolkit,
+    gpuDriverProblem,
+    hasNvidiaGpu,
     toolkitInstallCommand,
     buildCheckScript,
     buildDockerRunCommand,
@@ -57,6 +59,13 @@ describe('check script', () => {
             distroId: 'ubuntu debian',
             nvidiaToolkit: true,
             nvidiaKernelModule: true,
+            nvidiaPciDrivers: [],
+            nvidiaSmi: 'missing',
+            kernel: '',
+            nvidiaModuleOnDisk: null,
+            nvidiaModuleVersion: '',
+            nouveau: false,
+            secureBoot: false,
             dockerSnap: false,
             dockerRootless: false,
             memoryMiB: 63883,
@@ -79,7 +88,7 @@ describe('check script', () => {
 });
 
 describe('recommendTabbyPlan', () => {
-    const base = { os: 'Linux x86_64', distro: '', distroId: '', nvidiaToolkit: true, nvidiaKernelModule: true, dockerSnap: false, dockerRootless: false, memoryMiB: 0, diskFreeMiB: 0, docker: 'ok' as const, dockerVersion: '', container: '', health: 0 };
+    const base = { ...parseRemoteCheck(''), os: 'Linux x86_64', nvidiaToolkit: true, nvidiaKernelModule: true, docker: 'ok' as const };
 
     it('picks 7B models for a large GPU, 1.5B for a small one, and the smallest pair on CPU', () => {
         expect(recommendTabbyPlan({ ...base, gpus: [{ name: 'NVIDIA L4', memoryMiB: 23034 }] })).toMatchObject({ completionModel: 'Qwen2.5-Coder-7B', chatModel: 'Qwen2.5-Coder-7B-Instruct', device: 'cuda' });
@@ -109,7 +118,7 @@ describe('buildDockerRunCommand', () => {
 });
 
 describe('blockers and failures', () => {
-    const base = { os: '', distro: '', distroId: '', nvidiaToolkit: false, nvidiaKernelModule: false, dockerSnap: false, dockerRootless: false, memoryMiB: 0, diskFreeMiB: 0, dockerVersion: '', gpus: [], container: '', health: 0 };
+    const base = parseRemoteCheck('');
 
     it('gives the fix command for missing Docker and missing permission', () => {
         expect(blockerFor({ ...base, docker: 'missing' })?.fix).toBe('curl -fsSL https://get.docker.com | sudo sh');
@@ -126,7 +135,7 @@ describe('blockers and failures', () => {
 });
 
 describe('checkWarnings', () => {
-    const base = { os: 'Linux x86_64', distro: 'Ubuntu 22.04.4 LTS', distroId: 'ubuntu debian', nvidiaToolkit: true, nvidiaKernelModule: true, dockerSnap: false, dockerRootless: false, memoryMiB: 65_536, diskFreeMiB: 400_000, docker: 'ok' as const, dockerVersion: '', gpus: [], container: '', health: 0 };
+    const base = { ...parseRemoteCheck(''), os: 'Linux x86_64', distro: 'Ubuntu 22.04.4 LTS', distroId: 'ubuntu debian', nvidiaToolkit: true, nvidiaKernelModule: true, memoryMiB: 65_536, diskFreeMiB: 400_000, docker: 'ok' as const };
     const small = { completionModel: 'StarCoder-1B', chatModel: 'Qwen2-1.5B-Instruct', device: 'cpu' as const, remotePort: 8080 };
     const big = { completionModel: 'Qwen2.5-Coder-7B', chatModel: 'Qwen2.5-Coder-7B-Instruct', device: 'cuda' as const, remotePort: 8080 };
 
@@ -188,10 +197,11 @@ describe('GPU problems Docker reports as "driver not loaded"', () => {
         expect(recommendTabbyPlan(ok).device).toBe('cuda');
     });
 
-    it('names snap Docker, rootless Docker, and an unloaded kernel module, and falls back to CPU', () => {
+    it('names snap Docker and rootless Docker, and falls back to CPU', () => {
         expect(gpuProblem({ ...ok, dockerSnap: true })).toMatch(/snap package/);
         expect(gpuProblem({ ...ok, dockerRootless: true })).toMatch(/rootless/);
-        expect(gpuProblem({ ...ok, nvidiaKernelModule: false })).toMatch(/kernel module isn't loaded/);
+        // nvidia-smi listing the GPU means the driver works, whatever /proc says.
+        expect(gpuProblem({ ...ok, nvidiaKernelModule: false })).toBeNull();
         expect(recommendTabbyPlan({ ...ok, dockerSnap: true }).device).toBe('cpu');
         expect(parseRemoteCheck('docker_snap=yes\ndocker_rootless=yes')).toMatchObject({ dockerSnap: true, dockerRootless: true });
     });
@@ -203,5 +213,56 @@ describe('GPU problems Docker reports as "driver not loaded"', () => {
         expect(explainDockerFailure('nvidia-container-cli: initialization error: nvml error: driver/library version mismatch')).toMatch(/Reboot the server/);
         expect(isGpuFailure(hook)).toBe(true);
         expect(isGpuFailure('port is already allocated')).toBe(false);
+    });
+});
+
+describe('NVIDIA driver not loaded on the server', () => {
+    // The server from the bug report: nvidia-smi fails, the GPU is only on the
+    // PCI bus, the toolkit is installed, and modprobe nvidia fails.
+    const server = (extra: string) => parseRemoteCheck([
+        'os=Linux x86_64', 'distro_id=ubuntu debian', 'kernel=6.8.0-49-generic', 'docker=ok', 'nvidia_toolkit=yes',
+        'nvidia_smi=failed', 'nvidia_pci=', 'nvidia_pci=', 'health=000', extra,
+    ].join('\n'));
+
+    it('finds the GPU on the PCI bus, never from nvidia-smi\'s error text', () => {
+        const check = parseRemoteCheck('nvidia_smi=failed\ngpu=NVIDIA-SMI has failed because it couldn\'t communicate with the NVIDIA driver. Make sure that the latest NVIDIA driver is installed and running.\nnvidia_pci=\nnvidia_pci=nvidia\nnvidia_module=none');
+        expect(check.gpus).toEqual([]);
+        expect(check.nvidiaPciDrivers).toEqual(['', 'nvidia']);
+        expect(check).toMatchObject({ nvidiaSmi: 'failed', nvidiaModuleOnDisk: false, nvidiaModuleVersion: '' });
+        expect(hasNvidiaGpu(check)).toBe(true);
+    });
+
+    it('names a missing module for the running kernel, and uses the CPU', () => {
+        const check = server('nvidia_module=none');
+        expect(gpuDriverProblem(check)).toMatch(/no NVIDIA kernel module for the running kernel 6\.8\.0-49-generic/);
+        expect(gpuDriverProblem(check)).toContain('sudo ubuntu-drivers install --gpgpu');
+        expect(gpuDriverProblem({ ...check, distroId: 'rocky rhel' })).not.toContain('ubuntu-drivers');
+        expect(gpuProblem(check)).toBe(gpuDriverProblem(check));
+        expect(gpuUsable(check)).toBe(false);
+        expect(recommendTabbyPlan(check).device).toBe('cpu');
+    });
+
+    it('names vfio-pci, nouveau, no driver at all, and Secure Boot', () => {
+        expect(gpuDriverProblem(parseRemoteCheck('nvidia_pci=vfio-pci\nnvidia_module=550.127.05'))).toMatch(/bound to vfio-pci/);
+        expect(gpuDriverProblem(server('nvidia_module=550.127.05\nnouveau=yes'))).toMatch(/nouveau driver has the GPU/);
+        expect(gpuDriverProblem(parseRemoteCheck('nvidia_smi=missing\nnvidia_pci=\nnvidia_module=none'))).toMatch(/no NVIDIA driver on this server/);
+        expect(gpuDriverProblem(server('nvidia_module=550.127.05\nsecure_boot=on'))).toMatch(/module \(550\.127\.05\) isn't loaded, and Secure Boot is on/);
+        expect(gpuDriverProblem(server('nvidia_module=550.127.05'))).toMatch(/module \(550\.127\.05\) isn't loaded\. Load it with sudo modprobe nvidia/);
+    });
+
+    it('asks for the driver before the toolkit, and stays quiet once the module is loaded', () => {
+        const noToolkit = { ...server('nvidia_module=none'), nvidiaToolkit: false };
+        expect(gpuNeedsToolkit(noToolkit)).toBe(false);
+        expect(gpuDriverProblem(noToolkit)).not.toBeNull();
+        expect(gpuDriverProblem(parseRemoteCheck('nvidia_kmod=yes\nnvidia_pci=nvidia\nnvidia_smi=ok\ngpu=NVIDIA H100 80GB HBM3, 81559'))).toBeNull();
+        expect(gpuDriverProblem(parseRemoteCheck('nvidia_smi=missing'))).toBeNull();
+    });
+
+    it('only probes the module, nouveau and Secure Boot when the module is not loaded, without root', () => {
+        const script = buildCheckScript(8080);
+        expect(script).toMatch(/if \[ -r \/proc\/driver\/nvidia\/version \]; then\n {2}echo "nvidia_kmod=yes"\nelse\n/);
+        expect(script).toContain('-F filename nvidia');
+        expect(script).toContain('/sys/firmware/efi/efivars/SecureBoot-');
+        expect(script).not.toMatch(/\b(sudo|modprobe|insmod)\b/);
     });
 });

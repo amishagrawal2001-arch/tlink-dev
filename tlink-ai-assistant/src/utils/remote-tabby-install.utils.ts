@@ -39,6 +39,25 @@ export interface RemoteTabbyCheck {
     nvidiaToolkit: boolean;
     /** The NVIDIA kernel module is loaded (/proc/driver/nvidia/version). */
     nvidiaKernelModule: boolean;
+    /**
+     * Driver each NVIDIA GPU on the PCI bus is bound to ('nvidia', 'nouveau',
+     * 'vfio-pci', '' for none). Finds the GPU even when nvidia-smi can't.
+     */
+    nvidiaPciDrivers: string[];
+    /** nvidia-smi listed the GPUs ('ok'), failed (no driver loaded), or isn't installed. */
+    nvidiaSmi: 'ok' | 'failed' | 'missing';
+    /** Running kernel (`uname -r`). */
+    kernel: string;
+    /**
+     * Only looked up while the module isn't loaded: an NVIDIA module exists
+     * for the running kernel (null = not looked up), and its version.
+     */
+    nvidiaModuleOnDisk: boolean | null;
+    nvidiaModuleVersion: string;
+    /** The open-source nouveau driver is loaded (it blocks NVIDIA's). */
+    nouveau: boolean;
+    /** UEFI Secure Boot is on (unsigned kernel modules are refused). */
+    secureBoot: boolean;
     /** Docker comes from a snap (its confinement hides the host's NVIDIA driver). */
     dockerSnap: boolean;
     /** Docker runs rootless (GPU access needs extra setup). */
@@ -86,6 +105,7 @@ export function buildCheckScript(remotePort: number): string {
         'echo "os=$(uname -sm 2>/dev/null)"',
         'echo "distro=$( (. /etc/os-release 2>/dev/null && echo "$PRETTY_NAME") )"',
         'echo "distro_id=$( (. /etc/os-release 2>/dev/null && echo "$ID $ID_LIKE") )"',
+        'echo "kernel=$(uname -r 2>/dev/null)"',
         'echo "mem_mb=$(awk \'/^MemTotal:/ {printf "%d", $2/1024}\' /proc/meminfo 2>/dev/null)"',
         'echo "disk_free_mb=$(df -Pm "$HOME" 2>/dev/null | awk \'NR==2 {print $4}\')"',
         'if command -v docker >/dev/null 2>&1; then',
@@ -100,13 +120,38 @@ export function buildCheckScript(remotePort: number): string {
         'else',
         '  echo "docker=missing"',
         'fi',
+        // Without a loaded driver nvidia-smi fails and prints its error on
+        // stdout, so only its successful output becomes gpu= lines.
         'if command -v nvidia-smi >/dev/null 2>&1; then',
-        '  nvidia-smi --query-gpu=name,memory.total --format=csv,noheader,nounits 2>/dev/null | sed "s/^/gpu=/"',
+        '  if smi=$(nvidia-smi --query-gpu=name,memory.total --format=csv,noheader,nounits 2>/dev/null); then',
+        '    echo "nvidia_smi=ok"; echo "$smi" | sed "s/^/gpu=/"',
+        '  else',
+        '    echo "nvidia_smi=failed"',
+        '  fi',
+        'else',
+        '  echo "nvidia_smi=missing"',
         'fi',
+        // NVIDIA VGA / 3D controllers on the PCI bus (not NVSwitches), and the
+        // driver each is bound to: finds the GPU even with no driver loaded.
+        'for d in /sys/bus/pci/devices/*; do',
+        '  [ "$(cat "$d/vendor" 2>/dev/null)" = 0x10de ] || continue',
+        '  case "$(cat "$d/class" 2>/dev/null)" in 0x0300*|0x0302*) ;; *) continue ;; esac',
+        '  drv=$(readlink "$d/driver" 2>/dev/null); echo "nvidia_pci=${drv##*/}"',
+        'done',
         // Docker's --gpus runs nvidia-container-runtime-hook; without it:
         // "could not select device driver with capabilities: [[gpu]]".
         'if command -v nvidia-container-runtime-hook >/dev/null 2>&1 || command -v nvidia-ctk >/dev/null 2>&1; then echo "nvidia_toolkit=yes"; else echo "nvidia_toolkit=no"; fi',
-        '[ -r /proc/driver/nvidia/version ] && echo "nvidia_kmod=yes"',
+        // When the module isn't loaded: is there one for this kernel, and is
+        // nouveau or Secure Boot in its way? (All readable without root.)
+        'if [ -r /proc/driver/nvidia/version ]; then',
+        '  echo "nvidia_kmod=yes"',
+        'else',
+        '  m=$(command -v modinfo || echo /sbin/modinfo)',
+        '  if "$m" -F filename nvidia >/dev/null 2>&1; then echo "nvidia_module=$("$m" -F version nvidia 2>/dev/null | head -n 1)"; else echo "nvidia_module=none"; fi',
+        '  [ -d /sys/module/nouveau ] && echo "nouveau=yes"',
+        '  f=$(ls /sys/firmware/efi/efivars/SecureBoot-* 2>/dev/null | head -n 1)',
+        '  [ -n "$f" ] && [ "$(od -An -t u1 -j 4 -N 1 "$f" 2>/dev/null | tr -d " ")" = 1 ] && echo "secure_boot=on"',
+        'fi',
         'command -v snap >/dev/null 2>&1 && snap list docker >/dev/null 2>&1 && echo "docker_snap=yes"',
         `echo "health=$(curl -s -o /dev/null -m 3 -w '%{http_code}' http://127.0.0.1:${port}/v1/health 2>/dev/null)"`,
     ].join('\n');
@@ -115,6 +160,7 @@ export function buildCheckScript(remotePort: number): string {
 export function parseRemoteCheck(output: string): RemoteTabbyCheck {
     const check: RemoteTabbyCheck = {
         os: '', distro: '', distroId: '', nvidiaToolkit: false, nvidiaKernelModule: false, dockerSnap: false, dockerRootless: false,
+        nvidiaPciDrivers: [], nvidiaSmi: 'missing', kernel: '', nvidiaModuleOnDisk: null, nvidiaModuleVersion: '', nouveau: false, secureBoot: false,
         memoryMiB: 0, diskFreeMiB: 0, docker: 'missing', dockerVersion: '', gpus: [], container: '', health: 0,
     };
     const number = (value: string) => /^\d+$/.test(value) ? Number(value) : 0;
@@ -131,6 +177,15 @@ export function parseRemoteCheck(output: string): RemoteTabbyCheck {
             case 'distro_id': check.distroId = value.toLowerCase(); break;
             case 'nvidia_toolkit': check.nvidiaToolkit = value === 'yes'; break;
             case 'nvidia_kmod': check.nvidiaKernelModule = value === 'yes'; break;
+            case 'nvidia_pci': check.nvidiaPciDrivers.push(value); break;
+            case 'nvidia_smi': check.nvidiaSmi = value === 'ok' || value === 'failed' ? value : 'missing'; break;
+            case 'kernel': check.kernel = value; break;
+            case 'nvidia_module':
+                check.nvidiaModuleOnDisk = value !== 'none';
+                check.nvidiaModuleVersion = value === 'none' ? '' : value;
+                break;
+            case 'nouveau': check.nouveau = value === 'yes'; break;
+            case 'secure_boot': check.secureBoot = value === 'on'; break;
             case 'docker_snap': check.dockerSnap = value === 'yes'; break;
             case 'docker_rootless': check.dockerRootless = value === 'yes'; break;
             case 'mem_mb': check.memoryMiB = number(value); break;
@@ -140,8 +195,9 @@ export function parseRemoteCheck(output: string): RemoteTabbyCheck {
             case 'container': check.container = value; break;
             case 'health': check.health = number(value); break;
             case 'gpu': {
+                // "name, memory"; anything else is nvidia-smi's error text.
                 const [name, memory] = value.split(',').map(part => part.trim());
-                if (name) {
+                if (name && memory !== undefined) {
                     check.gpus.push({ name, memoryMiB: Number(memory) || 0 });
                 }
                 break;
@@ -174,16 +230,59 @@ export function hasStoppedContainer(check: RemoteTabbyCheck): boolean {
     return containerState(check) === 'exited';
 }
 
-/** An NVIDIA GPU is there, but Docker can't use it yet. */
+/** An NVIDIA GPU is on the server, whether or not its driver works. */
+export function hasNvidiaGpu(check: RemoteTabbyCheck): boolean {
+    return check.gpus.length > 0 || check.nvidiaPciDrivers.length > 0;
+}
+
+/**
+ * Why the server's own NVIDIA driver isn't working, or null. Docker reports
+ * this as "nvml error: driver not loaded", and no Docker setting fixes it.
+ */
+export function gpuDriverProblem(check: RemoteTabbyCheck): string | null {
+    // nvidia-smi listing the GPUs means the driver works.
+    if (check.gpus.length || !check.nvidiaPciDrivers.length || check.nvidiaKernelModule) {
+        return null;
+    }
+    const bound = check.nvidiaPciDrivers;
+    if (bound.length && bound.every(driver => driver === 'vfio-pci')) {
+        return 'The NVIDIA GPU is bound to vfio-pci, which reserves it for virtual machines, so this server and its containers can\'t use it. Install Tabby inside the VM that has the GPU, or release it from vfio-pci, then Check again.';
+    }
+    if (check.nouveau || bound.includes('nouveau')) {
+        return 'The open-source nouveau driver has the GPU, which keeps NVIDIA\'s driver from loading. Blacklist nouveau ("blacklist nouveau" in /etc/modprobe.d/blacklist-nouveau.conf), rebuild the initramfs (sudo update-initramfs -u, or sudo dracut --force), reboot, then Check again.';
+    }
+    const ubuntu = check.distroId.split(/\s+/).includes('ubuntu');
+    if (check.nvidiaSmi === 'missing' && !check.nvidiaModuleOnDisk) {
+        return `There's an NVIDIA GPU but no NVIDIA driver on this server. Install the driver (${ubuntu ? 'sudo ubuntu-drivers install --gpgpu, or ' : ''}the driver from NVIDIA's CUDA repository), reboot, then Check again.`;
+    }
+    const kernel = check.kernel ? ` ${check.kernel}` : '';
+    if (check.nvidiaModuleOnDisk === false) {
+        return `The NVIDIA driver is installed, but there's no NVIDIA kernel module for the running kernel${kernel}. Usually the kernel was updated and the driver wasn't rebuilt for it. Reinstall the driver for this kernel (${ubuntu ? 'sudo ubuntu-drivers install --gpgpu; ' : ''}for a DKMS install, sudo dkms autoinstall), reboot, then Check again.`;
+    }
+    const version = check.nvidiaModuleVersion ? ` (${check.nvidiaModuleVersion})` : '';
+    if (check.secureBoot) {
+        return `The NVIDIA kernel module${version} isn't loaded, and Secure Boot is on: it refuses kernel modules not signed with an enrolled key. Enroll the driver's signing key (MOK) or turn Secure Boot off in the server's firmware, reboot, then Check again.`;
+    }
+    return `The NVIDIA kernel module${version} isn't loaded. Load it with sudo modprobe nvidia (or reboot), then Check again. If that fails, its message and sudo dmesg | grep -i nvrm say why, e.g. a GPU that needs NVIDIA's open kernel modules, or a driver too old for the GPU.`;
+}
+
+/**
+ * An NVIDIA GPU with a working driver (nvidia-smi lists it), but no NVIDIA
+ * Container Toolkit for Docker. A driver problem comes first: see gpuDriverProblem.
+ */
 export function gpuNeedsToolkit(check: RemoteTabbyCheck): boolean {
     return check.gpus.length > 0 && !check.nvidiaToolkit;
 }
 
 /**
- * Why Docker can't use the server's GPU even with the toolkit, or null.
- * These show up as "nvml error: driver not loaded" from NVIDIA's hook.
+ * Why Docker can't use the server's GPU, other than a missing toolkit, or
+ * null. These show up as "nvml error: driver not loaded" from NVIDIA's hook.
  */
 export function gpuProblem(check: RemoteTabbyCheck): string | null {
+    const driver = gpuDriverProblem(check);
+    if (driver) {
+        return driver;
+    }
     if (!check.gpus.length || !check.nvidiaToolkit) {
         return null;
     }
@@ -192,9 +291,6 @@ export function gpuProblem(check: RemoteTabbyCheck): string | null {
     }
     if (check.dockerRootless) {
         return 'Docker runs rootless here, which needs extra NVIDIA setup (no-cgroups mode, see NVIDIA\'s Container Toolkit docs) before containers can use the GPU.';
-    }
-    if (!check.nvidiaKernelModule) {
-        return 'The NVIDIA kernel module isn\'t loaded (no /proc/driver/nvidia/version). This usually follows a driver or kernel update: reboot the server, then Check again.';
     }
     return null;
 }
@@ -331,7 +427,7 @@ export function explainDockerFailure(output: string): string {
         return 'The NVIDIA driver was updated but the old one is still loaded (driver/library version mismatch). Reboot the server, then Check again, or install with CPU.';
     }
     if (/nvml error: driver not loaded|driver not loaded/i.test(output)) {
-        return 'Docker\'s NVIDIA hook couldn\'t reach the GPU driver ("driver not loaded"). The check below names the cause when it can (snap Docker, rootless Docker, or a driver that needs a reboot). This plan now uses the CPU; switch back to GPU after fixing it.';
+        return 'Docker\'s NVIDIA hook couldn\'t reach the GPU driver ("driver not loaded"). Usually the server\'s own NVIDIA driver isn\'t loaded (nvidia-smi fails there too); otherwise Docker is a snap or rootless. The check below names the cause when it can. This plan now uses the CPU; Check again after fixing it to use the GPU.';
     }
     if (/could not select device driver|unknown or invalid runtime name: nvidia/i.test(output)) {
         return 'Docker can\'t use the GPU: install the NVIDIA Container Toolkit on the server (docs.nvidia.com/datacenter/cloud-native/container-toolkit), or install with CPU instead.';

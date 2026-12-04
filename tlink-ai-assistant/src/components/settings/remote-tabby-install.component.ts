@@ -152,7 +152,7 @@ export class RemoteTabbyInstallComponent implements OnInit, OnDestroy {
         return !!this.check && gpuNeedsToolkit(this.check);
     }
 
-    /** Why Docker can't use the GPU despite the toolkit (snap / rootless Docker, driver not loaded). */
+    /** Why Docker can't use the GPU, other than the toolkit (driver not loaded, snap / rootless Docker). */
     get gpuIssue(): string | null {
         return this.check ? gpuProblem(this.check) : null;
     }
@@ -277,6 +277,10 @@ export class RemoteTabbyInstallComponent implements OnInit, OnDestroy {
     gpuSummary(): string {
         const gpus = this.check?.gpus ?? [];
         if (!gpus.length) {
+            const onBus = this.check?.nvidiaPciDrivers.length ?? 0;
+            if (onBus) {
+                return `${onBus === 1 ? 'an NVIDIA GPU' : `${onBus} NVIDIA GPUs`}, but the NVIDIA driver isn't working (see below); this plan uses the CPU`;
+            }
             return 'no NVIDIA GPU found: Tabby will run on the CPU (slow; small models)';
         }
         const names = gpus.map(gpu => `${gpu.name}${gpu.memoryMiB ? ` (${(gpu.memoryMiB / 1024).toFixed(0)} GB)` : ''}`).join(', ');
