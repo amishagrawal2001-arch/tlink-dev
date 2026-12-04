@@ -92,6 +92,7 @@ import { GeneralSettingsComponent } from './components/settings/general-settings
 import { ContextSettingsComponent } from './components/settings/context-settings.component';
 import { DataSettingsComponent } from './components/settings/data-settings.component';
 import { TabbyServerSettingsTabComponent } from './components/settings/tabby-server-settings-tab.component';
+import { RemoteTabbyInstallComponent } from './components/settings/remote-tabby-install.component';
 
 import { RiskConfirmDialogComponent } from './components/security/risk-confirm-dialog.component';
 import { PasswordPromptComponent } from './components/security/password-prompt.component';
@@ -216,6 +217,7 @@ import { AiAssistantCLIHandler } from './cli';
         ContextSettingsComponent,
         DataSettingsComponent,
         TabbyServerSettingsTabComponent,
+        RemoteTabbyInstallComponent,
 
         // Security Components
         RiskConfirmDialogComponent,

@@ -533,6 +533,21 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
         this.tabbyStatus.status$.pipe(takeUntil(this.destroy$)).subscribe(status => {
             this.tabbyServerStatus = status;
         });
+
+        // The remote installer ("Use this server for Tabby") changes the Tabby
+        // settings from outside this form. Follow it, so Start/Stop act on the
+        // new URL and a later Save here doesn't write the old values back.
+        this.config.onConfigChange().pipe(takeUntil(this.destroy$)).subscribe(change => {
+            if (change.key !== 'providers.tabby' || !change.value) {
+                return;
+            }
+            const current = this.configs['tabby'];
+            if (current?.baseURL !== change.value.baseURL || current?.apiKey !== change.value.apiKey) {
+                this.configs['tabby'] = { ...change.value };
+                delete this.connectionTestResult['tabby'];
+                this.tabbyHealth = null;
+            }
+        });
         void this.tabbyStatus.refresh();
 
         this.rebuildProviderUsageCache();
@@ -770,6 +785,13 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             event.stopPropagation();
         }
 
+        if (!this.isLocallyManagedTabby()) {
+            if (!silent) {
+                this.toast.info(this.remoteTabbyNotice(), 9000);
+            }
+            return false;
+        }
+
         if (this.tabbyStartInProgress) {
             if (!silent) {
                 this.toast.info('Tabby start is already in progress.');
@@ -854,6 +876,11 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             event.stopPropagation();
         }
 
+        if (!this.isLocallyManagedTabby()) {
+            this.toast.info(this.remoteTabbyNotice(), 9000);
+            return false;
+        }
+
         if (this.tabbyRestartInProgress) {
             this.toast.info('Tabby restart is already in progress.');
             return false;
@@ -915,6 +942,11 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
         if (event) {
             event.preventDefault();
             event.stopPropagation();
+        }
+
+        if (!this.isLocallyManagedTabby()) {
+            this.toast.info(this.remoteTabbyNotice(), 9000);
+            return false;
         }
 
         if (this.tabbyStopInProgress) {
@@ -1162,6 +1194,25 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             'TABBY_JOB="gui/$(id -u)/homebrew.mxcl.tabby"',
             `if [ -f "$TABBY_PLIST" ]; then ${run}; echo "${HOMEBREW_TABBY_SERVICE_MARKER}"; exit 0; fi`,
         ];
+    }
+
+    /**
+     * Start/Stop/Restart run Tabby on this Mac on port 8080. When the Tabby
+     * URL points anywhere else (another host, or an SSH-forwarded port for a
+     * remote server), they must not act: Start would launch a local Tabby.
+     */
+    isLocallyManagedTabby(): boolean {
+        try {
+            const url = new URL(this.getTabbyServiceBaseUrl());
+            const port = url.port ? Number(url.port) : (url.protocol === 'https:' ? 443 : 80);
+            return ['localhost', '127.0.0.1', '[::1]', '::1'].includes(url.hostname) && port === 8080;
+        } catch {
+            return true;
+        }
+    }
+
+    private remoteTabbyNotice(): string {
+        return `Start, Stop and Restart manage the Tabby on this Mac (http://localhost:8080). Your Tabby URL is ${tabbyRootUrl(this.getTabbyServiceBaseUrl())}; manage that server where it runs.`;
     }
 
     /** Status line on the Tabby Server card: checking, running, locked, or stopped. */

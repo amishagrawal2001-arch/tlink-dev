@@ -1,0 +1,503 @@
+import { Component, NgZone, OnDestroy, OnInit } from '@angular/core';
+import { AppService, ConfigService, PlatformService, ProfilesService } from 'tlink-core';
+import { ConfigProviderService } from '../../services/core/config-provider.service';
+import { LoggerService } from '../../services/core/logger.service';
+import { ToastService } from '../../services/core/toast.service';
+import { TabbyStatusService } from '../../services/core/tabby-status.service';
+import { isTabbyUp, probeTabbyHealth } from '../../utils/tabby-health.utils';
+import {
+    blockerFor,
+    buildCheckScript,
+    buildDockerRunCommand,
+    EXIT_MARKER,
+    explainDockerFailure,
+    hasStoppedContainer,
+    isRemoteTabbyRunning,
+    parseExecOutput,
+    parseRemoteCheck,
+    recommendTabbyPlan,
+    REMOTE_CHAT_MODELS,
+    REMOTE_COMPLETION_MODELS,
+    RemoteTabbyCheck,
+    RemoteTabbyPlan,
+    withExitMarker,
+} from '../../utils/remote-tabby-install.utils';
+
+/** A connected SSH tab the installer can run commands through. */
+interface SshTarget {
+    id: string;
+    title: string;
+    host: string;
+    profileId: string;
+    tab: any;
+}
+
+type Phase = 'idle' | 'checking' | 'checked' | 'installing' | 'connecting' | 'waiting' | 'ready' | 'failed';
+
+const LOG_LINES = 40;
+const WAIT_LIMIT_MS = 30 * 60_000;
+
+/**
+ * "Install on a remote server" on the Tabby Server card.
+ *
+ * Works through an SSH tab that is already connected, so whatever
+ * authentication that session used (password, key, jump host) carries over.
+ * Commands run on separate exec channels of that session:
+ *  1. a read-only check (OS, Docker, GPU, an existing "tabby" container),
+ *  2. after the user confirms the exact command, `docker run` (or
+ *     `docker start` for a stopped container),
+ *  3. a local port forward localhost:<local> → server 127.0.0.1:<port>,
+ *     added to the live session and saved in the SSH profile,
+ *  4. waiting until Tabby answers through the forward.
+ * Fixes that need sudo (installing Docker, the docker group) are typed into
+ * the SSH tab for the user to review and run; nothing here uses sudo.
+ */
+@Component({
+    selector: 'app-remote-tabby-install',
+    templateUrl: './remote-tabby-install.component.html',
+    styleUrls: ['./remote-tabby-install.component.scss'],
+})
+export class RemoteTabbyInstallComponent implements OnInit, OnDestroy {
+    targets: SshTarget[] = [];
+    targetId = '';
+    remotePort = 8080;
+    localPort = 18080;
+    check: RemoteTabbyCheck | null = null;
+    plan: RemoteTabbyPlan | null = null;
+    phase: Phase = 'idle';
+    statusText = '';
+    error = '';
+    log: string[] = [];
+    forwardSaved = false;
+    readonly completionModels = REMOTE_COMPLETION_MODELS;
+    readonly chatModels = REMOTE_CHAT_MODELS;
+    private waitCancelled = false;
+    private destroyed = false;
+
+    constructor(
+        private app: AppService,
+        private config: ConfigService,
+        private platform: PlatformService,
+        private profiles: ProfilesService,
+        private aiConfig: ConfigProviderService,
+        private logger: LoggerService,
+        private toast: ToastService,
+        private tabbyStatus: TabbyStatusService,
+        private zone: NgZone,
+    ) {}
+
+    ngOnInit(): void {
+        this.refreshTargets();
+    }
+
+    ngOnDestroy(): void {
+        this.destroyed = true;
+        this.waitCancelled = true;
+    }
+
+    get target(): SshTarget | undefined {
+        return this.targets.find(t => t.id === this.targetId);
+    }
+
+    get busy(): boolean {
+        return this.phase === 'checking' || this.phase === 'installing' || this.phase === 'connecting' || this.phase === 'waiting';
+    }
+
+    get blocker(): { message: string; fix: string } | null {
+        return this.check ? blockerFor(this.check) : null;
+    }
+
+    get alreadyRunning(): boolean {
+        return !!this.check && isRemoteTabbyRunning(this.check);
+    }
+
+    get stoppedContainer(): boolean {
+        return !!this.check && !this.alreadyRunning && hasStoppedContainer(this.check);
+    }
+
+    get localUrl(): string {
+        return `http://localhost:${this.localPort}`;
+    }
+
+    get primaryActionLabel(): string {
+        if (this.alreadyRunning) { return 'Connect to it'; }
+        if (this.stoppedContainer) { return 'Start the existing container'; }
+        return 'Install Tabby';
+    }
+
+    /** The command Install will run, or the reason it can't be built. */
+    get command(): { text: string; error: string } {
+        if (this.alreadyRunning) { return { text: '', error: '' }; }
+        if (this.stoppedContainer) { return { text: 'docker start tabby', error: '' }; }
+        if (!this.plan) { return { text: '', error: '' }; }
+        try {
+            return { text: buildDockerRunCommand({ ...this.plan, remotePort: this.remotePort }), error: '' };
+        } catch (error) {
+            return { text: '', error: error instanceof Error ? error.message : String(error) };
+        }
+    }
+
+    refreshTargets(): void {
+        const tabs: any[] = [];
+        for (const tab of this.app.tabs as any[]) {
+            tabs.push(...(typeof tab.getAllTabs === 'function' ? tab.getAllTabs() : [tab]));
+        }
+        this.targets = tabs
+            .filter(tab => tab?.sshSession?.open && tab.sshSession.ssh && tab.profile?.type === 'ssh')
+            .map((tab, index) => {
+                const host = String(tab.profile?.options?.host ?? '');
+                return {
+                    id: `${tab.profile?.id ?? 'ssh'}#${index}`,
+                    title: String(tab.title || tab.profile?.name || host || 'SSH'),
+                    host,
+                    profileId: String(tab.profile?.id ?? ''),
+                    tab,
+                };
+            });
+        if (!this.target) {
+            this.targetId = this.targets[0]?.id ?? '';
+            this.resetCheck();
+        }
+    }
+
+    onTargetChange(): void {
+        this.resetCheck();
+    }
+
+    private resetCheck(): void {
+        this.check = null;
+        this.plan = null;
+        this.phase = 'idle';
+        this.statusText = '';
+        this.error = '';
+        this.log = [];
+    }
+
+    dockerSummary(): string {
+        const check = this.check;
+        if (!check) { return ''; }
+        if (check.docker === 'missing') { return 'not installed'; }
+        const version = check.dockerVersion.replace(/^Docker version\s*/i, '').replace(/,.*$/, '');
+        return check.docker === 'denied' ? `${version || 'installed'}, but your user can't use it without sudo` : (version || 'installed');
+    }
+
+    gpuSummary(): string {
+        const gpus = this.check?.gpus ?? [];
+        if (!gpus.length) {
+            return 'no NVIDIA GPU found: Tabby will run on the CPU (slow; small models)';
+        }
+        return gpus.map(gpu => `${gpu.name}${gpu.memoryMiB ? ` (${(gpu.memoryMiB / 1024).toFixed(0)} GB)` : ''}`).join(', ');
+    }
+
+    containerSummary(): string {
+        const check = this.check;
+        if (!check) { return ''; }
+        if (isRemoteTabbyRunning(check)) {
+            return `running and answering on port ${this.remotePort}${check.container ? ` (${check.container})` : ''}`;
+        }
+        if (check.container) {
+            return /^Up\b/i.test(check.container)
+                ? `container running (${check.container}) but not answering on port ${this.remotePort} yet`
+                : `stopped container (${check.container})`;
+        }
+        return 'not installed';
+    }
+
+    async runCheck(): Promise<void> {
+        this.resetCheck();
+        this.phase = 'checking';
+        this.statusText = 'Checking the server…';
+        try {
+            const { output, code } = await this.exec(buildCheckScript(this.remotePort), 30_000);
+            if (code === null) {
+                throw new Error(`The check didn't finish.${output ? ` Output: ${output.slice(-300)}` : ''}`);
+            }
+            this.check = parseRemoteCheck(output);
+            this.plan = recommendTabbyPlan(this.check, this.remotePort);
+            this.phase = 'checked';
+            this.statusText = '';
+        } catch (error) {
+            this.fail(error);
+        }
+    }
+
+    async install(): Promise<void> {
+        const target = this.target;
+        if (!target || !this.check || this.blocker) {
+            return;
+        }
+        const { text: command, error } = this.command;
+        if (error) {
+            this.error = error;
+            return;
+        }
+        this.error = '';
+        this.log = [];
+        if (command) {
+            const confirmed = await this.confirm(
+                `Run this on ${target.title}?`,
+                [
+                    `Server: ${target.host || target.title}`,
+                    '',
+                    command,
+                    '',
+                    this.stoppedContainer
+                        ? 'Starts the Tabby container that is already on the server.'
+                        : `Downloads the Tabby image (a few GB) and starts it. Tabby listens only on the server's 127.0.0.1:${this.remotePort}.`,
+                ].join('\n'),
+                this.stoppedContainer ? 'Start' : 'Install',
+            );
+            if (!confirmed) {
+                return;
+            }
+            this.phase = 'installing';
+            this.statusText = this.stoppedContainer
+                ? 'Starting the existing container…'
+                : 'Downloading the Tabby image and starting the container (the first time takes a few minutes)…';
+            try {
+                const { output, code } = await this.exec(command, 20 * 60_000, text => this.appendLog(text));
+                if (code !== 0) {
+                    this.phase = 'failed';
+                    this.statusText = '';
+                    this.error = explainDockerFailure(output);
+                    return;
+                }
+            } catch (failure) {
+                this.fail(failure);
+                return;
+            }
+        }
+        await this.connectAndWait();
+    }
+
+    stopWaiting(): void {
+        this.waitCancelled = true;
+    }
+
+    private async connectAndWait(): Promise<void> {
+        const target = this.target;
+        if (!target) {
+            return;
+        }
+        this.phase = 'connecting';
+        this.statusText = `Forwarding localhost:${this.localPort} to the server's port ${this.remotePort}…`;
+        try {
+            await this.ensureForward(target);
+        } catch (error) {
+            this.fail(error);
+            return;
+        }
+
+        this.phase = 'waiting';
+        this.statusText = 'Waiting for Tabby to answer. The first start downloads the models, which can take several minutes.';
+        this.waitCancelled = false;
+        const deadline = Date.now() + WAIT_LIMIT_MS;
+        let lastLogAt = 0;
+        while (!this.waitCancelled && !this.destroyed && Date.now() < deadline) {
+            const health = await probeTabbyHealth(this.localUrl, undefined, 4000);
+            if (isTabbyUp(health)) {
+                this.zone.run(() => {
+                    this.phase = 'ready';
+                    this.statusText = '';
+                });
+                void this.tabbyStatus.refresh();
+                this.toast.success(`Tabby is running on ${target.title} and reachable at ${this.localUrl}.`);
+                return;
+            }
+            if (Date.now() - lastLogAt > 15_000) {
+                lastLogAt = Date.now();
+                try {
+                    const { output } = await this.exec('docker logs --tail 4 tabby 2>&1', 15_000);
+                    this.zone.run(() => { this.log = output.split(/\r?\n/).filter(Boolean).slice(-LOG_LINES); });
+                } catch {
+                    // Progress lines are optional.
+                }
+            }
+            await new Promise(resolve => setTimeout(resolve, 5000));
+        }
+        this.zone.run(() => {
+            if (this.waitCancelled) {
+                this.phase = 'checked';
+                this.statusText = 'Stopped waiting. Tabby keeps starting on the server; use Check again to see where it is.';
+            } else if (!this.destroyed) {
+                this.phase = 'failed';
+                this.statusText = '';
+                this.error = `Tabby didn't answer within ${WAIT_LIMIT_MS / 60_000} minutes. The log above shows its latest output.`;
+            }
+        });
+    }
+
+    /** localhost:<localPort> → server 127.0.0.1:<remotePort>, live and in the SSH profile. */
+    private async ensureForward(target: SshTarget): Promise<void> {
+        const session = target.tab.sshSession;
+        if (!session?.open) {
+            throw new Error('The SSH session is closed. Reconnect it, then Refresh.');
+        }
+        const matches = (fw: any) => String(fw.type) === 'Local' && Number(fw.port) === this.localPort && Number(fw.targetPort) === this.remotePort;
+        if (!(session.forwardedPorts ?? []).some(matches)) {
+            const { ForwardedPort } = (window as any).nodeRequire('tlink-ssh');
+            const forward = Object.assign(new ForwardedPort(), {
+                type: 'Local',
+                host: '127.0.0.1',
+                port: this.localPort,
+                targetAddress: '127.0.0.1',
+                targetPort: this.remotePort,
+                description: 'Tabby (remote)',
+            });
+            try {
+                await session.addPortForward(forward);
+            } catch (error) {
+                if (/EADDRINUSE/i.test(String(error))) {
+                    throw new Error(`Local port ${this.localPort} is already in use on this Mac. Pick another local port.`);
+                }
+                throw error;
+            }
+        }
+        this.forwardSaved = await this.saveForwardToProfile(target.profileId);
+    }
+
+    /** Saved profiles only; a quick-connect session keeps the forward until it disconnects. */
+    private async saveForwardToProfile(profileId: string): Promise<boolean> {
+        const stored = (await this.profiles.getProfiles({ includeBuiltin: false, clone: true })).find(p => p.id === profileId);
+        if (!stored) {
+            return false;
+        }
+        const options: any = stored.options ?? {};
+        const forwards: any[] = Array.isArray(options.forwardedPorts) ? options.forwardedPorts : [];
+        const exists = forwards.some(fw => String(fw.type) === 'Local' && Number(fw.port) === this.localPort && Number(fw.targetPort) === this.remotePort);
+        if (!exists) {
+            options.forwardedPorts = [...forwards, {
+                type: 'Local',
+                host: '127.0.0.1',
+                port: this.localPort,
+                targetAddress: '127.0.0.1',
+                targetPort: this.remotePort,
+                description: 'Tabby (remote)',
+            }];
+            stored.options = options;
+            await this.profiles.writeProfile(stored);
+            await this.config.save();
+        }
+        return true;
+    }
+
+    /** Switch the AI Assistant's Tabby provider to the forwarded URL (asks first). */
+    async useForTabby(): Promise<void> {
+        const current: any = this.aiConfig.getProviderConfig('tabby') ?? {};
+        const confirmed = await this.confirm(
+            `Use ${this.localUrl} for Tabby?`,
+            [
+                `The Tabby URL changes from ${current.baseURL || 'http://localhost:8080'} to ${this.localUrl}.`,
+                current.apiKey ? 'The current API token belongs to the old server, so it is cleared. Paste the new server\'s token under Providers → Tabby.' : 'Paste the new server\'s token under Providers → Tabby.',
+            ].join('\n'),
+            'Switch',
+        );
+        if (!confirmed) {
+            return;
+        }
+        this.aiConfig.setProviderConfig('tabby', { ...current, name: 'tabby', baseURL: this.localUrl, apiKey: '' });
+        void this.tabbyStatus.refresh(true);
+        this.toast.success(`Tabby now uses ${this.localUrl}. Add its API token under Providers → Tabby.`);
+    }
+
+    async openTabbyPage(): Promise<void> {
+        try {
+            const shell = (window as any).require?.('electron')?.shell;
+            if (shell?.openExternal) {
+                await shell.openExternal(this.localUrl);
+                return;
+            }
+            window.open(this.localUrl, '_blank', 'noopener');
+        } catch (error) {
+            this.logger.error('Failed to open the remote Tabby page', error);
+        }
+    }
+
+    /** Type a command into the SSH tab (no Enter) for the user to review and run. */
+    sendToTerminal(command: string): void {
+        const tab = this.target?.tab;
+        if (!tab) {
+            return;
+        }
+        const parent = this.app.getParentTab(tab) ?? tab;
+        this.app.selectTab(parent);
+        if (parent !== tab && typeof parent.focus === 'function') {
+            parent.focus(tab);
+        }
+        tab.sendInput(command);
+        this.toast.info('The command is typed in the SSH tab. Review it and press Enter there, then Check again.');
+    }
+
+    copy(text: string): void {
+        this.platform.setClipboard({ text });
+        this.toast.success('Copied');
+    }
+
+    /** Run a command on the server over a new exec channel of the SSH session. */
+    private async exec(command: string, timeoutMs: number, onData?: (text: string) => void): Promise<{ output: string; code: number | null }> {
+        const session = this.target?.tab?.sshSession;
+        const ssh = session?.ssh;
+        if (!session?.open || typeof ssh?.openSessionChannel !== 'function') {
+            throw new Error('The SSH session is closed. Reconnect it, then Refresh.');
+        }
+        const channel = await ssh.activateChannel(await ssh.openSessionChannel());
+        const decoder = new TextDecoder();
+        let raw = '';
+        return new Promise((resolve, reject) => {
+            const subscriptions: { unsubscribe: () => void }[] = [];
+            let settled = false;
+            const finish = (error?: unknown) => {
+                if (settled) { return; }
+                settled = true;
+                clearTimeout(timer);
+                subscriptions.forEach(s => s.unsubscribe());
+                channel.close().catch(() => null);
+                if (error) {
+                    reject(error);
+                } else {
+                    resolve(parseExecOutput(raw + decoder.decode()));
+                }
+            };
+            const onChunk = (bytes: Uint8Array) => {
+                const text = decoder.decode(bytes, { stream: true });
+                raw += text;
+                if (onData) {
+                    this.zone.run(() => onData(text));
+                }
+            };
+            subscriptions.push(channel.data$.subscribe(onChunk));
+            subscriptions.push(channel.extendedData$.subscribe(([, bytes]: [number, Uint8Array]) => onChunk(bytes)));
+            subscriptions.push(channel.closed$.subscribe(() => finish()));
+            const timer = setTimeout(() => finish(new Error(`No answer from the server within ${Math.round(timeoutMs / 1000)} s.`)), timeoutMs);
+            channel.requestExec(withExitMarker(command)).catch((error: unknown) => finish(error));
+        });
+    }
+
+    private appendLog(text: string): void {
+        const lines = text.replace(/\r/g, '\n').split('\n')
+            .map(line => line.trimEnd())
+            .filter(line => line && !line.startsWith(EXIT_MARKER));
+        this.log = [...this.log, ...lines].slice(-LOG_LINES);
+    }
+
+    private async confirm(message: string, detail: string, action: string): Promise<boolean> {
+        const result = await this.platform.showMessageBox({
+            type: 'warning',
+            message,
+            detail,
+            buttons: [action, 'Cancel'],
+            defaultId: 0,
+            cancelId: 1,
+        });
+        return result.response === 0;
+    }
+
+    private fail(error: unknown): void {
+        this.zone.run(() => {
+            this.phase = 'failed';
+            this.statusText = '';
+            this.error = error instanceof Error ? error.message : String(error);
+        });
+        this.logger.warn('Remote Tabby install step failed', { error: String(error) });
+    }
+}

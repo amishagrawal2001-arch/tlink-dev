@@ -1,0 +1,108 @@
+<div class="remote-tabby-install">
+    <div class="rti-header">
+        <span><i class="fa fa-server"></i> Install on a remote server</span>
+    </div>
+    <p class="rti-intro">
+        Runs Tabby in Docker on a Linux server you're connected to in an SSH tab. Tabby listens only on the
+        server's localhost; Tlink reaches it through an SSH port forward, so it isn't exposed on the network.
+    </p>
+
+    <div class="rti-row">
+        <label for="rti-server">Server</label>
+        <select id="rti-server" class="form-control form-control-sm"
+                [(ngModel)]="targetId" (ngModelChange)="onTargetChange()"
+                [disabled]="busy || !targets.length">
+            <option *ngIf="!targets.length" value="">No connected SSH tabs</option>
+            <option *ngFor="let t of targets" [value]="t.id">{{ t.title }}{{ t.host && t.host !== t.title ? ' (' + t.host + ')' : '' }}</option>
+        </select>
+        <button type="button" class="btn btn-sm btn-link" (click)="refreshTargets()" [disabled]="busy">Refresh</button>
+    </div>
+    <div *ngIf="!targets.length" class="rti-note">Connect to the server in an SSH tab first, then Refresh. Connected servers appear here.</div>
+
+    <div class="rti-actions" *ngIf="targets.length">
+        <button type="button" class="installer-action-btn" (click)="runCheck()" [disabled]="busy || !targetId">
+            <i class="fa" [ngClass]="phase === 'checking' ? 'fa-spinner fa-spin' : 'fa-stethoscope'"></i>
+            {{ check ? 'Check again' : 'Check server' }}
+        </button>
+    </div>
+
+    <ul class="rti-check" *ngIf="check">
+        <li><span class="rti-k">System</span><span>{{ check.os || 'unknown' }}</span></li>
+        <li [class.rti-bad]="check.docker !== 'ok'"><span class="rti-k">Docker</span><span>{{ dockerSummary() }}</span></li>
+        <li><span class="rti-k">GPU</span><span>{{ gpuSummary() }}</span></li>
+        <li [class.rti-good]="alreadyRunning"><span class="rti-k">Tabby</span><span>{{ containerSummary() }}</span></li>
+    </ul>
+
+    <div class="rti-blocker" *ngIf="blocker">
+        <div>{{ blocker.message }} Run this on the server (it may ask for your sudo password), then Check again:</div>
+        <code>{{ blocker.fix }}</code>
+        <div class="rti-buttons">
+            <button type="button" class="btn btn-sm btn-outline-secondary" (click)="sendToTerminal(blocker.fix)">Type it in the SSH tab</button>
+            <button type="button" class="btn btn-sm btn-link" (click)="copy(blocker.fix)">Copy</button>
+        </div>
+    </div>
+
+    <ng-container *ngIf="check && !blocker">
+        <div class="rti-grid" *ngIf="plan && !alreadyRunning && !stoppedContainer">
+            <label>Completion model
+                <select class="form-control form-control-sm" [(ngModel)]="plan.completionModel" [disabled]="busy">
+                    <option *ngFor="let m of completionModels" [value]="m">{{ m }}</option>
+                </select>
+            </label>
+            <label>Chat model
+                <select class="form-control form-control-sm" [(ngModel)]="plan.chatModel" [disabled]="busy">
+                    <option *ngFor="let m of chatModels" [value]="m">{{ m }}</option>
+                </select>
+            </label>
+            <label>Run on
+                <select class="form-control form-control-sm" [(ngModel)]="plan.device" [disabled]="busy">
+                    <option value="cuda" [disabled]="!check.gpus.length">GPU (CUDA)</option>
+                    <option value="cpu">CPU</option>
+                </select>
+            </label>
+            <label>Server port
+                <input type="number" class="form-control form-control-sm" min="1" max="65535" [(ngModel)]="remotePort" [disabled]="busy">
+            </label>
+        </div>
+        <div class="rti-grid">
+            <label>Local port (on this Mac)
+                <input type="number" class="form-control form-control-sm" min="1024" max="65535" [(ngModel)]="localPort" [disabled]="busy">
+            </label>
+        </div>
+
+        <div class="rti-command" *ngIf="command.text || command.error">
+            <span>Runs on the server after you confirm</span>
+            <code *ngIf="command.text">{{ command.text }}</code>
+            <div class="rti-error" *ngIf="command.error">{{ command.error }}</div>
+        </div>
+
+        <div class="rti-actions">
+            <button type="button" class="installer-action-btn rti-primary" (click)="install()" [disabled]="busy || !!command.error">
+                <i class="fa" [ngClass]="busy && phase !== 'checking' ? 'fa-spinner fa-spin' : (alreadyRunning ? 'fa-plug' : 'fa-download')"></i>
+                {{ primaryActionLabel }}
+            </button>
+            <button type="button" class="btn btn-sm btn-link" *ngIf="phase === 'waiting'" (click)="stopWaiting()">Stop waiting</button>
+        </div>
+    </ng-container>
+
+    <div class="rti-status" *ngIf="statusText" role="status" aria-live="polite">{{ statusText }}</div>
+    <div class="rti-error" *ngIf="error">{{ error }}</div>
+    <pre class="rti-log" *ngIf="log.length">{{ log.join('\n') }}</pre>
+
+    <div class="rti-ready" *ngIf="phase === 'ready'">
+        <div>
+            <i class="fa fa-check-circle"></i>
+            Tabby is running on {{ target?.title }} and reachable at <code>{{ localUrl }}</code>
+            {{ forwardSaved ? '(the port forward is saved in the SSH profile).' : '(the port forward lasts while this SSH session is open).' }}
+        </div>
+        <ol>
+            <li>Open the Tabby page, create the admin account, and copy the token from the home page.</li>
+            <li>Use this server for Tabby, then paste the token under Providers → Tabby.</li>
+            <li>For AI Chat, add a profile with provider Tabby (self-hosted), Base URL <code>{{ localUrl }}</code>, and the token as API key.</li>
+        </ol>
+        <div class="rti-buttons">
+            <button type="button" class="installer-action-btn" (click)="openTabbyPage()"><i class="fa fa-external-link"></i> Open Tabby page</button>
+            <button type="button" class="installer-action-btn" (click)="useForTabby()"><i class="fa fa-exchange"></i> Use this server for Tabby</button>
+        </div>
+    </div>
+</div>

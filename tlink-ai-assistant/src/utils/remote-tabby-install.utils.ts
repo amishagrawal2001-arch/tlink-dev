@@ -1,0 +1,203 @@
+/**
+ * Install Tabby on a remote Linux server over an existing SSH session.
+ *
+ * Pure helpers: the read-only check script and its parser, model
+ * recommendations from the server's GPU, the `docker run` command, and
+ * plain-English explanations of the usual Docker failures. The component
+ * (RemoteTabbyInstallComponent) runs these over an SSH exec channel.
+ *
+ * Tabby is published on the server's loopback only (-p 127.0.0.1:…), so it
+ * is never exposed on the network; Tlink reaches it through an SSH local
+ * port forward. That also keeps the admin sign-up (open until the first
+ * account exists) private.
+ */
+
+export const EXIT_MARKER = '__TLINK_EXIT__';
+
+export const REMOTE_COMPLETION_MODELS = [
+    'StarCoder-1B', 'StarCoder-3B', 'StarCoder-7B',
+    'Qwen2.5-Coder-1.5B', 'Qwen2.5-Coder-3B', 'Qwen2.5-Coder-7B', 'Qwen2.5-Coder-14B',
+];
+
+export const REMOTE_CHAT_MODELS = [
+    'Qwen2-1.5B-Instruct', 'Qwen2.5-Coder-1.5B-Instruct', 'Qwen2.5-Coder-7B-Instruct',
+    'Qwen2.5-Coder-14B-Instruct', 'Qwen2.5-Coder-32B-Instruct', 'Qwen3-8B', 'Qwen3-14B',
+];
+
+export interface RemoteGpu {
+    name: string;
+    memoryMiB: number;
+}
+
+export interface RemoteTabbyCheck {
+    os: string;
+    docker: 'ok' | 'missing' | 'denied';
+    dockerVersion: string;
+    gpus: RemoteGpu[];
+    /** `docker ps -a` status of a container named "tabby", or '' when none. */
+    container: string;
+    /** HTTP status of Tabby's /v1/health on the server (0 = nothing answered or no curl). */
+    health: number;
+}
+
+export type TabbyDevice = 'cuda' | 'cpu';
+
+export interface RemoteTabbyPlan {
+    completionModel: string;
+    chatModel: string;
+    device: TabbyDevice;
+    remotePort: number;
+}
+
+/** Run `command` and print its exit status after a marker (exec channels don't report it). */
+export function withExitMarker(command: string): string {
+    return `${command}\necho "${EXIT_MARKER}:$?"`;
+}
+
+/** Output with the marker removed, and the exit code it carried (null if the command never got there). */
+export function parseExecOutput(raw: string): { output: string; code: number | null } {
+    const match = raw.match(new RegExp(`(?:\\r?\\n)?${EXIT_MARKER}:(\\d+)\\s*$`));
+    if (!match) {
+        return { output: raw.trimEnd(), code: null };
+    }
+    return { output: raw.slice(0, match.index).trimEnd(), code: Number(match[1]) };
+}
+
+/** Read-only probe of the server; one `key=value` per line. */
+export function buildCheckScript(remotePort: number): string {
+    const port = Math.floor(remotePort);
+    return [
+        'echo "os=$(uname -sm 2>/dev/null)"',
+        'if command -v docker >/dev/null 2>&1; then',
+        '  echo "docker_version=$(docker --version 2>/dev/null)"',
+        '  if docker info >/dev/null 2>&1; then',
+        '    echo "docker=ok"',
+        '    echo "container=$(docker ps -a --filter name=^/tabby$ --format \'{{.Status}}\' 2>/dev/null | head -n 1)"',
+        '  else',
+        '    echo "docker=denied"',
+        '  fi',
+        'else',
+        '  echo "docker=missing"',
+        'fi',
+        'if command -v nvidia-smi >/dev/null 2>&1; then',
+        '  nvidia-smi --query-gpu=name,memory.total --format=csv,noheader,nounits 2>/dev/null | sed "s/^/gpu=/"',
+        'fi',
+        `echo "health=$(curl -s -o /dev/null -m 3 -w '%{http_code}' http://127.0.0.1:${port}/v1/health 2>/dev/null)"`,
+    ].join('\n');
+}
+
+export function parseRemoteCheck(output: string): RemoteTabbyCheck {
+    const check: RemoteTabbyCheck = { os: '', docker: 'missing', dockerVersion: '', gpus: [], container: '', health: 0 };
+    for (const line of output.split(/\r?\n/)) {
+        const eq = line.indexOf('=');
+        if (eq <= 0) {
+            continue;
+        }
+        const key = line.slice(0, eq).trim();
+        const value = line.slice(eq + 1).trim();
+        switch (key) {
+            case 'os': check.os = value; break;
+            case 'docker_version': check.dockerVersion = value; break;
+            case 'docker': check.docker = value === 'ok' || value === 'denied' ? value : 'missing'; break;
+            case 'container': check.container = value; break;
+            case 'health': check.health = /^\d+$/.test(value) ? Number(value) : 0; break;
+            case 'gpu': {
+                const [name, memory] = value.split(',').map(part => part.trim());
+                if (name) {
+                    check.gpus.push({ name, memoryMiB: Number(memory) || 0 });
+                }
+                break;
+            }
+            default:
+                break;
+        }
+    }
+    return check;
+}
+
+/** Tabby already answers on the server (200, or 401 once an admin account exists). */
+export function isRemoteTabbyRunning(check: RemoteTabbyCheck): boolean {
+    return check.health === 200 || check.health === 401;
+}
+
+/** A stopped container named "tabby" that `docker start` can bring back. */
+export function hasStoppedContainer(check: RemoteTabbyCheck): boolean {
+    return !!check.container && !/^Up\b/i.test(check.container);
+}
+
+/**
+ * Models that fit the server: 7B with ≥ 12 GB of GPU memory, 1.5B with a
+ * smaller GPU, and the smallest pair on CPU (slow either way).
+ */
+export function recommendTabbyPlan(check: RemoteTabbyCheck, remotePort = 8080): RemoteTabbyPlan {
+    const memory = Math.max(0, ...check.gpus.map(gpu => gpu.memoryMiB));
+    if (!check.gpus.length) {
+        return { completionModel: 'StarCoder-1B', chatModel: 'Qwen2-1.5B-Instruct', device: 'cpu', remotePort };
+    }
+    if (memory >= 12_000) {
+        return { completionModel: 'Qwen2.5-Coder-7B', chatModel: 'Qwen2.5-Coder-7B-Instruct', device: 'cuda', remotePort };
+    }
+    return { completionModel: 'Qwen2.5-Coder-1.5B', chatModel: 'Qwen2.5-Coder-1.5B-Instruct', device: 'cuda', remotePort };
+}
+
+const MODEL_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,80}$/;
+
+/** The install command; throws on model names that aren't plain ids (they go into a shell). */
+export function buildDockerRunCommand(plan: RemoteTabbyPlan): string {
+    if (!MODEL_ID.test(plan.completionModel) || !MODEL_ID.test(plan.chatModel)) {
+        throw new Error('Model names may only contain letters, digits, ".", "_" and "-".');
+    }
+    const port = Math.floor(plan.remotePort);
+    if (!Number.isFinite(port) || port < 1 || port > 65535) {
+        throw new Error('The server port must be between 1 and 65535.');
+    }
+    const gpu = plan.device === 'cuda';
+    return [
+        'docker run -d --name tabby --restart unless-stopped',
+        gpu ? '--gpus all' : '',
+        `-p 127.0.0.1:${port}:8080`,
+        '-v "$HOME/.tabby:/data"',
+        'tabbyml/tabby serve',
+        `--model ${plan.completionModel}`,
+        `--chat-model ${plan.chatModel}`,
+        gpu ? '--device cuda' : '',
+    ].filter(Boolean).join(' ');
+}
+
+/** What the user should run themselves (in their SSH tab) to fix a blocker, if anything. */
+export function blockerFor(check: RemoteTabbyCheck): { message: string; fix: string } | null {
+    if (check.docker === 'missing') {
+        return {
+            message: 'Docker is not installed on this server.',
+            fix: 'curl -fsSL https://get.docker.com | sudo sh',
+        };
+    }
+    if (check.docker === 'denied') {
+        return {
+            message: 'Your user can\'t run Docker without sudo. Add it to the docker group, then reconnect the SSH session.',
+            fix: 'sudo usermod -aG docker $USER',
+        };
+    }
+    return null;
+}
+
+/** A clearer reason for a failed `docker run` / `docker start`. */
+export function explainDockerFailure(output: string): string {
+    if (/could not select device driver|nvidia-container|unknown or invalid runtime name: nvidia/i.test(output)) {
+        return 'Docker can\'t use the GPU: install the NVIDIA Container Toolkit on the server (docs.nvidia.com/datacenter/cloud-native/container-toolkit), or install with CPU instead.';
+    }
+    if (/port is already allocated|address already in use/i.test(output)) {
+        return 'That port is already in use on the server. Pick another server port.';
+    }
+    if (/container name "\/tabby" is already in use|Conflict\. The container name/i.test(output)) {
+        return 'A container named "tabby" already exists. Check the server again to start or reuse it.';
+    }
+    if (/permission denied.*docker\.sock/i.test(output)) {
+        return 'Your user can\'t run Docker without sudo. Add it to the docker group and reconnect.';
+    }
+    if (/no space left on device/i.test(output)) {
+        return 'The server ran out of disk space (the image and models need several GB).';
+    }
+    const lastLine = output.trim().split(/\r?\n/).filter(Boolean).pop();
+    return lastLine ? `Docker failed: ${lastLine}` : 'Docker failed without output.';
+}
