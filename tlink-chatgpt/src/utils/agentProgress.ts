@@ -154,12 +154,14 @@ export function describeRunOutcome (status: AgentRunStatus, output: string): str
     switch (status) {
         case 'done':
             return size
+        // Nothing interrupts the command: the terminal stays busy, and a next
+        // command sent there would be typed into this one.
         case 'timeout':
-            return `still running after 30 s (${lines ? `partial: ${size}` : 'no output yet'})`
+            return `still running after 30 s (${lines ? `partial: ${size}` : 'no output yet'}); that terminal is busy until it ends or the user interrupts it`
         case 'failed':
             return 'could not send the command'
         case 'stopped':
-            return 'stopped'
+            return 'stopped waiting; the command may still be running there'
         case 'disconnected':
             return 'disconnected'
         default:

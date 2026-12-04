@@ -91,7 +91,8 @@ describe('describeRunOutcome', () => {
         expect(describeRunOutcome('done', '')).toBe('no output')
         expect(describeRunOutcome('timeout', 'partial')).toMatch(/still running after 30 s \(partial: 1 line\)/)
         expect(describeRunOutcome('disconnected', '')).toBe('disconnected')
-        expect(describeRunOutcome('stopped', '')).toBe('stopped')
+        expect(describeRunOutcome('stopped', '')).toBe('stopped waiting; the command may still be running there')
+        expect(describeRunOutcome('timeout', '')).toMatch(/terminal is busy until it ends or the user interrupts it$/)
     })
 })
 
