@@ -3839,13 +3839,31 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             this.toast.error('Please enter a model name');
             return;
         }
+        this.startOllamaPull(this.newModelName.trim());
+    }
 
-        const modelName = this.newModelName.trim();
+    /**
+     * Update an installed model to the latest version of its tag. Same pull
+     * as `ollama pull <name>`: only layers that changed are downloaded, and
+     * an up-to-date model finishes in seconds.
+     */
+    updateOllamaModel(name: string): void {
+        if (!name || this.ollamaModelPulling[name]) { return; }
+        const previousDigest = this.ollamaModels.find(m => m.name === name)?.digest ?? '';
+        this.startOllamaPull(name, { previousDigest });
+    }
+
+    /**
+     * Pull a model with progress. With `update`, the model is already
+     * installed: the result says whether a newer version arrived, and the
+     * Pull New Model field is left alone.
+     */
+    private startOllamaPull(modelName: string, update?: { previousDigest: string }): void {
         this.ollamaModelPulling[modelName] = true;
         this.ollamaModelProgress[modelName] = {
             model: modelName,
             status: 'pulling',
-            message: 'Starting download...',
+            message: update ? 'Checking for a newer version...' : 'Starting download...',
             progress: 0
         };
 
@@ -3872,6 +3890,10 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
                     setTimeout(() => {
                         delete this.ollamaModelProgress[modelName];
                     }, 2000);
+                    if (update) {
+                        void this.reportOllamaUpdate(modelName, update.previousDigest);
+                        return;
+                    }
                     this.toast.success(`Model "${modelName}" downloaded successfully`);
                     this.newModelName = '';
                     // Reload models list
@@ -3880,7 +3902,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
                 error: (error) => {
                     this.ollamaModelPulling[modelName] = false;
                     const errorMessage = error instanceof Error ? error.message : 'Unknown error';
-                    this.toast.error(`Failed to download model: ${errorMessage}`);
+                    this.toast.error(`Failed to ${update ? 'update' : 'download'} model: ${errorMessage}`);
                     this.logger.error('Model pull failed', { model: modelName, error });
                     // Clear progress on error
                     delete this.ollamaModelProgress[modelName];
@@ -3892,6 +3914,17 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             this.toast.error(`Failed to start model download: ${errorMessage}`);
             this.logger.error('Failed to start model pull', { model: modelName, error });
             delete this.ollamaModelProgress[modelName];
+        }
+    }
+
+    /** After an update pull: reload the list and say whether the model changed. */
+    private async reportOllamaUpdate(modelName: string, previousDigest: string): Promise<void> {
+        await this.loadOllamaModels();
+        const currentDigest = this.ollamaModels.find(m => m.name === modelName)?.digest ?? '';
+        if (previousDigest && currentDigest && previousDigest === currentDigest) {
+            this.toast.success(`"${modelName}" is already the latest version.`);
+        } else {
+            this.toast.success(`Updated "${modelName}" to the latest version.`);
         }
     }
 
