@@ -1,4 +1,4 @@
-import { Component, Input, Output, EventEmitter, OnInit, OnDestroy, ViewEncapsulation } from '@angular/core';
+import { Component, Input, Output, EventEmitter, NgZone, OnInit, OnDestroy, ViewEncapsulation } from '@angular/core';
 import { Subject } from 'rxjs';
 import { takeUntil } from 'rxjs/operators';
 import { NgbModal } from '@ng-bootstrap/ng-bootstrap';
@@ -67,6 +67,16 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
     tabbyHealth: TabbyHealth | null = null;
     /** Shared Tabby status (TabbyStatusService), shown on the Tabby Server card. */
     tabbyServerStatus: TabbyStatus | null = null;
+    /**
+     * "checked 10s ago". Stored and updated on a timer: computing it from
+     * the clock during change detection made dev builds throw NG0100 when a
+     * second passed between the check and its verification pass.
+     */
+    tabbyCheckedAgo = '';
+    /** Inline edit of the Tabby URL on the Tabby Server card. */
+    editingTabbyUrl = false;
+    tabbyUrlDraft = '';
+    private checkedAgoTimer?: ReturnType<typeof setInterval>;
     passwordVisibility: { [key: string]: { [fieldKey: string]: boolean } } = {};
 
     // Ollama model management
@@ -375,6 +385,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
         private chatHistory: ChatHistoryService,
         private usageAggregator: UsageAggregatorService,
         private tabbyStatus: TabbyStatusService,
+        private zone: NgZone,
     ) {
         this.t = this.translate.t;
     }
@@ -532,6 +543,15 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
         // typed; this follows the saved settings.)
         this.tabbyStatus.status$.pipe(takeUntil(this.destroy$)).subscribe(status => {
             this.tabbyServerStatus = status;
+            this.tabbyCheckedAgo = this.describeCheckedAgo();
+        });
+        this.zone.runOutsideAngular(() => {
+            this.checkedAgoTimer = setInterval(() => {
+                const next = this.describeCheckedAgo();
+                if (next !== this.tabbyCheckedAgo) {
+                    this.zone.run(() => { this.tabbyCheckedAgo = next; });
+                }
+            }, 5000);
         });
 
         // The remote installer ("Use this server for Tabby") changes the Tabby
@@ -1215,6 +1235,33 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
         return `Start, Stop and Restart manage the Tabby on this Mac (http://localhost:8080). Your Tabby URL is ${tabbyRootUrl(this.getTabbyServiceBaseUrl())}; manage that server where it runs.`;
     }
 
+    startEditTabbyUrl(): void {
+        this.tabbyUrlDraft = this.getTabbyBaseUrl();
+        this.editingTabbyUrl = true;
+    }
+
+    /** Save the Tabby URL from the card (the same setting as Providers → Tabby → Base URL). */
+    saveTabbyUrl(): void {
+        const value = this.tabbyUrlDraft.trim().replace(/\/+$/, '');
+        let parsed: URL | null = null;
+        try {
+            parsed = new URL(value);
+        } catch {
+            parsed = null;
+        }
+        if (!parsed || (parsed.protocol !== 'http:' && parsed.protocol !== 'https:')) {
+            this.toast.error('Enter a full http(s) URL, for example http://localhost:18080');
+            return;
+        }
+        const current: any = this.config.getProviderConfig('tabby') ?? this.configs['tabby'] ?? {};
+        this.config.setProviderConfig('tabby', { ...current, name: 'tabby', baseURL: value });
+        this.configs['tabby'] = { ...(this.configs['tabby'] ?? {}), baseURL: value };
+        this.editingTabbyUrl = false;
+        this.aiService.refreshProvider('tabby');
+        void this.tabbyStatus.refresh(true);
+        this.toast.success(`Tabby URL set to ${value}.`);
+    }
+
     /** Status line on the Tabby Server card: checking, running, locked, or stopped. */
     tabbyStatusState(): 'checking' | 'running' | 'locked' | 'stopped' {
         const status = this.tabbyServerStatus;
@@ -1253,7 +1300,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
         }
     }
 
-    tabbyStatusCheckedAgo(): string {
+    private describeCheckedAgo(): string {
         const at = this.tabbyServerStatus?.checkedAt;
         if (!at) { return ''; }
         const seconds = Math.max(0, Math.round((Date.now() - at) / 1000));
@@ -2088,6 +2135,9 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
     ngOnDestroy(): void {
         this.destroy$.next();
         this.destroy$.complete();
+        if (this.checkedAgoTimer) {
+            clearInterval(this.checkedAgoTimer);
+        }
     }
 
     /**

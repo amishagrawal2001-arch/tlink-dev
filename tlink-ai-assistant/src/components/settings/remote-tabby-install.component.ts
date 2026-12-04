@@ -9,10 +9,12 @@ import { isTabbyUp, probeTabbyHealth } from '../../utils/tabby-health.utils';
 import {
     blockerFor,
     buildCheckScript,
-    checkWarnings,
     buildDockerRunCommand,
+    checkWarnings,
+    containerState,
     EXIT_MARKER,
     explainDockerFailure,
+    gpuNeedsToolkit,
     hasStoppedContainer,
     isRemoteTabbyRunning,
     parseExecOutput,
@@ -22,6 +24,7 @@ import {
     REMOTE_COMPLETION_MODELS,
     RemoteTabbyCheck,
     RemoteTabbyPlan,
+    toolkitInstallCommand,
     withExitMarker,
 } from '../../utils/remote-tabby-install.utils';
 
@@ -71,6 +74,8 @@ export class RemoteTabbyInstallComponent implements OnInit, OnDestroy {
     error = '';
     log: string[] = [];
     forwardSaved = false;
+    /** Replace an exited "tabby" container instead of starting it again. */
+    reinstall = false;
     readonly completionModels = REMOTE_COMPLETION_MODELS;
     readonly chatModels = REMOTE_CHAT_MODELS;
     private waitCancelled = false;
@@ -123,12 +128,27 @@ export class RemoteTabbyInstallComponent implements OnInit, OnDestroy {
         return this.check ? blockerFor(this.check) : null;
     }
 
+    /** Tabby answers, or its container is up (still loading): connect rather than install. */
     get alreadyRunning(): boolean {
-        return !!this.check && isRemoteTabbyRunning(this.check);
+        return !!this.check && (isRemoteTabbyRunning(this.check) || containerState(this.check) === 'running');
     }
 
     get stoppedContainer(): boolean {
         return !!this.check && !this.alreadyRunning && hasStoppedContainer(this.check);
+    }
+
+    /** A container a failed `docker run` created but never started. */
+    get leftoverContainer(): boolean {
+        return !!this.check && containerState(this.check) === 'created';
+    }
+
+    /** GPU present, but Docker can't use it until the NVIDIA Container Toolkit is installed. */
+    get needsToolkit(): boolean {
+        return !!this.check && gpuNeedsToolkit(this.check);
+    }
+
+    get toolkitCommand(): string | null {
+        return this.check ? toolkitInstallCommand(this.check) : null;
     }
 
     get localUrl(): string {
@@ -137,17 +157,19 @@ export class RemoteTabbyInstallComponent implements OnInit, OnDestroy {
 
     get primaryActionLabel(): string {
         if (this.alreadyRunning) { return 'Connect to it'; }
-        if (this.stoppedContainer) { return 'Start the existing container'; }
+        if (this.stoppedContainer && !this.reinstall) { return 'Start the existing container'; }
+        if (this.stoppedContainer || this.leftoverContainer) { return 'Replace the container and install'; }
         return 'Install Tabby';
     }
 
     /** The command Install will run, or the reason it can't be built. */
     get command(): { text: string; error: string } {
         if (this.alreadyRunning) { return { text: '', error: '' }; }
-        if (this.stoppedContainer) { return { text: 'docker start tabby', error: '' }; }
+        if (this.stoppedContainer && !this.reinstall) { return { text: 'docker start tabby', error: '' }; }
         if (!this.plan) { return { text: '', error: '' }; }
         try {
-            return { text: buildDockerRunCommand({ ...this.plan, remotePort: this.remotePort }), error: '' };
+            const replace = this.stoppedContainer || this.leftoverContainer;
+            return { text: buildDockerRunCommand({ ...this.plan, remotePort: this.remotePort }, replace), error: '' };
         } catch (error) {
             return { text: '', error: error instanceof Error ? error.message : String(error) };
         }
@@ -242,7 +264,8 @@ export class RemoteTabbyInstallComponent implements OnInit, OnDestroy {
         if (!gpus.length) {
             return 'no NVIDIA GPU found: Tabby will run on the CPU (slow; small models)';
         }
-        return gpus.map(gpu => `${gpu.name}${gpu.memoryMiB ? ` (${(gpu.memoryMiB / 1024).toFixed(0)} GB)` : ''}`).join(', ');
+        const names = gpus.map(gpu => `${gpu.name}${gpu.memoryMiB ? ` (${(gpu.memoryMiB / 1024).toFixed(0)} GB)` : ''}`).join(', ');
+        return this.needsToolkit ? `${names}, but Docker can't use it yet (no NVIDIA Container Toolkit)` : names;
     }
 
     containerSummary(): string {
@@ -251,16 +274,24 @@ export class RemoteTabbyInstallComponent implements OnInit, OnDestroy {
         if (isRemoteTabbyRunning(check)) {
             return `running and answering on port ${this.remotePort}${check.container ? ` (${check.container})` : ''}`;
         }
-        if (check.container) {
-            return /^Up\b/i.test(check.container)
-                ? `container running (${check.container}) but not answering on port ${this.remotePort} yet`
-                : `stopped container (${check.container})`;
+        switch (containerState(check)) {
+            case 'running': return `container running (${check.container}), not answering on port ${this.remotePort} yet: it may still be loading models`;
+            case 'created': return 'a "tabby" container from a failed install (never started); Install replaces it';
+            case 'exited': return `stopped container (${check.container})`;
+            default: return 'not installed';
         }
-        return 'not installed';
     }
 
-    async runCheck(): Promise<void> {
+    /** With `keepMessages`, the last error and log stay (re-check after a failed install). */
+    async runCheck(keepMessages = false): Promise<void> {
+        const error = this.error;
+        const log = this.log;
         this.resetCheck();
+        if (keepMessages) {
+            this.error = error;
+            this.log = log;
+        }
+        this.reinstall = false;
         this.phase = 'checking';
         this.statusText = 'Checking the server…';
         try {
@@ -270,11 +301,17 @@ export class RemoteTabbyInstallComponent implements OnInit, OnDestroy {
             }
             this.check = parseRemoteCheck(output);
             this.plan = recommendTabbyPlan(this.check, this.remotePort);
-            this.phase = 'checked';
+            this.phase = keepMessages && error ? 'failed' : 'checked';
             this.statusText = '';
         } catch (error) {
             this.fail(error);
         }
+    }
+
+    /** Exited container: replace it with the settings above instead of starting it. */
+    async reinstallContainer(): Promise<void> {
+        this.reinstall = true;
+        await this.install();
     }
 
     async install(): Promise<void> {
@@ -297,17 +334,17 @@ export class RemoteTabbyInstallComponent implements OnInit, OnDestroy {
                     '',
                     command,
                     '',
-                    this.stoppedContainer
+                    command.startsWith('docker start')
                         ? 'Starts the Tabby container that is already on the server.'
-                        : `Downloads the Tabby image (a few GB) and starts it. Tabby listens only on the server's 127.0.0.1:${this.remotePort}.`,
+                        : `${command.startsWith('docker rm') ? 'Removes the stopped "tabby" container, then downloads' : 'Downloads'} the Tabby image (a few GB) and starts it. Tabby listens only on the server's 127.0.0.1:${this.remotePort}.`,
                 ].join('\n'),
-                this.stoppedContainer ? 'Start' : 'Install',
+                command.startsWith('docker start') ? 'Start' : 'Install',
             );
             if (!confirmed) {
                 return;
             }
             this.phase = 'installing';
-            this.statusText = this.stoppedContainer
+            this.statusText = command.startsWith('docker start')
                 ? 'Starting the existing container…'
                 : 'Downloading the Tabby image and starting the container (the first time takes a few minutes)…';
             try {
@@ -316,6 +353,9 @@ export class RemoteTabbyInstallComponent implements OnInit, OnDestroy {
                     this.phase = 'failed';
                     this.statusText = '';
                     this.error = explainDockerFailure(output);
+                    // Show what the failure left behind (often a created but
+                    // never started container) and what can be fixed.
+                    await this.runCheck(true);
                     return;
                 }
             } catch (failure) {

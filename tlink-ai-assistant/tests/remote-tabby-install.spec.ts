@@ -1,6 +1,9 @@
 import {
     blockerFor,
     checkWarnings,
+    containerState,
+    gpuNeedsToolkit,
+    toolkitInstallCommand,
     buildCheckScript,
     buildDockerRunCommand,
     EXIT_MARKER,
@@ -34,6 +37,8 @@ describe('check script', () => {
         const check = parseRemoteCheck([
             'os=Linux x86_64',
             'distro=Ubuntu 22.04.4 LTS',
+            'distro_id=ubuntu debian',
+            'nvidia_toolkit=yes',
             'mem_mb=63883',
             'disk_free_mb=420113',
             'docker_version=Docker version 27.3.1, build ce12230',
@@ -45,6 +50,8 @@ describe('check script', () => {
         expect(check).toEqual({
             os: 'Linux x86_64',
             distro: 'Ubuntu 22.04.4 LTS',
+            distroId: 'ubuntu debian',
+            nvidiaToolkit: true,
             memoryMiB: 63883,
             diskFreeMiB: 420113,
             docker: 'ok',
@@ -65,7 +72,7 @@ describe('check script', () => {
 });
 
 describe('recommendTabbyPlan', () => {
-    const base = { os: 'Linux x86_64', distro: '', memoryMiB: 0, diskFreeMiB: 0, docker: 'ok' as const, dockerVersion: '', container: '', health: 0 };
+    const base = { os: 'Linux x86_64', distro: '', distroId: '', nvidiaToolkit: true, memoryMiB: 0, diskFreeMiB: 0, docker: 'ok' as const, dockerVersion: '', container: '', health: 0 };
 
     it('picks 7B models for a large GPU, 1.5B for a small one, and the smallest pair on CPU', () => {
         expect(recommendTabbyPlan({ ...base, gpus: [{ name: 'NVIDIA L4', memoryMiB: 23034 }] })).toMatchObject({ completionModel: 'Qwen2.5-Coder-7B', chatModel: 'Qwen2.5-Coder-7B-Instruct', device: 'cuda' });
@@ -95,7 +102,7 @@ describe('buildDockerRunCommand', () => {
 });
 
 describe('blockers and failures', () => {
-    const base = { os: '', distro: '', memoryMiB: 0, diskFreeMiB: 0, dockerVersion: '', gpus: [], container: '', health: 0 };
+    const base = { os: '', distro: '', distroId: '', nvidiaToolkit: false, memoryMiB: 0, diskFreeMiB: 0, dockerVersion: '', gpus: [], container: '', health: 0 };
 
     it('gives the fix command for missing Docker and missing permission', () => {
         expect(blockerFor({ ...base, docker: 'missing' })?.fix).toBe('curl -fsSL https://get.docker.com | sudo sh');
@@ -112,7 +119,7 @@ describe('blockers and failures', () => {
 });
 
 describe('checkWarnings', () => {
-    const base = { os: 'Linux x86_64', distro: 'Ubuntu 22.04.4 LTS', memoryMiB: 65_536, diskFreeMiB: 400_000, docker: 'ok' as const, dockerVersion: '', gpus: [], container: '', health: 0 };
+    const base = { os: 'Linux x86_64', distro: 'Ubuntu 22.04.4 LTS', distroId: 'ubuntu debian', nvidiaToolkit: true, memoryMiB: 65_536, diskFreeMiB: 400_000, docker: 'ok' as const, dockerVersion: '', gpus: [], container: '', health: 0 };
     const small = { completionModel: 'StarCoder-1B', chatModel: 'Qwen2-1.5B-Instruct', device: 'cpu' as const, remotePort: 8080 };
     const big = { completionModel: 'Qwen2.5-Coder-7B', chatModel: 'Qwen2.5-Coder-7B-Instruct', device: 'cuda' as const, remotePort: 8080 };
 
@@ -132,5 +139,32 @@ describe('checkWarnings', () => {
 
     it('stays quiet when RAM and disk are unknown', () => {
         expect(checkWarnings({ ...base, memoryMiB: 0, diskFreeMiB: 0 }, big)).toEqual([]);
+    });
+});
+
+describe('GPU without the NVIDIA Container Toolkit', () => {
+    const gpuServer = parseRemoteCheck('os=Linux x86_64\ndistro_id=ubuntu debian\ndocker=ok\ngpu=NVIDIA A100-SXM4-80GB, 81920\nnvidia_toolkit=no\ncontainer=Created\nhealth=000');
+
+    it('is detected, and the plan falls back to CPU until the toolkit is installed', () => {
+        expect(gpuNeedsToolkit(gpuServer)).toBe(true);
+        expect(recommendTabbyPlan(gpuServer)).toMatchObject({ device: 'cpu', completionModel: 'StarCoder-1B' });
+        expect(recommendTabbyPlan({ ...gpuServer, nvidiaToolkit: true })).toMatchObject({ device: 'cuda', completionModel: 'Qwen2.5-Coder-7B' });
+    });
+
+    it('gives the apt or dnf install for the distribution', () => {
+        const apt = toolkitInstallCommand(gpuServer)!;
+        expect(apt).toContain('sudo apt-get install -y nvidia-container-toolkit');
+        expect(apt).toMatch(/nvidia-ctk runtime configure --runtime=docker && sudo systemctl restart docker$/);
+        expect(toolkitInstallCommand({ ...gpuServer, distroId: 'rocky rhel centos fedora' })).toContain('sudo $(command -v dnf || command -v yum) install -y nvidia-container-toolkit');
+        expect(toolkitInstallCommand({ ...gpuServer, distroId: 'arch' })).toBeNull();
+    });
+
+    it('treats a created-but-never-started container as a leftover to replace', () => {
+        expect(containerState(gpuServer)).toBe('created');
+        expect(hasStoppedContainer(gpuServer)).toBe(false);
+        expect(containerState({ ...gpuServer, container: 'Exited (1) 3 minutes ago' })).toBe('exited');
+        expect(containerState({ ...gpuServer, container: 'Up 10 seconds' })).toBe('running');
+        expect(buildDockerRunCommand({ completionModel: 'StarCoder-1B', chatModel: 'Qwen2-1.5B-Instruct', device: 'cpu', remotePort: 8080 }, true))
+            .toMatch(/^docker rm tabby && docker run -d --name tabby /);
     });
 });

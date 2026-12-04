@@ -34,13 +34,29 @@
                     <div class="tabby-server-status" [attr.data-state]="tabbyStatusState()" role="status" aria-live="polite">
                         <span class="tss-dot" aria-hidden="true"></span>
                         <span class="tss-text">{{ tabbyStatusText() }}</span>
-                        <span class="tss-checked" *ngIf="tabbyStatusCheckedAgo()">{{ tabbyStatusCheckedAgo() }}</span>
+                        <span class="tss-checked" *ngIf="tabbyCheckedAgo">{{ tabbyCheckedAgo }}</span>
                         <button type="button" class="btn btn-sm btn-link" (click)="refreshTabbyStatus()">Check now</button>
                     </div>
 
                     <div class="tabby-current-url">
                         <span>Current URL</span>
-                        <code>{{ getTabbyBaseUrl() }}</code>
+                        <ng-container *ngIf="!editingTabbyUrl">
+                            <code>{{ getTabbyBaseUrl() }}</code>
+                            <button type="button" class="btn btn-sm btn-link" (click)="startEditTabbyUrl()">Change</button>
+                        </ng-container>
+                        <ng-container *ngIf="editingTabbyUrl">
+                            <input type="text" class="form-control form-control-sm tabby-url-input"
+                                   [(ngModel)]="tabbyUrlDraft"
+                                   placeholder="http://localhost:18080"
+                                   (keydown.enter)="saveTabbyUrl()"
+                                   (keydown.escape)="editingTabbyUrl = false">
+                            <button type="button" class="btn btn-sm btn-link" (click)="saveTabbyUrl()">Save</button>
+                            <button type="button" class="btn btn-sm btn-link" (click)="editingTabbyUrl = false">Cancel</button>
+                        </ng-container>
+                    </div>
+                    <div class="tabby-url-hint" *ngIf="editingTabbyUrl">
+                        A Tabby on another server, reached through an SSH port forward, is <code>http://localhost:&lt;local port&gt;</code>
+                        (18080 from "Install on a remote server"). Each Tabby server has its own API token: set it under Providers → Tabby.
                     </div>
 
                     <div class="tabby-guide-actions">

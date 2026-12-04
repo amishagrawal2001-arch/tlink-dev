@@ -33,6 +33,10 @@ export interface RemoteTabbyCheck {
     os: string;
     /** PRETTY_NAME from /etc/os-release, e.g. "Ubuntu 22.04.4 LTS". */
     distro: string;
+    /** ID and ID_LIKE from /etc/os-release, e.g. "ubuntu debian". */
+    distroId: string;
+    /** NVIDIA Container Toolkit present (what Docker's --gpus needs). */
+    nvidiaToolkit: boolean;
     /** Total RAM in MiB (0 = unknown). */
     memoryMiB: number;
     /** Free space in the user's home folder in MiB (0 = unknown). */
@@ -75,6 +79,7 @@ export function buildCheckScript(remotePort: number): string {
     return [
         'echo "os=$(uname -sm 2>/dev/null)"',
         'echo "distro=$( (. /etc/os-release 2>/dev/null && echo "$PRETTY_NAME") )"',
+        'echo "distro_id=$( (. /etc/os-release 2>/dev/null && echo "$ID $ID_LIKE") )"',
         'echo "mem_mb=$(awk \'/^MemTotal:/ {printf "%d", $2/1024}\' /proc/meminfo 2>/dev/null)"',
         'echo "disk_free_mb=$(df -Pm "$HOME" 2>/dev/null | awk \'NR==2 {print $4}\')"',
         'if command -v docker >/dev/null 2>&1; then',
@@ -91,12 +96,15 @@ export function buildCheckScript(remotePort: number): string {
         'if command -v nvidia-smi >/dev/null 2>&1; then',
         '  nvidia-smi --query-gpu=name,memory.total --format=csv,noheader,nounits 2>/dev/null | sed "s/^/gpu=/"',
         'fi',
+        // Docker's --gpus runs nvidia-container-runtime-hook; without it:
+        // "could not select device driver with capabilities: [[gpu]]".
+        'if command -v nvidia-container-runtime-hook >/dev/null 2>&1 || command -v nvidia-ctk >/dev/null 2>&1; then echo "nvidia_toolkit=yes"; else echo "nvidia_toolkit=no"; fi',
         `echo "health=$(curl -s -o /dev/null -m 3 -w '%{http_code}' http://127.0.0.1:${port}/v1/health 2>/dev/null)"`,
     ].join('\n');
 }
 
 export function parseRemoteCheck(output: string): RemoteTabbyCheck {
-    const check: RemoteTabbyCheck = { os: '', distro: '', memoryMiB: 0, diskFreeMiB: 0, docker: 'missing', dockerVersion: '', gpus: [], container: '', health: 0 };
+    const check: RemoteTabbyCheck = { os: '', distro: '', distroId: '', nvidiaToolkit: false, memoryMiB: 0, diskFreeMiB: 0, docker: 'missing', dockerVersion: '', gpus: [], container: '', health: 0 };
     const number = (value: string) => /^\d+$/.test(value) ? Number(value) : 0;
     for (const line of output.split(/\r?\n/)) {
         const eq = line.indexOf('=');
@@ -108,6 +116,8 @@ export function parseRemoteCheck(output: string): RemoteTabbyCheck {
         switch (key) {
             case 'os': check.os = value; break;
             case 'distro': check.distro = value; break;
+            case 'distro_id': check.distroId = value.toLowerCase(); break;
+            case 'nvidia_toolkit': check.nvidiaToolkit = value === 'yes'; break;
             case 'mem_mb': check.memoryMiB = number(value); break;
             case 'disk_free_mb': check.diskFreeMiB = number(value); break;
             case 'docker_version': check.dockerVersion = value; break;
@@ -133,9 +143,53 @@ export function isRemoteTabbyRunning(check: RemoteTabbyCheck): boolean {
     return check.health === 200 || check.health === 401;
 }
 
+/**
+ * The "tabby" container: running ("Up …"), created but never started (a
+ * `docker run` whose start failed, e.g. no GPU support), or exited.
+ */
+export function containerState(check: RemoteTabbyCheck): 'none' | 'running' | 'created' | 'exited' {
+    if (!check.container) { return 'none'; }
+    if (/^Up\b/i.test(check.container)) { return 'running'; }
+    if (/^Created\b/i.test(check.container)) { return 'created'; }
+    return 'exited';
+}
+
 /** A stopped container named "tabby" that `docker start` can bring back. */
 export function hasStoppedContainer(check: RemoteTabbyCheck): boolean {
-    return !!check.container && !/^Up\b/i.test(check.container);
+    return containerState(check) === 'exited';
+}
+
+/** An NVIDIA GPU is there, but Docker can't use it yet. */
+export function gpuNeedsToolkit(check: RemoteTabbyCheck): boolean {
+    return check.gpus.length > 0 && !check.nvidiaToolkit;
+}
+
+/**
+ * Commands that install the NVIDIA Container Toolkit (NVIDIA's documented
+ * steps) for the server's distribution, or null when it isn't recognised.
+ * They end by restarting Docker, which briefly restarts its other containers.
+ */
+export function toolkitInstallCommand(check: RemoteTabbyCheck): string | null {
+    const ids = check.distroId.split(/\s+/);
+    if (ids.some(id => id === 'ubuntu' || id === 'debian')) {
+        return [
+            'curl -fsSL https://nvidia.github.io/libnvidia-container/gpgkey | sudo gpg --dearmor --yes -o /usr/share/keyrings/nvidia-container-toolkit-keyring.gpg',
+            'curl -s -L https://nvidia.github.io/libnvidia-container/stable/deb/nvidia-container-toolkit.list | sed \'s#deb https://#deb [signed-by=/usr/share/keyrings/nvidia-container-toolkit-keyring.gpg] https://#g\' | sudo tee /etc/apt/sources.list.d/nvidia-container-toolkit.list > /dev/null',
+            'sudo apt-get update',
+            'sudo apt-get install -y nvidia-container-toolkit',
+            'sudo nvidia-ctk runtime configure --runtime=docker',
+            'sudo systemctl restart docker',
+        ].join(' && ');
+    }
+    if (ids.some(id => ['rhel', 'centos', 'fedora', 'rocky', 'almalinux', 'amzn', 'ol'].includes(id))) {
+        return [
+            'curl -s -L https://nvidia.github.io/libnvidia-container/stable/rpm/nvidia-container-toolkit.repo | sudo tee /etc/yum.repos.d/nvidia-container-toolkit.repo > /dev/null',
+            'sudo $(command -v dnf || command -v yum) install -y nvidia-container-toolkit',
+            'sudo nvidia-ctk runtime configure --runtime=docker',
+            'sudo systemctl restart docker',
+        ].join(' && ');
+    }
+    return null;
 }
 
 /**
@@ -144,7 +198,8 @@ export function hasStoppedContainer(check: RemoteTabbyCheck): boolean {
  */
 export function recommendTabbyPlan(check: RemoteTabbyCheck, remotePort = 8080): RemoteTabbyPlan {
     const memory = Math.max(0, ...check.gpus.map(gpu => gpu.memoryMiB));
-    if (!check.gpus.length) {
+    // No GPU, or one Docker can't use yet (no NVIDIA Container Toolkit).
+    if (!check.gpus.length || !check.nvidiaToolkit) {
         return { completionModel: 'StarCoder-1B', chatModel: 'Qwen2-1.5B-Instruct', device: 'cpu', remotePort };
     }
     if (memory >= 12_000) {
@@ -155,8 +210,12 @@ export function recommendTabbyPlan(check: RemoteTabbyCheck, remotePort = 8080): 
 
 const MODEL_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,80}$/;
 
-/** The install command; throws on model names that aren't plain ids (they go into a shell). */
-export function buildDockerRunCommand(plan: RemoteTabbyPlan): string {
+/**
+ * The install command; throws on model names that aren't plain ids (they go
+ * into a shell). With `replace`, an existing stopped "tabby" container is
+ * removed first (`docker rm` refuses a running one).
+ */
+export function buildDockerRunCommand(plan: RemoteTabbyPlan, replace = false): string {
     if (!MODEL_ID.test(plan.completionModel) || !MODEL_ID.test(plan.chatModel)) {
         throw new Error('Model names may only contain letters, digits, ".", "_" and "-".');
     }
@@ -165,7 +224,7 @@ export function buildDockerRunCommand(plan: RemoteTabbyPlan): string {
         throw new Error('The server port must be between 1 and 65535.');
     }
     const gpu = plan.device === 'cuda';
-    return [
+    return (replace ? 'docker rm tabby && ' : '') + [
         'docker run -d --name tabby --restart unless-stopped',
         gpu ? '--gpus all' : '',
         `-p 127.0.0.1:${port}:8080`,
