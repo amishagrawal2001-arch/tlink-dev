@@ -1,0 +1,50 @@
+<div class="config-form" *ngIf="config">
+    <app-api-key-field
+        [providerName]="'glm'"
+        [label]="t?.providers?.apiKey || 'API Key'"
+        [required]="true"
+        [value]="config.apiKey || ''"
+        (valueChange)="config.apiKey = $event">
+    </app-api-key-field>
+
+    <div class="form-group">
+        <label>{{ t?.providers?.baseURL || 'Base URL' }}</label>
+        <div class="input-with-toggle">
+            <input type="text" class="form-control"
+                   placeholder="https://open.bigmodel.cn/api/paas/v4"
+                   [(ngModel)]="config.baseURL">
+        </div>
+    </div>
+
+    <div class="form-group">
+        <label>{{ t?.providers?.model || 'Model' }}</label>
+        <div class="input-with-toggle">
+            <input type="text" class="form-control"
+                   placeholder="e.g. glm-4, glm-4-air, glm-4-flash"
+                   [(ngModel)]="config.model">
+        </div>
+    </div>
+
+    <div class="form-group">
+        <label>{{ t?.providers?.contextWindow || 'Context Window' }}</label>
+        <input type="number" class="form-control"
+               placeholder="GLM-4: 128000"
+               [(ngModel)]="config.contextWindow">
+    </div>
+
+    <div class="form-actions">
+        <button class="btn btn-primary" (click)="saveConfig('GLM (ChatGLM)')">
+            <i class="fa fa-save"></i> {{ t?.providers?.saveConfig || 'Save' }}
+        </button>
+        <app-test-connection-banner
+            mode="button"
+            [loading]="connectionTestLoading"
+            [buttonLabel]="t?.providers?.testConnection || 'Test Connection'"
+            (test)="testConnection()">
+        </app-test-connection-banner>
+    </div>
+    <app-test-connection-banner
+        mode="banner"
+        [result]="connectionTestResult">
+    </app-test-connection-banner>
+</div>

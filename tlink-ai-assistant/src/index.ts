@@ -87,6 +87,20 @@ import { FirstRunWizardComponent } from './components/onboarding/first-run-wizar
 
 import { AiSettingsTabComponent } from './components/settings/ai-settings-tab.component';
 import { ProviderConfigComponent } from './components/settings/provider-config.component';
+import { ApiKeyFieldComponent } from './components/settings/shared/api-key-field.component';
+import { ModelPickerComponent } from './components/settings/shared/model-picker.component';
+import { TestConnectionBannerComponent } from './components/settings/shared/test-connection-banner.component';
+import { OpenaiConfigComponent } from './components/settings/providers/openai/openai-config.component';
+import { AnthropicConfigComponent } from './components/settings/providers/anthropic/anthropic-config.component';
+import { GroqConfigComponent } from './components/settings/providers/groq/groq-config.component';
+import { DeepseekConfigComponent } from './components/settings/providers/deepseek/deepseek-config.component';
+import { GlmConfigComponent } from './components/settings/providers/glm/glm-config.component';
+import { TabbyConfigComponent } from './components/settings/providers/tabby/tabby-config.component';
+import { OpenaiCompatibleConfigComponent } from './components/settings/providers/openai-compatible/openai-compatible-config.component';
+import { OllamaConfigComponent } from './components/settings/providers/ollama/ollama-config.component';
+import { OllamaCloudConfigComponent } from './components/settings/providers/ollama-cloud/ollama-cloud-config.component';
+import { VllmConfigComponent } from './components/settings/providers/vllm/vllm-config.component';
+import { TlinkAgenticConfigComponent } from './components/settings/providers/tlink-agentic/tlink-agentic-config.component';
 import { SecuritySettingsComponent } from './components/settings/security-settings.component';
 import { GeneralSettingsComponent } from './components/settings/general-settings.component';
 import { ContextSettingsComponent } from './components/settings/context-settings.component';
@@ -211,6 +225,22 @@ import { AiAssistantCLIHandler } from './cli';
         // Settings Components
         AiSettingsTabComponent,
         ProviderConfigComponent,
+        // Shared primitives used by the per-provider config children
+        ApiKeyFieldComponent,
+        ModelPickerComponent,
+        TestConnectionBannerComponent,
+        // Per-provider config children (split out of ProviderConfigComponent)
+        OpenaiConfigComponent,
+        AnthropicConfigComponent,
+        GroqConfigComponent,
+        DeepseekConfigComponent,
+        GlmConfigComponent,
+        TabbyConfigComponent,
+        OpenaiCompatibleConfigComponent,
+        OllamaConfigComponent,
+        OllamaCloudConfigComponent,
+        VllmConfigComponent,
+        TlinkAgenticConfigComponent,
         SecuritySettingsComponent,
         GeneralSettingsComponent,
         ContextSettingsComponent,

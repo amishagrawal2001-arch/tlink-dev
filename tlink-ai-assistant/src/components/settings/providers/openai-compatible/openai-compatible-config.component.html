@@ -1,0 +1,70 @@
+<div class="config-form" *ngIf="config">
+    <app-api-key-field
+        [providerName]="'openai-compatible'"
+        [label]="t?.providers?.apiKey || 'API Key'"
+        [required]="true"
+        [value]="config.apiKey || ''"
+        (valueChange)="config.apiKey = $event">
+    </app-api-key-field>
+
+    <div class="form-group">
+        <label>
+            {{ t?.providers?.baseURL || 'Base URL' }}
+            <span class="required">*</span>
+        </label>
+        <div class="input-with-toggle">
+            <input type="text" class="form-control"
+                   placeholder="e.g. https://api.deepseek.com/v1"
+                   [(ngModel)]="config.baseURL">
+        </div>
+    </div>
+
+    <div class="form-group">
+        <label>
+            {{ t?.providers?.model || 'Model' }}
+            <span class="required">*</span>
+        </label>
+        <div class="input-with-toggle">
+            <input type="text" class="form-control"
+                   placeholder="e.g. deepseek-chat, gpt-3.5-turbo"
+                   [(ngModel)]="config.model">
+        </div>
+    </div>
+
+    <div class="form-group">
+        <label>{{ t?.providers?.disableStreaming || 'Disable Streaming' }}</label>
+        <div class="checkbox-group">
+            <div class="toggle-switch">
+                <input type="checkbox"
+                       id="openai-compatible-disableStreaming"
+                       [(ngModel)]="config.disableStreaming">
+                <label for="openai-compatible-disableStreaming">
+                    Check this if the service does not support streaming responses
+                </label>
+            </div>
+        </div>
+    </div>
+
+    <div class="form-group">
+        <label>{{ t?.providers?.contextWindow || 'Context Window' }}</label>
+        <input type="number" class="form-control"
+               placeholder="Set according to model"
+               [(ngModel)]="config.contextWindow">
+    </div>
+
+    <div class="form-actions">
+        <button class="btn btn-primary" (click)="saveConfig('OpenAI Compatible')">
+            <i class="fa fa-save"></i> {{ t?.providers?.saveConfig || 'Save' }}
+        </button>
+        <app-test-connection-banner
+            mode="button"
+            [loading]="connectionTestLoading"
+            [buttonLabel]="t?.providers?.testConnection || 'Test Connection'"
+            (test)="testConnection()">
+        </app-test-connection-banner>
+    </div>
+    <app-test-connection-banner
+        mode="banner"
+        [result]="connectionTestResult">
+    </app-test-connection-banner>
+</div>

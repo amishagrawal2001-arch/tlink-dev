@@ -1,0 +1,249 @@
+<div class="config-form" *ngIf="config">
+    <div class="doc-link">
+        <i class="fa fa-download"></i>
+        <span>Install Ollama for Model Management from </span>
+        <a href="https://ollama.com/download" (click)="openExternal('https://ollama.com/download', $event)" rel="noopener">
+            ollama.com/download
+        </a>
+    </div>
+
+    <div class="form-group">
+        <label>
+            {{ t?.providers?.baseURL || 'Base URL' }}
+            <span class="required">*</span>
+        </label>
+        <div class="input-with-toggle">
+            <input type="text" class="form-control"
+                   placeholder="e.g. http://localhost:11434/v1"
+                   [(ngModel)]="config.baseURL">
+        </div>
+    </div>
+
+    <div class="form-group">
+        <label>{{ t?.providers?.model || 'Model' }}</label>
+        <div class="input-with-toggle" *ngIf="ollamaModels.length === 0">
+            <input type="text" class="form-control"
+                   placeholder="e.g. qwen2.5-coder:3b, llama3.1:8b, mistral:7b"
+                   [(ngModel)]="config.model">
+        </div>
+        <div *ngIf="ollamaModels.length > 0">
+            <select class="form-control"
+                    [(ngModel)]="config.model">
+                <option *ngFor="let model of ollamaModels" [value]="model.name">
+                    {{ model.name }}
+                </option>
+                <option *ngIf="config.model && !isOllamaModelKnown(config.model)"
+                        [value]="config.model">
+                    {{ 'Custom: ' + config.model }}
+                </option>
+            </select>
+        </div>
+
+        <!-- Not-installed warning (fires when server is online but typed id is missing). -->
+        <div *ngIf="config?.model && isOnline && !isOllamaModelKnown(config.model)"
+             class="model-missing-warning">
+            <div class="mmw-text">
+                <i class="fa fa-exclamation-triangle" aria-hidden="true"></i>
+                <strong>{{ config.model }}</strong> is not installed on this Ollama server — chat will 404 until it's pulled.
+            </div>
+            <button type="button"
+                class="btn btn-sm btn-warning mmw-pull"
+                [disabled]="ollamaModelPulling[config.model]"
+                (click)="pullRecommendedOllamaModel(config.model)">
+                <i *ngIf="!ollamaModelPulling[config.model]" class="fa fa-download"></i>
+                <i *ngIf="ollamaModelPulling[config.model]" class="fa fa-spinner fa-spin"></i>
+                {{ ollamaModelPulling[config.model] ? 'Pulling…' : 'Pull now' }}
+            </button>
+        </div>
+    </div>
+
+    <div class="form-group">
+        <label>{{ t?.providers?.contextWindow || 'Context Window' }}</label>
+        <input type="number" class="form-control"
+               placeholder="Qwen2.5-coder: 8192"
+               [(ngModel)]="config.contextWindow">
+    </div>
+
+    <!-- Ollama Model Manager -->
+    <div class="ollama-model-manager">
+        <div class="model-manager-header">
+            <h5><i class="fa fa-database"></i> Model Management</h5>
+            <button class="btn btn-sm btn-secondary" (click)="toggleModelManager()">
+                <i class="fa" [ngClass]="showModelManager ? 'fa-chevron-up' : 'fa-chevron-down'"></i>
+                {{ showModelManager ? 'Hide' : 'Show' }} Models
+            </button>
+        </div>
+
+        <div *ngIf="showModelManager" class="model-manager-content">
+            <div *ngIf="!isOnline" class="no-models">
+                <p>
+                    <i class="fa fa-info-circle"></i>
+                    Model Management isn't available. Install Ollama for Model Management from
+                    <a href="https://ollama.com/download" (click)="openExternal('https://ollama.com/download', $event)" rel="noopener">
+                        ollama.com/download
+                    </a>.
+                </p>
+                <button class="btn btn-sm btn-primary" (click)="startOllama($event)">
+                    <i class="fa fa-play"></i> Start Ollama
+                </button>
+            </div>
+
+            <div *ngIf="isOnline" class="ollama-running-bar">
+                <span class="running-pill">
+                    <span class="running-dot"></span>
+                    Ollama is running
+                </span>
+                <button class="btn btn-sm btn-outline-danger"
+                    (click)="stopOllama($event)"
+                    title="Stop the Ollama server. Running chats will fail until you start it again.">
+                    <i class="fa fa-stop"></i> Stop
+                </button>
+            </div>
+
+            <div class="installed-models">
+                <h6>Installed Models ({{ ollamaModels.length }})</h6>
+                <button class="btn btn-sm btn-link" (click)="loadOllamaModels()" [disabled]="ollamaModelLoading">
+                    <i class="fa fa-refresh" [class.fa-spin]="ollamaModelLoading"></i> Refresh
+                </button>
+
+                <div *ngIf="ollamaModelLoading && ollamaModels.length === 0" class="loading-models">
+                    <i class="fa fa-spinner fa-spin"></i> Loading models...
+                </div>
+
+                <div *ngIf="!ollamaModelLoading && ollamaModels.length === 0" class="no-models">
+                    <p>No models installed. Pull a model below to get started.</p>
+                </div>
+
+                <div *ngIf="getActiveOllamaModels().length > 0" class="models-list">
+                    <div *ngFor="let model of getActiveOllamaModels()" class="model-item" [class.active]="config?.model === model.name">
+                        <div class="model-info">
+                            <div class="model-name">
+                                <strong>{{ model.name }}</strong>
+                                <span *ngIf="config?.model === model.name" class="current-badge">Current</span>
+                            </div>
+                            <div class="model-details">
+                                <span *ngIf="model.details?.parameter_size" class="model-param">
+                                    {{ model.details.parameter_size }}
+                                </span>
+                                <span class="model-size">{{ formatModelSize(model.size) }}</span>
+                                <span *ngIf="model.details?.quantization_level" class="model-quant">
+                                    {{ model.details.quantization_level }}
+                                </span>
+                            </div>
+                        </div>
+                        <div class="model-actions">
+                            <button class="btn btn-sm btn-primary"
+                                    (click)="useOllamaModel(model.name)"
+                                    [disabled]="config?.model === model.name"
+                                    title="Use this model">
+                                <i class="fa fa-check"></i> Use
+                            </button>
+                            <button class="btn btn-sm btn-danger"
+                                    (click)="deleteOllamaModel(model.name)"
+                                    title="Delete this model">
+                                <i class="fa fa-trash"></i>
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <div *ngIf="isOnline" class="recommended-models">
+                <h6>Recommended for terminal + code</h6>
+                <div class="rec-chip-list">
+                    <button *ngFor="let rec of recommendedOllamaModels"
+                        type="button"
+                        class="rec-chip"
+                        [class.rec-chip--installed]="isOllamaModelInstalled(rec.name)"
+                        [disabled]="ollamaModelPulling[rec.name]"
+                        [title]="rec.description + ' — ' + rec.size"
+                        (click)="pullRecommendedOllamaModel(rec.name)">
+                        <span class="rec-chip-name">{{ rec.name }}</span>
+                        <span class="rec-chip-size">{{ rec.size }}</span>
+                        <i *ngIf="isOllamaModelInstalled(rec.name)" class="fa fa-check" aria-hidden="true"></i>
+                        <i *ngIf="ollamaModelPulling[rec.name]" class="fa fa-spinner fa-spin" aria-hidden="true"></i>
+                    </button>
+                </div>
+            </div>
+
+            <div class="pull-model-section">
+                <h6>Pull New Model</h6>
+                <div class="pull-model-form">
+                    <input type="text"
+                           class="form-control"
+                           [(ngModel)]="newModelName"
+                           placeholder="e.g., qwen2.5:7b, mistral:7b, codellama:13b"
+                           [disabled]="ollamaModelPulling[newModelName]">
+                    <button class="btn btn-primary"
+                            (click)="pullOllamaModel()"
+                            [disabled]="!newModelName.trim() || ollamaModelPulling[newModelName]">
+                        <i class="fa fa-download"></i> Pull Model
+                    </button>
+                </div>
+
+                <div *ngIf="isAnyModelPulling()" class="pull-progress">
+                    <div class="progress-info">
+                        <span>{{ ollamaModelProgress[getPullingModelName() || '']?.message || 'Downloading...' }}</span>
+                        <span *ngIf="ollamaModelProgress[getPullingModelName() || '']?.progress !== undefined">
+                            {{ ollamaModelProgress[getPullingModelName() || ''].progress }}%
+                        </span>
+                    </div>
+                    <div class="progress-bar-container">
+                        <div class="progress-bar"
+                             [style.width.%]="ollamaModelProgress[getPullingModelName() || '']?.progress || 0">
+                        </div>
+                    </div>
+                    <div *ngIf="ollamaModelProgress[getPullingModelName() || '']?.completed && ollamaModelProgress[getPullingModelName() || '']?.total"
+                         class="progress-details">
+                        {{ formatModelSize(ollamaModelProgress[getPullingModelName() || ''].completed) }} /
+                        {{ formatModelSize(ollamaModelProgress[getPullingModelName() || ''].total) }}
+                    </div>
+                </div>
+
+                <div class="popular-models">
+                    <p class="suggestions-label">Popular models:</p>
+                    <div class="model-suggestions">
+                        <button class="btn btn-sm btn-outline"
+                                (click)="newModelName = 'qwen2.5:7b'"
+                                [disabled]="ollamaModelPulling[newModelName]">
+                            qwen2.5:7b
+                        </button>
+                        <button class="btn btn-sm btn-outline"
+                                (click)="newModelName = 'mistral:7b'"
+                                [disabled]="ollamaModelPulling[newModelName]">
+                            mistral:7b
+                        </button>
+                        <button class="btn btn-sm btn-outline"
+                                (click)="newModelName = 'codellama:13b'"
+                                [disabled]="ollamaModelPulling[newModelName]">
+                            codellama:13b
+                        </button>
+                        <button class="btn btn-sm btn-outline"
+                                (click)="newModelName = 'tinyllama'"
+                                [disabled]="ollamaModelPulling[newModelName]">
+                            tinyllama
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="form-actions">
+        <button class="btn btn-primary" (click)="saveConfig('Ollama (Local)')">
+            <i class="fa fa-save"></i> {{ t?.providers?.saveConfig || 'Save' }}
+        </button>
+        <app-test-connection-banner
+            mode="button"
+            buttonIcon="fa-wifi"
+            buttonClass="btn-info"
+            [loading]="connectionTestLoading"
+            [buttonLabel]="t?.providers?.detectService || 'Detect Service'"
+            (test)="testConnection()">
+        </app-test-connection-banner>
+    </div>
+    <app-test-connection-banner
+        mode="banner"
+        [result]="connectionTestResult">
+    </app-test-connection-banner>
+</div>

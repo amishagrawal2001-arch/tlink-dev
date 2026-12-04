@@ -1,0 +1,16 @@
+<button *ngIf="mode === 'button'"
+        class="btn" [ngClass]="buttonClass"
+        (click)="onClick()"
+        [disabled]="loading">
+    <i class="fa" [ngClass]="loading ? 'fa-spinner fa-spin' : buttonIcon"></i>
+    {{ buttonLabel }}
+</button>
+
+<div *ngIf="mode === 'banner' && result"
+     class="validation-feedback"
+     [class.valid]="result.ok"
+     [class.invalid]="!result.ok"
+     style="margin-top: 10px;">
+    <i class="fa" [ngClass]="result.ok ? 'fa-check-circle' : 'fa-exclamation-circle'"></i>
+    {{ result.message }}
+</div>

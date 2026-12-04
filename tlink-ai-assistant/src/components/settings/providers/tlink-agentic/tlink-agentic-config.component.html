@@ -1,0 +1,101 @@
+<div class="config-form" *ngIf="config">
+    <app-api-key-field
+        [providerName]="'tlink-agentic'"
+        [label]="'API Key (Not needed)'"
+        [value]="config.apiKey || ''"
+        (valueChange)="config.apiKey = $event"
+        (blurKey)="onApiKeyBlur()">
+    </app-api-key-field>
+
+    <div class="form-group">
+        <label>
+            {{ t?.providers?.baseURL || 'Base URL' }}
+            <span class="required">*</span>
+        </label>
+        <div class="input-with-toggle">
+            <input type="text" class="form-control"
+                   placeholder="e.g. http://localhost:3052/v1"
+                   [(ngModel)]="config.baseURL">
+        </div>
+    </div>
+
+    <div class="form-group model-picker">
+        <label>
+            {{ t?.providers?.model || 'Model' }}
+            <span class="ml-2 d-inline-flex align-items-center" style="gap: 8px;">
+                <i class="fa"
+                   [ngClass]="proxyModelsLoading ? 'fa-spinner fa-spin' : 'fa-refresh'"
+                   role="button"
+                   tabindex="0"
+                   (click)="!proxyModelsLoading && refreshTlinkProxyModels()"
+                   title="Refresh models"
+                   [attr.aria-label]="proxyModelsLoading ? 'Loading' : 'Refresh models'">
+                </i>
+                <label
+                    class="d-inline-flex align-items-center mb-0"
+                    style="font-weight: normal; gap: 6px; font-size: 0.9em;">
+                    <input type="checkbox"
+                           class="form-check-input"
+                           style="width: 14px; height: 14px;"
+                           [checked]="isProxyModelAuto()"
+                           (change)="setProxyAutoMode($any($event.target).checked)" />
+                    Auto
+                </label>
+            </span>
+        </label>
+        <div class="input-with-toggle" *ngIf="proxyModels.length > 0">
+            <select class="form-control"
+                    [(ngModel)]="config.model"
+                    [disabled]="isProxyModelAuto()">
+                <option *ngIf="isProxyModelAuto()" value="auto">Auto (proxy selects)</option>
+                <option *ngFor="let m of proxyModels" [value]="m.id">
+                    {{ m.ownedBy ? (m.ownedBy + ' • ' + m.id) : (m.provider ? (m.provider + ' • ' + m.id) : m.id) }}
+                </option>
+                <option *ngIf="config.model && !isProxyModelAuto() && !isProxyModelKnown(config.model)" [value]="config.model">
+                    {{ 'Custom: ' + config.model }}
+                </option>
+            </select>
+        </div>
+        <div class="input-with-toggle" *ngIf="proxyModels.length === 0">
+            <input type="text" class="form-control"
+                   placeholder="auto (proxy selects best model)"
+                   [attr.list]="'agentic-models-list'"
+                   [(ngModel)]="config.model">
+        </div>
+        <datalist id="agentic-models-list">
+            <option value="auto">Auto (proxy selects)</option>
+            <option *ngFor="let m of proxyModels" [value]="m.id">
+                {{ m.ownedBy ? (m.ownedBy + ' • ' + m.id) : (m.provider ? (m.provider + ' • ' + m.id) : m.id) }}
+            </option>
+        </datalist>
+        <div *ngIf="modelsLoadError"
+             class="validation-feedback invalid"
+             style="margin-top: 6px;">
+            <i class="fa fa-exclamation-circle"></i>
+            Could not load models: {{ modelsLoadError }}
+        </div>
+    </div>
+
+    <div class="form-group">
+        <label>{{ t?.providers?.contextWindow || 'Context Window' }}</label>
+        <input type="number" class="form-control"
+               placeholder="Default: 128000"
+               [(ngModel)]="config.contextWindow">
+    </div>
+
+    <div class="form-actions">
+        <button class="btn btn-primary" (click)="saveConfig('Tlink Agentic')">
+            <i class="fa fa-save"></i> {{ t?.providers?.saveConfig || 'Save' }}
+        </button>
+        <app-test-connection-banner
+            mode="button"
+            [loading]="connectionTestLoading"
+            [buttonLabel]="t?.providers?.testConnection || 'Test Connection'"
+            (test)="testConnection()">
+        </app-test-connection-banner>
+    </div>
+    <app-test-connection-banner
+        mode="banner"
+        [result]="connectionTestResult">
+    </app-test-connection-banner>
+</div>
