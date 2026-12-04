@@ -1,60 +1,81 @@
 import { Injectable } from '@angular/core';
-import { ToolbarButtonProvider, ToolbarButton } from 'tlink-core';
+import { ToolbarButtonProvider, ToolbarButton, AppService } from 'tlink-core';
 import { ConfigProviderService } from '../../services/core/config-provider.service';
 import { LoggerService } from '../../services/core/logger.service';
 import { TabbyStatus, TabbyStatusService } from '../../services/core/tabby-status.service';
 
 /**
- * Two toolbar buttons: "Open Tabby URL", and a status dot (green running,
- * amber running but needs/rejects the API token, red stopped, grey
- * checking). The dot follows TabbyStatusService, the same status the Tabby
- * Server settings card shows, so a Start/Stop there shows here within
- * seconds. Clicking the dot checks again.
+ * Two toolbar buttons: "Open Tabby URL" (shown in the left dock), and a
+ * status dot (green running, amber running but needs/rejects the API token,
+ * red stopped, grey checking) in the bottom-right toolbar.
+ *
+ * The dot follows TabbyStatusService, the same status the Tabby Server
+ * settings card shows. The toolbar builds its buttons once, so this keeps
+ * one button object and updates its title and icon in place (core's
+ * Command.fromToolbarButton reads them live).
+ *
+ * Clicking the dot opens Tabby's web page while Tabby answers, which is also
+ * where its API token is; while it's stopped, it opens the Tabby Server
+ * settings, where Start is.
  */
 @Injectable()
 export class TabbyToolbarButtonProvider extends ToolbarButtonProvider {
     private status: TabbyStatus;
     private readonly statusIconClass = 'tlink-tabby-status-icon';
+    private readonly openUrlButton: ToolbarButton;
+    private readonly statusButton: ToolbarButton;
 
     constructor(
+        private app: AppService,
         private config: ConfigProviderService,
         private logger: LoggerService,
         private tabbyStatus: TabbyStatusService,
     ) {
         super();
         this.status = tabbyStatus.current;
+        this.openUrlButton = {
+            icon: `<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" viewBox="0 0 16 16">
+                <path d="M10.604 1a.5.5 0 0 1 .5.5v3.396a.5.5 0 0 1-1 0V2.707L5.354 7.457a.5.5 0 1 1-.708-.708l4.75-4.75H7.207a.5.5 0 0 1 0-1h3.397z"/>
+                <path d="M13.5 3.5a.5.5 0 0 1 .5.5v8A2.5 2.5 0 0 1 11.5 14h-8A2.5 2.5 0 0 1 1 11.5v-8A2.5 2.5 0 0 1 3.5 1h3a.5.5 0 0 1 0 1h-3A1.5 1.5 0 0 0 2 3.5v8A1.5 1.5 0 0 0 3.5 13h8a1.5 1.5 0 0 0 1.5-1.5v-8a.5.5 0 0 1 .5-.5z"/>
+            </svg>`,
+            weight: 1,
+            title: 'Open Tabby URL',
+            touchBarTitle: 'Tabby',
+            click: () => {
+                this.openTabbyUrl();
+            },
+        };
+        this.statusButton = {
+            icon: this.getStatusIconSvg(),
+            weight: 12,
+            title: this.getStatusTitle(),
+            touchBarTitle: 'Tabby',
+            click: () => {
+                this.onStatusClick();
+            },
+        };
         tabbyStatus.status$.subscribe(status => {
             this.status = status;
+            this.statusButton.title = this.getStatusTitle();
+            this.statusButton.icon = this.getStatusIconSvg();
             this.applyStatusToToolbarIcon();
         });
     }
 
     provide(): ToolbarButton[] {
-        return [
-            {
-                icon: `<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" viewBox="0 0 16 16">
-                    <path d="M10.604 1a.5.5 0 0 1 .5.5v3.396a.5.5 0 0 1-1 0V2.707L5.354 7.457a.5.5 0 1 1-.708-.708l4.75-4.75H7.207a.5.5 0 0 1 0-1h3.397z"/>
-                    <path d="M13.5 3.5a.5.5 0 0 1 .5.5v8A2.5 2.5 0 0 1 11.5 14h-8A2.5 2.5 0 0 1 1 11.5v-8A2.5 2.5 0 0 1 3.5 1h3a.5.5 0 0 1 0 1h-3A1.5 1.5 0 0 0 2 3.5v8A1.5 1.5 0 0 0 3.5 13h8a1.5 1.5 0 0 0 1.5-1.5v-8a.5.5 0 0 1 .5-.5z"/>
-                </svg>`,
-                weight: 1,
-                title: 'Open Tabby URL',
-                touchBarTitle: 'Tabby',
-                click: () => {
-                    this.openTabbyUrl();
-                }
-            },
-            {
-                icon: this.getStatusIconSvg(),
-                weight: 12,
-                title: this.getStatusTitle(),
-                touchBarTitle: 'Tabby',
-                click: () => {
-                    this.tabbyStatus.refresh().catch(error => {
-                        this.logger.warn('Failed to refresh Tabby status from toolbar click', { error: String(error) });
-                    });
-                }
-            }
-        ];
+        return [this.openUrlButton, this.statusButton];
+    }
+
+    private onStatusClick(): void {
+        if (this.status.running) {
+            this.openTabbyUrl();
+        } else {
+            this.openTabbyServerSettings();
+        }
+        // Re-check either way, so the dot reflects what the user just did.
+        this.tabbyStatus.refresh().catch(error => {
+            this.logger.warn('Failed to refresh Tabby status from toolbar click', { error: String(error) });
+        });
     }
 
     private get locked(): boolean {
@@ -73,18 +94,21 @@ export class TabbyToolbarButtonProvider extends ToolbarButtonProvider {
 
     private getStatusTitle(): string {
         if (!this.status.checked) {
-            return 'Tabby server status: checking...';
+            return 'Tabby server status: checking... (click for Tabby Server settings)';
         }
+        // Keep "AI Assistant", "SSH" and "Open Tabby URL" out of this text:
+        // the toolbar finds and filters its commands by those label words.
+        const open = ` (click to open ${this.status.root || 'the Tabby page'})`;
         if (this.locked) {
             return this.status.health.state === 'token-rejected'
-                ? 'Tabby server status: running, API token rejected (AI Assistant settings → Tabby)'
-                : 'Tabby server status: running, needs an API token (AI Assistant settings → Tabby)';
+                ? `Tabby server status: running, API token rejected (update it under Settings → Providers → Tabby)${open}`
+                : `Tabby server status: running, needs an API token (copy it from the Tabby page)${open}`;
         }
         if (this.status.running) {
             const chatModel = this.status.health.chatModel;
-            return chatModel ? `Tabby server status: running (chat model ${chatModel})` : 'Tabby server status: running';
+            return `Tabby server status: running${chatModel ? `, chat model ${chatModel}` : ''}${open}`;
         }
-        return 'Tabby server status: stopped';
+        return 'Tabby server status: stopped (click for Tabby Server settings)';
     }
 
     private getStatusDotColor(): string {
@@ -120,11 +144,33 @@ export class TabbyToolbarButtonProvider extends ToolbarButtonProvider {
             if (dot) {
                 dot.setAttribute('fill', this.getStatusDotColor());
             }
-            const button = root.closest('button');
-            if (button) {
-                button.setAttribute('title', this.getStatusTitle());
-            }
         });
+    }
+
+    /** Settings → Tabby Server (reuses an open Settings tab). */
+    private openTabbyServerSettings(): void {
+        try {
+            const nodeRequire = (window as any).nodeRequire;
+            if (!nodeRequire) {
+                return;
+            }
+            const { SettingsTabComponent } = nodeRequire('tlink-settings');
+            for (const tab of this.app.tabs) {
+                const inner = typeof (tab as any).getAllTabs === 'function' ? (tab as any).getAllTabs() : [tab];
+                const settings = inner.find((t: any) => t instanceof SettingsTabComponent);
+                if (settings) {
+                    this.app.selectTab(tab);
+                    if (tab !== settings && typeof (tab as any).focus === 'function') {
+                        (tab as any).focus(settings);
+                    }
+                    settings.activeTab = 'tabby-server';
+                    return;
+                }
+            }
+            this.app.openNewTabRaw({ type: SettingsTabComponent, inputs: { activeTab: 'tabby-server' } });
+        } catch (error) {
+            this.logger.error('Failed to open Tabby Server settings from toolbar', error);
+        }
     }
 
     private async openTabbyUrl(): Promise<void> {

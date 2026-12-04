@@ -34,9 +34,22 @@ export class Command {
 
     static fromToolbarButton (button: ToolbarButton): Command {
         const command = new Command()
-        command.label = button.title
+        // Read the button's current title and icon instead of copying them:
+        // a provider that updates its button (a status dot and its tooltip)
+        // is then reflected in the toolbar, which builds its commands once.
+        Object.defineProperty(command, 'label', {
+            get: () => button.title,
+            set: (value: string) => { button.title = value },
+            enumerable: true,
+            configurable: true,
+        })
+        Object.defineProperty(command, 'icon', {
+            get: () => button.icon,
+            set: (value: string | undefined) => { button.icon = value },
+            enumerable: true,
+            configurable: true,
+        })
         command.run = async () => button.click?.()
-        command.icon = button.icon
         command.locations = [CommandLocation.StartPage]
         if ((button.weight ?? 0) <= 0) {
             command.locations.push(CommandLocation.LeftToolbar)
