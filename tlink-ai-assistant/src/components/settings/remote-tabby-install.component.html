@@ -56,6 +56,11 @@
         </ng-template>
     </div>
 
+    <div class="rti-blocker" *ngIf="!blocker && gpuIssue">
+        <div>{{ gpuIssue }}</div>
+        <div class="rti-note">Until then the plan below uses the CPU.</div>
+    </div>
+
     <div class="rti-blocker" *ngIf="blocker">
         <div>{{ blocker.message }} Run this on the server (it may ask for your sudo password), then Check again:</div>
         <code>{{ blocker.fix }}</code>
@@ -79,7 +84,7 @@
             </label>
             <label>Run on
                 <select class="form-control form-control-sm" [(ngModel)]="plan.device" [disabled]="busy">
-                    <option value="cuda" [disabled]="!check.gpus.length || needsToolkit">GPU (CUDA)</option>
+                    <option value="cuda" [disabled]="!gpuSelectable">GPU (CUDA)</option>
                     <option value="cpu">CPU</option>
                 </select>
             </label>

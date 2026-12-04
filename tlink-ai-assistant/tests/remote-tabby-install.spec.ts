@@ -1,5 +1,8 @@
 import {
     blockerFor,
+    gpuProblem,
+    gpuUsable,
+    isGpuFailure,
     checkWarnings,
     containerState,
     gpuNeedsToolkit,
@@ -39,6 +42,7 @@ describe('check script', () => {
             'distro=Ubuntu 22.04.4 LTS',
             'distro_id=ubuntu debian',
             'nvidia_toolkit=yes',
+            'nvidia_kmod=yes',
             'mem_mb=63883',
             'disk_free_mb=420113',
             'docker_version=Docker version 27.3.1, build ce12230',
@@ -52,6 +56,9 @@ describe('check script', () => {
             distro: 'Ubuntu 22.04.4 LTS',
             distroId: 'ubuntu debian',
             nvidiaToolkit: true,
+            nvidiaKernelModule: true,
+            dockerSnap: false,
+            dockerRootless: false,
             memoryMiB: 63883,
             diskFreeMiB: 420113,
             docker: 'ok',
@@ -72,7 +79,7 @@ describe('check script', () => {
 });
 
 describe('recommendTabbyPlan', () => {
-    const base = { os: 'Linux x86_64', distro: '', distroId: '', nvidiaToolkit: true, memoryMiB: 0, diskFreeMiB: 0, docker: 'ok' as const, dockerVersion: '', container: '', health: 0 };
+    const base = { os: 'Linux x86_64', distro: '', distroId: '', nvidiaToolkit: true, nvidiaKernelModule: true, dockerSnap: false, dockerRootless: false, memoryMiB: 0, diskFreeMiB: 0, docker: 'ok' as const, dockerVersion: '', container: '', health: 0 };
 
     it('picks 7B models for a large GPU, 1.5B for a small one, and the smallest pair on CPU', () => {
         expect(recommendTabbyPlan({ ...base, gpus: [{ name: 'NVIDIA L4', memoryMiB: 23034 }] })).toMatchObject({ completionModel: 'Qwen2.5-Coder-7B', chatModel: 'Qwen2.5-Coder-7B-Instruct', device: 'cuda' });
@@ -102,7 +109,7 @@ describe('buildDockerRunCommand', () => {
 });
 
 describe('blockers and failures', () => {
-    const base = { os: '', distro: '', distroId: '', nvidiaToolkit: false, memoryMiB: 0, diskFreeMiB: 0, dockerVersion: '', gpus: [], container: '', health: 0 };
+    const base = { os: '', distro: '', distroId: '', nvidiaToolkit: false, nvidiaKernelModule: false, dockerSnap: false, dockerRootless: false, memoryMiB: 0, diskFreeMiB: 0, dockerVersion: '', gpus: [], container: '', health: 0 };
 
     it('gives the fix command for missing Docker and missing permission', () => {
         expect(blockerFor({ ...base, docker: 'missing' })?.fix).toBe('curl -fsSL https://get.docker.com | sudo sh');
@@ -119,7 +126,7 @@ describe('blockers and failures', () => {
 });
 
 describe('checkWarnings', () => {
-    const base = { os: 'Linux x86_64', distro: 'Ubuntu 22.04.4 LTS', distroId: 'ubuntu debian', nvidiaToolkit: true, memoryMiB: 65_536, diskFreeMiB: 400_000, docker: 'ok' as const, dockerVersion: '', gpus: [], container: '', health: 0 };
+    const base = { os: 'Linux x86_64', distro: 'Ubuntu 22.04.4 LTS', distroId: 'ubuntu debian', nvidiaToolkit: true, nvidiaKernelModule: true, dockerSnap: false, dockerRootless: false, memoryMiB: 65_536, diskFreeMiB: 400_000, docker: 'ok' as const, dockerVersion: '', gpus: [], container: '', health: 0 };
     const small = { completionModel: 'StarCoder-1B', chatModel: 'Qwen2-1.5B-Instruct', device: 'cpu' as const, remotePort: 8080 };
     const big = { completionModel: 'Qwen2.5-Coder-7B', chatModel: 'Qwen2.5-Coder-7B-Instruct', device: 'cuda' as const, remotePort: 8080 };
 
@@ -148,7 +155,7 @@ describe('GPU without the NVIDIA Container Toolkit', () => {
     it('is detected, and the plan falls back to CPU until the toolkit is installed', () => {
         expect(gpuNeedsToolkit(gpuServer)).toBe(true);
         expect(recommendTabbyPlan(gpuServer)).toMatchObject({ device: 'cpu', completionModel: 'StarCoder-1B' });
-        expect(recommendTabbyPlan({ ...gpuServer, nvidiaToolkit: true })).toMatchObject({ device: 'cuda', completionModel: 'Qwen2.5-Coder-7B' });
+        expect(recommendTabbyPlan({ ...gpuServer, nvidiaToolkit: true, nvidiaKernelModule: true })).toMatchObject({ device: 'cuda', completionModel: 'Qwen2.5-Coder-7B' });
     });
 
     it('gives the apt or dnf install for the distribution', () => {
@@ -169,5 +176,32 @@ describe('GPU without the NVIDIA Container Toolkit', () => {
         expect(containerState({ ...gpuServer, container: 'Up 10 seconds' })).toBe('running');
         expect(buildDockerRunCommand({ completionModel: 'StarCoder-1B', chatModel: 'Qwen2-1.5B-Instruct', device: 'cpu', remotePort: 8080 }, true))
             .toMatch(/^docker rm tabby && docker run -d --name tabby /);
+    });
+});
+
+describe('GPU problems Docker reports as "driver not loaded"', () => {
+    const ok = parseRemoteCheck('os=Linux x86_64\ndocker=ok\ngpu=NVIDIA H100 80GB HBM3, 81559\nnvidia_toolkit=yes\nnvidia_kmod=yes\nhealth=000');
+
+    it('a healthy GPU server gets the GPU plan', () => {
+        expect(gpuProblem(ok)).toBeNull();
+        expect(gpuUsable(ok)).toBe(true);
+        expect(recommendTabbyPlan(ok).device).toBe('cuda');
+    });
+
+    it('names snap Docker, rootless Docker, and an unloaded kernel module, and falls back to CPU', () => {
+        expect(gpuProblem({ ...ok, dockerSnap: true })).toMatch(/snap package/);
+        expect(gpuProblem({ ...ok, dockerRootless: true })).toMatch(/rootless/);
+        expect(gpuProblem({ ...ok, nvidiaKernelModule: false })).toMatch(/kernel module isn't loaded/);
+        expect(recommendTabbyPlan({ ...ok, dockerSnap: true }).device).toBe('cpu');
+        expect(parseRemoteCheck('docker_snap=yes\ndocker_rootless=yes')).toMatchObject({ dockerSnap: true, dockerRootless: true });
+    });
+
+    it('explains the hook errors precisely', () => {
+        const hook = 'docker: Error response from daemon: failed to create task for container: failed to create shim task: OCI runtime create failed: runc create failed: unable to start container process: error during container init: error running prestart hook #0: exit status 1, stdout: , stderr: Auto-detected mode as \'legacy\'\nnvidia-container-cli: initialization error: nvml error: driver not loaded';
+        expect(explainDockerFailure(hook)).toMatch(/couldn't reach the GPU driver/);
+        expect(explainDockerFailure(hook)).not.toMatch(/install the NVIDIA Container Toolkit/);
+        expect(explainDockerFailure('nvidia-container-cli: initialization error: nvml error: driver/library version mismatch')).toMatch(/Reboot the server/);
+        expect(isGpuFailure(hook)).toBe(true);
+        expect(isGpuFailure('port is already allocated')).toBe(false);
     });
 });

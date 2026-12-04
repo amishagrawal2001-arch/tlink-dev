@@ -37,6 +37,12 @@ export interface RemoteTabbyCheck {
     distroId: string;
     /** NVIDIA Container Toolkit present (what Docker's --gpus needs). */
     nvidiaToolkit: boolean;
+    /** The NVIDIA kernel module is loaded (/proc/driver/nvidia/version). */
+    nvidiaKernelModule: boolean;
+    /** Docker comes from a snap (its confinement hides the host's NVIDIA driver). */
+    dockerSnap: boolean;
+    /** Docker runs rootless (GPU access needs extra setup). */
+    dockerRootless: boolean;
     /** Total RAM in MiB (0 = unknown). */
     memoryMiB: number;
     /** Free space in the user's home folder in MiB (0 = unknown). */
@@ -86,6 +92,7 @@ export function buildCheckScript(remotePort: number): string {
         '  echo "docker_version=$(docker --version 2>/dev/null)"',
         '  if docker info >/dev/null 2>&1; then',
         '    echo "docker=ok"',
+        '    docker info --format \'{{json .SecurityOptions}}\' 2>/dev/null | grep -q rootless && echo "docker_rootless=yes"',
         '    echo "container=$(docker ps -a --filter name=^/tabby$ --format \'{{.Status}}\' 2>/dev/null | head -n 1)"',
         '  else',
         '    echo "docker=denied"',
@@ -99,12 +106,17 @@ export function buildCheckScript(remotePort: number): string {
         // Docker's --gpus runs nvidia-container-runtime-hook; without it:
         // "could not select device driver with capabilities: [[gpu]]".
         'if command -v nvidia-container-runtime-hook >/dev/null 2>&1 || command -v nvidia-ctk >/dev/null 2>&1; then echo "nvidia_toolkit=yes"; else echo "nvidia_toolkit=no"; fi',
+        '[ -r /proc/driver/nvidia/version ] && echo "nvidia_kmod=yes"',
+        'command -v snap >/dev/null 2>&1 && snap list docker >/dev/null 2>&1 && echo "docker_snap=yes"',
         `echo "health=$(curl -s -o /dev/null -m 3 -w '%{http_code}' http://127.0.0.1:${port}/v1/health 2>/dev/null)"`,
     ].join('\n');
 }
 
 export function parseRemoteCheck(output: string): RemoteTabbyCheck {
-    const check: RemoteTabbyCheck = { os: '', distro: '', distroId: '', nvidiaToolkit: false, memoryMiB: 0, diskFreeMiB: 0, docker: 'missing', dockerVersion: '', gpus: [], container: '', health: 0 };
+    const check: RemoteTabbyCheck = {
+        os: '', distro: '', distroId: '', nvidiaToolkit: false, nvidiaKernelModule: false, dockerSnap: false, dockerRootless: false,
+        memoryMiB: 0, diskFreeMiB: 0, docker: 'missing', dockerVersion: '', gpus: [], container: '', health: 0,
+    };
     const number = (value: string) => /^\d+$/.test(value) ? Number(value) : 0;
     for (const line of output.split(/\r?\n/)) {
         const eq = line.indexOf('=');
@@ -118,6 +130,9 @@ export function parseRemoteCheck(output: string): RemoteTabbyCheck {
             case 'distro': check.distro = value; break;
             case 'distro_id': check.distroId = value.toLowerCase(); break;
             case 'nvidia_toolkit': check.nvidiaToolkit = value === 'yes'; break;
+            case 'nvidia_kmod': check.nvidiaKernelModule = value === 'yes'; break;
+            case 'docker_snap': check.dockerSnap = value === 'yes'; break;
+            case 'docker_rootless': check.dockerRootless = value === 'yes'; break;
             case 'mem_mb': check.memoryMiB = number(value); break;
             case 'disk_free_mb': check.diskFreeMiB = number(value); break;
             case 'docker_version': check.dockerVersion = value; break;
@@ -165,6 +180,31 @@ export function gpuNeedsToolkit(check: RemoteTabbyCheck): boolean {
 }
 
 /**
+ * Why Docker can't use the server's GPU even with the toolkit, or null.
+ * These show up as "nvml error: driver not loaded" from NVIDIA's hook.
+ */
+export function gpuProblem(check: RemoteTabbyCheck): string | null {
+    if (!check.gpus.length || !check.nvidiaToolkit) {
+        return null;
+    }
+    if (check.dockerSnap) {
+        return 'Docker on this server is the snap package, whose sandbox hides the host\'s NVIDIA driver from containers. To use the GPU, install Docker from Docker\'s own repository (docs.docker.com/engine/install) instead of the snap, then Check again.';
+    }
+    if (check.dockerRootless) {
+        return 'Docker runs rootless here, which needs extra NVIDIA setup (no-cgroups mode, see NVIDIA\'s Container Toolkit docs) before containers can use the GPU.';
+    }
+    if (!check.nvidiaKernelModule) {
+        return 'The NVIDIA kernel module isn\'t loaded (no /proc/driver/nvidia/version). This usually follows a driver or kernel update: reboot the server, then Check again.';
+    }
+    return null;
+}
+
+/** Docker can hand the GPU to a container: GPU, toolkit, and none of the known problems. */
+export function gpuUsable(check: RemoteTabbyCheck): boolean {
+    return check.gpus.length > 0 && check.nvidiaToolkit && !gpuProblem(check);
+}
+
+/**
  * Commands that install the NVIDIA Container Toolkit (NVIDIA's documented
  * steps) for the server's distribution, or null when it isn't recognised.
  * They end by restarting Docker, which briefly restarts its other containers.
@@ -203,8 +243,8 @@ export function toolkitInstallCommand(check: RemoteTabbyCheck): string | null {
  */
 export function recommendTabbyPlan(check: RemoteTabbyCheck, remotePort = 8080): RemoteTabbyPlan {
     const memory = Math.max(0, ...check.gpus.map(gpu => gpu.memoryMiB));
-    // No GPU, or one Docker can't use yet (no NVIDIA Container Toolkit).
-    if (!check.gpus.length || !check.nvidiaToolkit) {
+    // No GPU, or one Docker can't use yet (toolkit missing, snap Docker, driver not loaded…).
+    if (!gpuUsable(check)) {
         return { completionModel: 'StarCoder-1B', chatModel: 'Qwen2-1.5B-Instruct', device: 'cpu', remotePort };
     }
     if (memory >= 12_000) {
@@ -214,6 +254,11 @@ export function recommendTabbyPlan(check: RemoteTabbyCheck, remotePort = 8080): 
 }
 
 const MODEL_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,80}$/;
+
+/** True when a docker run failure is about the GPU (the CPU plan avoids it). */
+export function isGpuFailure(output: string): boolean {
+    return /nvml error|driver not loaded|could not select device driver|nvidia-container-cli|invalid runtime name: nvidia|prestart hook/i.test(output);
+}
 
 /**
  * The install command; throws on model names that aren't plain ids (they go
@@ -282,8 +327,17 @@ export function blockerFor(check: RemoteTabbyCheck): { message: string; fix: str
 
 /** A clearer reason for a failed `docker run` / `docker start`. */
 export function explainDockerFailure(output: string): string {
-    if (/could not select device driver|nvidia-container|unknown or invalid runtime name: nvidia/i.test(output)) {
+    if (/nvml error: driver\/library version mismatch|driver\/library version mismatch/i.test(output)) {
+        return 'The NVIDIA driver was updated but the old one is still loaded (driver/library version mismatch). Reboot the server, then Check again, or install with CPU.';
+    }
+    if (/nvml error: driver not loaded|driver not loaded/i.test(output)) {
+        return 'Docker\'s NVIDIA hook couldn\'t reach the GPU driver ("driver not loaded"). The check below names the cause when it can (snap Docker, rootless Docker, or a driver that needs a reboot). This plan now uses the CPU; switch back to GPU after fixing it.';
+    }
+    if (/could not select device driver|unknown or invalid runtime name: nvidia/i.test(output)) {
         return 'Docker can\'t use the GPU: install the NVIDIA Container Toolkit on the server (docs.nvidia.com/datacenter/cloud-native/container-toolkit), or install with CPU instead.';
+    }
+    if (/nvidia-container-cli|prestart hook/i.test(output)) {
+        return 'NVIDIA\'s container hook failed while starting Tabby on the GPU (see the log). Install with CPU, or fix the GPU setup on the server and Check again.';
     }
     if (/port is already allocated|address already in use/i.test(output)) {
         return 'That port is already in use on the server. Pick another server port.';

@@ -15,7 +15,10 @@ import {
     EXIT_MARKER,
     explainDockerFailure,
     gpuNeedsToolkit,
+    gpuProblem,
+    gpuUsable,
     hasStoppedContainer,
+    isGpuFailure,
     isRemoteTabbyRunning,
     parseExecOutput,
     parseRemoteCheck,
@@ -76,6 +79,8 @@ export class RemoteTabbyInstallComponent implements OnInit, OnDestroy {
     forwardSaved = false;
     /** Replace an exited "tabby" container instead of starting it again. */
     reinstall = false;
+    /** The last install failed on the GPU: the re-check plans for the CPU. */
+    gpuFailed = false;
     readonly completionModels = REMOTE_COMPLETION_MODELS;
     readonly chatModels = REMOTE_CHAT_MODELS;
     private waitCancelled = false;
@@ -145,6 +150,16 @@ export class RemoteTabbyInstallComponent implements OnInit, OnDestroy {
     /** GPU present, but Docker can't use it until the NVIDIA Container Toolkit is installed. */
     get needsToolkit(): boolean {
         return !!this.check && gpuNeedsToolkit(this.check);
+    }
+
+    /** Why Docker can't use the GPU despite the toolkit (snap / rootless Docker, driver not loaded). */
+    get gpuIssue(): string | null {
+        return this.check ? gpuProblem(this.check) : null;
+    }
+
+    /** GPU (CUDA) can be chosen. */
+    get gpuSelectable(): boolean {
+        return !!this.check && gpuUsable(this.check);
     }
 
     get toolkitCommand(): string | null {
@@ -265,7 +280,10 @@ export class RemoteTabbyInstallComponent implements OnInit, OnDestroy {
             return 'no NVIDIA GPU found: Tabby will run on the CPU (slow; small models)';
         }
         const names = gpus.map(gpu => `${gpu.name}${gpu.memoryMiB ? ` (${(gpu.memoryMiB / 1024).toFixed(0)} GB)` : ''}`).join(', ');
-        return this.needsToolkit ? `${names}, but Docker can't use it yet (no NVIDIA Container Toolkit)` : names;
+        if (this.needsToolkit) { return `${names}, but Docker can't use it yet (no NVIDIA Container Toolkit)`; }
+        if (this.gpuIssue) { return `${names}, but Docker can't use it (see below)`; }
+        if (this.gpuFailed) { return `${names}, but the last GPU start failed (see above); this plan uses the CPU`; }
+        return names;
     }
 
     containerSummary(): string {
@@ -290,6 +308,8 @@ export class RemoteTabbyInstallComponent implements OnInit, OnDestroy {
         if (keepMessages) {
             this.error = error;
             this.log = log;
+        } else {
+            this.gpuFailed = false;
         }
         this.reinstall = false;
         this.phase = 'checking';
@@ -301,6 +321,11 @@ export class RemoteTabbyInstallComponent implements OnInit, OnDestroy {
             }
             this.check = parseRemoteCheck(output);
             this.plan = recommendTabbyPlan(this.check, this.remotePort);
+            if (this.gpuFailed && this.plan.device === 'cuda') {
+                // The GPU looked usable but failed: plan for the CPU so the next
+                // click works; GPU stays selectable for a retry after a fix.
+                this.plan = recommendTabbyPlan({ ...this.check, gpus: [] }, this.remotePort);
+            }
             this.phase = keepMessages && error ? 'failed' : 'checked';
             this.statusText = '';
         } catch (error) {
@@ -353,6 +378,7 @@ export class RemoteTabbyInstallComponent implements OnInit, OnDestroy {
                     this.phase = 'failed';
                     this.statusText = '';
                     this.error = explainDockerFailure(output);
+                    this.gpuFailed = this.plan?.device === 'cuda' && isGpuFailure(output);
                     // Show what the failure left behind (often a created but
                     // never started container) and what can be fixed.
                     await this.runCheck(true);
