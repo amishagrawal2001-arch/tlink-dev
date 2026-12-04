@@ -831,9 +831,20 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             return false;
         }
 
+        // Busy from here: the reachability check below can take seconds, and a
+        // second Start (or a Stop) clicked meanwhile must see it in progress.
+        this.tabbyStartInProgress = true;
+
         // Already answering (a 401 counts): starting again would kill it or
         // race it for the port. Restart is the explicit way to relaunch.
-        if (await this.checkTabbyReachability(true)) {
+        let alreadyRunning = false;
+        try {
+            alreadyRunning = await this.checkTabbyReachability(true);
+        } catch {
+            alreadyRunning = false;
+        }
+        if (alreadyRunning) {
+            this.tabbyStartInProgress = false;
             if (!silent) {
                 this.toast.info(`Tabby is already running at ${tabbyRootUrl(this.getTabbyServiceBaseUrl())}. Use Restart to relaunch it.`);
             }
@@ -842,7 +853,6 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
 
         this.runTabbyStartModelPrecheck(silent);
 
-        this.tabbyStartInProgress = true;
         if (!silent) {
             this.toast.info('Starting Tabby server...');
         }
@@ -1204,15 +1214,29 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
      * started next to it crashes on the busy port ("Address already in
      * use"). Stop uses `bootout`, which keeps the job registered to start
      * at login (unlike `brew services stop`).
+     *
+     * The plist alone doesn't mean launchd runs Tabby (a failed
+     * `brew services start` leaves it while Tabby was started directly), so:
+     * Start/Restart use launchd only if the job is loaded (or loads) and
+     * kickstart succeeds, and otherwise fall through to the direct start;
+     * Stop boots the job out and still runs the pkill lines that follow.
      */
     private homebrewTabbyServiceLines(action: 'start' | 'restart' | 'stop'): string[] {
-        const run = action === 'stop'
-            ? 'launchctl bootout "$TABBY_JOB" >/dev/null 2>&1 || true'
-            : `launchctl print "$TABBY_JOB" >/dev/null 2>&1 || launchctl bootstrap "gui/$(id -u)" "$TABBY_PLIST"; launchctl kickstart ${action === 'restart' ? '-k ' : ''}"$TABBY_JOB" || true`;
-        return [
+        const setup = [
             'TABBY_PLIST="$HOME/Library/LaunchAgents/homebrew.mxcl.tabby.plist"',
             'TABBY_JOB="gui/$(id -u)/homebrew.mxcl.tabby"',
-            `if [ -f "$TABBY_PLIST" ]; then ${run}; echo "${HOMEBREW_TABBY_SERVICE_MARKER}"; exit 0; fi`,
+        ];
+        if (action === 'stop') {
+            return [
+                ...setup,
+                `if [ -f "$TABBY_PLIST" ] && launchctl print "$TABBY_JOB" >/dev/null 2>&1; then launchctl bootout "$TABBY_JOB" >/dev/null 2>&1; echo "${HOMEBREW_TABBY_SERVICE_MARKER}"; fi`,
+            ];
+        }
+        const loaded = '{ launchctl print "$TABBY_JOB" >/dev/null 2>&1 || launchctl bootstrap "gui/$(id -u)" "$TABBY_PLIST" >/dev/null 2>&1; }';
+        const kick = `launchctl kickstart ${action === 'restart' ? '-k ' : ''}"$TABBY_JOB" >/dev/null 2>&1`;
+        return [
+            ...setup,
+            `if [ -f "$TABBY_PLIST" ] && ${loaded} && ${kick}; then echo "${HOMEBREW_TABBY_SERVICE_MARKER}"; exit 0; fi`,
         ];
     }
 
@@ -1259,12 +1283,24 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             return;
         }
         const current: any = this.config.getProviderConfig('tabby') ?? this.configs['tabby'] ?? {};
-        this.config.setProviderConfig('tabby', { ...current, name: 'tabby', baseURL: value });
-        this.configs['tabby'] = { ...(this.configs['tabby'] ?? {}), baseURL: value };
+        // An API token belongs to one server: never send the old one to a
+        // different host (it would also show as "token rejected" there).
+        let previousOrigin = '';
+        try {
+            previousOrigin = new URL(String(current.baseURL || 'http://localhost:8080')).origin;
+        } catch {
+            previousOrigin = '';
+        }
+        const clearToken = !!current.apiKey && previousOrigin !== parsed.origin;
+        const tokenChange = clearToken ? { apiKey: '' } : {};
+        this.config.setProviderConfig('tabby', { ...current, name: 'tabby', baseURL: value, ...tokenChange });
+        this.configs['tabby'] = { ...(this.configs['tabby'] ?? {}), baseURL: value, ...tokenChange };
         this.editingTabbyUrl = false;
         this.aiService.refreshProvider('tabby');
         void this.tabbyStatus.refresh(true);
-        this.toast.success(`Tabby URL set to ${value}.`);
+        this.toast.success(clearToken
+            ? `Tabby URL set to ${value}. The API token was for the old server, so it was cleared: paste this server's token under Providers → Tabby.`
+            : `Tabby URL set to ${value}.`);
     }
 
     /** Status line on the Tabby Server card: checking, running, locked, or stopped. */
@@ -4020,9 +4056,10 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
     /**
      * Load Ollama models
      */
-    async loadOllamaModels(): Promise<void> {
+    /** Reload the installed models; false when that failed (the old list stays). */
+    async loadOllamaModels(): Promise<boolean> {
         if (!this.localStatus['ollama']) {
-            return;
+            return false;
         }
 
         try {
@@ -4032,9 +4069,11 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             this.ollamaModels = await this.ollamaModelService.getInstalledModels();
             this.logger.info('Ollama models loaded', { count: this.ollamaModels.length });
             this.ensureOllamaModelSelected();
+            return true;
         } catch (error) {
             this.logger.error('Failed to load Ollama models', error);
             this.toast.error('Failed to load Ollama models');
+            return false;
         } finally {
             this.ollamaModelLoading = false;
         }
@@ -4105,6 +4144,12 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
      * Pull New Model field is left alone.
      */
     private startOllamaPull(modelName: string, update?: { previousDigest: string }): void {
+        // One pull per model: a second (e.g. typed while an Update runs) would
+        // share its progress entry, and the first to finish would re-enable Delete.
+        if (this.ollamaModelPulling[modelName]) {
+            this.toast.info(`"${modelName}" is already downloading.`);
+            return;
+        }
         this.ollamaModelPulling[modelName] = true;
         this.ollamaModelProgress[modelName] = {
             model: modelName,
@@ -4165,7 +4210,11 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
 
     /** After an update pull: reload the list and say whether the model changed. */
     private async reportOllamaUpdate(modelName: string, previousDigest: string): Promise<void> {
-        await this.loadOllamaModels();
+        if (!await this.loadOllamaModels()) {
+            // The old list (and its old digest) would say "already the latest".
+            this.toast.info(`Pulled "${modelName}", but the model list couldn't be reloaded to tell whether it changed.`);
+            return;
+        }
         const currentDigest = this.ollamaModels.find(m => m.name === modelName)?.digest ?? '';
         if (previousDigest && currentDigest && previousDigest === currentDigest) {
             this.toast.success(`"${modelName}" is already the latest version.`);

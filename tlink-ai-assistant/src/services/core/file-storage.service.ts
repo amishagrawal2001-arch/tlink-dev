@@ -1,6 +1,6 @@
 import { Injectable } from '@angular/core';
 import { LoggerService } from './logger.service';
-import { migrateLegacyDataFiles } from '../../utils/data-dir-migration.utils';
+import { isPlainDataFileName, migrateLegacyDataFiles } from '../../utils/data-dir-migration.utils';
 
 /**
  * 数据存储位置配置
@@ -271,6 +271,12 @@ export class FileStorageService {
             }
 
             for (const [key, value] of Object.entries(importData.data)) {
+                // Keys become file names in the data folder: only plain names,
+                // never a path ("../../.claude" would write outside it).
+                if (!isPlainDataFileName(key)) {
+                    result.errors.push(`${key}: skipped (not a plain file name)`);
+                    continue;
+                }
                 const filename = `${key}${this.FILE_EXTENSION}`;
                 try {
                     const saved = this.save(filename, value);

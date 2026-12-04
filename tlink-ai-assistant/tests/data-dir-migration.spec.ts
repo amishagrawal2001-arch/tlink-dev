@@ -1,4 +1,4 @@
-import { migrateLegacyDataFiles, MigrationFs } from '../src/utils/data-dir-migration.utils';
+import { isPlainDataFileName, migrateLegacyDataFiles, MigrationFs } from '../src/utils/data-dir-migration.utils';
 
 const join = (...parts: string[]) => parts.join('/');
 
@@ -72,8 +72,49 @@ describe('migrateLegacyDataFiles', () => {
         expect(fs.files.has(`${HOME}/auto-compact.json`)).toBe(false);
     });
 
+    it('keeps going when one file can\'t be moved (e.g. locked), reporting it', () => {
+        const fs = memoryFs({
+            [`${HOME}/auto-compact.json`]: 'true',
+            [`${HOME}/config.json`]: JSON.stringify({ providers: {} }),
+        });
+        const rename = fs.renameSync
+        fs.renameSync = (from, to) => {
+            if (from.endsWith('auto-compact.json')) { throw new Error('EBUSY') }
+            rename(from, to)
+        }
+        fs.copyFileSync = (from, to) => {
+            if (from.endsWith('auto-compact.json')) { throw new Error('EBUSY: resource busy or locked') }
+            fs.files.set(to, fs.files.get(from)!)
+        }
+        const result = migrateLegacyDataFiles(HOME, DATA, fs, join)
+        expect(result.moved).toEqual(['config.json'])
+        expect(result.skipped).toEqual([{ file: 'auto-compact.json', reason: 'could not be moved (EBUSY: resource busy or locked)' }])
+        expect(fs.files.has(`${HOME}/auto-compact.json`)).toBe(true)
+    });
+
+    it('counts a copied file as moved even if the original can\'t be deleted', () => {
+        const fs = memoryFs({ [`${HOME}/auto-compact.json`]: 'true' }, { renameFails: true });
+        fs.unlinkSync = () => { throw new Error('EPERM') }
+        expect(migrateLegacyDataFiles(HOME, DATA, fs, join).moved).toEqual(['auto-compact.json']);
+        expect(fs.files.get(`${DATA}/auto-compact.json`)).toBe('true');
+    });
+
     it('does nothing when the legacy and data folders are the same', () => {
         const fs = memoryFs({ [`${DATA}/config.json`]: JSON.stringify({ providers: {} }) });
         expect(migrateLegacyDataFiles(DATA, DATA, fs, join)).toEqual({ moved: [], skipped: [] });
+    });
+});
+
+describe('isPlainDataFileName (import keys)', () => {
+    it('accepts the plugin\'s own file names', () => {
+        for (const key of ['config', 'chat-sessions', 'auto-compact', 'memories', 'checkpoints_v2']) {
+            expect(isPlainDataFileName(key)).toBe(true);
+        }
+    });
+
+    it('rejects paths, parent references and hidden names', () => {
+        for (const key of ['../../../../.claude', '..', 'a/b', 'a\\b', '.hidden', '', 'x..y', '/etc/passwd', 'C:\\x']) {
+            expect(isPlainDataFileName(key)).toBe(false);
+        }
     });
 });

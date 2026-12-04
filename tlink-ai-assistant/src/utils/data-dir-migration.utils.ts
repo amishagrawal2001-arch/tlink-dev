@@ -81,14 +81,31 @@ export function migrateLegacyDataFiles(
             result.skipped.push({ file, reason: 'does not look like AI Assistant data' });
             continue;
         }
+        // One file failing (locked by antivirus, permissions) must not stop
+        // the others: each is moved, or skipped with the reason, on its own.
         try {
             fs.renameSync(from, to);
         } catch {
-            // Different volume: copy, then remove the original.
-            fs.copyFileSync(from, to);
-            fs.unlinkSync(from);
+            // Different volume (or a rename the OS refused): copy instead.
+            try {
+                fs.copyFileSync(from, to);
+            } catch (error) {
+                result.skipped.push({ file, reason: `could not be moved (${error instanceof Error ? error.message : String(error)})` });
+                continue;
+            }
+            try {
+                fs.unlinkSync(from);
+            } catch {
+                // Copied; the original stays behind and is skipped next time
+                // (the data folder already has it). Nothing is lost.
+            }
         }
         result.moved.push(file);
     }
     return result;
+}
+
+/** A data file name from an import: a plain name, never a path or a hidden/relative one. */
+export function isPlainDataFileName(key: string): boolean {
+    return /^[A-Za-z0-9_-][A-Za-z0-9._-]*$/.test(key) && !key.includes('..');
 }

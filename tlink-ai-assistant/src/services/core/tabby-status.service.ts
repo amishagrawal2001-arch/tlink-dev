@@ -2,7 +2,7 @@ import { Injectable, NgZone, OnDestroy } from '@angular/core';
 import { BehaviorSubject } from 'rxjs';
 import { ConfigProviderService } from './config-provider.service';
 import { LoggerService } from './logger.service';
-import { isTabbyUp, probeTabbyHealth, TabbyHealth, tabbyRootUrl } from '../../utils/tabby-health.utils';
+import { interpretTabbyHealth, isTabbyUp, probeTabbyHealth, TabbyHealth, tabbyRootUrl } from '../../utils/tabby-health.utils';
 
 export interface TabbyStatus {
     /** False until the first check finishes. */
@@ -41,6 +41,7 @@ export class TabbyStatusService implements OnDestroy {
     private fastUntil = 0;
     private timer: ReturnType<typeof setTimeout> | null = null;
     private inFlight: Promise<TabbyStatus> | null = null;
+    private inFlightKey = '';
 
     constructor(
         private config: ConfigProviderService,
@@ -76,23 +77,37 @@ export class TabbyStatusService implements OnDestroy {
     }
 
     private check(): Promise<TabbyStatus> {
-        if (!this.inFlight) {
-            this.inFlight = this.probe().finally(() => { this.inFlight = null; });
+        const cfg = this.config.getProviderConfig('tabby');
+        const key = `${String(cfg?.baseURL ?? '')}\n${String(cfg?.apiKey ?? '')}`;
+        if (this.inFlight && this.inFlightKey === key) {
+            return this.inFlight;
         }
-        return this.inFlight;
+        // None running, or one for settings changed since (its result would
+        // show the old server): check with the current ones, after it.
+        const previous = this.inFlight;
+        const tracked: Promise<TabbyStatus> = (previous ? previous.catch(() => null).then(() => this.probe()) : this.probe())
+            .finally(() => {
+                if (this.inFlight === tracked) {
+                    this.inFlight = null;
+                }
+            });
+        this.inFlight = tracked;
+        this.inFlightKey = key;
+        return tracked;
     }
 
     private async probe(): Promise<TabbyStatus> {
         const cfg = this.config.getProviderConfig('tabby');
         const root = tabbyRootUrl(String(cfg?.baseURL || 'http://localhost:8080'));
         let health = await probeTabbyHealth(root, cfg?.apiKey, 2200);
-        let running = isTabbyUp(health);
-        if (health.state === 'offline' && await this.portAccepts(root)) {
-            // The HTTP probe failed hard (proxy, TLS) but something accepts
-            // connections on the port: show running rather than a false "stopped".
-            running = true;
-            health = { state: 'ok' };
+        if (health.state === 'offline') {
+            // fetch failed hard (CORS, proxy settings): ask again over Node's
+            // http(s). Only a real HTTP reply counts; a port that accepts and
+            // drops connections (an SSH forward to a stopped server, Docker's
+            // proxy while the container loads) isn't Tabby running.
+            health = await this.nodeProbe(root, cfg?.apiKey) ?? health;
         }
+        const running = isTabbyUp(health);
         const status: TabbyStatus = { checked: true, running, health, root, checkedAt: Date.now() };
         const previous = this.status$.value;
         if (previous.running !== status.running || previous.health.state !== status.health.state) {
@@ -130,34 +145,52 @@ export class TabbyStatusService implements OnDestroy {
         }, delayMs);
     }
 
-    private portAccepts(root: string): Promise<boolean> {
-        let host = '127.0.0.1';
-        let port = 8080;
+    /** The health check over Node's http(s): no CORS, and IPv6 hosts work. Null when nothing answered over HTTP. */
+    private nodeProbe(root: string, token: string | undefined): Promise<TabbyHealth | null> {
+        const nodeRequire = (window as any)?.require;
+        let url: URL;
         try {
-            const url = new URL(root);
-            host = url.hostname || host;
-            port = url.port ? Number(url.port) : (url.protocol === 'https:' ? 443 : 80);
+            url = new URL(`${root}/v1/health`);
         } catch {
-            return Promise.resolve(false);
+            return Promise.resolve(null);
         }
-        const net = (window as any)?.require?.('net');
-        if (!net?.createConnection || !Number.isFinite(port) || port <= 0) {
-            return Promise.resolve(false);
+        const lib = nodeRequire?.(url.protocol === 'https:' ? 'https' : 'http');
+        if (!lib?.request) {
+            return Promise.resolve(null);
         }
         return new Promise(resolve => {
             let settled = false;
-            const socket = net.createConnection({ host, port });
-            const finish = (ok: boolean) => {
-                if (settled) { return; }
-                settled = true;
-                try { socket.destroy(); } catch { /* already closed */ }
-                resolve(ok);
+            const finish = (value: TabbyHealth | null) => {
+                if (!settled) {
+                    settled = true;
+                    resolve(value);
+                }
             };
-            socket.setTimeout(2200);
-            socket.once('connect', () => finish(true));
-            socket.once('timeout', () => finish(false));
-            socket.once('error', () => finish(false));
-            socket.once('close', () => finish(false));
+            const request = lib.request(url, { method: 'GET', headers: token ? { Authorization: `Bearer ${token}` } : {} }, (response: any) => {
+                let body = '';
+                response.setEncoding('utf8');
+                response.on('data', (chunk: string) => {
+                    if (body.length < 65_536) {
+                        body += chunk;
+                    }
+                });
+                response.on('end', () => {
+                    let parsed: unknown = null;
+                    try {
+                        parsed = JSON.parse(body);
+                    } catch {
+                        parsed = null;
+                    }
+                    finish(interpretTabbyHealth(response.statusCode ?? 0, parsed, !!token));
+                });
+                response.on('error', () => finish(null));
+            });
+            request.setTimeout(2200, () => {
+                request.destroy();
+                finish(null);
+            });
+            request.on('error', () => finish(null));
+            request.end();
         });
     }
 }
