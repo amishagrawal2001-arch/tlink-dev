@@ -1,6 +1,6 @@
 /**
  * The "Generate command" and "Explain command" hotkeys (Ctrl+Shift+G /
- * Ctrl+Shift+E by default): build a request about the terminal the user is
+ * Ctrl/⌘+Shift+X by default): build a request about the terminal the user is
  * in from its selection, its last command or its recent output.
  */
 

@@ -1267,6 +1267,8 @@ export class ChatTabComponent extends BaseTabComponent {
     // have.
     private terminalOutputReceived = 0
     runAllInProgress = false
+    /** Run all finished and its analysis is queued (see conversationBusy). */
+    private runAllAnalysisPending = false
     runAllDone = 0
     runAllTotal = 0
     private runAllStopRequested = false
@@ -1529,6 +1531,15 @@ export class ChatTabComponent extends BaseTabComponent {
         })
     }
 
+    private markReady: () => void = () => null
+    /**
+     * Resolves once the tab has loaded its profiles and conversation (a tab
+     * opened by a hotkey is set up only when Angular first renders it).
+     */
+    readonly ready = new Promise<void>(resolve => {
+        this.markReady = resolve
+    })
+
     @HostListener('document:keydown', ['$event'])
     onGlobalKeydown (event: KeyboardEvent): void {
         // These are document-level listeners; act only while this chat tab
@@ -1648,9 +1659,18 @@ export class ChatTabComponent extends BaseTabComponent {
             input.value = prompt
             input.focus()
         }
-        if (this.sending) {
-            this.notifications.notice('AI Chat is still answering. Your request is in the input; press Enter to send it.')
+        // While a reply or Run all writes to the shown conversation, a
+        // switch to this terminal's conversation is deferred, so sending now
+        // would land in the wrong one.
+        if (this.conversationBusy || this.conversationSwitchPending) {
+            this.notifications.notice('AI Chat is busy. Your request is in the input; press Enter to send it when it finishes.')
             return
+        }
+        // Idle, but showing another device's conversation (e.g. one kept
+        // after a terminal change): the request is about this terminal.
+        const device = this.currentDevice()
+        if (this.currentConversation && this.currentConversation.deviceKey !== device.key) {
+            this.openLatestConversation(device)
         }
         void this.send()
     }
@@ -2890,7 +2910,7 @@ export class ChatTabComponent extends BaseTabComponent {
             this.refreshConversationLists()
             return
         }
-        if (this.sending || this.runAllInProgress) {
+        if (this.conversationBusy) {
             this.conversationSwitchPending = true
             this.pendingSwitchPickedByUser ||= this.terminalPickInProgress
             return
@@ -2900,9 +2920,18 @@ export class ChatTabComponent extends BaseTabComponent {
         this.openLatestConversation(device)
     }
 
+    /**
+     * Something is about to write to the shown conversation: a reply, Run
+     * all, or Run all's analysis, which waits for a reply to finish and must
+     * still land in the conversation the commands ran for.
+     */
+    private get conversationBusy (): boolean {
+        return this.sending || this.runAllInProgress || this.runAllAnalysisPending
+    }
+
     private applyPendingConversationSwitch (): void {
         const current = this.currentConversation
-        if (!this.conversationSwitchPending || this.sending || this.runAllInProgress || !current) {
+        if (!this.conversationSwitchPending || this.conversationBusy || !current) {
             return
         }
         const pickedByUser = this.pendingSwitchPickedByUser
@@ -6409,7 +6438,12 @@ export class ChatTabComponent extends BaseTabComponent {
             this.runAllCapture = null
             this.runAllInProgress = false
         }
-        await this.analyzeRunAllResults(results)
+        this.runAllAnalysisPending = true
+        try {
+            await this.analyzeRunAllResults(results)
+        } finally {
+            this.runAllAnalysisPending = false
+        }
         this.applyPendingConversationSwitch()
     }
 
@@ -8072,6 +8106,7 @@ export class ChatTabComponent extends BaseTabComponent {
         this.loadQuickQuestions()
         this.refreshEffectiveSettings()
         this.resetProviderDiagnostics()
+        this.markReady()
     }
 
     private getChatStore (): Record<string, any> {

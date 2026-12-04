@@ -53,7 +53,7 @@ export class ChatLauncherService {
         const source = this.focusedTerminal()
         const chat = this.open()
         // A tab opened just now sets itself up when Angular first renders it.
-        await new Promise(resolve => setTimeout(resolve))
+        await Promise.race([chat.ready, new Promise(resolve => setTimeout(resolve, 5000))])
         chat.askAboutTerminal(kind, source)
     }
 

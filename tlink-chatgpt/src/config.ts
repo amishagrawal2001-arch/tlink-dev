@@ -10,11 +10,13 @@ const DEFAULT_TEMPERATURE = 0.2
 /** @hidden */
 export class ChatGPTConfigProvider extends ConfigProvider {
     defaults = {
-        // Kept from the AI Assistant plugin, which owned these keys when it had its own chat.
+        // Ids kept from the AI Assistant plugin (custom bindings carry over).
+        // Its defaults collided: Ctrl-Shift-E is the profile selector and
+        // Ctrl-Shift-A the terminal's Select all, so those never fired.
         hotkeys: {
-            'ai-assistant-toggle': ['Ctrl-Shift-A'],
+            'ai-assistant-toggle': ['Ctrl-Shift-O'],
             'ai-command-generation': ['Ctrl-Shift-G'],
-            'ai-explain-command': ['Ctrl-Shift-E'],
+            'ai-explain-command': ['Ctrl-Shift-X'],
         },
         chatgpt: {
             // MCP servers whose tools Agent mode can use (Settings → MCP).
@@ -67,9 +69,10 @@ export class ChatGPTConfigProvider extends ConfigProvider {
     platformDefaults = {
         [Platform.macOS]: {
             hotkeys: {
+                // ⌘-Shift-E is Switch profile on macOS.
                 'ai-assistant-toggle': ['⌘-Shift-A'],
                 'ai-command-generation': ['⌘-Shift-G'],
-                'ai-explain-command': ['⌘-Shift-E'],
+                'ai-explain-command': ['⌘-Shift-X'],
             },
         },
     }
