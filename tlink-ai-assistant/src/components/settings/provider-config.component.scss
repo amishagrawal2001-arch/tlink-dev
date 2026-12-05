@@ -15,6 +15,193 @@
     }
 }
 
+/* First-run empty-state banner. Lives above the two provider
+   sections when no provider has been enabled or configured. Reuses
+   the same radius / border / text-colour tokens as the rest of AI
+   Settings so light and dark themes come for free. Prefixed with
+   `aesb-` (AI Empty State Banner) to stay out of the way of the
+   provider-card classes below. */
+.ai-empty-state-banner {
+    margin: 0 0 18px;
+    padding: 14px 16px 12px;
+    border: 1px solid var(--ai-primary);
+    border-radius: 10px;
+    background:
+        linear-gradient(135deg, rgba(0, 123, 255, 0.10), rgba(0, 188, 212, 0.08));
+
+    .aesb-hero {
+        display: flex;
+        align-items: flex-start;
+        gap: 12px;
+        margin-bottom: 12px;
+    }
+
+    .aesb-hero-icon {
+        width: 36px;
+        height: 36px;
+        border-radius: 8px;
+        background: rgba(0, 123, 255, 0.18);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        flex-shrink: 0;
+        color: var(--ai-primary);
+        font-size: 15px;
+    }
+
+    .aesb-hero-text {
+        flex: 1;
+        min-width: 0;
+
+        h4 {
+            margin: 0 0 4px;
+            font-size: 14px;
+            font-weight: 600;
+            color: var(--ai-text-primary);
+            letter-spacing: 0.1px;
+        }
+
+        p {
+            margin: 0;
+            font-size: 12px;
+            line-height: 1.5;
+            color: var(--ai-text-secondary);
+        }
+    }
+
+    .aesb-quickstart-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+        gap: 10px;
+        margin-bottom: 10px;
+    }
+
+    .aesb-quickstart-card {
+        background: var(--ai-bg-secondary);
+        border: 1px solid var(--ai-border);
+        border-radius: 8px;
+        padding: 10px 12px 12px;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        transition: border-color 0.15s, transform 0.15s;
+
+        &:hover {
+            border-color: var(--ai-primary);
+        }
+    }
+
+    .aesb-card-head {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        flex-wrap: wrap;
+    }
+
+    .aesb-card-badge {
+        display: inline-block;
+        font-size: 10px;
+        font-weight: 600;
+        text-transform: uppercase;
+        letter-spacing: 0.4px;
+        padding: 2px 7px;
+        border-radius: 999px;
+        line-height: 1.4;
+
+        &.aesb-badge-free {
+            background: rgba(76, 175, 80, 0.20);
+            color: #4caf50;
+        }
+        &.aesb-badge-local {
+            background: rgba(0, 188, 212, 0.20);
+            color: #00bcd4;
+        }
+        &.aesb-badge-paid {
+            background: rgba(245, 158, 11, 0.20);
+            color: #f59e0b;
+        }
+    }
+
+    .aesb-card-title {
+        font-size: 13px;
+        font-weight: 600;
+        color: var(--ai-text-primary);
+    }
+
+    .aesb-card-tagline {
+        font-size: 11px;
+        color: var(--ai-text-secondary);
+        margin-left: auto;
+    }
+
+    .aesb-card-desc {
+        margin: 0;
+        font-size: 12px;
+        line-height: 1.5;
+        color: var(--ai-text-secondary);
+
+        a {
+            color: var(--ai-primary);
+            text-decoration: none;
+            white-space: nowrap;
+            margin-left: 2px;
+
+            &:hover { text-decoration: underline; }
+
+            i { font-size: 9px; margin-left: 2px; opacity: 0.8; }
+        }
+    }
+
+    .aesb-configure-btn {
+        align-self: flex-start;
+        border: 1px solid rgba(0, 123, 255, 0.45);
+        background: rgba(0, 123, 255, 0.18);
+        color: var(--ai-text-primary);
+        border-radius: 6px;
+        padding: 6px 12px;
+        cursor: pointer;
+        font-size: 12px;
+        font-weight: 500;
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        transition: background 0.15s, border-color 0.15s;
+
+        &:hover {
+            border-color: var(--ai-primary);
+            background: rgba(0, 123, 255, 0.28);
+        }
+
+        i { font-size: 10px; }
+    }
+
+    .aesb-configure-pair {
+        display: flex;
+        gap: 6px;
+        flex-wrap: wrap;
+    }
+
+    .aesb-dismiss-link {
+        background: transparent;
+        border: none;
+        padding: 4px 2px;
+        color: var(--ai-text-secondary);
+        font-size: 11.5px;
+        cursor: pointer;
+        text-decoration: underline;
+        text-underline-offset: 2px;
+
+        &:hover { color: var(--ai-primary); }
+    }
+}
+
+@media (max-width: 640px) {
+    .ai-empty-state-banner {
+        .aesb-quickstart-grid { grid-template-columns: 1fr; }
+        .aesb-card-tagline { margin-left: 0; }
+    }
+}
+
 .provider-section {
     margin-bottom: 18px;
 

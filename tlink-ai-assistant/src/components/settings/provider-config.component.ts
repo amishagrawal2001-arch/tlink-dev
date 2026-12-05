@@ -79,6 +79,13 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
     private checkedAgoTimer?: ReturnType<typeof setInterval>;
     passwordVisibility: { [key: string]: { [fieldKey: string]: boolean } } = {};
 
+    // First-run empty-state banner. Kept in-session only — if the
+    // user dismisses it, clearing every provider later in the same
+    // session won't resurrect it, but the banner reappears on a
+    // fresh settings mount (Angular re-creates the component),
+    // which is the behaviour the design brief asked for.
+    bannerDismissed = false;
+
     // Ollama model management
     ollamaModels: OllamaModel[] = [];
     ollamaModelLoading = false;
@@ -3982,6 +3989,79 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
      */
     hasConfig(providerName: string): boolean {
         return !!this.configs[providerName];
+    }
+
+    /**
+     * True when the first-run empty-state banner should render.
+     * Hidden in the Tabby-only view, once the user dismisses it,
+     * and the moment any provider has been enabled or had an
+     * apiKey / non-default baseURL filled in.
+     */
+    shouldShowEmptyStateBanner(): boolean {
+        if (this.tabbyOnly) { return false; }
+        if (this.bannerDismissed) { return false; }
+        return !this.hasAnyProviderConfigured();
+    }
+
+    /**
+     * Does any provider have user-entered configuration?
+     * `loadConfigs` seeds every provider with `enabled: false` plus
+     * the template's default baseURL, so the signal is: (a) something
+     * flipped enabled, (b) a non-empty apiKey landed somewhere, or
+     * (c) the baseURL differs from the template default.
+     */
+    private hasAnyProviderConfigured(): boolean {
+        for (const [name, cfg] of Object.entries(this.configs)) {
+            if (!cfg) { continue; }
+            if (cfg.enabled === true) { return true; }
+            const apiKey = typeof cfg.apiKey === 'string' ? cfg.apiKey.trim() : '';
+            if (apiKey.length > 0) { return true; }
+            const base = typeof cfg.baseURL === 'string' ? cfg.baseURL.trim() : '';
+            const defaultBase = this.getTemplateDefaultBaseURL(name);
+            if (base && base !== defaultBase) { return true; }
+        }
+        return false;
+    }
+
+    private getTemplateDefaultBaseURL(providerName: string): string {
+        const findDefault = (fields: any[] | undefined): string | undefined => {
+            if (!fields) { return undefined; }
+            const field = fields.find((f: any) => f?.key === 'baseURL');
+            return field?.default !== undefined ? String(field.default) : undefined;
+        };
+        const cloud = (this.cloudProviderTemplates as any)[providerName];
+        const local = (this.localProviderTemplates as any)[providerName];
+        return findDefault(cloud?.fields) ?? findDefault(local?.fields) ?? '';
+    }
+
+    /**
+     * Quickstart "Configure" button: expand the matching provider
+     * card and scroll it into view. Dismisses the banner so the
+     * expanded card isn't pushed off-screen by the hero.
+     */
+    configureFromQuickstart(providerName: string, event?: Event): void {
+        if (event) {
+            event.preventDefault();
+            event.stopPropagation();
+        }
+        this.bannerDismissed = true;
+        this.expandedProvider = providerName;
+        // Scroll on the next frame — Angular needs a tick to render
+        // the expanded card-body before scrollIntoView lines it up.
+        setTimeout(() => {
+            const el = document.getElementById(`ai-provider-card-${providerName}`);
+            if (el && typeof el.scrollIntoView === 'function') {
+                el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            }
+        }, 60);
+    }
+
+    dismissEmptyStateBanner(event?: Event): void {
+        if (event) {
+            event.preventDefault();
+            event.stopPropagation();
+        }
+        this.bannerDismissed = true;
     }
 
     /**
