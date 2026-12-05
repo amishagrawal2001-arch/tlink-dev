@@ -6,6 +6,7 @@ import { CollectorProfile, CollectorSample } from '../api'
 import { CollectorTelemetryBroker } from '../services/telemetryBroker.service'
 import { CollectorValueFormatterService, FormattedValue } from '../services/valueFormatter.service'
 import { CollectorHistoryRetentionService } from '../services/historyRetention.service'
+import { influxListenAddress } from '../services/influx.service'
 
 /** Center-pane view mode. Wire is the original per-notification log. */
 export type ViewMode = 'wire' | 'latest' | 'graphical'
@@ -468,6 +469,14 @@ export class CollectorSessionTabComponent extends BaseTabComponent implements On
     }
 
     // ─── Template-facing helpers ────────────────────────────────────
+
+    /** Where an InfluxDB-listener profile takes writes; null for other sources. */
+    get influxListenUrl (): string | null {
+        // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
+        if (this.profile?.options.source !== 'influx') { return null }
+        const { host, port } = influxListenAddress(this.profile)
+        return `http://${host}:${port}`
+    }
 
     get filteredStream (): StreamRow[] {
         const f = this.filter.trim().toLowerCase()
@@ -1048,7 +1057,7 @@ export class CollectorSessionTabComponent extends BaseTabComponent implements On
         const stamp = new Date(this.now).toISOString()
         const p = this.profile
         const opts = p.options
-        const source = opts.source
+        const { source } = opts
         const groups = this.latestGroups
         const graphicalMetric = this.selectedGraphicalMetric
         const { graphicalCards } = this
@@ -1092,18 +1101,25 @@ export class CollectorSessionTabComponent extends BaseTabComponent implements On
         // Auth type derived from options presence (never emit the credential value).
         const authType = opts.bearerToken ? 'bearer' : (opts.username ? 'basic' : 'none')
         const scrapeSec = opts.scrapeIntervalSec ?? 0
-        const intervalLabel = scrapeSec > 0 ? `${scrapeSec}s` : '—'
+        const intervalLabel = source === 'influx' ? 'push' : scrapeSec > 0 ? `${scrapeSec}s` : '—'
+        const listenUrl = this.influxListenUrl ?? ''
 
         // Source section — one row describing the scrape endpoint.
         // Shape differs per source kind (prometheus has URL + auth +
-        // filter + TLS; mock has scenario + host count).
+        // filter + TLS; influx has its listen address + filter + token;
+        // mock has scenario + host count).
         const sourceRow = source === 'prometheus' ? `
             <tr>
-                <td class="mono path">${escape(opts.url || '—')}</td>
+                <td class="mono path">${escape((opts.url ?? '') || '—')}</td>
                 <td class="mono num">${escape(intervalLabel)}</td>
-                <td class="mono">${escape(opts.metricFilter || '—')}</td>
+                <td class="mono">${escape((opts.metricFilter ?? '') || '—')}</td>
                 <td class="mono">${opts.insecureTls ? '<span class="chip chip-grey">insecure</span>' : 'verify'}</td>
                 <td class="mono">${escape(authType)}</td>
+            </tr>` : source === 'influx' ? `
+            <tr>
+                <td class="mono path">${escape(listenUrl)}</td>
+                <td class="mono">${escape((opts.metricFilter ?? '') || '—')}</td>
+                <td class="mono">${opts.listenToken ? 'token' : 'none'}</td>
             </tr>` : `
             <tr>
                 <td class="mono">${escape(opts.mock?.scenario ?? '—')}</td>
@@ -1113,7 +1129,9 @@ export class CollectorSessionTabComponent extends BaseTabComponent implements On
 
         const sourceTableHead = source === 'prometheus'
             ? '<tr><th>URL</th><th class="right">Interval</th><th>Filter</th><th>TLS</th><th>Auth</th></tr>'
-            : '<tr><th>Scenario</th><th class="right">Hosts</th><th class="right">Interval</th></tr>'
+            : source === 'influx'
+                ? '<tr><th>Listening on</th><th>Filter</th><th>Auth</th></tr>'
+                : '<tr><th>Scenario</th><th class="right">Hosts</th><th class="right">Interval</th></tr>'
 
         const groupSections = groups.map(g => `
             <section class="lv-group">
@@ -1295,9 +1313,9 @@ footer { margin-top: 40px; padding-top: 16px; border-top: 1px solid var(--line);
 <section id="overview">
 <div class="meta-grid">
     <div><div class="k">Source</div><div class="v">${escape(source)}</div></div>
-    <div><div class="k">${source === 'prometheus' ? 'URL' : 'Scenario'}</div><div class="v">${escape(source === 'prometheus' ? (opts.url || '—') : (opts.mock?.scenario ?? '—'))}</div></div>
+    <div><div class="k">${source === 'prometheus' ? 'URL' : source === 'influx' ? 'Listening on' : 'Scenario'}</div><div class="v">${escape(source === 'prometheus' ? ((opts.url ?? '') || '—') : source === 'influx' ? listenUrl : (opts.mock?.scenario ?? '—'))}</div></div>
     <div><div class="k">Scrape interval</div><div class="v">${escape(intervalLabel)}</div></div>
-    ${source === 'prometheus' && opts.metricFilter ? `<div><div class="k">Metric filter</div><div class="v">${escape(opts.metricFilter)}</div></div>` : ''}
+    ${source !== 'mock' && opts.metricFilter ? `<div><div class="k">Metric filter</div><div class="v">${escape(opts.metricFilter)}</div></div>` : ''}
     <div><div class="k">Unique paths</div><div class="v big">${this.latestByPath.size.toLocaleString('en-US')}</div></div>
     <div><div class="k">Samples received</div><div class="v big">${this.totalReceived.toLocaleString('en-US')}</div></div>
     <div><div class="k">Retention (days)</div><div class="v">${opts.savedHistoryDays ?? 0}</div></div>

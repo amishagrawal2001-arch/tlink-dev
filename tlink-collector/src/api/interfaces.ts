@@ -14,7 +14,7 @@ export interface CollectorProfile extends ConnectableProfile {
 }
 
 /** Which data source this profile reads from. */
-export type CollectorSourceKind = 'mock' | 'prometheus'
+export type CollectorSourceKind = 'mock' | 'prometheus' | 'influx'
 
 export interface CollectorProfileOptions {
     /** Data source. Extend the union as new adapters land (Influx, Kafka, …). */
@@ -37,6 +37,18 @@ export interface CollectorProfileOptions {
     insecureTls?: boolean
     /** Optional Prometheus-style relabel filter — glob on metric name. */
     metricFilter?: string
+
+    // ─── InfluxDB line protocol (push listener) ────────────────────
+    /** Address the listener binds. Default 127.0.0.1 (this machine only). */
+    listenHost?: string
+    /** Port the listener binds. Default 8186. */
+    listenPort?: number
+    /**
+     * Optional token writers must send (`Authorization: Token …`, or as
+     * the basic-auth password). Unset = any writer that can reach the
+     * port is accepted.
+     */
+    listenToken?: string | null
 
     // ─── Mock ──────────────────────────────────────────────────────
     /**

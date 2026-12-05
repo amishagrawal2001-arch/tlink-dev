@@ -64,6 +64,9 @@ jobs:
     - name: AI-assistant plugin tests
       run: yarn --cwd tlink-ai-assistant run test
 
+    - name: Collector plugin tests
+      run: yarn --cwd tlink-collector run test
+
   macOS-Build:
     # macos-15 runners are billed at 10× the Linux rate. Tightened to
     # tag pushes ONLY — main-branch pushes no longer trigger macOS
