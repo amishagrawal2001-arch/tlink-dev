@@ -35,7 +35,7 @@ import { McpServerStatus, McpService } from '../mcp/mcp.service'
 import { formatKeyValueLines, importMcpServersJson, parseKeyValueLines } from '../mcp/config'
 import { formatMcpResult, isMcpToolName } from '../mcp/tools'
 import { McpServerConfig, McpTool } from '../mcp/types'
-import { ConversationMeta, ConversationStore, deferredSwitchAction, deviceConversationKey, GENERAL_DEVICE_KEY } from '../utils/conversationStore'
+import { ConversationMeta, ConversationSnapshot, ConversationStore, deferredSwitchAction, deviceConversationKey, GENERAL_DEVICE_KEY, mergeConversationMessages, messageIds } from '../utils/conversationStore'
 import { BatchCommandResult, BatchCommandStatus, buildBatchAnalysisPrompt, cleanCapturedOutput, commandFinished } from '../utils/runAll'
 import { applyReasoningEffort, normalizeReasoningEffort, REASONING_EFFORT_LEVELS, supportsReasoningEffort } from '../providers/reasoning'
 import { addUsage, describeStreamEnd, readEventStream as readChatEventStream, StreamUsage, usageFromPayload } from '../providers/eventStream'
@@ -1292,6 +1292,8 @@ export class ChatTabComponent extends BaseTabComponent {
     private conversationStore?: ConversationStore
     /** Conversation shown in the chat (may be new and not yet written). */
     currentConversation?: ConversationMeta
+    /** What this window last read or wrote of it, to tell another window's saves from its own. */
+    private conversationBase?: ConversationSnapshot
     /** Picker contents: this device's conversations, and General/earlier ones. */
     deviceConversations: ConversationMeta[] = []
     otherConversations: ConversationMeta[] = []
@@ -2866,7 +2868,13 @@ export class ChatTabComponent extends BaseTabComponent {
     private loadConversationMessages (): void {
         const store = this.getConversationStore()
         const meta = this.currentConversation
-        const raw = store && meta ? store.load(meta.id) : []
+        const stored = store && meta ? store.read(meta.id) : undefined
+        if (stored) {
+            this.currentConversation = stored.meta
+        }
+        const raw = stored?.messages ?? []
+        // Not saved yet (a new conversation): no other window can have saved it.
+        this.conversationBase = { updatedAt: stored?.meta.updatedAt ?? -1, messageIds: messageIds(raw) }
         this.messages = raw
             .map(entry => this.normalizeChatMessage(entry as Partial<ChatMessage>))
             .filter((entry): entry is ChatMessage => !!entry)
@@ -3074,17 +3082,62 @@ export class ChatTabComponent extends BaseTabComponent {
             return
         }
         const firstUser = this.messages.find(message => message.role === 'user')
+        const base = this.conversationBase
         try {
-            this.currentConversation = store.save({
+            const saved = store.save({
                 ...meta,
                 title: firstUser ? conversationTitle(firstUser.content) : meta.title,
                 updatedAt: Date.now(),
-            }, stored)
+            }, stored, { base, maxMessages: CHAT_HISTORY_MAX_MESSAGES })
+            this.currentConversation = saved.meta
+            this.conversationBase = { updatedAt: saved.meta.updatedAt, messageIds: messageIds(saved.messages) }
+            if (saved.merged && base) {
+                this.showMergedMessages(saved.messages, base.messageIds)
+            }
         } catch (err) {
             console.error('[chat-tab] saving conversation failed', err)
             return
         }
         this.refreshConversationLists()
+    }
+
+    /**
+     * Another window had added to (or cleared) this conversation; the save
+     * merged both. Show the result the same way merged, keeping this
+     * window's own message objects and the ones it hasn't saved: a reply
+     * still streaming (empty so far) is updated by id.
+     */
+    private showMergedMessages (merged: unknown[], baseIds: string[]): void {
+        const own = new Set<unknown>(this.messages)
+        this.messages = mergeConversationMessages(baseIds, this.messages, merged)
+            .map(entry => own.has(entry) ? entry as ChatMessage : this.normalizeChatMessage(entry as Partial<ChatMessage>))
+            .filter((entry): entry is ChatMessage => !!entry)
+    }
+
+    /**
+     * Pick up what another window saved to the shown conversation: on window
+     * focus, and before sending (so the model sees it too). Not during a
+     * reply or Run all; their saves merge instead.
+     */
+    private syncConversationFromStore (): void {
+        const store = this.getConversationStore()
+        const meta = this.currentConversation
+        if (!store || !meta || this.conversationBusy) {
+            return
+        }
+        // This window's unsaved changes first (merged, if need be).
+        this.flushChatHistory()
+        const stored = store.read(meta.id)
+        if (stored && stored.meta.updatedAt !== this.conversationBase?.updatedAt) {
+            this.loadConversationMessages()
+            return
+        }
+        this.refreshConversationLists()
+    }
+
+    @HostListener('window:focus')
+    onWindowFocus (): void {
+        this.syncConversationFromStore()
     }
 
     private createProfileFromLegacy (store: Record<string, unknown>): ChatProfile {
@@ -6906,6 +6959,8 @@ export class ChatTabComponent extends BaseTabComponent {
 
     private async sendPrompt (prompt: string): Promise<void> {
         this.clearPendingCommandAnalysis()
+        // Include what another window added to this conversation.
+        this.syncConversationFromStore()
 
         // Deterministic hallucination guard. If the user said just
         // "yea"/"yes"/"go" AND the last assistant message asked them
