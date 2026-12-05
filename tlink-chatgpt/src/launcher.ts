@@ -27,6 +27,26 @@ export class ChatGPTHotkeyProvider extends HotkeyProvider {
     }
 }
 
+/**
+ * This window's AI Chat tab, top-level or a pane in a split. There's one per
+ * window: two would each save their own copy of the conversations and
+ * overwrite the other's.
+ */
+export function findChatTab (app: AppService): ChatTabComponent | null {
+    for (const tab of app.tabs) {
+        if (tab instanceof ChatTabComponent) {
+            return tab
+        }
+        if (tab instanceof SplitTabComponent) {
+            const nested = tab.getAllTabs().find(t => t instanceof ChatTabComponent) as ChatTabComponent | undefined
+            if (nested) {
+                return nested
+            }
+        }
+    }
+    return null
+}
+
 /** Opens the AI Chat tab (one, reused) and hands it the hotkey requests. */
 @Injectable({ providedIn: 'root' })
 export class ChatLauncherService {
@@ -34,18 +54,13 @@ export class ChatLauncherService {
 
     /** Focuses the AI Chat tab, opening one when there's none. */
     open (): ChatTabComponent {
-        const existing = this.findChatTab()
+        const existing = findChatTab(this.app)
         if (existing) {
-            const parent = this.app.getParentTab(existing)
-            if (parent) {
-                parent.focus(existing)
-                this.app.selectTab(parent)
-            } else {
-                this.app.selectTab(existing)
-            }
+            this.app.showTab(existing)
             return existing
         }
-        return this.app.openNewTabRaw({ type: ChatTabComponent })
+        // In a split like profile-opened tabs, so it can be moved next to a terminal.
+        return this.app.openNewTab({ type: ChatTabComponent })
     }
 
     /** Generate / Explain, about the terminal that had focus when the hotkey was pressed. */
@@ -70,20 +85,5 @@ export class ChatLauncherService {
         const tab = this.app.activeTab
         const focused = tab instanceof SplitTabComponent ? tab.getFocusedTab() : tab
         return focused instanceof BaseTerminalTabComponent ? focused : undefined
-    }
-
-    private findChatTab (): ChatTabComponent | null {
-        for (const tab of this.app.tabs) {
-            if (tab instanceof ChatTabComponent) {
-                return tab
-            }
-            if (tab instanceof SplitTabComponent) {
-                const nested = tab.getAllTabs().find(t => t instanceof ChatTabComponent) as ChatTabComponent | undefined
-                if (nested) {
-                    return nested
-                }
-            }
-        }
-        return null
     }
 }
