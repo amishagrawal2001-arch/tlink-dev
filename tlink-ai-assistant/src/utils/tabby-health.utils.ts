@@ -16,6 +16,8 @@ export interface TabbyHealth {
     chatModel?: string;
     completionModel?: string;
     version?: string;
+    /** It answered 401/403, but its pages show it isn't Tabby. */
+    notTabby?: boolean;
 }
 
 /** Tabby's root URL from a configured base (drops /v1, /v1beta, /models). */
@@ -25,6 +27,60 @@ export function tabbyRootUrl(base: string): string {
         .replace(/\/(v1beta|v1)\/models$/i, '')
         .replace(/\/(v1beta|v1)$/i, '')
         .replace(/\/models$/i, '');
+}
+
+/**
+ * Pages Tabby serves without a token that name it: its API description
+ * (info.title "Tabby Server") and its web page (<title>Tabby</title>).
+ * Another service on the port can answer /v1/health with a 401 too.
+ */
+export const TABBY_IDENTITY_PATHS = { api: '/api-docs/openapi.json', page: '/' } as const;
+
+export type TabbyIdentity = 'tabby' | 'other' | 'unknown';
+
+/** One identity page: it named Tabby ('yes'), or the HTTP status it answered (0 = no answer). */
+export type TabbyIdentityProbe = 'yes' | number;
+
+/** Whether an identity page's body names Tabby. */
+export function namesTabby(path: string, body: string): boolean {
+    return path === TABBY_IDENTITY_PATHS.api ? /"title"\s*:\s*"Tabby/i.test(body) : /<title>\s*Tabby/i.test(body);
+}
+
+/**
+ * 'other' only when the identity pages answered without naming Tabby; no
+ * answer, or a sign-in in front of them (401/403, e.g. a proxy), can't tell.
+ */
+export function classifyTabbyIdentity(probes: readonly TabbyIdentityProbe[]): TabbyIdentity {
+    if (probes.includes('yes')) {
+        return 'tabby';
+    }
+    if (!probes.length || probes.some(probe => probe === 0 || probe === 401 || probe === 403)) {
+        return 'unknown';
+    }
+    return 'other';
+}
+
+/** Ask the identity pages whether the server at `base` is Tabby. Never throws. */
+export async function identifyTabby(base: string, timeoutMs = 2500, fetchFn: typeof fetch = fetch): Promise<TabbyIdentity> {
+    const root = tabbyRootUrl(base);
+    const probes: TabbyIdentityProbe[] = [];
+    for (const path of [TABBY_IDENTITY_PATHS.api, TABBY_IDENTITY_PATHS.page]) {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), timeoutMs);
+        try {
+            const response = await fetchFn(`${root}${path}`, { method: 'GET', signal: controller.signal });
+            const body = response.ok ? await response.text() : '';
+            if (response.ok && namesTabby(path, body)) {
+                return 'tabby';
+            }
+            probes.push(response.status);
+        } catch {
+            probes.push(0);
+        } finally {
+            clearTimeout(timer);
+        }
+    }
+    return classifyTabbyIdentity(probes);
 }
 
 function modelName(value: unknown): string | undefined {
@@ -96,7 +152,13 @@ export async function probeTabbyHealth(
                 body = undefined;
             }
         }
-        return interpretTabbyHealth(response.status, body, !!trimmedToken);
+        const health = interpretTabbyHealth(response.status, body, !!trimmedToken);
+        // A 401/403 is only "Tabby, needs a token" if it is Tabby.
+        if ((health.state === 'auth-required' || health.state === 'token-rejected')
+            && await identifyTabby(root, timeoutMs, fetchFn) === 'other') {
+            return { state: 'error', status: response.status, notTabby: true };
+        }
+        return health;
     } catch {
         return { state: 'offline' };
     } finally {
@@ -118,7 +180,9 @@ export function describeTabbyHealth(health: TabbyHealth, base: string): string {
         case 'token-rejected':
             return `Tabby at ${root} rejected the API token. Copy the current token from ${root} (home page, after signing in) and paste it into API Token.`;
         case 'error':
-            return `${root} answered HTTP ${health.status}; it may not be a Tabby server.`;
+            return health.notTabby
+                ? `${root} answered HTTP ${health.status}, but it isn't a Tabby server (its pages don't name Tabby). Check the URL and port.`
+                : `${root} answered HTTP ${health.status}; it may not be a Tabby server.`;
         default:
             return `Tabby is not reachable at ${root}.`;
     }
