@@ -21,14 +21,14 @@ import { promises as fs } from 'fs'
 import * as path from 'path'
 import { AppService, BaseTabComponent, NotificationsService, PartialProfile, PlatformService, Profile, ProfilesService, SplitTabComponent } from 'tlink-core'
 import { isSafeChatLinkHref, renderChatMarkdown } from '../utils/markdown.utils'
-import { canAutoRunCommand, checkCommandSafety as checkCommandSafetyForPrefixes, cleanModelCommand, CommandSafetyVerdict, matchesAllowedPrefix } from '../utils/commandSafety'
+import { canAutoRunCommand, checkCommandSafety as checkCommandSafetyForPrefixes, cleanModelCommand, CommandSafetyVerdict, matchesAllowedPrefix, RISK_ORDER } from '../utils/commandSafety'
 import { parseWholeReplyToolCall } from '../utils/inlineToolCall'
 import { interpretRawCompletion } from '../utils/rawCompletion'
 import { adaptCommandForPrompt, currentPromptLine } from '../utils/terminalMode'
 import { matchTerminalTarget } from '../utils/terminalTargetMatch'
 import { extractSuggestedCommandLines } from '../utils/suggestedCommands'
 import { appendCapped } from '../utils/outputCapture'
-import { BAD_DEVICE_LABEL, detectDeviceInfo } from '../utils/deviceDetect'
+import { BAD_DEVICE_LABEL, detectDeviceInfo, detectDeviceOs, DeviceOs, terminalDeviceOs } from '../utils/deviceDetect'
 import { stepPromptHistory } from '../utils/promptHistory'
 import { buildTerminalAskPrompt, extractLastCommand, readTerminalTail, TerminalAskKind } from '../utils/terminalAsk'
 import { McpServerStatus, McpService } from '../mcp/mcp.service'
@@ -326,7 +326,7 @@ interface AgentToolExecutionResult {
 }
 
 type DeviceVendor = 'juniper' | 'cisco' | 'arista'
-type DeviceVariant = 'junos' | 'evo' | 'onie' | 'ios' | 'ios-xe' | 'ios-xr' | 'nx-os' | 'eos'
+type DeviceVariant = DeviceOs
 
 interface NetworkAssistantSettings {
     enabled: boolean
@@ -1273,7 +1273,7 @@ export class ChatTabComponent extends BaseTabComponent {
     runAllTotal = 0
     private runAllStopRequested = false
     /** Output of the Run-all command currently executing. */
-    private runAllCapture: { output: string, lastDataAt: number, startedAt: number } | null = null
+    private runAllCapture: { output: string, lastDataAt: number, startedAt: number, command: string } | null = null
     private readonly deviceContextByTab = new WeakMap<BaseTerminalTabComponent<any>, { output: string, parsedSummary: string }>()
     private autoDetectedDeviceLabel = false
     private autoDetectedOsVersion = false
@@ -2911,8 +2911,10 @@ export class ChatTabComponent extends BaseTabComponent {
             return
         }
         if (this.conversationBusy) {
+            // The latest change decides: a terminal the user picked and the
+            // agent (or a closed tab) then moved away from isn't their pick.
             this.conversationSwitchPending = true
-            this.pendingSwitchPickedByUser ||= this.terminalPickInProgress
+            this.pendingSwitchPickedByUser = this.terminalPickInProgress
             return
         }
         this.conversationSwitchPending = false
@@ -4917,10 +4919,24 @@ export class ChatTabComponent extends BaseTabComponent {
      * queued.
      */
     private async agentRunCommand (command: string, targets: TerminalTarget[]): Promise<AgentToolExecutionResult> {
-        const safety = this.checkCommandSafety(command)
-        if (!safety.safe) {
-            return { ok: false, message: safety.reason || 'Command blocked by safety checks.', data: { command, risk: safety.risk } }
+        // Each terminal is checked against its own device type's allowlist.
+        const checked = targets.map(target => {
+            const variant = this.variantForTerminal(target.tab)
+            return { target, variant, safety: checkCommandSafetyForPrefixes(command, this.getAllowlistForVariant(variant)) }
+        })
+        const blocked = checked.filter(item => !item.safety.safe)
+        if (blocked.length) {
+            const [first] = blocked
+            const reason = first.safety.reason || 'Command blocked by safety checks.'
+            return {
+                ok: false,
+                message: targets.length > 1
+                    ? `Blocked on ${blocked.map(item => `${item.target.title} (${this.getVariantLabel(item.variant)})`).join(', ')}: ${reason}`
+                    : reason,
+                data: { command, risk: first.safety.risk },
+            }
         }
+        const safety = checked.reduce((worst, item) => RISK_ORDER[item.safety.risk] > RISK_ORDER[worst.risk] ? item.safety : worst, checked[0].safety)
         if (!this.networkForm.allowCommandRun) {
             return { ok: false, message: 'Not run: "Allow command run" is off in settings. Tell the user, or give them the command to run themselves.' }
         }
@@ -4929,7 +4945,14 @@ export class ChatTabComponent extends BaseTabComponent {
         if (!live.length) {
             return { ok: false, message: `Not run: ${offline.map(t => t.title).join(', ')} ${offline.length === 1 ? 'is' : 'are'} disconnected. Reconnect with open_connection or pick another terminal.` }
         }
-        const runs = live.map(target => ({ target, sent: this.prepareCommandFor(target.tab, command) }))
+        const variantOf = new Map(checked.map(item => [item.target, item.variant]))
+        for (const target of live) {
+            const variant = variantOf.get(target)!
+            if (variant !== this.networkForm.variant) {
+                this.addActivity('info', `${target.title}: its output shows ${this.getVariantLabel(variant)}`, `Its commands follow ${this.getVariantLabel(variant)} rules, not the ${this.getVariantLabel(this.networkForm.variant)} setting.`)
+            }
+        }
+        const runs = live.map(target => ({ target, sent: this.prepareCommandFor(target.tab, command, variantOf.get(target)) }))
         const where = live.map(target => target.title).join(', ')
 
         if (this.networkForm.dryRunCommandMode) {
@@ -4954,11 +4977,16 @@ export class ChatTabComponent extends BaseTabComponent {
 
         const captured = await Promise.all(runs.map(async run => {
             this.addActivity('command', `Agent run: ${run.sent}`, `Terminal: ${run.target.title}`)
-            return { terminal: run.target.title, sent: run.sent, ...await this.captureCommandOutput(run.target.tab, run.sent) }
+            return {
+                terminal: run.target.title,
+                deviceType: this.getVariantLabel(variantOf.get(run.target)!),
+                sent: run.sent,
+                ...await this.captureCommandOutput(run.target.tab, run.sent),
+            }
         }))
         const perTerminal = Math.floor((AGENT_TOOL_RESULT_MAX_CHARS - 1500) / Math.max(1, targets.length))
         const results = [
-            ...captured.map(item => ({ terminal: item.terminal, sent: item.sent, status: item.status, output: trimMiddle(item.output, perTerminal) })),
+            ...captured.map(item => ({ terminal: item.terminal, deviceType: item.deviceType, sent: item.sent, status: item.status, output: trimMiddle(item.output, perTerminal) })),
             ...offline.map(target => ({ terminal: target.title, sent: '', status: 'disconnected' as AgentRunStatus, output: '' })),
         ]
         const ran = captured.some(item => item.status === 'done' || item.status === 'timeout')
@@ -4993,13 +5021,24 @@ export class ChatTabComponent extends BaseTabComponent {
     }
 
     /** Pagination bypass, plus `cli -c` when that terminal sits at a Junos shell. */
-    private prepareCommandFor (tab: BaseTerminalTabComponent<any>, command: string): string {
+    private prepareCommandFor (tab: BaseTerminalTabComponent<any>, command: string, variant = this.variantForTerminal(tab)): string {
         const prompt = this.terminalPromptLine(tab)
-        const adapted = adaptCommandForPrompt(this.applyPaginationBypass(command), prompt, this.networkForm.variant)
+        const adapted = adaptCommandForPrompt(this.applyPaginationBypass(command, variant), prompt, variant)
         if (adapted.wrapped) {
             this.addActivity('info', 'Terminal is at a shell prompt — sent via Junos CLI', `${prompt} → ${adapted.command}`)
         }
         return adapted.command
+    }
+
+    /**
+     * The device type for commands the agent sends to this terminal: what its
+     * own output shows (login banner, `show version`, prompt), else the
+     * Device type setting. One run can span Junos, EVO and Cisco terminals.
+     */
+    private variantForTerminal (tab: BaseTerminalTabComponent<any>): DeviceVariant {
+        const text = readTerminalTail((tab as any).frontend, 2000)
+            || (tab === this.activeTerminal ? this.terminalOutput : this.deviceContextByTab.get(tab)?.output ?? '')
+        return terminalDeviceOs(detectDeviceOs(text), this.networkForm.variant)
     }
 
     /**
@@ -5021,7 +5060,7 @@ export class ChatTabComponent extends BaseTabComponent {
     /** Send a command and collect what the terminal prints until it finishes. */
     private async captureCommandOutput (tab: BaseTerminalTabComponent<any>, command: string): Promise<{ output: string, status: AgentRunStatus }> {
         const startedAt = Date.now()
-        const capture = { output: '', lastDataAt: startedAt, startedAt }
+        const capture = { output: '', lastDataAt: startedAt, startedAt, command }
         const subscription = tab.output$.subscribe(data => {
             const cleaned = this.stripAnsi(data)
             if (cleaned) {
@@ -5042,14 +5081,14 @@ export class ChatTabComponent extends BaseTabComponent {
         }
     }
 
-    private async waitForCapture (capture: { output: string, lastDataAt: number, startedAt: number }): Promise<AgentRunStatus> {
+    private async waitForCapture (capture: { output: string, lastDataAt: number, startedAt: number, command: string }): Promise<AgentRunStatus> {
         for (;;) {
             await this.delay(150)
             if (this.isAgentRunCancelled()) {
                 return 'stopped'
             }
             const now = Date.now()
-            const state = { output: capture.output, msSinceLastData: now - capture.lastDataAt, msSinceStart: now - capture.startedAt }
+            const state = { output: capture.output, msSinceLastData: now - capture.lastDataAt, msSinceStart: now - capture.startedAt, command: capture.command }
             if (commandFinished(state, RUN_ALL_WAIT)) {
                 return state.msSinceStart < RUN_ALL_WAIT.maxMs ? 'done' : 'timeout'
             }
@@ -6102,7 +6141,8 @@ export class ChatTabComponent extends BaseTabComponent {
     }
 
     private getVariantLabel (variant: DeviceVariant): string {
-        const options = DEVICE_VARIANTS[this.networkForm.vendor] ?? []
+        // Any vendor's: a terminal's detected type can differ from the setting's vendor.
+        const options = Object.values(DEVICE_VARIANTS).flat()
         return options.find(option => option.id === variant)?.label ?? variant
     }
 
@@ -6412,7 +6452,7 @@ export class ChatTabComponent extends BaseTabComponent {
                 const command = prepare(card)
                 card.status = 'running'
                 const startedAt = Date.now()
-                this.runAllCapture = { output: '', lastDataAt: startedAt, startedAt }
+                this.runAllCapture = { output: '', lastDataAt: startedAt, startedAt, command }
                 try {
                     terminal.sendInput(`${command}\r`)
                 } catch (err) {
@@ -6464,7 +6504,7 @@ export class ChatTabComponent extends BaseTabComponent {
                 return false
             }
             const now = Date.now()
-            const state = { output: capture.output, msSinceLastData: now - capture.lastDataAt, msSinceStart: now - capture.startedAt }
+            const state = { output: capture.output, msSinceLastData: now - capture.lastDataAt, msSinceStart: now - capture.startedAt, command: capture.command }
             if (commandFinished(state, RUN_ALL_WAIT)) {
                 return state.msSinceStart < RUN_ALL_WAIT.maxMs
             }
@@ -8890,8 +8930,7 @@ export class ChatTabComponent extends BaseTabComponent {
         }
     }
 
-    private applyPaginationBypass (command: string): string {
-        const { variant } = this.networkForm
+    private applyPaginationBypass (command: string, variant = this.networkForm.variant): string {
         if ((variant === 'junos' || variant === 'evo') && /^\s*show\b/i.test(command) && !/\|\s*no-?more\b/i.test(command)) {
             return `${command} | no-more`
         }
