@@ -20,11 +20,21 @@ export interface SharedProviderConfig {
 
 const EMPTY: SharedProviderConfig = { apiKey: '', model: '', baseUrl: '' }
 
-/** The AI Assistant's config.json (its FileStorageService data folder). */
-export function assistantConfigPath (env: { APPDATA?: string, HOME?: string }, cwd: string, join: (...parts: string[]) => string): string {
+/**
+ * Where the AI Assistant's config.json can be, most current first: its
+ * folder next to this app's config (`ai-assistant`, like AI Chat's
+ * `ai-chat`), then the folder every copy of the app used to share, for an
+ * app that hasn't copied it over yet.
+ */
+export function assistantConfigPaths (
+    where: { configDir?: string | null, env: { APPDATA?: string, HOME?: string }, cwd: string },
+    join: (...parts: string[]) => string,
+): string[] {
+    const { configDir, env, cwd } = where
     // An empty variable counts as unset, as in the AI Assistant's FileStorageService.
     const base = [env.APPDATA, env.HOME].find(value => !!value) ?? cwd
-    return join(base, 'tlink', 'plugins', 'tlink-ai-assistant', 'data', 'config.json')
+    const shared = join(base, 'tlink', 'plugins', 'tlink-ai-assistant', 'data', 'config.json')
+    return configDir ? [join(configDir, 'ai-assistant', 'config.json'), shared] : [shared]
 }
 
 /** The URL with exactly one trailing /v1, as AI Chat appends /chat/completions or /messages to it. */
