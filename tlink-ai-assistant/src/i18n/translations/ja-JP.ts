@@ -31,10 +31,6 @@ export const jaJP: TranslationKeys = {
         title: '設定',
         generalTab: '基本設定',
         providersTab: 'AIプロバイダー',
-        contextTab: 'コンテキスト',
-        securityTab: 'セキュリティ',
-        chatTab: 'チャット',
-        mcpTab: 'MCPサーバー',
         dataTab: 'データ管理',
         advancedTab: '詳細設定'
     },
@@ -177,13 +173,6 @@ export const jaJP: TranslationKeys = {
         providerBadge: 'プロバイダー'
     },
 
-    riskLevel: {
-        low: '低リスク',
-        medium: '中リスク',
-        high: '高リスク',
-        unknown: '不明'
-    },
-
     advancedSettings: {
         title: '詳細設定',
         configManagement: '設定管理',
@@ -201,66 +190,6 @@ export const jaJP: TranslationKeys = {
         pluginVersion: 'プラグインVersion',
         supportedProviders: 'サポートされているプロバイダー',
         currentProvider: '現在のリプロバイダー'
-    },
-
-    contextSettings: {
-        title: 'コンテキスト管理',
-        autoCompact: '自動圧縮',
-        enableAutoCompact: '自動圧縮を有効にする',
-        autoCompactDesc: 'コンテキストがしきい値を超えた場合に履歴を自動的に圧縮',
-        autoCompactEnabled: '自動圧縮が有効',
-        autoCompactDisabled: '自動圧縮が無効',
-        tokenConfig: 'トークン設定',
-        currentProviderLimit: '現在のリプロバイダーのコンテキスト制限',
-        maxContextTokens: '最大コンテキストトークン数',
-        maxContextTokensDesc: '現在のリプロバイダーのコンテキスト制限を超えないこと',
-        reservedOutputTokens: '出力予約トークン数',
-        reservedOutputTokensDesc: 'AI応答に予約するトークン数',
-        thresholdConfig: '圧縮しきい値',
-        pruneThreshold: 'プルーンしきい値',
-        pruneThresholdDesc: '使用率がこれを超えた場合に冗長コンテンツを削除（デフォルト：70%）',
-        compactThreshold: '圧縮しきい値',
-        compactThresholdDesc: '使用率がこれを超えた場合にサマリーを生成（デフォルト：85%）',
-        messagesToKeep: '保持するメッセージ数',
-        messagesToKeepDesc: '圧縮時に常に保持する最新メッセージ数（デフォルト：3）',
-        configSaved: 'コンテキスト設定が保存されました'
-    },
-
-    mcpSettings: {
-        title: 'MCPサーバー設定',
-        description: 'Model Context Protocol サーバーを設定してAIアシスタント機能を拡張',
-        noServers: '設定されたMCPサーバーがありません',
-        addServerHint: '下のボタンをクリックして新しいMCPサーバーを追加',
-        addServer: 'サーバーを追加',
-        editServer: 'サーバーを編集',
-        serverName: 'サーバー名',
-        serverNamePlaceholder: 'サーバー名を入力',
-        transportType: 'トランスポートタイプ',
-        transportStdio: '標準入力/出力 (Stdio)',
-        transportSSE: 'サーバー送信イベント (SSE)',
-        transportHTTP: 'ストリーム可能HTTP',
-        command: 'コマンド',
-        commandPlaceholder: '例: python server.py',
-        args: '引数',
-        argsPlaceholder: '例: -p 3000',
-        argsHint: '引数は1行に1つ',
-        workingDir: '作業ディレクトリ',
-        workingDirPlaceholder: 'サーバーの作業ディレクトリ',
-        envVars: '環境変数',
-        envVarsPlaceholder: 'KEY=value',
-        serverURL: 'サーバーURL',
-        urlPlaceholder: 'http://localhost:3000',
-        headers: 'リクエストヘッダー',
-        headersPlaceholder: 'Authorization: Bearer xxx',
-        autoConnect: '自動接続',
-        toolsAvailable: '利用可能なツール: {count}個',
-        deleteConfirm: 'このサーバー設定を削除してもよろしいですか？',
-        validationError: 'すべての必須フィールドに入力してください',
-        moreServers: 'その他のサーバー',
-        connect: '接続',
-        disconnect: '切断',
-        connecting: '接続中...',
-        retry: '再試行'
     },
 
     dataSettings: {

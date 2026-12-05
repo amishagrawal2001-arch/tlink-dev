@@ -31,10 +31,6 @@ export interface SettingsTranslations {
     title: string;
     generalTab: string;
     providersTab: string;
-    contextTab: string;
-    securityTab: string;
-    chatTab: string;
-    mcpTab: string;
     dataTab: string;
     advancedTab: string;
 }
@@ -185,12 +181,6 @@ export interface ChatInterfaceTranslations {
 }
 
 // 风险等级
-export interface RiskLevelTranslations {
-    low: string;
-    medium: string;
-    high: string;
-    unknown: string;
-}
 
 // 高级设置
 export interface AdvancedSettingsTranslations {
@@ -213,66 +203,8 @@ export interface AdvancedSettingsTranslations {
 }
 
 // 上下文设置
-export interface ContextSettingsTranslations {
-    title: string;
-    autoCompact: string;
-    enableAutoCompact: string;
-    autoCompactDesc: string;
-    autoCompactEnabled: string;
-    autoCompactDisabled: string;
-    tokenConfig: string;
-    currentProviderLimit: string;
-    maxContextTokens: string;
-    maxContextTokensDesc: string;
-    reservedOutputTokens: string;
-    reservedOutputTokensDesc: string;
-    thresholdConfig: string;
-    pruneThreshold: string;
-    pruneThresholdDesc: string;
-    compactThreshold: string;
-    compactThresholdDesc: string;
-    messagesToKeep: string;
-    messagesToKeepDesc: string;
-    configSaved: string;
-}
 
 // MCP 设置
-export interface MCPSettingsTranslations {
-    title: string;
-    description: string;
-    noServers: string;
-    addServerHint: string;
-    addServer: string;
-    editServer: string;
-    serverName: string;
-    serverNamePlaceholder: string;
-    transportType: string;
-    transportStdio: string;
-    transportSSE: string;
-    transportHTTP: string;
-    command: string;
-    commandPlaceholder: string;
-    args: string;
-    argsPlaceholder: string;
-    argsHint: string;
-    workingDir: string;
-    workingDirPlaceholder: string;
-    envVars: string;
-    envVarsPlaceholder: string;
-    serverURL: string;
-    urlPlaceholder: string;
-    headers: string;
-    headersPlaceholder: string;
-    autoConnect: string;
-    toolsAvailable: string;
-    deleteConfirm: string;
-    validationError: string;
-    moreServers: string;
-    connect: string;
-    disconnect: string;
-    connecting: string;
-    retry: string;
-}
 
 // 数据管理设置
 export interface DataSettingsTranslations {
@@ -310,10 +242,7 @@ export interface TranslationKeys {
     providers: ProvidersTranslations;
     providerNames: ProviderNamesTranslations;
     chatInterface: ChatInterfaceTranslations;
-    riskLevel: RiskLevelTranslations;
     advancedSettings: AdvancedSettingsTranslations;
-    contextSettings: ContextSettingsTranslations;
-    mcpSettings: MCPSettingsTranslations;
     dataSettings: DataSettingsTranslations;
 }
 
