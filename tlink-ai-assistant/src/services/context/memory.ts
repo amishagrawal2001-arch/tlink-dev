@@ -2,7 +2,6 @@ import { Injectable } from '@angular/core';
 import { LoggerService } from '../core/logger.service';
 import { FileStorageService } from '../core/file-storage.service';
 import { ApiMessage } from '../../types/ai.types';
-import { SummaryService } from './summary.service';
 
 /**
  * 记忆层类型
@@ -82,7 +81,6 @@ export class Memory {
 
     constructor(
         private logger: LoggerService,
-        private summaryService: SummaryService,
         private fileStorage: FileStorageService
     ) {
         this.logger.info('Memory system initialized');
@@ -248,47 +246,6 @@ export class Memory {
         });
 
         return memoryIds;
-    }
-
-    /**
-     * 生成中期记忆摘要
-     */
-    async createMidTermSummary(sessionId: string): Promise<string> {
-        // 获取短期记忆中的相关消息
-        const sessionMemories = this.search('', MemoryLayer.SHORT_TERM)
-            .filter(m => m.metadata.sessionId === sessionId);
-
-        if (sessionMemories.length === 0) {
-            return 'No relevant memories';
-        }
-
-        // 将记忆转换为ApiMessage格式供AI摘要生成
-        const messages: ApiMessage[] = sessionMemories.map(m => ({
-            role: m.content.includes('assistant:') ? 'assistant' as const : 'user' as const,
-            content: m.content,
-            ts: m.metadata.timestamp
-        }));
-
-        // 使用AI生成摘要
-        const summaryResult = await this.summaryService.generateSummary(messages);
-        const summary = summaryResult.summary;
-
-        // 保存为中期记忆
-        const midTermId = this.store(summary, MemoryLayer.MID_TERM, {
-            sessionId,
-            importance: 0.8,
-            tags: ['summary', 'session']
-        });
-
-        this.logger.info('Created mid-term summary', {
-            sessionId,
-            summaryLength: summary.length,
-            originalMessageCount: summaryResult.originalMessageCount,
-            tokensCost: summaryResult.tokensCost,
-            memoryId: midTermId
-        });
-
-        return summary;
     }
 
     /**
