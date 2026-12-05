@@ -350,13 +350,17 @@ export class AppRootComponent implements OnInit {
             }
             this.refreshLeftDockOrder()
 
-            setInterval(() => {
+            // At launch, then every 12 hours: the toolbar's update button
+            // shows what the latest check found.
+            const checkForUpdates = () => {
                 if (this.config.store.enableAutomaticUpdates) {
                     this.updater.check().then(available => {
                         this.updatesAvailable = available
                     })
                 }
-            }, 3600 * 12 * 1000)
+            }
+            checkForUpdates()
+            setInterval(checkForUpdates, 3600 * 12 * 1000)
         })
     }
 

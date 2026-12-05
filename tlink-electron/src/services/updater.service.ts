@@ -5,14 +5,41 @@ import { BehaviorSubject } from 'rxjs'
 import { Logger, LogService, ConfigService, UpdaterService, PlatformService, TranslateService } from 'tlink-core'
 import { ElectronService } from '../services/electron.service'
 
-const UPDATES_URL = 'https://api.github.com/repos/eugeny/tlink/releases/latest'
+// Releases are published on this repo's GitHub Releases. Builds carry no
+// electron-updater feed (CI publishes to it only when KEYGEN_TOKEN is set),
+// so this check is what finds updates; electron-updater is still tried first.
+const LATEST_RELEASE_URL = 'https://api.github.com/repos/amishagrawal2001-arch/tlink-dev/releases/latest'
+const RELEASES_PAGE_URL = 'https://github.com/amishagrawal2001-arch/tlink-dev/releases/latest'
+
+/**
+ * True when release `latest` is newer than `current` (x.y.z; a pre-release
+ * such as 2.1.8-nightly.3 comes before 2.1.8). Unparseable versions never
+ * count as newer, so a dev build isn't told to update.
+ */
+export function isNewerVersion (latest: string, current: string): boolean {
+    const parse = (version: string) => {
+        const match = /^v?(\d+)\.(\d+)\.(\d+)(-\S+)?$/.exec(version.trim())
+        return match ? { parts: [match[1], match[2], match[3]].map(Number), prerelease: !!match[4] } : null
+    }
+    const a = parse(latest)
+    const b = parse(current)
+    if (!a || !b) {
+        return false
+    }
+    for (let i = 0; i < 3; i++) {
+        if (a.parts[i] !== b.parts[i]) {
+            return a.parts[i] > b.parts[i]
+        }
+    }
+    return b.prerelease && !a.prerelease
+}
 
 @Injectable()
 export class ElectronUpdaterService extends UpdaterService {
     private logger: Logger
     private downloaded: Promise<boolean>
     private electronUpdaterAvailable = true
-    private updateURL: string
+    private updateURL: string|null = null
 
     // Enhanced update notification state
     readonly updateAvailable$ = new BehaviorSubject<boolean>(false)
@@ -20,6 +47,7 @@ export class ElectronUpdaterService extends UpdaterService {
     readonly releaseNotes$ = new BehaviorSubject<string>('')
     readonly downloadProgress$ = new BehaviorSubject<number>(-1)
 
+    // eslint-disable-next-line @typescript-eslint/max-params -- Angular dependency injection
     constructor (
         log: LogService,
         private config: ConfigService,
@@ -30,11 +58,83 @@ export class ElectronUpdaterService extends UpdaterService {
         super()
         this.logger = log.create('updater')
 
+        // The app checks at launch and every 12 hours (AppRootComponent).
         if (process.platform === 'linux' || process.env.PORTABLE_EXECUTABLE_FILE) {
             this.electronUpdaterAvailable = false
-            return
+        } else {
+            this.listenToElectronUpdater()
         }
+    }
 
+    async check (): Promise<boolean> {
+        if (!this.electronUpdaterAvailable) {
+            return this.checkLatestRelease()
+        }
+        const ipc = this.electron.ipcRenderer
+        return new Promise<boolean>(resolve => {
+            const handlers: Record<string, () => void> = {}
+            const done = (result: boolean|Promise<boolean>) => {
+                for (const [channel, handler] of Object.entries(handlers)) {
+                    ipc.off(channel, handler)
+                }
+                resolve(result)
+            }
+            handlers['updater:update-not-available'] = () => done(false)
+            handlers['updater:update-available'] = () => done(this.downloaded)
+            // No feed in this build, an unsigned app, offline...: look for a
+            // newer release on GitHub instead.
+            handlers['updater:error'] = () => done(this.checkLatestRelease())
+            for (const [channel, handler] of Object.entries(handlers)) {
+                ipc.on(channel, handler)
+            }
+            try {
+                ipc.send('updater:check-for-updates')
+            } catch (e) {
+                this.electronUpdaterAvailable = false
+                this.logger.info('Electron updater unavailable, falling back', e)
+                handlers['updater:error']()
+            }
+        })
+    }
+
+    checkWhatsNew (): { version: string, notes: string } | null {
+        const currentVersion = this.electron.app.getVersion()
+        const lastSeen = this.config.store.lastSeenVersion ?? ''
+        if (lastSeen && lastSeen !== currentVersion) {
+            this.config.store.lastSeenVersion = currentVersion
+            this.config.save()
+            return { version: currentVersion, notes: this.releaseNotes$.value }
+        }
+        if (!lastSeen) {
+            this.config.store.lastSeenVersion = currentVersion
+            this.config.save()
+        }
+        return null
+    }
+
+    async update (): Promise<void> {
+        if (!this.electronUpdaterAvailable) {
+            await this.electron.shell.openExternal(this.updateURL ?? RELEASES_PAGE_URL)
+        } else {
+            if ((await this.platform.showMessageBox(
+                {
+                    type: 'warning',
+                    message: this.translate.instant('Installing the update will close all tabs and restart Tlink.'),
+                    buttons: [
+                        this.translate.instant('Update'),
+                        this.translate.instant('Cancel'),
+                    ],
+                    defaultId: 0,
+                    cancelId: 1,
+                },
+            )).response === 0) {
+                await this.downloaded
+                this.electron.ipcRenderer.send('updater:quit-and-install')
+            }
+        }
+    }
+
+    private listenToElectronUpdater (): void {
         this.electron.ipcRenderer.on('updater:update-available', (_event, info) => {
             this.logger.info('Update available')
             if (info?.version) {
@@ -54,104 +154,47 @@ export class ElectronUpdaterService extends UpdaterService {
             }
         })
 
-        this.electron.ipcRenderer.on('updater:error', err => {
-            this.logger.error(err)
+        this.electron.ipcRenderer.on('updater:error', (_event, err) => {
+            this.logger.warn('Electron updater failed, using GitHub releases', err)
             this.electronUpdaterAvailable = false
         })
 
         this.downloaded = new Promise<boolean>(resolve => {
             this.electron.ipcRenderer.once('updater:update-downloaded', () => resolve(true))
         })
-
-        config.ready$.toPromise().then(() => {
-            if (config.store.enableAutomaticUpdates && this.electronUpdaterAvailable && !process.env.TLINK_DEV) {
-                this.logger.debug('Checking for updates')
-                try {
-                    this.electron.ipcRenderer.send('updater:check-for-updates')
-                } catch (e) {
-                    this.electronUpdaterAvailable = false
-                    this.logger.info('Electron updater unavailable, falling back', e)
-                }
-            }
-        })
     }
 
-    async check (): Promise<boolean> {
-        if (this.electronUpdaterAvailable) {
-            return new Promise((resolve, reject) => {
-                // eslint-disable-next-line @typescript-eslint/init-declarations, prefer-const
-                let cancel
-                const onNoUpdate = () => {
-                    cancel()
-                    resolve(false)
-                }
-                const onUpdate = () => {
-                    cancel()
-                    resolve(this.downloaded)
-                }
-                const onError = (err) => {
-                    cancel()
-                    reject(err)
-                }
-                cancel = () => {
-                    this.electron.ipcRenderer.off('updater:error', onError)
-                    this.electron.ipcRenderer.off('updater:update-not-available', onNoUpdate)
-                    this.electron.ipcRenderer.off('updater:update-available', onUpdate)
-                }
-                this.electron.ipcRenderer.on('updater:error', onError)
-                this.electron.ipcRenderer.on('updater:update-not-available', onNoUpdate)
-                this.electron.ipcRenderer.on('updater:update-available', onUpdate)
-                try {
-                    this.electron.ipcRenderer.send('updater:check-for-updates')
-                } catch (e) {
-                    this.electronUpdaterAvailable = false
-                    this.logger.info('Electron updater unavailable, falling back', e)
-                }
-            })
-
-            this.electron.ipcRenderer.on('updater:update-available', () => {
-                this.logger.info('Update available')
-            })
-
-            this.electron.ipcRenderer.once('updater:update-not-available', () => {
-                this.logger.info('No updates')
-            })
-
-        } else {
-            this.logger.debug('Checking for updates through fallback method.')
-            const response = await axios.get(UPDATES_URL)
-            const data = response.data
-            const version = data.tag_name.substring(1)
-            if (this.electron.app.getVersion() !== version) {
-                this.logger.info('Update available')
-                this.updateURL = data.html_url
-                return true
-            }
-            this.logger.info('No updates')
+    /** Looks for a newer release on GitHub; Update then opens its page. */
+    private async checkLatestRelease (): Promise<boolean> {
+        if (!this.electron.app.isPackaged) {
+            // A dev build's version (app/package.json) isn't a release number.
+            this.logger.info('Not checking for updates in a dev build')
             return false
         }
-        return this.downloaded
-    }
-
-    checkWhatsNew (): { version: string, notes: string } | null {
-        const currentVersion = this.electron.app.getVersion()
-        const lastSeen = this.config.store.lastSeenVersion ?? ''
-        if (lastSeen && lastSeen !== currentVersion) {
-            this.config.store.lastSeenVersion = currentVersion
-            this.config.save()
-            return { version: currentVersion, notes: this.releaseNotes$.value }
+        try {
+            const { data } = await axios.get(LATEST_RELEASE_URL, { timeout: 15000 })
+            const latest = String(data?.tag_name ?? '').replace(/^v/, '')
+            if (!isNewerVersion(latest, this.electron.app.getVersion())) {
+                this.logger.info('No updates')
+                return false
+            }
+            this.logger.info('Update available:', latest)
+            this.updateURL = data.html_url || RELEASES_PAGE_URL
+            this.updateVersion$.next(latest)
+            if (data.body) {
+                this.releaseNotes$.next(data.body)
+            }
+            this.updateAvailable$.next(true)
+            return true
+        } catch (error) {
+            this.logger.warn('Update check failed', error)
+            return false
         }
-        if (!lastSeen) {
-            this.config.store.lastSeenVersion = currentVersion
-            this.config.save()
-        }
-        return null
     }
 
     private async fetchReleaseNotes (): Promise<void> {
         try {
-            const response = await axios.get(UPDATES_URL)
-            const data = response.data
+            const { data } = await axios.get(LATEST_RELEASE_URL, { timeout: 15000 })
             if (data.body) {
                 this.releaseNotes$.next(data.body)
             }
@@ -161,28 +204,6 @@ export class ElectronUpdaterService extends UpdaterService {
             }
         } catch (error) {
             this.logger.debug('Failed to fetch release notes', error)
-        }
-    }
-
-    async update (): Promise<void> {
-        if (!this.electronUpdaterAvailable) {
-            await this.electron.shell.openExternal(this.updateURL)
-        } else {
-            if ((await this.platform.showMessageBox(
-                {
-                    type: 'warning',
-                    message: this.translate.instant('Installing the update will close all tabs and restart Tlink.'),
-                    buttons: [
-                        this.translate.instant('Update'),
-                        this.translate.instant('Cancel'),
-                    ],
-                    defaultId: 0,
-                    cancelId: 1,
-                },
-            )).response === 0) {
-                await this.downloaded
-                this.electron.ipcRenderer.send('updater:quit-and-install')
-            }
         }
     }
 }
