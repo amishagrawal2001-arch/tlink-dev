@@ -12,7 +12,7 @@ import './styles/ai-assistant.scss';
 import { TranslateService } from './i18n';
 
 // Tlink modules
-import TlinkCorePlugin, { AppService, ConfigService, HostAppService, ToolbarButtonProvider, ConfigProvider, CLIHandler } from 'tlink-core';
+import TlinkCorePlugin, { AppService, ConfigService, ToolbarButtonProvider, ConfigProvider, CLIHandler } from 'tlink-core';
 import TlinkTerminalPlugin from 'tlink-terminal';
 import { SettingsTabProvider } from 'tlink-settings';
 
@@ -252,7 +252,6 @@ export default class AiAssistantModule {
         private config: ConfigService,
         private aiService: AiAssistantService,
         private sidebarService: AiSidebarService,
-        hostApp: HostAppService
     ) {
         console.log('[AiAssistantModule] Module initialized');
 
@@ -268,10 +267,6 @@ export default class AiAssistantModule {
                     this.sidebarService.initialize();
                 }, 1000);
             });
-        });
-
-        hostApp.aiAssistantRequest$.subscribe(() => {
-            this.aiService.openChatInterface();
         });
     }
 

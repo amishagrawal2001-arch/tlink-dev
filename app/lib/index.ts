@@ -212,10 +212,6 @@ ipcMain.on('app:open-code-editor-window', () => {
     void application.openCodeEditorWindow()
 })
 
-ipcMain.on('app:open-ai-assistant-window', () => {
-    application.openAIAssistantWindow()
-})
-
 process.on('uncaughtException' as any, err => {
     console.log(err)
     application.broadcast('uncaughtException', err)
