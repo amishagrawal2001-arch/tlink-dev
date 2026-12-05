@@ -63,7 +63,8 @@ export class SplitContainer {
                     i--
                     continue
                 } else if (child.children.length === 1) {
-                    this.children[i] = child.children[0]
+                    const [onlyChild] = child.children
+                    this.children[i] = onlyChild
                 } else if (child.orientation === this.orientation) {
                     const ratio = this.ratios[i]
                     this.children.splice(i, 1)
@@ -268,6 +269,7 @@ export class SplitTabComponent extends BaseTabComponent implements AfterViewInit
     get initialized$ (): Observable<void> { return this.initialized }
 
     /** @hidden */
+    // eslint-disable-next-line @typescript-eslint/max-params -- Angular dependency injection
     constructor (
         private hotkeys: HotkeysService,
         private tabsService: TabsService,
@@ -778,8 +780,8 @@ export class SplitTabComponent extends BaseTabComponent implements AfterViewInit
     private findTabForPoint (clientX: number, clientY: number): BaseTabComponent|null {
         // Get all tabs with their rects, filtering out tabs without valid viewRefs
         const allTabs = this.getAllTabs()
-        const tabsWithRects: Array<{ tab: BaseTabComponent, rect: DOMRect, area: number }> = []
-        
+        const tabsWithRects: { tab: BaseTabComponent, rect: DOMRect, area: number }[] = []
+
         for (const tab of allTabs) {
             // Only include tabs that have a viewRef (are actually rendered)
             if (!this.viewRefs.has(tab)) {
@@ -792,7 +794,7 @@ export class SplitTabComponent extends BaseTabComponent implements AfterViewInit
                     tabsWithRects.push({
                         tab,
                         rect,
-                        area: rect.width * rect.height
+                        area: rect.width * rect.height,
                     })
                 }
             } catch (e) {
@@ -932,7 +934,12 @@ export class SplitTabComponent extends BaseTabComponent implements AfterViewInit
         // Some host views start with a comment node, so attach listeners to all element roots
         const rootElements = ref.rootNodes.filter(node => node instanceof HTMLElement) as HTMLElement[]
         const targets = rootElements.length ? rootElements : [this.viewContainer.element.nativeElement]
-        const focusHandler = (event?: Event) => {
+        const focusHandler = () => {
+            // These listeners outlive a move to another split (drag and drop,
+            // AI Chat moving next to a terminal): only focus the tab while it's here.
+            if (!this.getAllTabs().includes(tab)) {
+                return
+            }
             this.focus(tab)
         }
         for (const el of targets) {
@@ -983,7 +990,7 @@ export class SplitTabComponent extends BaseTabComponent implements AfterViewInit
     }
 
     private isPointerInsideSplit (event: PointerEvent): boolean {
-        const path = event.composedPath ? event.composedPath() : []
+        const path = event.composedPath()
         if (path.includes(this.elementRef.nativeElement)) {
             return true
         }
@@ -1025,6 +1032,7 @@ export class SplitTabComponent extends BaseTabComponent implements AfterViewInit
         })
     }
 
+    // eslint-disable-next-line @typescript-eslint/max-params -- x, y, w, h are one rectangle; every caller passes them apart
     private layoutInternal (root: SplitContainer, x: number, y: number, w: number, h: number) {
         const size = root.orientation === 'v' ? h : w
         const sizes = root.ratios.map(ratio => ratio * size)
@@ -1081,7 +1089,7 @@ export class SplitTabComponent extends BaseTabComponent implements AfterViewInit
             } else {
                 const viewRef = this.viewRefs.get(child)
                 if (viewRef) {
-                    const element = viewRef.rootNodes[0]
+                    const [element] = viewRef.rootNodes
                     element.classList.toggle('child', true)
                     element.classList.toggle('maximized', child === this.maximizedTab)
                     element.classList.toggle('minimized', this.maximizedTab && child !== this.maximizedTab)
