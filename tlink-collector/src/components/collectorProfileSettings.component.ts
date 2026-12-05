@@ -4,10 +4,12 @@ import { ProfileSettingsComponent, NotificationsService } from 'tlink-core'
 import { CollectorProfile } from '../api'
 import { CollectorHistoryRetentionService } from '../services/historyRetention.service'
 import { INFLUX_DEFAULT_HOST, INFLUX_DEFAULT_PORT, influxListenAddress } from '../services/influx.service'
+import { SNMP_DEFAULT_COMMUNITY, SNMP_DEFAULT_PORT } from '../services/snmp.service'
+import { SNMP_SUBTREES } from '../services/snmpNames'
 
 /**
  * New Collector Target dialog. Three tabs today: Source (data source +
- * scrape interval), Mock, Prometheus OR InfluxDB (source-specific
+ * scrape interval), Mock, Prometheus, InfluxDB OR SNMP (source-specific
  * config), and Retention (on-disk history knobs).
  *
  * Only the chosen source's tab shows, so the form doesn't carry inert
@@ -28,6 +30,9 @@ export class CollectorProfileSettingsComponent implements ProfileSettingsCompone
      * the gNMI profile settings panel so the UX reads identically.
      */
     historySize: { totalBytes: number; fileCount: number; oldestDate: string | null } | null = null
+
+    /** Subtree names the SNMP tab's "What to walk" accepts. */
+    readonly subtreeNames = Object.keys(SNMP_SUBTREES).join(', ')
 
     /** Two-step confirmation for Clear (first click flips to "Really?"). */
     clearHistoryConfirming = false
@@ -54,6 +59,10 @@ export class CollectorProfileSettingsComponent implements ProfileSettingsCompone
         if (this.profile.options.source === 'influx') {
             this.profile.options.listenHost ||= INFLUX_DEFAULT_HOST
             this.profile.options.listenPort ||= INFLUX_DEFAULT_PORT
+        }
+        if (this.profile.options.source === 'snmp') {
+            this.profile.options.snmpPort ||= SNMP_DEFAULT_PORT
+            this.profile.options.snmpCommunity ||= SNMP_DEFAULT_COMMUNITY
         }
     }
 

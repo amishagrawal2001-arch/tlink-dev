@@ -3,6 +3,7 @@ import { NewTabParameters, PartialProfile, TranslateService, QuickConnectProfile
 import { CollectorProfileSettingsComponent } from './components/collectorProfileSettings.component'
 import { CollectorSessionTabComponent } from './components/collectorSessionTab.component'
 import { CollectorProfile } from './api'
+import { snmpAgentAddress } from './services/snmp.service'
 
 /**
  * Registers 'collector' as a first-class profile type. Separate from
@@ -32,6 +33,12 @@ export class CollectorProfilesService extends QuickConnectProfileProvider<Collec
             listenHost: '127.0.0.1',
             listenPort: 8186,
             listenToken: null,
+            snmpHost: '',
+            snmpPort: 161,
+            snmpCommunity: 'public',
+            snmpSubtrees: '',
+            snmpMaxRepetitions: 25,
+            snmpTimeoutMs: 3000,
         },
     }
 
@@ -81,6 +88,23 @@ export class CollectorProfilesService extends QuickConnectProfileProvider<Collec
                 isTemplate: true,
                 weight: -1,
             },
+            {
+                id: 'collector:snmp-template',
+                type: 'collector',
+                name: this.translate.instant('SNMP v2c agent'),
+                icon: 'fas fa-network-wired',
+                options: {
+                    source: 'snmp',
+                    scrapeIntervalSec: 30,
+                    snmpHost: '',
+                    snmpPort: 161,
+                    snmpCommunity: 'public',
+                    snmpSubtrees: 'system\nifTable\nifXTable',
+                },
+                isBuiltin: true,
+                isTemplate: true,
+                weight: -1,
+            },
         ]
     }
 
@@ -98,7 +122,8 @@ export class CollectorProfilesService extends QuickConnectProfileProvider<Collec
     /**
      * Description shown in profile lists — mock says "mock (Nx idle)";
      * prometheus says "prom → host"; influx says "influx · listen
-     * host:port". Optimized to be greppable in a long profile list.
+     * host:port"; snmp says "snmp · host:port". Optimized to be
+     * greppable in a long profile list.
      */
     getDescription (profile: PartialProfile<CollectorProfile>): string {
         const src: string = profile.options?.source ?? 'mock'
@@ -112,6 +137,9 @@ export class CollectorProfilesService extends QuickConnectProfileProvider<Collec
         }
         if (src === 'influx') {
             return `influx · listen ${profile.options?.listenHost ?? '127.0.0.1'}:${profile.options?.listenPort ?? 8186}`
+        }
+        if (src === 'snmp' && profile.options) {
+            return `snmp · ${snmpAgentAddress({ options: profile.options as CollectorProfile['options'] })}`
         }
         return src
     }

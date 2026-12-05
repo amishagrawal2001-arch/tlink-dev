@@ -5,6 +5,7 @@ import { CollectorProfile, CollectorSample } from '../api'
 import { CollectorHandle, CollectorMockService } from './mock.service'
 import { PrometheusCollectorService } from './prometheus.service'
 import { InfluxCollectorService } from './influx.service'
+import { SnmpCollectorService } from './snmp.service'
 
 const TEARDOWN_GRACE_MS = 500
 
@@ -59,6 +60,7 @@ export class CollectorTelemetryBroker implements TelemetryBroker {
         private readonly mock: CollectorMockService,
         private readonly prometheus: PrometheusCollectorService,
         private readonly influx: InfluxCollectorService,
+        private readonly snmp: SnmpCollectorService,
     ) { }
 
     observe (ref: TelemetrySourceRef, path: string): Observable<TelemetrySample> {
@@ -159,6 +161,15 @@ export class CollectorTelemetryBroker implements TelemetryBroker {
         }, TEARDOWN_GRACE_MS)
     }
 
+    private startSource (source: CollectorProfile['options']['source'], profile: CollectorProfile): CollectorHandle {
+        switch (source) {
+            case 'mock': return this.mock.start(profile)
+            case 'influx': return this.influx.start(profile)
+            case 'snmp': return this.snmp.start(profile)
+            default: return this.prometheus.start(profile)
+        }
+    }
+
     private async spawn (profileId: string, entry: ScrapeEntry): Promise<void> {
         const list = await this.profiles.getProfiles({ includeBuiltin: true })
         const found = list.find(p => p.id === profileId && p.type === 'collector') as CollectorProfile | undefined
@@ -166,9 +177,7 @@ export class CollectorTelemetryBroker implements TelemetryBroker {
             throw new Error(`Collector profile not found: ${profileId}`)
         }
         const { source } = found.options
-        const handle = source === 'mock'
-            ? this.mock.start(found)
-            : source === 'influx' ? this.influx.start(found) : this.prometheus.start(found)
+        const handle = this.startSource(source, found)
         entry.handle = handle
         handle.on('sample', (s: CollectorSample) => {
             const sample: TelemetrySample = { timestampNs: s.timestampNs, value: s.value, kind: s.kind }
