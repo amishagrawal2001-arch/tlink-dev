@@ -8,6 +8,7 @@ import * as path from 'path'
 import * as url from 'url'
 import { getArtifactSuffix, getExtraResources, isOllamaBundleEnabled } from './bundle-ollama.mjs'
 import { ensureBuiltinPlugins } from './ensure-builtin-plugins.mjs'
+import { updateFeed } from './update-feed.mjs'
 
 const __dirname = url.fileURLToPath(new URL('.', import.meta.url))
 const repoRoot = path.resolve(__dirname, '..')
@@ -81,13 +82,14 @@ builder({
             version: vars.version,
         },
         ...(extraResources ? { extraResources } : {}),
-        publish: process.env.KEYGEN_TOKEN ? [
-            vars.keygenConfig,
-            {
-                provider: 'github',
-                channel: `latest-${process.env.ARCH}`,
-            },
-        ] : undefined,
+        // The update feed installed apps check (see update-feed.mjs).
+        publish: updateFeed({
+            platform: 'win32',
+            arch: process.env.ARCH ?? process.arch,
+            ollama: bundleOllama,
+            keygenConfig: vars.keygenConfig,
+            keygenToken: process.env.KEYGEN_TOKEN,
+        }),
         forceCodeSigning: false,
         win: {
             artifactName: `tlink-Nexterm-\${version}-portable-\${arch}${artifactSuffix}.\${ext}`,

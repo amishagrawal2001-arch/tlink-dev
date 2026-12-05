@@ -64,6 +64,11 @@ jobs:
     - name: AI-assistant plugin tests
       run: yarn --cwd tlink-ai-assistant run test
 
+    # The update feed: each build's app must ask for the update file that
+    # build writes (scripts/update-feed.mjs).
+    - name: Update feed check
+      run: node --test scripts/update-feed.test.mjs
+
   macOS-Build:
     # macos-15 runners are billed at 10× the Linux rate. Tightened to
     # tag pushes ONLY — main-branch pushes no longer trigger macOS
@@ -463,6 +468,7 @@ jobs:
         fail_on_unmatched_files: false
         files: |
           dist/*.AppImage
+          dist/latest*.yml
           dist/*.deb
           dist/*.rpm
           dist/*.pacman
@@ -678,9 +684,12 @@ jobs:
       # doesn't understand `mkdir -p` or `find -exec`.
       shell: bash
       run: |
-        mkdir -p artifact-setup artifact-portable
+        mkdir -p artifact-setup artifact-portable artifact-update
         find dist -maxdepth 1 -name '*-setup-*.exe' -exec mv {} artifact-setup/ \;
         find dist -maxdepth 1 -name '*-portable-*.zip' -exec mv {} artifact-portable/ \;
+        # Update feed (scripts/update-feed.mjs): latest-<arch>[-ollama].yml
+        # and the installers' blockmaps, uploaded with the release.
+        find dist -maxdepth 1 \( -name 'latest*.yml' -o -name '*-setup-*.exe.blockmap' \) -exec mv {} artifact-update/ \;
 
     - uses: actions/upload-artifact@master
       name: Upload installer
@@ -707,5 +716,6 @@ jobs:
         files: |
           artifact-setup/*
           artifact-portable/*
+          artifact-update/*
       env:
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
