@@ -792,6 +792,70 @@
         grid-column: 1 / -1;
     }
 
+    .network-context-card > .network-context-summary {
+        cursor: pointer;
+        list-style: none;
+        position: relative;
+        padding-left: 18px;
+        margin: 0;
+
+        &::-webkit-details-marker {
+            display: none;
+        }
+
+        &:focus-visible {
+            outline: 2px solid var(--chat-accent, #4464ff);
+            outline-offset: 2px;
+            border-radius: 6px;
+        }
+
+        // Chevron sits on the LEFT of the title so the inline Enable switch
+        // can own the right edge of the summary row without overlap.
+        &::before {
+            content: '▸';
+            position: absolute;
+            left: 2px;
+            top: 50%;
+            transform: translateY(-50%);
+            font-size: 12px;
+            color: var(--chat-muted);
+            transition: transform 0.2s ease, color 0.2s ease;
+        }
+
+        .section-heading {
+            margin-bottom: 0;
+        }
+    }
+
+    .network-context-card[open] > .network-context-summary::before {
+        transform: translateY(-50%) rotate(90deg);
+        color: var(--chat-fg);
+    }
+
+    // Layout only — typography/color come from the base's
+    // `.section-heading.with-switch .section-heading-text > span:first-child`
+    // rule, which wins on specificity. We only need to lay out the title
+    // text + inline help icon as one row.
+    .network-context-title {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+    }
+
+    .network-context-help {
+        font-size: 12px;
+        color: var(--chat-muted);
+        cursor: help;
+        text-transform: none;
+        letter-spacing: normal;
+
+        &:hover,
+        &:focus-visible {
+            color: var(--chat-accent, #4464ff);
+            outline: none;
+        }
+    }
+
     // The tab name already labels the pane ("Provider" / "Context" /
     // "Shortcuts"), so the per-card section heading + hint would stack
     // a redundant third title above the first field. Hide it to recover

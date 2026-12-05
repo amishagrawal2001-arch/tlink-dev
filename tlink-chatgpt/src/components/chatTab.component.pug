@@ -532,18 +532,40 @@
                             )
                             label.form-check-label Run allowlisted commands without prompt
                         .form-text Leave off to require confirmation for each command.
-        .settings-card(*ngIf="activeSettingsTab === 'context'")
-            //- Enable moved out of the fields grid and up next to the
-                section title as a switch — one control, one label, instead
-                of an "Enable" column whose only content was an "Enable
-                network assistant" checkbox.
-            .section-heading.with-switch
-                .section-heading-text
-                    span Network Context
-                    span.section-hint Facts about the device you're working on — attached to every prompt
-                label.inline-switch(title='Attach network context to every prompt')
-                    input(type='checkbox', [(ngModel)]='networkForm.enabled', (change)='onNetworkSettingsChange()')
-                    span.inline-switch-slider
+        details.settings-card.network-context-card(
+            *ngIf="activeSettingsTab === 'context'",
+            [open]='networkForm.enabled'
+        )
+            //- Collapsible wrapper keeps the device context fields out of
+                sight until the user cares. Enable stays visible in the
+                summary as an inline switch so they can turn the assistant
+                on without expanding first; [open] follows networkForm.enabled
+                so flipping the switch auto-expands or collapses the section.
+            summary.network-context-summary
+                .section-heading.with-switch
+                    .section-heading-text
+                        span.network-context-title
+                            | Network assistant context
+                            i.fa.fa-question-circle.network-context-help(
+                                tabindex='0',
+                                role='img',
+                                aria-label='About the network assistant context',
+                                title='Device label, OS version, site and role are inlined into every system prompt so the AI knows which device you are working on. Section auto-opens when Enable network assistant is turned on.'
+                            )
+                        span.section-hint Facts about the device you're working on — attached to every prompt
+                    //- stopPropagation so the switch's click doesn't also
+                        toggle the <details> open-state — [open]=networkForm.enabled
+                        already drives that.
+                    label.inline-switch(
+                        title='Attach network context to every prompt',
+                        (click)='$event.stopPropagation()'
+                    )
+                        input(
+                            type='checkbox',
+                            [(ngModel)]='networkForm.enabled',
+                            (change)='onNetworkSettingsChange()'
+                        )
+                        span.inline-switch-slider
             .settings-grid
                 .field
                     label.form-label Vendor
