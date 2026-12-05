@@ -373,6 +373,38 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
         }
     };
 
+    // One-click presets that prefill a full provider config. The flat
+    // list keeps the picker readable; the ordering mirrors the common
+    // on-ramp (free → cheap → quality → local). `baseURL: undefined`
+    // means "use whatever the provider template defaults to", so
+    // changes to the template flow through without a preset edit.
+    readonly quickStartPresets: ReadonlyArray<{
+        id: string;
+        label: string;
+        provider: string;
+        model: string;
+        baseURL?: string;
+        contextWindow?: number;
+        note: string;
+        needsApiKey: boolean;
+    }> = [
+        { id: 'groq-70b',        label: 'Groq — fastest free tier',           provider: 'groq',      model: 'llama-3.3-70b-versatile', contextWindow: 8192,   note: '30 RPM free',          needsApiKey: true  },
+        { id: 'groq-8b',         label: 'Groq — cheapest + instant',          provider: 'groq',      model: 'llama-3.1-8b-instant',    contextWindow: 8192,   note: 'fastest latency',      needsApiKey: true  },
+        { id: 'openai-4o',       label: 'OpenAI GPT-4o',                      provider: 'openai',    model: 'gpt-4o',                  contextWindow: 128000, note: 'general best',         needsApiKey: true  },
+        { id: 'openai-4o-mini',  label: 'OpenAI GPT-4o mini',                 provider: 'openai',    model: 'gpt-4o-mini',             contextWindow: 128000, note: 'cheapest OpenAI chat', needsApiKey: true  },
+        { id: 'claude-sonnet',   label: 'Anthropic Claude Sonnet',            provider: 'anthropic', model: 'claude-sonnet-4-5',       contextWindow: 200000, note: 'agent-mode pick',      needsApiKey: true  },
+        { id: 'claude-opus',     label: 'Anthropic Claude Opus',              provider: 'anthropic', model: 'claude-opus-4',           contextWindow: 200000, note: 'highest quality',      needsApiKey: true  },
+        { id: 'deepseek-chat',   label: 'Deepseek Chat',                      provider: 'minimax',   model: 'deepseek-chat',           contextWindow: 128000, note: 'cheap + capable',      needsApiKey: true  },
+        { id: 'ollama-coder-3b', label: 'Local Ollama (qwen2.5-coder:3b)',    provider: 'ollama',    model: 'qwen2.5-coder:3b',        baseURL: 'http://localhost:11434', contextWindow: 32768, note: 'zero cost, fully local',      needsApiKey: false },
+        { id: 'ollama-llama-8b', label: 'Local Ollama (llama3.1:8b)',         provider: 'ollama',    model: 'llama3.1:8b',             baseURL: 'http://localhost:11434', contextWindow: 32768, note: 'zero cost, stronger reasoning', needsApiKey: false },
+        { id: 'vllm-local',      label: 'Local vLLM',                         provider: 'vllm',      model: '',                        baseURL: 'http://localhost:8000/v1',                       note: 'self-hosted (fill in model)',   needsApiKey: false },
+    ];
+
+    // Bound to the preset dropdown in the template. We clear it right
+    // after applyPreset() so the dropdown falls back to the placeholder
+    // option, and re-picking the same preset still fires (change).
+    selectedPreset: string = '';
+
     constructor(
         private config: ConfigProviderService,
         private logger: LoggerService,
@@ -2268,6 +2300,110 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
      */
     toggleExpand(providerName: string): void {
         this.expandedProvider = this.expandedProvider === providerName ? '' : providerName;
+    }
+
+    /**
+     * Preset dropdown (change) handler. Pulls the id off the native
+     * event (ngModel's two-way binding fires after our handler, so we
+     * can't rely on `this.selectedPreset`), applies, then resets the
+     * dropdown so re-picking the same preset still triggers (change).
+     */
+    onPresetSelect(event: Event): void {
+        const presetId = (event.target as HTMLSelectElement)?.value || '';
+        this.selectedPreset = '';
+        if (!presetId) {
+            return;
+        }
+        this.applyPreset(presetId);
+    }
+
+    /**
+     * Apply a quick-start preset: prefill the matching provider's
+     * non-secret fields (model, baseURL, contextWindow), preserve any
+     * API key the user already set, enable + switch to that provider,
+     * expand its card and toast the user.
+     *
+     * If the current config already matches the preset's model and
+     * baseURL we just select/enable it instead of overwriting — that
+     * way flipping back to a previously-loaded preset keeps its key.
+     */
+    applyPreset(presetId: string): void {
+        const preset = this.quickStartPresets.find(p => p.id === presetId);
+        if (!preset) {
+            return;
+        }
+
+        const providerName = preset.provider;
+        const template = this.getProviderTemplate(providerName);
+        if (!template) {
+            this.toast.error(`Preset ${preset.label}: provider ${providerName} not found`);
+            return;
+        }
+
+        // Resolve defaults from the provider template so we don't
+        // hard-code base URLs the template might change later.
+        const templateDefaults = this.createDefaultConfig(template.fields);
+        const resolvedBaseURL = preset.baseURL ?? templateDefaults.baseURL ?? '';
+        const resolvedContextWindow = preset.contextWindow ?? templateDefaults.contextWindow;
+
+        const existing = this.configs[providerName];
+        const existingApiKey = existing?.apiKey ?? '';
+        const alreadyMatches = !!existing
+            && (existing.model ?? '') === preset.model
+            && (existing.baseURL ?? '') === resolvedBaseURL;
+
+        if (alreadyMatches) {
+            // "Profile already exists for that provider+model" path.
+            // Flip it on and switch to it; don't touch the key.
+            this.configs[providerName] = { ...existing, enabled: true };
+        } else {
+            // Create/overwrite the config with preset values. Keep
+            // the existing API key so users don't lose it when they
+            // swap between presets of the same provider.
+            const profileName = `${template.name} · ${preset.model || 'custom'}`;
+            this.configs[providerName] = {
+                ...(existing || {}),
+                ...templateDefaults,
+                name: providerName,
+                displayName: profileName,
+                model: preset.model,
+                baseURL: resolvedBaseURL,
+                contextWindow: resolvedContextWindow,
+                apiKey: existingApiKey,
+                enabled: true,
+            };
+        }
+
+        this.saveConfig(providerName);
+        this.config.setDefaultProvider(providerName);
+        this.switchProvider.emit(providerName);
+
+        // Expand the card and scroll it into view so the user
+        // sees exactly what was prefilled (and the empty API Key
+        // field they still need to fill in, when applicable).
+        this.expandedProvider = providerName;
+        setTimeout(() => {
+            const el = document.getElementById(`provider-card-${providerName}`);
+            el?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }, 0);
+
+        // Toast tuned to whether the user still has work to do.
+        if (!preset.needsApiKey && providerName === 'ollama') {
+            this.toast.success('Ready — Ollama is local');
+        } else if (!preset.needsApiKey && providerName === 'vllm') {
+            this.toast.info('Preset loaded — enter your vLLM model name below');
+        } else if (alreadyMatches && existingApiKey) {
+            this.toast.success(`${template.name} is active`);
+        } else {
+            this.toast.success('Preset loaded — paste your API key below to finish');
+        }
+
+        this.logger.info('Quick-start preset applied', {
+            presetId: preset.id,
+            provider: providerName,
+            model: preset.model,
+            reused: alreadyMatches,
+        });
     }
 
     /**
