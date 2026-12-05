@@ -16,6 +16,8 @@ import { SFTPPanelComponent } from './components/sftpPanel.component'
 import { SFTPDeleteModalComponent } from './components/sftpDeleteModal.component'
 import { KeyboardInteractiveAuthComponent } from './components/keyboardInteractiveAuthPanel.component'
 import { HostKeyPromptModalComponent } from './components/hostKeyPromptModal.component'
+import { NetworkSnippetsModalComponent } from './components/networkSnippetsModal.component'
+import { HelpModalComponent } from './components/helpModal.component'
 
 import { SSHConfigProvider } from './config'
 import { SSHSettingsTabProvider } from './settings'
@@ -57,6 +59,8 @@ import { SFTPCreateDirectoryModalComponent } from './components/sftpCreateDirect
         SFTPPanelComponent,
         KeyboardInteractiveAuthComponent,
         HostKeyPromptModalComponent,
+        NetworkSnippetsModalComponent,
+        HelpModalComponent,
     ],
 })
 // eslint-disable-next-line @typescript-eslint/no-extraneous-class
@@ -66,3 +70,13 @@ export * from './api'
 export { SFTPFile, SFTPSession } from './session/sftp'
 export { SFTPPanelComponent, SSHTabComponent }
 export { PasswordStorageService } from './services/passwordStorage.service'
+// Network-vendor awareness — re-exported so other transport plugins
+// (telnet, serial) can reuse the same detection + snippet infra
+// without duplicating the platform list / pattern catalog.
+export { NetworkPlatformService, NETWORK_PLATFORMS, NetworkPlatform } from './services/networkPlatform.service'
+export { NetworkSnippet, SnippetPack, NETWORK_SNIPPET_PACKS, getSnippetsForPlatform } from './services/networkSnippets'
+export { NetworkSnippetsModalComponent } from './components/networkSnippetsModal.component'
+// Generic help-modal — reusable across transport plugins. Each
+// plugin defines its own HelpContent and passes it in via the
+// modalRef.componentInstance.content field before showing.
+export { HelpModalComponent, HelpContent, HelpSection, HelpItem } from './components/helpModal.component'

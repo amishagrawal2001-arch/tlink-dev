@@ -1,11 +1,11 @@
-import { ConfigService, HostAppService, Platform, PlatformService } from 'tlink-core';
+import { ConfigService, HostAppService, PlatformService } from 'tlink-core';
 import type { TerminalButtonBarButton } from '../api/interfaces';
 /** @hidden */
 export declare class TerminalSettingsTabComponent {
     config: ConfigService;
     hostApp: HostAppService;
     private platform;
-    Platform: typeof Platform;
+    Platform: any;
     altKeyName: any;
     metaKeyName: any;
     buttonColors: {
@@ -24,4 +24,7 @@ export declare class TerminalSettingsTabComponent {
     addButton(): void;
     removeButton(button: TerminalButtonBarButton): void;
     private normalizeButtons;
+    addHighlightRule(): void;
+    removeHighlightRule(index: number): void;
+    resetHighlightRules(): void;
 }

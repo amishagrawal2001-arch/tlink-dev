@@ -76,6 +76,7 @@ export class AppService {
     get ready$ (): Observable<void> { return this.ready }
 
     /** @hidden */
+    // eslint-disable-next-line @typescript-eslint/max-params -- Angular dependency injection
     private constructor (
         private config: ConfigService,
         private hostApp: HostAppService,
@@ -238,16 +239,16 @@ export class AppService {
             return this.openNewTabRaw(params)
         }
         const tab = this.tabsService.create(params)
-        
+
         // If the active tab is already in a split, add the new tab to that split
-        const activeTab = this.activeTab
+        const { activeTab } = this
         if (activeTab && activeTab.parent instanceof SplitTabComponent) {
             const parentSplit = activeTab.parent
             // Add the new tab relative to the active tab with the specified direction
             parentSplit.addTab(tab, activeTab, direction)
             return tab
         }
-        
+
         // Otherwise, wrap in a new split
         this.wrapAndAddTab(tab)
         return tab
@@ -302,6 +303,17 @@ export class AppService {
             this._activeTab?.emitVisibility(true)
         })
         this.hostWindow.setTitle(this._activeTab?.title)
+    }
+
+    /** Brings a tab forward, whether it's a top-level tab or a pane in a split. */
+    showTab (tab: BaseTabComponent): void {
+        const parent = this.getParentTab(tab)
+        if (parent) {
+            parent.focus(tab)
+            this.selectTab(parent)
+        } else {
+            this.selectTab(tab)
+        }
     }
 
     getParentTab (tab: BaseTabComponent): SplitTabComponent|null {

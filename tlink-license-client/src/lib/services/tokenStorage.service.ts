@@ -1,7 +1,21 @@
 import { Injectable } from '@angular/core'
 
 export const VAULT_SECRET_TYPE_LICENSE = 'tlink:license-tokens'
-export const LICENSE_KEYTAR_SERVICE = 'tlink-license-client'
+const LICENSE_KEYTAR_SERVICE_BASE = 'tlink-license-client'
+
+/**
+ * Keychain service name for the license items. A dev run (TLINK_DEV=1) uses
+ * the isolated NexTerm-dev profile (same condition as app/lib/index.ts), so
+ * it gets its own Keychain items too. Dev and the installed app are signed
+ * differently and macOS ties each item to the signature that last saved it,
+ * so sharing one item made each build lose the other's session.
+ */
+export function licenseKeychainService (env: Record<string, string | undefined>): string {
+    const isolatedDev = env.TLINK_DEV === '1' && env.TLINK_DEV_SEPARATE_PROFILE !== '0'
+    return isolatedDev ? `${LICENSE_KEYTAR_SERVICE_BASE}-dev` : LICENSE_KEYTAR_SERVICE_BASE
+}
+
+export const LICENSE_KEYTAR_SERVICE = licenseKeychainService(typeof process !== 'undefined' ? process.env : {})
 export const LICENSE_KEYTAR_ACCOUNT = 'tokens'
 /** Separate account key for local trial state (independent of token bundle). */
 export const LICENSE_TRIAL_ACCOUNT = 'trial-start'
@@ -120,7 +134,7 @@ export class LicenseTokenStorageService {
             raw = localStorage.getItem(LICENSE_KEYTAR_SERVICE + ':' + LICENSE_KEYTAR_ACCOUNT)
         }
         if (!raw) {return null}
-        let parsed: any
+        let parsed: any = null
         try {
             parsed = JSON.parse(raw)
         } catch {
@@ -155,7 +169,7 @@ export class LicenseTokenStorageService {
             console.warn('[license] stored bundle envelope has unexpected shape — refusing to hydrate')
             return null
         }
-        let expected: string
+        let expected = ''
         try {
             const key = await this.ensureHmacKey()
             expected = this.computeMac(key, JSON.stringify(env.bundle))

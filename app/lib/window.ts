@@ -587,7 +587,13 @@ export class Window {
         })
 
         this.on('updater:check-for-updates', () => {
-            autoUpdater.checkForUpdates().catch(err => {
+            autoUpdater.checkForUpdates().then(result => {
+                // null: the updater is inactive (an unpackaged app) and no
+                // event follows, so the renderer would wait forever.
+                if (!result) {
+                    this.send('updater:error', 'Updater inactive')
+                }
+            }).catch(err => {
                 this.send('updater:error', err)
             })
         })

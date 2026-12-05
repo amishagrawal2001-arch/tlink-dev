@@ -81,7 +81,7 @@ builder({
         },
         ...(extraResources ? { extraResources } : {}),
         linux: {
-            artifactName: `tlink-\${version}-linux-\${arch}${artifactSuffix}.\${ext}`,
+            artifactName: `tlink-Nexterm-\${version}-linux-\${arch}${artifactSuffix}.\${ext}`,
         },
         publish: process.env.KEYGEN_TOKEN ? [
             vars.keygenConfig,

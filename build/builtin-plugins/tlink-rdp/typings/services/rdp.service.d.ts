@@ -33,7 +33,28 @@ export declare class RDPService {
     }>;
     private execWithEnv;
     /**
-     * Launch FreeRDP (xfreerdp) as external executable
+     * Build the xfreerdp argument list for a given profile.
+     * If securityOverride is provided, it replaces the profile's security settings.
+     */
+    private buildFreeRDPArgs;
+    /**
+     * Build environment variables for xfreerdp launch
+     */
+    private buildFreeRDPEnv;
+    /**
+     * Generate a .rdp file and open it with the system's default RDP handler.
+     * On macOS this uses Microsoft Remote Desktop or any other registered handler.
+     * Falls back to this method when FreeRDP is unavailable or fails.
+     */
+    /**
+     * Check if a system RDP handler is available (e.g. Microsoft Remote Desktop on macOS)
+     */
+    hasSystemRDPHandler(): Promise<boolean>;
+    launchRDPFile(profile: RDPProfile, password?: string): Promise<void>;
+    /**
+     * Launch FreeRDP (xfreerdp) as external executable.
+     * If auto-negotiation fails with CONNECT_CANCELLED or AUTHENTICATION_FAILED,
+     * retries with /sec:tls then /sec:rdp before giving up.
      */
     launchFreeRDP(profile: RDPProfile, parentWindow?: string | null, password?: string): Promise<void>;
 }

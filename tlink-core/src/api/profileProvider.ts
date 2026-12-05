@@ -74,6 +74,14 @@ export abstract class ProfileProvider<P extends Profile> {
 
     abstract getNewTabParameters (profile: P): Promise<NewTabParameters<BaseTabComponent>>
 
+    /**
+     * For profiles that keep a single tab per window (AI Chat): the open tab
+     * to bring forward instead of opening another. null opens a new tab.
+     */
+    findOpenTab (profile: PartialProfile<P>): BaseTabComponent|null {
+        return null
+    }
+
     getSuggestedName (profile: PartialProfile<P>): string|null {
         return null
     }

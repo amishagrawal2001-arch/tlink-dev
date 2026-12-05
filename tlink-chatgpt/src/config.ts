@@ -1,4 +1,4 @@
-import { ConfigProvider } from 'tlink-core'
+import { ConfigProvider, Platform } from 'tlink-core'
 
 // Keep this aligned with the AI Sidebar plugin's default (tlink-ai-assistant).
 // Users commonly run both plugins and are confused when each defaults to a
@@ -10,7 +10,19 @@ const DEFAULT_TEMPERATURE = 0.2
 /** @hidden */
 export class ChatGPTConfigProvider extends ConfigProvider {
     defaults = {
+        // Ids kept from the AI Assistant plugin (custom bindings carry over).
+        // Its defaults collided: Ctrl-Shift-E is the profile selector and
+        // Ctrl-Shift-A the terminal's Select all, so those never fired.
+        hotkeys: {
+            'ai-assistant-toggle': ['Ctrl-Shift-O'],
+            'ai-command-generation': ['Ctrl-Shift-G'],
+            'ai-explain-command': ['Ctrl-Shift-X'],
+        },
         chatgpt: {
+            // MCP servers whose tools Agent mode can use (Settings → MCP).
+            mcp: {
+                servers: [],
+            },
             apiKey: '',
             model: DEFAULT_MODEL,
             baseUrl: 'http://localhost:11434/v1',
@@ -19,7 +31,7 @@ export class ChatGPTConfigProvider extends ConfigProvider {
             maxTokens: DEFAULT_MAX_TOKENS,
             agent: {
                 enabled: false,
-                maxRounds: 4,
+                maxRounds: 10,
                 intent: 'auto',
                 autoRunSafeCommands: false,
             },
@@ -28,6 +40,12 @@ export class ChatGPTConfigProvider extends ConfigProvider {
             activityFiltersByProfile: {},
             chatHistoryByProfile: {},
             quickQuestions: [],
+            // Declared so the config proxy persists them (undeclared keys
+            // assigned on the proxy are not written to config.yaml).
+            modelBlacklist: {},
+            maxTokensMigrated: false,
+            historyMigratedToFiles: false,
+            agentRoundsMigrated: false,
             networkAssistant: {
                 enabled: true,
                 vendor: 'juniper',
@@ -44,6 +62,17 @@ export class ChatGPTConfigProvider extends ConfigProvider {
                 redactSensitiveData: false,
                 autoAppendRunbookOutput: false,
                 favoriteQuickActionsByVariant: {},
+            },
+        },
+    }
+
+    platformDefaults = {
+        [Platform.macOS]: {
+            hotkeys: {
+                // ⌘-Shift-E is Switch profile on macOS.
+                'ai-assistant-toggle': ['⌘-Shift-A'],
+                'ai-command-generation': ['⌘-Shift-G'],
+                'ai-explain-command': ['⌘-Shift-X'],
             },
         },
     }

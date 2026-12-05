@@ -137,7 +137,7 @@ export class ProfilesService {
     async duplicateProfileSecrets (source: PartialProfile<Profile>, target: PartialProfile<Profile>): Promise<void> {
         const sourceProfile = this.getConfigProxyForProfile(source)
         const targetProfile = this.getConfigProxyForProfile(target)
-        const provider = this.providerForProfile(sourceProfile) as ProfileProvider<Profile>|null
+        const provider = this.providerForProfile(sourceProfile)
         if (!provider?.duplicateProfile) {
             return
         }
@@ -204,6 +204,13 @@ export class ProfilesService {
     }
 
     async openNewTabForProfile <P extends Profile> (profile: PartialProfile<P>, direction: SplitDirection = 'r', inputs?: Record<string, any>): Promise<BaseTabComponent|null> {
+        // A profile that keeps one tab per window (AI Chat) brings that tab
+        // forward. Not a new session, so it's not behind the license gate.
+        const openTab = this.findOpenTabForProfile(profile)
+        if (openTab) {
+            this.app.showTab(openTab)
+            return openTab
+        }
         // Soft gate on every non-active license state: expired (trial /
         // paid lapsed), invalid (SEAT_REVOKED, DEVICE_LIMIT_REACHED, …),
         // and unauthenticated (sign-out AND the expired-offline-code
@@ -229,6 +236,11 @@ export class ProfilesService {
             return this.app.openNewTab(params, direction)
         }
         return null
+    }
+
+    /** The open tab this profile reuses instead of opening another (see ProfileProvider.findOpenTab). */
+    findOpenTabForProfile <P extends Profile> (profile: PartialProfile<P>): BaseTabComponent|null {
+        return this.providerForProfile(profile)?.findOpenTab(profile) ?? null
     }
 
     async newTabParametersForProfile <P extends Profile> (profile: PartialProfile<P>): Promise<NewTabParameters<BaseTabComponent>|null> {
@@ -368,9 +380,9 @@ export class ProfilesService {
                     }
                 })
 
-                await this.selector.show(this.translate.instant('Select profile or enter an address'), options).catch(() => reject())
+                await this.selector.show(this.translate.instant('Select profile or enter an address'), options).catch(() => reject(new Error('Profile selection cancelled')))
             } catch (err) {
-                reject(err)
+                reject(err instanceof Error ? err : new Error(String(err)))
             }
         })
     }
@@ -487,8 +499,8 @@ export class ProfilesService {
                     let group: PartialProfileGroup<ProfileGroup> | undefined = builtInGroups.find(g => g.id === slugify(profile.group ?? 'built-in'))
                     if (!group) {
                         group = {
-                            id: `${slugify(profile.group!)}`,
-                            name: `${profile.group!}`,
+                            id: slugify(profile.group!),
+                            name: profile.group!,
                             editable: false,
                             profiles: [],
                         }

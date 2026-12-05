@@ -9,6 +9,14 @@ export class TelnetHotkeyProvider extends HotkeyProvider {
             id: 'restart-telnet-session',
             name: this.translate.instant('Restart current Telnet session'),
         },
+        {
+            id: 'telnet-snippets',
+            name: this.translate.instant('Open network-vendor snippet picker (Telnet)'),
+        },
+        {
+            id: 'telnet-help',
+            name: this.translate.instant('Open Telnet tab help'),
+        },
     ]
 
     constructor (private translate: TranslateService) { super() }

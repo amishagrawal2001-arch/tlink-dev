@@ -14,22 +14,6 @@ import { Marked } from 'marked'
  */
 const markedInstance = new Marked({ gfm: true, breaks: true })
 
-/**
- * Markdown rendering for the chat tab's assistant messages.
- *
- * Caller must sanitize. Chat-tab uses `DomSanitizer.bypassSecurityTrustHtml`
- * because marked's output already escapes user-typed code inside fenced
- * blocks; the residual risk is embedded `<script>` tags in plain
- * markdown prose which marked doesn't strip - an attacker who can make
- * the AI emit a script tag has bigger problems.
- *
- * Code blocks are wrapped in `.code-block-wrapper` with an inline action
- * toolbar (Copy / Run). The toolbar is plain HTML with
- * `data-chat-action` attributes; the chat tab component listens via a
- * single delegated click handler on `.assistant-prose`, so re-renders
- * during streaming do not require any DOM post-processing.
- */
-
 // Shell-ish languages for which a "Run in terminal" button is offered.
 // Anything else only gets Copy, because sending Python/JS source to a
 // terminal does nothing useful.
@@ -37,6 +21,9 @@ const SHELL_LANGS = new Set([
     'bash', 'sh', 'shell', 'zsh', 'console', 'terminal', 'cmd', 'command',
     'powershell', 'ps', 'ps1', 'pwsh',
 ])
+
+// eslint-disable-next-line no-control-regex
+const SCHEME_NOISE = /[\x00-\x20\x7f-\x9f]/g
 
 function escapeHtml (s: string): string {
     return s
@@ -46,22 +33,63 @@ function escapeHtml (s: string): string {
 }
 
 function escapeAttr (s: string): string {
-    return s.replace(/"/g, '&quot;')
+    return escapeHtml(s).replace(/"/g, '&quot;').replace(/'/g, '&#39;')
 }
+
+/** Only these schemes become clickable; the chat tab opens them externally. */
+export function isSafeChatLinkHref (href: string | null | undefined): boolean {
+    if (!href) {
+        return false
+    }
+    // Browsers ignore control chars and whitespace inside a scheme (`java\tscript:`).
+    return /^(https?:|mailto:)/.test(href.replace(SCHEME_NOISE, '').toLowerCase())
+}
+
+/*
+ * The output is rendered with bypassSecurityTrustHtml in a window that has
+ * Node integration, so HTML injected by the model — or by device text it
+ * quotes, or a hostile endpoint — would run with full Node access. Raw HTML
+ * is therefore rendered as visible text, and only safe link schemes survive.
+ * Images become plain links: auto-loading a model-chosen URL can exfiltrate
+ * context in its query string.
+ */
+markedInstance.use({
+    renderer: {
+        html (token) {
+            return escapeHtml(token.text)
+        },
+        link (token) {
+            if (isSafeChatLinkHref(token.href)) {
+                return false
+            }
+            return this.parser.parseInline(token.tokens)
+        },
+        image (token) {
+            if (!isSafeChatLinkHref(token.href)) {
+                return escapeHtml(token.text)
+            }
+            return `<a href="${escapeAttr(token.href)}">${escapeHtml(token.text || token.href)}</a>`
+        },
+    },
+})
 
 function wrapCodeBlocks (html: string): string {
     // Open: <pre><code[class="language-xxx"]>  ->
     //   <div class="code-block-wrapper" data-lang="xxx">
     //       <div class="code-block-actions">...buttons...</div>
     //       <pre><code...>
+    // Any language string must match here (e.g. `c#`), otherwise the
+    // close-tag rewrite below leaves an unbalanced `</div>`.
     const opened = html.replace(
-        /(<pre>)(<code(?:\s+class="(language-[\w+-]+)")?>)/g,
+        /(<pre>)(<code(?:\s+class="language-([^"]*)")?>)/g,
         // eslint-disable-next-line @typescript-eslint/max-params
-        (_m, pre, codeOpen, langClass) => {
-            const lang = (langClass ?? '').replace(/^language-/, '') || 'text'
+        (_m, pre, codeOpen, langAttr) => {
+            // marked already HTML-escapes the language inside the class
+            // attribute, so it is reused verbatim (re-escaping would double-encode).
+            const lang = langAttr || 'text'
             const runnable = SHELL_LANGS.has(lang.toLowerCase())
             return (
-                `<div class="code-block-wrapper" data-lang="${escapeAttr(lang)}">`
+                `<div class="code-block-wrapper" data-lang="${lang}">`
                 + '<div class="code-block-actions">'
                 + '<button type="button" class="code-block-btn" data-chat-action="copy" title="Copy">Copy</button>'
                 + (runnable
@@ -76,6 +104,18 @@ function wrapCodeBlocks (html: string): string {
     return opened.replace(/<\/code><\/pre>/g, '</code></pre></div>')
 }
 
+/**
+ * Markdown rendering for the chat tab's assistant messages.
+ *
+ * Output is safe to pass to bypassSecurityTrustHtml: raw HTML is escaped,
+ * links are restricted to http(s)/mailto, and code is escaped by marked.
+ *
+ * Code blocks are wrapped in `.code-block-wrapper` with an inline action
+ * toolbar (Copy / Run). The toolbar is plain HTML with
+ * `data-chat-action` attributes; the chat tab component listens via a
+ * single delegated click handler on `.assistant-prose`, so re-renders
+ * during streaming do not require any DOM post-processing.
+ */
 export function renderChatMarkdown (markdown: string): string {
     if (!markdown) { return '' }
     try {

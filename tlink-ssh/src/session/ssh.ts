@@ -279,7 +279,7 @@ export class SSHSession {
             this.logger.debug(`No saved password found for ${this.authUsername}@${this.profile.options.host}:${this.profile.options.port ?? 22}`)
             return
         }
-        
+
         this.logger.debug(`Found saved password for ${this.authUsername}@${this.profile.options.host}:${this.profile.options.port ?? 22}`)
 
         if (!this.profile.options.auth || this.profile.options.auth === 'password') {
@@ -341,7 +341,7 @@ export class SSHSession {
     private promptForPassword (): Promise<{ value: string, remember: boolean }|null> {
         if (this.passwordPromptPromise) {
             // If there's already a pending prompt, check if it should be aborted
-            if (this.authAborted) {
+            if (this.isAuthAborted()) {
                 // Cancel the existing promise and return null
                 this.activePasswordModal?.dismiss?.('aborted')
                 this.passwordPromptPromise = null
@@ -350,7 +350,7 @@ export class SSHSession {
             }
             return this.passwordPromptPromise
         }
-        if (this.authAborted) {
+        if (this.isAuthAborted()) {
             return Promise.resolve(null)
         }
         // Note: passwordPrompted is now set in the caller before calling this method
@@ -362,6 +362,7 @@ export class SSHSession {
             modal.componentInstance.prompt = `Password for ${this.profile.options.host}`
             modal.componentInstance.secondaryPrompt = 'Username'
             modal.componentInstance.secondaryPlaceholder = 'Username'
+            // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- options.user is unset on quick-connect profiles
             modal.componentInstance.secondaryValue = this.authUsername ?? this.profile.options.user ?? ''
             modal.componentInstance.focusSecondary = !this.authUsername || this.authUsername === 'root'
         } else {
@@ -373,7 +374,7 @@ export class SSHSession {
         this.passwordPromptPromise = modal.result
             .then(res => {
                 // Check authAborted after modal resolves
-                if (this.authAborted) {
+                if (this.isAuthAborted()) {
                     return null
                 }
                 // If user cancelled (res is null), mark as aborted to prevent retries
@@ -416,19 +417,23 @@ export class SSHSession {
         if (!this.shouldRememberProfile || this.profile.id) {
             return
         }
+        // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- quick-connect profiles may lack fields
         const host = this.profile.options.host?.trim()
         const username = (this.authUsername ?? '').trim()
         if (!host || !username) {
             return
         }
         const port = this.profile.options.port ?? 22
+        // eslint-disable-next-line @typescript-eslint/prefer-nullish-coalescing, @typescript-eslint/no-unnecessary-condition -- an empty saved password falls back to the profile's
         const rememberedPassword = this.savedPassword || this.profile.options?.password
         try {
             const existingProfiles = await this.profilesService.getProfiles({ includeBuiltin: false, clone: true })
             const existing = existingProfiles.find(p =>
                 p.type === 'ssh' &&
                 p.options?.host?.trim() === host &&
+                // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- stored profiles may lack options
                 (p.options?.port ?? 22) === port &&
+                // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- stored profiles may lack options
                 p.options?.user?.trim() === username,
             )
             if (existing) {
@@ -447,6 +452,7 @@ export class SSHSession {
                     host,
                     port,
                     user: username,
+                    // eslint-disable-next-line @typescript-eslint/prefer-nullish-coalescing -- '' means no password
                     password: rememberedPassword || undefined,
                 },
             }
@@ -513,6 +519,7 @@ export class SSHSession {
         try {
             return await Promise.race([openPromise, timeoutPromise])
         } catch (error) {
+            // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- set inside openPromise, which TypeScript can't see
             if (channel) {
                 await (channel as any).close?.().catch(() => null)
                 await (channel as any).reject?.().catch(() => null)
@@ -524,7 +531,7 @@ export class SSHSession {
     async start (): Promise<void> {
         await this.init()
 
-        if (this.authAborted) {
+        if (this.isAuthAborted()) {
             return
         }
 
@@ -567,7 +574,7 @@ export class SSHSession {
             transport = await russh.SshTransport.newSocket(`${this.profile.options.host.trim()}:${this.profile.options.port ?? 22}`)
         }
 
-        if (this.authAborted) {
+        if (this.isAuthAborted()) {
             return
         }
 
@@ -579,13 +586,13 @@ export class SSHSession {
         this.ssh = await russh.SSHClient.connect(
             transport,
             async key => {
-                if (this.authAborted) {
+                if (this.isAuthAborted()) {
                     return false
                 }
                 if (!await this.verifyHostKey(key)) {
                     return false
                 }
-                if (this.authAborted) {
+                if (this.isAuthAborted()) {
                     return false
                 }
                 this.logger.info('Host key verified')
@@ -610,7 +617,7 @@ export class SSHSession {
 
         this.emitServiceMessage(colors.bgBlue.black(' 2/4 ') + ` Key exchange complete (${Date.now() - t1}ms)`)
 
-        if (this.authAborted) {
+        if (this.isAuthAborted()) {
             this.safeDisconnect()
             return
         }
@@ -634,14 +641,14 @@ export class SSHSession {
 
         // Authentication
 
-        if (this.authAborted) {
+        if (this.isAuthAborted()) {
             this.safeDisconnect()
             return
         }
 
         this.authUsername ??= this.profile.options.user
         if (!this.authUsername) {
-            if (this.authAborted) {
+            if (this.isAuthAborted()) {
                 this.safeDisconnect()
                 return
             }
@@ -653,7 +660,7 @@ export class SSHSession {
             } catch {
                 this.authUsername = 'root'
             }
-            if (this.authAborted) {
+            if (this.isAuthAborted()) {
                 this.safeDisconnect()
                 return
             }
@@ -668,7 +675,7 @@ export class SSHSession {
             }
         }
 
-        if (this.authAborted) {
+        if (this.isAuthAborted()) {
             this.safeDisconnect()
             return
         }
@@ -680,7 +687,7 @@ export class SSHSession {
                 // Pre-prompt credentials so we don't auth with a default username first
                 this.passwordPrompted = true
                 const promptResult = await this.promptForPassword()
-                if (this.authAborted || !promptResult) {
+                if (this.isAuthAborted() || !promptResult) {
                     this.safeDisconnect()
                     return
                 }
@@ -697,7 +704,7 @@ export class SSHSession {
 
         await this.populateStoredPasswordsForResolvedUsername()
 
-        if (this.authAborted) {
+        if (this.isAuthAborted()) {
             this.safeDisconnect()
             return
         }
@@ -742,6 +749,7 @@ export class SSHSession {
                 return
             }
 
+            // eslint-disable-next-line @typescript-eslint/init-declarations
             let channel: russh.Channel
             try {
                 channel = await this.ssh.activateChannel(event.channel)
@@ -781,6 +789,7 @@ export class SSHSession {
                 return
             }
 
+            // eslint-disable-next-line @typescript-eslint/init-declarations
             let channel: russh.Channel
             try {
                 channel = await this.ssh.activateChannel(event.channel)
@@ -823,6 +832,7 @@ export class SSHSession {
                 return
             }
 
+            // eslint-disable-next-line @typescript-eslint/init-declarations
             let channel: russh.Channel
             try {
                 channel = await this.ssh.activateChannel(newChannel)
@@ -923,7 +933,7 @@ export class SSHSession {
         if (this.prePromptedPassword) {
             const result = await this.ssh.authenticateWithPassword(this.authUsername, this.prePromptedPassword)
             this.prePromptedPassword = null
-            if (this.authAborted) {
+            if (this.isAuthAborted()) {
                 return null
             }
             if (result instanceof russh.AuthenticatedSSHClient) {
@@ -931,12 +941,12 @@ export class SSHSession {
             }
             authDiagnostics.push('password (pre-prompted): server rejected')
             maybeSetRemainingMethods(result)
-            if (!this.authAborted) {
+            if (!this.isAuthAborted()) {
                 this.passwordPrompted = false
             }
         } else {
             const noneResult = await this.ssh.authenticateNone(this.authUsername)
-            if (this.authAborted) {
+            if (this.isAuthAborted()) {
                 return null
             }
             if (noneResult instanceof russh.AuthenticatedSSHClient) {
@@ -947,7 +957,7 @@ export class SSHSession {
         }
 
         while (true) {
-            if (this.authAborted) {
+            if (this.isAuthAborted()) {
                 return null
             }
             const m = methodsLeft
@@ -962,7 +972,7 @@ export class SSHSession {
                         }
                     }
                 }
-                if (!this.authAborted && authDiagnostics.length > 0) {
+                if (!this.isAuthAborted() && authDiagnostics.length > 0) {
                     this.emitServiceMessage(colors.bgRed.black(' Auth ') + ' Authentication failed. Methods attempted:')
                     for (const diag of authDiagnostics) {
                         this.emitServiceMessage(colors.dim('  \u2192 ') + diag)
@@ -977,12 +987,12 @@ export class SSHSession {
             remainingMethods = remainingMethods.filter(x => x !== method)
 
             if (method.type === 'saved-password') {
-                if (this.authAborted) {
+                if (this.isAuthAborted()) {
                     return null
                 }
                 this.emitServiceMessage(this.translate.instant('Using saved password'))
                 const result = await this.ssh.authenticateWithPassword(this.authUsername, method.password)
-                if (this.authAborted) {
+                if (this.isAuthAborted()) {
                     return null
                 }
                 if (result instanceof russh.AuthenticatedSSHClient) {
@@ -993,7 +1003,7 @@ export class SSHSession {
             }
             if (method.type === 'prompt-password') {
                 // If we've already prompted or aborted, skip password authentication
-                if (this.passwordPrompted || this.authAborted) {
+                if (this.passwordPrompted || this.isAuthAborted()) {
                     authDiagnostics.push('password (prompt): skipped, already prompted')
                     continue
                 }
@@ -1001,13 +1011,14 @@ export class SSHSession {
                 this.passwordPrompted = true
                 const promptResult = await this.promptForPassword()
                 // Check authAborted immediately after prompt returns
-                if (this.authAborted) {
+                if (this.isAuthAborted()) {
                     return null
                 }
                 if (promptResult) {
                     if (promptResult.remember) {
                         this.savedPassword = promptResult.value
                         this.shouldRememberProfile = true
+                        // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- the prompt may have set authUsername
                         this.passwordStorage.savePassword(this.profile, promptResult.value, this.authUsername ?? undefined).catch(e => {
                             this.logger.warn('Failed to eagerly save password', e)
                         })
@@ -1020,7 +1031,7 @@ export class SSHSession {
                     maybeSetRemainingMethods(result)
                     // If authentication failed, reset passwordPrompted to allow retry with new password
                     // But only if auth wasn't aborted
-                    if (!this.authAborted) {
+                    if (!this.isAuthAborted()) {
                         this.passwordPrompted = false
                     }
                 } else {
@@ -1029,24 +1040,22 @@ export class SSHSession {
                     // Remove password methods from remaining methods to prevent retries
                     remainingMethods = remainingMethods.filter(x => x.type !== 'prompt-password' && x.type !== 'saved-password')
                     // Disconnect SSH to stop any ongoing authentication attempts
-                    if (this.ssh) {
-                        this.safeDisconnect()
-                    }
+                    this.safeDisconnect()
                     return null
                 }
             }
             if (method.type === 'publickey') {
-                if (this.authAborted) {
+                if (this.isAuthAborted()) {
                     return null
                 }
                 try {
                     const key = await this.loadPrivateKey(method.name, method.contents)
-                    if (this.authAborted) {
+                    if (this.isAuthAborted()) {
                         return null
                     }
                     this.emitServiceMessage(`Trying private key: ${method.name}`)
                     const result = await this.ssh.authenticateWithKeyPair(this.authUsername, key, null)
-                    if (this.authAborted) {
+                    if (this.isAuthAborted()) {
                         return null
                     }
                     if (result instanceof russh.AuthenticatedSSHClient) {
@@ -1055,7 +1064,7 @@ export class SSHSession {
                     authDiagnostics.push(`publickey: server rejected key ${method.name}`)
                     maybeSetRemainingMethods(result)
                 } catch (e) {
-                    if (this.authAborted) {
+                    if (this.isAuthAborted()) {
                         return null
                     }
                     authDiagnostics.push(`publickey: failed to load ${method.name}: ${e}`)
@@ -1064,7 +1073,7 @@ export class SSHSession {
                 }
             }
             if (method.type === 'keyboard-interactive') {
-                if ((this.passwordPrompted || this.authAborted) && !method.savedPassword) {
+                if ((this.passwordPrompted || this.isAuthAborted()) && !method.savedPassword) {
                     // Avoid double-prompting the user if we've already shown a password dialog
                     authDiagnostics.push('keyboard-interactive: skipped, already prompted')
                     continue
@@ -1110,7 +1119,7 @@ export class SSHSession {
                         if (shouldPromptUser) {
                             this.emitKeyboardInteractivePrompt(prompt)
                         } else {
-                            responses = prompt.responses
+                            ({ responses } = prompt)
                         }
 
                         try {
@@ -1118,7 +1127,7 @@ export class SSHSession {
                                 // eslint-disable-next-line @typescript-eslint/await-thenable
                                 responses = await prompt.promise
                                 // Check authAborted after prompt resolves
-                                if (this.authAborted) {
+                                if (this.isAuthAborted()) {
                                     return null
                                 }
                             }
@@ -1127,13 +1136,13 @@ export class SSHSession {
                         }
                     }
 
-                    if (this.authAborted) {
+                    if (this.isAuthAborted()) {
                         return null
                     }
 
                     state = await this.ssh.continueKeyboardInteractiveAuthentication(responses)
-                    
-                    if (this.authAborted) {
+
+                    if (this.isAuthAborted()) {
                         return null
                     }
 
@@ -1146,12 +1155,12 @@ export class SSHSession {
                 }
             }
             if (method.type === 'agent') {
-                if (this.authAborted) {
+                if (this.isAuthAborted()) {
                     return null
                 }
                 try {
                     const result = await this.ssh.authenticateWithAgent(this.authUsername, method)
-                    if (this.authAborted) {
+                    if (this.isAuthAborted()) {
                         return null
                     }
                     if (result instanceof russh.AuthenticatedSSHClient) {
@@ -1160,7 +1169,7 @@ export class SSHSession {
                     authDiagnostics.push('agent: server rejected')
                     maybeSetRemainingMethods(result)
                 } catch (e) {
-                    if (this.authAborted) {
+                    if (this.isAuthAborted()) {
                         return null
                     }
                     authDiagnostics.push(`agent: ${e}`)
@@ -1174,6 +1183,7 @@ export class SSHSession {
 
     async addPortForward (fw: ForwardedPort): Promise<void> {
         if (fw.type === PortForwardType.Local || fw.type === PortForwardType.Dynamic) {
+            // eslint-disable-next-line @typescript-eslint/max-params -- the listener API's callback signature
             await fw.startLocalListener(async (accept, reject, sourceAddress, sourcePort, targetAddress, targetPort) => {
                 this.logger.info(`New connection on ${fw}`)
                 if (!(this.ssh instanceof russh.AuthenticatedSSHClient) || this.destroyed) {
@@ -1181,18 +1191,25 @@ export class SSHSession {
                     reject()
                     return
                 }
-                const channel = await this.ssh.activateChannel(await this.ssh.openTCPForwardChannel({
-                    addressToConnectTo: targetAddress,
-                    portToConnectTo: targetPort,
-                    originatorAddress: sourceAddress ?? '127.0.0.1',
-                    originatorPort: sourcePort ?? 0,
-                }).catch(err => {
+                // eslint-disable-next-line @typescript-eslint/init-declarations
+                let channel: russh.Channel
+                try {
+                    channel = await this.ssh.activateChannel(await this.ssh.openTCPForwardChannel({
+                        addressToConnectTo: targetAddress,
+                        portToConnectTo: targetPort,
+                        originatorAddress: sourceAddress ?? '127.0.0.1',
+                        originatorPort: sourcePort ?? 0,
+                    }))
+                } catch (err) {
+                    // Reported here; nothing awaits this listener callback, so
+                    // rethrowing only produced an unhandled rejection.
+                    // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- may change while the channel opens
                     if (!this.destroyed) {
                         this.emitServiceMessage(colors.bgRed.black(' X ') + ` Remote has rejected the forwarded connection to ${targetAddress}:${targetPort} via ${fw}: ${err}`)
                     }
                     reject()
-                    throw err
-                }))
+                    return
+                }
                 const socket = accept()
                 channel.data$.subscribe(data => socket.write(data))
                 socket.on('data', data => channel.write(Uint8Array.from(data)))
@@ -1237,9 +1254,20 @@ export class SSHSession {
         this.emitServiceMessage(`Stopped forwarding ${fw}`)
     }
 
+    /**
+     * The cancel handlers set authAborted while auth awaits a prompt or the
+     * server; reading it through a method keeps TypeScript from narrowing
+     * `this.authAborted` to false after an earlier check.
+     */
+    private isAuthAborted (): boolean {
+        return this.authAborted
+    }
+
     private safeDisconnect (): void {
         try {
+            // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- called before the client connects too
             const p = this.ssh?.disconnect()
+            // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition, @typescript-eslint/no-misused-promises -- disconnect() may return nothing
             if (p && typeof p.catch === 'function') {
                 p.catch(() => { /* already disconnected */ })
             }

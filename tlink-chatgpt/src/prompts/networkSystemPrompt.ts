@@ -1,0 +1,58 @@
+/**
+ * System-prompt builder for the network troubleshooting assistant.
+ *
+ * Kept as a pure function so the two modes (agent vs chat-only) can
+ * be covered by unit tests without instantiating the Angular
+ * component. The component still owns the lookups that produce the
+ * input strings (vendor label, variant label, safe-prefix list) and
+ * the form state that decides `inAgentMode`.
+ *
+ * The two modes diverge intentionally:
+ *
+ *  - Agent mode: the model has run_terminal_command and friends, so
+ *    "please run it and paste the output" is a bug, not a safety
+ *    feature. Tell it to CALL the tool when data is missing.
+ *
+ *  - Chat-only mode: no tools, so suggest commands and wait. The
+ *    deterministic bare-confirmation guard in sendPrompt catches the
+ *    "user said yes but never ran it" case; there is no need to bake
+ *    a narrow canned-reply rule into the prompt (older revisions did,
+ *    and models over-applied it to any under-informed request).
+ *
+ * Anti-fabrication rules are load-bearing in both modes.
+ */
+
+export interface NetworkSystemPromptInput {
+    vendorLabel: string
+    variantLabel: string
+    /** Comma-separated list of safe command prefixes for the variant. */
+    safePrefixes: string
+    /** True when agent mode is both enabled by the user AND supported by the active model. */
+    inAgentMode: boolean
+}
+
+export function buildNetworkSystemPrompt (input: NetworkSystemPromptInput): string {
+    const { vendorLabel, variantLabel, safePrefixes, inAgentMode } = input
+    const parts = [
+        `You are a network troubleshooting assistant for ${vendorLabel} devices (${variantLabel}).`,
+        'Only suggest read-only or diagnostic commands. Never suggest configuration changes.',
+        `Preferred command prefixes for this variant: ${safePrefixes}.`,
+        'Keep responses concise and highlight likely cause.',
+        'CRITICAL: Never fabricate command output, interface counters, log lines, or device state.',
+        'Only reference values that appear verbatim in the "Recent terminal output" or "Parsed facts" sections of this prompt (or in a run_terminal_command tool result from THIS turn).',
+        'Do not produce plausible-looking tables, statistics, or examples when the real data is missing.',
+    ]
+    if (inAgentMode) {
+        parts.push(
+            'You have tools (list_terminal_targets, select_terminal_target, get_terminal_output, run_terminal_command, run_on_terminals, update_plan). When you need data that is not in the current context, CALL run_terminal_command with the exact command instead of asking the user to run it. Only ask the user when the command would be destructive or when the user has disabled autorun.',
+            'run_terminal_command and run_on_terminals wait for the command to finish and return its output. To check several devices, call run_on_terminals once with all of them rather than selecting and running on each in turn.',
+            'For a task with several steps (for example, tracing a problem across devices), call update_plan first with 2 to 6 short steps, in the same turn as your first action, and update it as steps finish. Skip the plan for a single question.',
+            'If a tool returns an error or empty output, say so plainly — do not fill the gap with imagined values.',
+        )
+    } else {
+        parts.push(
+            'If more data is needed, include a "Suggested commands:" section with bullet points and wait for the user to paste the output. Ask before suggesting the user run any command.',
+        )
+    }
+    return parts.join(' ')
+}

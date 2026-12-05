@@ -81,12 +81,24 @@ export declare class TerminalConfigProvider extends ConfigProvider {
             minimumContrastRatio: number;
             trimWhitespaceOnPaste: boolean;
             commandWindowBottomVisible: boolean;
+            outputAnalyzer: {
+                enabled: boolean;
+                throttleMs: number;
+                patterns: import("./features/outputAnalyzerPatterns").OutputAnalyzerPattern[];
+            };
+            sessionRecording: {
+                enabled: boolean;
+                directory: string;
+            };
         };
     };
     platformDefaults: {
-        macOS: {
+        [x: number]: {
             terminal: {
                 font: string;
+                rightClick?: undefined;
+                pasteOnMiddleClick?: undefined;
+                copyOnSelect?: undefined;
             };
             hotkeys: {
                 'ctrl-c': string[];
@@ -115,8 +127,7 @@ export declare class TerminalConfigProvider extends ConfigProvider {
                 'scroll-page-down': string[];
                 'scroll-to-bottom': string[];
             };
-        };
-        Windows: {
+        } | {
             terminal: {
                 font: string;
                 rightClick: string;
@@ -150,11 +161,12 @@ export declare class TerminalConfigProvider extends ConfigProvider {
                 'scroll-page-down': string[];
                 'scroll-to-bottom': string[];
             };
-        };
-        Linux: {
+        } | {
             terminal: {
                 font: string;
                 pasteOnMiddleClick: boolean;
+                rightClick?: undefined;
+                copyOnSelect?: undefined;
             };
             hotkeys: {
                 'ctrl-c': string[];

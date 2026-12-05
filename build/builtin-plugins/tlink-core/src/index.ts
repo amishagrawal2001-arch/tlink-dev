@@ -59,6 +59,8 @@ import { BookmarksPanelComponent } from './components/bookmarksPanel.component'
 import { BookmarkEditModalComponent } from './components/bookmarkEditModal.component'
 import { CodeEditorTabComponent } from './components/codeEditorTab.component'
 // import { CodeEditorRecoveryProvider } from './codeEditorRecoveryProvider' // Tlink Studio - deactivated
+import { TlinkLicenseModule } from '../../tlink-license-client/src/lib/tlink-license.module'
+import { OFFLINE_PUBLIC_KEY } from './offline-public-key'
 
 export function TranslateMessageFormatCompilerFactory (): TranslateMessageFormatCompiler {
     return new TranslateMessageFormatCompiler()
@@ -148,6 +150,16 @@ const PROVIDERS = [
         FormsModule,
         NgbModule,
         DragDropModule,
+        TlinkLicenseModule.forRoot({
+            productCode: 'tyllink_terminal',
+            appName: 'NexTerm',
+            appVersion: '1.0.1',
+            serverUrl: 'http://localhost:4000',
+            purchaseUrl: 'https://nexterm.io/buy',
+            splashDurationMs: 2000,
+            gracePeriodHours: 48,
+            offlinePublicKey: OFFLINE_PUBLIC_KEY,
+        }),
         TranslateModule.forRoot({
             defaultLanguage: 'en',
             compiler: {

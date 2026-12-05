@@ -101,6 +101,7 @@ export class TabManagementContextMenu extends TabContextMenuItemProvider {
 export class CommonOptionsContextMenu extends TabContextMenuItemProvider {
     weight = -1
 
+    // eslint-disable-next-line @typescript-eslint/max-params -- Angular dependency injection
     constructor (
         private app: AppService,
         private ngbModal: NgbModal,
@@ -276,6 +277,7 @@ export class TaskCompletionContextMenu extends TabContextMenuItemProvider {
 export class ProfilesContextMenu extends TabContextMenuItemProvider {
     weight = 10
 
+    // eslint-disable-next-line @typescript-eslint/max-params -- Angular dependency injection
     constructor (
         private profilesService: ProfilesService,
         private tabsService: TabsService,
@@ -303,8 +305,18 @@ export class ProfilesContextMenu extends TabContextMenuItemProvider {
             return
         }
 
-        const params = await this.profilesService.newTabParametersForProfile(profile)
-        if (!params) {
+        // A profile that keeps one tab per window (AI Chat) moves that tab
+        // into this pane instead of opening a second one.
+        const openTab = this.profilesService.findOpenTabForProfile(profile)
+        if (openTab === tab) {
+            return
+        }
+        if (openTab && !(openTab.parent instanceof SplitTabComponent)) {
+            this.app.showTab(openTab)
+            return
+        }
+        const params = openTab ? null : await this.profilesService.newTabParametersForProfile(profile)
+        if (!openTab && !params) {
             return
         }
 
@@ -312,7 +324,17 @@ export class ProfilesContextMenu extends TabContextMenuItemProvider {
             return
         }
 
-        const newTab = this.tabsService.create(params)
+        if (openTab) {
+            // It may have been closed while canClose() was asking.
+            if (!(openTab.parent instanceof SplitTabComponent)) {
+                return
+            }
+            openTab.parent.removeTab(openTab)
+        }
+        const newTab = openTab ?? (params ? this.tabsService.create(params) : null)
+        if (!newTab) {
+            return
+        }
         ;(tab.parent as SplitTabComponent).replaceTab(tab, newTab)
 
         tab.destroy()

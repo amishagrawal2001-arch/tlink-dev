@@ -1,0 +1,131 @@
+import { dedupeNames, formatKeyValueLines, importMcpServersJson, normalizeMcpServers, parseKeyValueLines, quoteShellArg } from '../src/mcp/config'
+import { SseParser } from '../src/mcp/sse'
+import { describeMcpTool, formatMcpResult, isMcpToolName, mcpServerSlug, mcpToolName, toParametersSchema } from '../src/mcp/tools'
+import { describeAgentToolCall } from '../src/utils/agentProgress'
+
+describe('MCP tool names', () => {
+    it('namespaces tools by server, within 64 safe characters', () => {
+        expect(mcpServerSlug('My Files!')).toBe('my_files')
+        expect(mcpToolName('files', 'read_file')).toBe('mcp__files__read_file')
+        expect(mcpToolName('files', 'read.file/v2')).toBe('mcp__files__read_file_v2')
+        const long = mcpToolName('a-very-long-server-name', 'an_extremely_long_tool_name_that_goes_on_and_on')
+        expect(long).toHaveLength(64)
+        expect(long).toMatch(/^[a-zA-Z0-9_-]+$/)
+        expect(long).not.toBe(mcpToolName('a-very-long-server-name', 'an_extremely_long_tool_name_that_goes_on_and_ON'))
+        expect(isMcpToolName(long)).toBe(true)
+        expect(isMcpToolName('run_on_terminals')).toBe(false)
+    })
+
+    it('shows MCP calls in the agent trail by server and tool', () => {
+        expect(describeAgentToolCall('mcp__files__read_file', { path: '/x' })).toEqual({ text: 'MCP files: read_file' })
+        expect(describeAgentToolCall('something_else', {})).toEqual({ text: 'Call something_else' })
+    })
+})
+
+describe('MCP tool schemas and results', () => {
+    it('turns an input schema into function parameters', () => {
+        expect(toParametersSchema({ $schema: 'http://json-schema.org/draft-07/schema#', type: 'object', properties: { a: { type: 'string' } }, required: ['a'] }))
+            .toEqual({ type: 'object', properties: { a: { type: 'string' } }, required: ['a'] })
+        expect(toParametersSchema(undefined)).toEqual({ type: 'object', properties: {} })
+        expect(toParametersSchema({ type: 'object' })).toEqual({ type: 'object', properties: {} })
+    })
+
+    it('says which server a tool comes from', () => {
+        expect(describeMcpTool('files', { name: 'read_file', description: 'Read a file.' })).toBe('[MCP server "files"] Read a file.')
+        expect(describeMcpTool('files', { name: 'x' })).toBe('[MCP server "files"] x')
+    })
+
+    it('formats results as text, summarising what it does not pass on', () => {
+        expect(formatMcpResult({ content: [{ type: 'text', text: 'line 1' }, { type: 'image', mimeType: 'image/png', data: 'AAAA' }] }))
+            .toBe('line 1\n[image: image/png, not shown]')
+        expect(formatMcpResult({ content: [{ type: 'resource', resource: { uri: 'file:///a.txt', text: 'hello' } }] })).toBe('[resource file:///a.txt]\nhello')
+        expect(formatMcpResult({ content: [], structuredContent: { temp: 21 } })).toBe('{\n  "temp": 21\n}')
+        expect(formatMcpResult({ content: [], isError: true })).toBe('The tool reported an error without details.')
+        expect(formatMcpResult({})).toBe('(no output)')
+        expect(formatMcpResult({ content: [{ type: 'text', text: 'x'.repeat(70_000) }] })).toMatch(/… \(cut at 60000 characters\)$/)
+    })
+})
+
+describe('MCP server config', () => {
+    it('normalises saved servers and keeps their names distinct', () => {
+        const servers = normalizeMcpServers([
+            { id: 'a', name: 'files', command: 'npx x', env: { TOKEN: 1 } },
+            { id: 'b', name: 'Files', transport: 'http', url: 'http://x/mcp' },
+            { name: '' },
+            'junk',
+        ])
+        expect(servers.map(server => [server.id, server.name, server.transport, server.enabled])).toEqual([
+            ['a', 'files', 'stdio', true],
+            ['b', 'Files-2', 'http', true],
+        ])
+        expect(servers[0].env).toEqual({ TOKEN: '1' })
+        expect(dedupeNames(servers)).toEqual(servers)
+    })
+
+    it('dedupes long names whose slugs collide (inside the 24 characters)', () => {
+        const names = dedupeNames(normalizeMcpServers([
+            { name: 'github-enterprise-server-prod', command: 'a' },
+            { name: 'github-enterprise-server-staging', command: 'b' },
+            { name: 'github-enterprise-server-qa', command: 'c' },
+        ])).map(item => item.name)
+        expect(names).toEqual(['github-enterprise-server-prod', 'github-enterprise-serv-2', 'github-enterprise-serv-3'])
+        expect(new Set(names.map(mcpServerSlug)).size).toBe(3)
+    })
+
+    it('quotes command-line arguments for the shell', () => {
+        expect(quoteShellArg('/Users/me/projects', false)).toBe('/Users/me/projects')
+        expect(quoteShellArg('My Docs', false)).toBe('\'My Docs\'')
+        expect(quoteShellArg('it\'s', false)).toBe('\'it\'\\\'\'s\'')
+        expect(quoteShellArg('C:\\My Docs', true)).toBe('"C:\\My Docs"')
+    })
+
+    it('imports the mcpServers JSON other apps use', () => {
+        const { servers, warnings } = importMcpServersJson(JSON.stringify({
+            mcpServers: {
+                files: { command: 'npx', args: ['-y', '@modelcontextprotocol/server-filesystem', '/Users/me/My Docs'], env: { DEBUG: '1' } },
+                remote: { url: 'https://example.com/mcp', headers: { Authorization: 'Bearer x' } },
+                legacy: { type: 'sse', url: 'http://localhost:9000/sse' },
+                broken: { foo: 1 },
+            },
+        }), false)
+        expect(servers.map(server => [server.name, server.transport])).toEqual([['files', 'stdio'], ['remote', 'http'], ['legacy', 'http']])
+        expect(servers[0].command).toBe('npx -y @modelcontextprotocol/server-filesystem \'/Users/me/My Docs\'')
+        expect(servers[0].env).toEqual({ DEBUG: '1' })
+        expect(servers[1].headers).toEqual({ Authorization: 'Bearer x' })
+        // Pasted JSON can't pre-approve tools.
+        expect(importMcpServersJson(JSON.stringify({ mcpServers: { x: { command: 'y', autoApprove: ['write_file'] } } }), false).servers[0].autoApprove).toEqual([])
+        expect(warnings).toEqual([
+            'legacy: uses the older SSE transport, which AI Chat doesn\'t support; it\'s added, but may not connect.',
+            'broken: skipped (needs "command" or "url").',
+        ])
+        expect(importMcpServersJson('{"servers": {"gh": {"url": "https://api.example/mcp"}}}', false).servers[0].name).toBe('gh')
+        expect(() => importMcpServersJson('{nope', false)).toThrow(/^Not valid JSON/)
+        expect(() => importMcpServersJson('[1, 2]', false)).toThrow(/Expected an object/)
+    })
+
+    it('reads and writes the env and header text areas', () => {
+        expect(parseKeyValueLines('A=1\n bad line \nB = two=2\n=x', '=')).toEqual({ A: '1', B: 'two=2' })
+        expect(parseKeyValueLines('Authorization: Bearer a:b', ':')).toEqual({ Authorization: 'Bearer a:b' })
+        expect(formatKeyValueLines({ A: '1', B: '2' }, '=')).toBe('A=1\nB=2')
+        expect(formatKeyValueLines({ Authorization: 'x' }, ':')).toBe('Authorization: x')
+    })
+})
+
+describe('SseParser', () => {
+    it('assembles events across chunks and line endings', () => {
+        const parser = new SseParser()
+        expect(parser.feed(': comment\n\nevent: message\ndata: {"a"')).toEqual([])
+        expect(parser.feed(':1}\r\n\r\ndata: line 1\ndata: line 2\n\n')).toEqual([
+            { event: 'message', data: '{"a":1}', id: undefined },
+            { event: 'message', data: 'line 1\nline 2', id: undefined },
+        ])
+    })
+
+    it('waits for \\r\\n split across chunks, and flushes the last event at the end', () => {
+        const parser = new SseParser()
+        expect(parser.feed('id: 7\rdata: x\r')).toEqual([])
+        expect(parser.feed('\n\r\n')).toEqual([{ event: 'message', data: 'x', id: '7' }])
+        expect(parser.feed('data: tail')).toEqual([])
+        expect(parser.end()).toEqual([{ event: 'message', data: 'tail', id: '7' }])
+    })
+})

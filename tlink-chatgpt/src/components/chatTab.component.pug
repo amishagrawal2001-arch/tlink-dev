@@ -17,21 +17,63 @@
         span.dot([ngClass]='getProviderDotClass()')
         span {{ getProviderStatusText() }}
 
-    // Agent mode pill: only shown when on. Click to toggle off.
+    // Agent mode pill: only shown when on. Click to toggle off. The
+    // inline switch dot makes the on/off state legible at a glance,
+    // instead of looking like another status badge next to "Online".
     button.agent-pill(type='button',
         *ngIf='agentModeActive',
         (click)='agentForm.enabled = !agentForm.enabled; onAgentSettingsChange(); refreshEffectiveSettings()',
         [title]='"Agent mode on — click to turn off"')
-        | 🤖 Agent
+        span.agent-switch
+        | Agent
 
     // Compact inline warnings — only present when they matter.
     span.header-warning(*ngIf='missingApiKey', title='This provider needs an API key — open settings to add one.')
         | ⚠ API key missing
     span.header-warning(*ngIf='agentForm.enabled && !agentModeSupported',
-        title='The current provider does not support the agent loop. Switch to OpenAI/Groq/Ollama.')
+        title='The current provider does not support the agent loop. Switch to OpenAI/Anthropic/Groq/Ollama.')
         | ⚠ Agent unsupported here
 
     .actions
+        //- Conversation for the current device (follows the terminal
+        //- picker). Earlier ones for this device, plus General/imported
+        //- chats, are in the list; + starts a fresh one.
+        .conversation-picker(*ngIf='currentConversation')
+            select.form-control.form-control-sm(
+                [ngModel]='currentConversation.id',
+                (ngModelChange)='openConversation($event)',
+                [disabled]='sending || runAllInProgress',
+                [title]='"Conversation: " + currentConversation.title')
+                optgroup(*ngIf='deviceConversations.length', [label]='currentConversation.deviceKey === "general" && !otherConversations.length ? "General" : "This device"')
+                    option(*ngFor='let conversation of deviceConversations; trackBy: trackConversation', [ngValue]='conversation.id')
+                        | {{ conversation.title }}{{ conversation.messageCount ? ' · ' + (conversation.updatedAt | date:'MMM d, HH:mm') : '' }}
+                optgroup(*ngIf='otherConversations.length', [label]='otherConversationsLabel')
+                    option(*ngFor='let conversation of otherConversations; trackBy: trackConversation', [ngValue]='conversation.id')
+                        | {{ conversation.title }}{{ conversation.deviceKey !== 'general' ? ' (' + conversation.deviceLabel + ')' : '' }}{{ conversation.messageCount ? ' · ' + (conversation.updatedAt | date:'MMM d, HH:mm') : '' }}
+            button.btn.btn-icon(
+                type='button',
+                (click)='startNewConversation()',
+                [disabled]='sending || runAllInProgress || !messages.length',
+                title='New conversation for this device')
+                i.fa.fa-plus
+        //- Chat search. Filters the message list to turns whose content
+        //- contains the query (case-insensitive). Toggle collapses the
+        //- input back to an icon so the header stays tight by default.
+        .chat-search(*ngIf='messages.length')
+            input.form-control.form-control-sm.chat-search-input(
+                *ngIf='chatSearchOpen',
+                #chatSearchInput,
+                type='search',
+                placeholder='Filter messages...',
+                [(ngModel)]='chatSearchQuery',
+                (keydown.escape)='toggleChatSearch()'
+            )
+            button.btn.btn-icon(
+                type='button',
+                (click)='toggleChatSearch()',
+                [title]='chatSearchOpen ? "Hide search" : "Search chat"',
+                [attr.aria-pressed]='chatSearchOpen')
+                i.fa.fa-search
         .terminal-picker
             select.form-control.form-control-sm(
                 #terminalSelect,
@@ -44,10 +86,10 @@
                 option(*ngIf='!terminalTargets.length', [value]='') No terminal tabs available
                 option(*ngFor='let target of terminalTargets', [value]='target.id') {{ target.title }}
         button.btn.btn-icon(type='button', (click)='toggleSettings()',
-            [title]='showSettings ? "Hide settings" : "Open settings"',
+            [title]='(showSettings ? "Hide settings" : "Open settings") + " (Ctrl/Cmd+Shift+,)"',
             [attr.aria-pressed]='showSettings')
             i.fa.fa-cog
-        button.btn.btn-icon(type='button', (click)='clear()',
+        button.btn.btn-icon.btn-icon-danger(type='button', (click)='clear()',
             [disabled]='!messages.length && !draft.length',
             title='Clear conversation')
             i.fa.fa-trash
@@ -76,126 +118,433 @@
             |  {{ summarizingLog ? 'Summarizing...' : 'Summarize log' }}
         span.log-meta {{ activeSessionLogName }}
 
-.chat-settings(*ngIf='showSettings')
+//- Settings as a right-anchored drawer. Scrolls on its own; the chat
+    below stays legible under a dimmed backdrop so the user keeps their
+    context while editing. See chatTab.component.scss for positioning.
+//- Backdrop removed: the user asked to keep the chat visible + interactive
+    while the settings drawer is open. The drawer still anchors to the
+    right edge of the chat column, so the conversation stays reachable on
+    the left.
+.chat-settings(*ngIf='showSettings', [class.is-collapsed]='settingsCollapsed')
+    //- Left-edge handle: lets the user collapse the drawer so the chat
+    //- regains full width without losing the drawer's current tab / dirty
+    //- state. Visible in both expanded and collapsed states; the chevron
+    //- flips direction to signal the action.
+    button.chat-settings-handle(
+        type='button',
+        (click)='toggleSettingsCollapsed()',
+        [attr.aria-label]='settingsCollapsed ? "Expand settings" : "Collapse settings"',
+        [attr.title]='settingsCollapsed ? "Expand settings" : "Collapse settings"')
+        svg(
+            aria-hidden='true',
+            xmlns='http://www.w3.org/2000/svg',
+            width='14', height='14',
+            viewBox='0 0 24 24',
+            fill='none', stroke='currentColor',
+            stroke-width='2', stroke-linecap='round', stroke-linejoin='round')
+            polyline(points='9 18 15 12 9 6')
+    .chat-settings-head
+        span.chat-settings-head-title Settings
+        //- Close button uses mousedown AND click so a swallowed click
+            can't block the close, and the dedicated closeSettings()
+            method guarantees a stray re-fire doesn't toggle the drawer
+            back open.
+        button.chat-settings-head-close(
+            type='button',
+            (click)='closeSettings(); $event.stopPropagation()',
+            (mousedown)='closeSettings()',
+            title='Close settings',
+            aria-label='Close settings')
+            //- Inline SVG instead of fa-times — same FA-subset risk as
+                fa-plug / fa-refresh / fa-exclamation-*.
+            svg(
+                aria-hidden='true',
+                xmlns='http://www.w3.org/2000/svg',
+                width='14', height='14',
+                viewBox='0 0 24 24',
+                fill='none', stroke='currentColor',
+                stroke-width='2', stroke-linecap='round', stroke-linejoin='round')
+                line(x1='18', y1='6', x2='6', y2='18')
+                line(x1='6', y1='6', x2='18', y2='18')
+    //- Tab bar: three mutually exclusive sub-panes so the user doesn't
+        scroll the whole drawer to reach Network Context or Quick
+        Questions. Active tab carries a thin accent underline. A dot
+        appears on any tab with unsaved edits so switching tabs doesn't
+        silently strand them. Arrow keys cycle between tabs.
+    .chat-settings-tabs(role='tablist', (keydown)='onTabKeydown($event)')
+        button.chat-settings-tab(
+            type='button',
+            role='tab',
+            [class.active]="activeSettingsTab === 'provider'",
+            [attr.aria-selected]="activeSettingsTab === 'provider'",
+            [attr.aria-controls]="'chat-settings-panel-provider'",
+            [attr.tabindex]="activeSettingsTab === 'provider' ? 0 : -1",
+            (click)="activeSettingsTab = 'provider'")
+            span Provider
+            span.chat-settings-tab-dot(*ngIf='isProviderDirty', title='Unsaved changes')
+        button.chat-settings-tab(
+            type='button',
+            role='tab',
+            [class.active]="activeSettingsTab === 'context'",
+            [attr.aria-selected]="activeSettingsTab === 'context'",
+            [attr.aria-controls]="'chat-settings-panel-context'",
+            [attr.tabindex]="activeSettingsTab === 'context' ? 0 : -1",
+            (click)="activeSettingsTab = 'context'")
+            span Context
+            span.chat-settings-tab-dot(*ngIf='isContextDirty', title='Unsaved changes')
+        button.chat-settings-tab(
+            type='button',
+            role='tab',
+            [class.active]="activeSettingsTab === 'shortcuts'",
+            [attr.aria-selected]="activeSettingsTab === 'shortcuts'",
+            [attr.aria-controls]="'chat-settings-panel-shortcuts'",
+            [attr.tabindex]="activeSettingsTab === 'shortcuts' ? 0 : -1",
+            (click)="activeSettingsTab = 'shortcuts'")
+            span Shortcuts
+        button.chat-settings-tab(
+            type='button',
+            role='tab',
+            [class.active]="activeSettingsTab === 'mcp'",
+            [attr.aria-selected]="activeSettingsTab === 'mcp'",
+            [attr.aria-controls]="'chat-settings-panel-mcp'",
+            [attr.tabindex]="activeSettingsTab === 'mcp' ? 0 : -1",
+            (click)="activeSettingsTab = 'mcp'")
+            span MCP
     .settings-columns
-        .settings-card
+        .settings-card(*ngIf="activeSettingsTab === 'provider'")
             .section-heading
                 span AI Provider
                 span.section-hint Which model to call and how — stored per profile
             .profile-bar
                 .field
                     label.form-label Active profile
-                    select.form-control([(ngModel)]='activeProfileId', (change)='onProfileChange()')
-                        option(*ngFor='let profile of profiles', [value]='profile.id') {{ profile.name }} ({{ getProviderLabel(profile.provider) }})
+                    //- Disabled mid-reply: switching swaps the message list and the
+                        streaming reply would be dropped.
+                    select.form-control([(ngModel)]='activeProfileId', (change)='onProfileChange()', [disabled]='sending')
+                        option(*ngFor='let profile of profiles', [value]='profile.id') {{ formatProfileOptionLabel(profile) }}
                 .profile-actions
-                    button.btn.btn-outline-primary.btn-sm(type='button', (click)='addProfile()') Add profile
-                    button.btn.btn-outline-danger.btn-sm(type='button', (click)='deleteProfile()') Delete profile
-            .settings-grid
-                .field
-                    label.form-label Profile name
-                    input.form-control(type='text', [(ngModel)]='profileForm.name')
-                .field
-                    label.form-label Provider
-                    select.form-control([(ngModel)]='profileForm.provider', (change)='onProviderChange()')
-                        option(*ngFor='let provider of providers', [value]='provider.id') {{ provider.label }}
-                .field
-                    label.form-label API key
-                    input.form-control(type='password', [(ngModel)]='profileForm.apiKey', [placeholder]='envApiKeyPlaceholder')
-                    .form-text {{ apiKeyHint }}
-                .field
-                    label.form-label Model
-                    input.form-control(
-                        type='text',
-                        [(ngModel)]='profileForm.model',
-                        [placeholder]='envModel || providerDefaultsModel',
-                        [attr.list]="profileForm.provider === 'ollama' && ollamaInstalledModels.length ? 'chatgpt-ollama-models' : null")
-                    datalist#chatgpt-ollama-models(*ngIf="profileForm.provider === 'ollama' && ollamaInstalledModels.length")
-                        option(*ngFor='let name of ollamaInstalledModels', [value]='name')
-                    // Model-not-installed warning for Ollama. Fires only when
-                    // /api/tags returned something (the list is populated) so
-                    // we don't false-warn on a cold ollama probe.
-                    .model-missing-warning(*ngIf='shouldShowOllamaModelMissing()')
-                        span
-                            i.fas.fa-exclamation-triangle(aria-hidden='true')
-                            |
-                            strong {{ profileForm.model }}
-                            |  is not installed on this Ollama server — chat will 404 until it's pulled.
-                        a(href='#',
-                            (click)='$event.preventDefault(); loadOllamaInstalledModels(true)')
-                            i.fa.fa-refresh(aria-hidden='true')
-                            |  Re-check
-                .field
-                    label.form-label Base URL
-                    input.form-control(type='text', [(ngModel)]='profileForm.baseUrl', [placeholder]='envBaseUrl || providerDefaultsBaseUrl')
-                .field
-                    label.form-label Temperature
-                    input.form-control(type='number', step='0.1', min='0', max='2', [(ngModel)]='profileForm.temperature')
-                .field
-                    label.form-label Max tokens
-                    input.form-control(type='number', min='1', [(ngModel)]='profileForm.maxTokens')
-                // Agent mode: the toggle is always visible so users can
-                // find it. The detail fields (max rounds / intent / auto-run)
-                // collapse away when the loop is off — reduces cognitive
-                // load for the 80% of chats that don't need the agent.
-                .field.full
-                    label.form-label Agent mode
-                    .form-check
-                        input.form-check-input(type='checkbox', [(ngModel)]='agentForm.enabled', (change)='onAgentSettingsChange()')
-                        label.form-check-label Enable agent loop (tools)
-                    .form-text Uses local tool calls for terminal and connection tasks.
-                    .form-text.text-danger(*ngIf='agentForm.enabled && !agentModeSupported') Current provider does not support agent tools. Use OpenAI-compatible providers.
-                .field(*ngIf='agentForm.enabled')
-                    label.form-label Max rounds
-                    input.form-control(
-                        type='number',
-                        min='1',
-                        max='12',
-                        [(ngModel)]='agentForm.maxRounds',
-                        (change)='onAgentSettingsChange()'
-                    )
-                .field(*ngIf='agentForm.enabled')
-                    label.form-label Agent intent
-                    select.form-control(
-                        [(ngModel)]='agentForm.intent',
-                        (change)='onAgentSettingsChange()'
-                    )
-                        option(*ngFor='let option of agentIntentOptions', [value]='option.id') {{ option.label }}
-                    .form-text(*ngIf='profileForm.provider === "tlink-agentic"') Sent as routing hint to Tlink Agentic.
-                .field.full(*ngIf='agentForm.enabled')
-                    label.form-label Auto-run safe commands
-                    .form-check
-                        input.form-check-input(
-                            type='checkbox',
-                            [(ngModel)]='agentForm.autoRunSafeCommands',
+                    //- Tighter ghost + danger-ghost buttons replace the heavy
+                        Bootstrap outlined buttons, matching the sketch where
+                        these were plain "+" and "⋯" affordances. Icons stay
+                        text-adjacent for discoverability.
+                    button.btn.btn-ghost.btn-sm(type='button', (click)='addProfile()', title='New profile')
+                        | + Add
+                    button.btn.btn-ghost.btn-sm(type='button', (click)='exportProfiles()', title='Copy all profiles to clipboard as JSON (API keys stripped)')
+                        | Export
+                    button.btn.btn-ghost.btn-sm(type='button', (click)='importProfiles()', title='Import profile JSON from clipboard (skips duplicates by name)')
+                        | Import
+                    button.btn.btn-ghost-danger.btn-sm(type='button', (click)='deleteProfile()', title='Delete this profile')
+                        | Delete
+            //- CREDENTIALS sub-group: profile name + provider + API key +
+                inline Test button + result badge, so the user doesn't
+                have to scroll to the bottom to validate what they typed.
+            .subgroup
+                .subgroup-label Credentials
+                .settings-grid
+                    .field
+                        label.form-label Profile name
+                        input.form-control(
+                            #profileNameInput,
+                            type='text',
+                            [(ngModel)]='profileForm.name',
+                            placeholder='Name this profile')
+                    .field
+                        label.form-label Provider
+                        select.form-control([(ngModel)]='profileForm.provider', (change)='onProviderChange()')
+                            option(*ngFor='let provider of providers', [value]='provider.id') {{ provider.label }}
+                    .field.full
+                        label.form-label API key
+                        .api-key-input-wrap
+                            input.form-control(
+                                [type]='apiKeyVisible ? "text" : "password"',
+                                [(ngModel)]='profileForm.apiKey',
+                                [placeholder]='envApiKeyPlaceholder',
+                                (blur)='onApiKeyBlur()')
+                            button.api-key-toggle(
+                                type='button',
+                                (click)='apiKeyVisible = !apiKeyVisible',
+                                [attr.aria-label]='apiKeyVisible ? "Hide API key" : "Show API key"',
+                                [title]='apiKeyVisible ? "Hide" : "Show"')
+                                //- Eye / eye-off SVGs, toggled by state.
+                                svg(*ngIf='!apiKeyVisible', aria-hidden='true',
+                                    xmlns='http://www.w3.org/2000/svg',
+                                    width='14', height='14',
+                                    viewBox='0 0 24 24',
+                                    fill='none', stroke='currentColor',
+                                    stroke-width='2', stroke-linecap='round', stroke-linejoin='round')
+                                    path(d='M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z')
+                                    circle(cx='12', cy='12', r='3')
+                                svg(*ngIf='apiKeyVisible', aria-hidden='true',
+                                    xmlns='http://www.w3.org/2000/svg',
+                                    width='14', height='14',
+                                    viewBox='0 0 24 24',
+                                    fill='none', stroke='currentColor',
+                                    stroke-width='2', stroke-linecap='round', stroke-linejoin='round')
+                                    path(d='M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24')
+                                    line(x1='1', y1='1', x2='23', y2='23')
+                        .form-text.field-inline-row
+                            span {{ apiKeyHint }}
+                            button.link-action-danger(
+                                type='button',
+                                (click)='clearApiKey()',
+                                [disabled]='!profileForm.apiKey.trim().length') Clear
+                    .field.full
+                        .test-connection-row
+                            //- Inline SVG instead of Font Awesome because this
+                                codebase's FA subset doesn't ship `fa-plug` and
+                                the user saw a garbled glyph where the icon
+                                should have been. SVG is zero-dependency.
+                            button.btn.btn-ghost.btn-sm(
+                                type='button',
+                                (click)='testProviderConnection()',
+                                [disabled]='providerDiagnosticsRunning || sending')
+                                i.fas.fa-spinner.fa-spin.mr-1(aria-hidden='true', *ngIf='providerDiagnosticsRunning')
+                                svg.test-connection-icon(
+                                    *ngIf='!providerDiagnosticsRunning',
+                                    aria-hidden='true',
+                                    xmlns='http://www.w3.org/2000/svg',
+                                    width='13',
+                                    height='13',
+                                    viewBox='0 0 24 24',
+                                    fill='none',
+                                    stroke='currentColor',
+                                    stroke-width='2',
+                                    stroke-linecap='round',
+                                    stroke-linejoin='round')
+                                    path(d='M9 2v6m6-6v6M6 8h12l-1 5a5 5 0 0 1-10 0z')
+                                    path(d='M12 18v4')
+                                | {{ providerDiagnosticsRunning ? 'Testing...' : 'Test connection' }}
+                            span.test-connection-badge(
+                                *ngIf='providerDiagnosticsMessage',
+                                [class.ok]='providerDiagnosticsStatus === "success"',
+                                [class.err]='providerDiagnosticsStatus === "error"') {{ providerDiagnosticsMessage }}
+            //- MODEL sub-group: the model picker + its sibling tuning knobs.
+                Header is "Generation" so it names the group (Model, Base URL,
+                Temperature, Max tokens) instead of colliding with the first
+                field's own "Model" label.
+            .subgroup
+                .subgroup-label Generation
+                .settings-grid
+                    .field.full
+                        label.form-label.model-label-with-refresh
+                            | Model
+                            //- Manual refresh — shown for every provider that
+                                exposes a /models endpoint. Ollama uses its own
+                                installed-models probe. Inline SVG instead of
+                                Font Awesome because this codebase's FA subset
+                                didn't ship fa-plug and may not ship fa-refresh
+                                either.
+                            button.model-refresh-btn(
+                                *ngIf="profileForm.provider !== 'ollama' && profileForm.provider !== 'gemini'",
+                                type='button',
+                                [disabled]='currentProviderModelsLoading',
+                                (click)='refreshModelsForCurrentProvider()',
+                                title='Refresh models')
+                                i.fas.fa-spinner.fa-spin(*ngIf='currentProviderModelsLoading', aria-hidden='true')
+                                svg(
+                                    *ngIf='!currentProviderModelsLoading',
+                                    aria-hidden='true',
+                                    xmlns='http://www.w3.org/2000/svg',
+                                    width='12',
+                                    height='12',
+                                    viewBox='0 0 24 24',
+                                    fill='none',
+                                    stroke='currentColor',
+                                    stroke-width='2',
+                                    stroke-linecap='round',
+                                    stroke-linejoin='round')
+                                    path(d='M3 12a9 9 0 0 1 15.4-6.4L21 8')
+                                    path(d='M21 3v5h-5')
+                                    path(d='M21 12a9 9 0 0 1-15.4 6.4L3 16')
+                                    path(d='M3 21v-5h5')
+                        input.form-control(
+                            type='text',
+                            [(ngModel)]='profileForm.model',
+                            [placeholder]='envModel || providerDefaultsModel',
+                            [attr.list]="profileForm.provider === 'ollama' && ollamaInstalledModels.length ? 'chatgpt-ollama-models' : (currentProviderRemoteModels.length ? 'chatgpt-remote-models' : null)")
+                        datalist#chatgpt-ollama-models(*ngIf="profileForm.provider === 'ollama' && ollamaInstalledModels.length")
+                            option(*ngFor='let name of ollamaInstalledModels', [value]='name')
+                        //- Cloud-provider model datalist, populated by
+                            refreshModelsForCurrentProvider(). Rebinds whenever
+                            the active provider changes.
+                        datalist#chatgpt-remote-models(*ngIf='currentProviderRemoteModels.length')
+                            option(*ngFor='let name of currentProviderRemoteModels', [value]='name')
+                        //- Discoverable model picker: datalist is browser-
+                            native and most users don't know to arrow-down.
+                            This renders a collapsible chip list of every
+                            known/live model with a one-click "set as model"
+                            action, plus a live-vs-known badge.
+                        .model-suggest(*ngIf='currentProviderRemoteModels.length')
+                            button.model-suggest-toggle(
+                                type='button',
+                                [attr.aria-expanded]='modelListExpanded',
+                                (click)='toggleModelList()')
+                                svg.model-suggest-chevron(
+                                    [class.is-open]='modelListExpanded',
+                                    aria-hidden='true',
+                                    xmlns='http://www.w3.org/2000/svg',
+                                    width='10', height='10',
+                                    viewBox='0 0 24 24',
+                                    fill='none', stroke='currentColor',
+                                    stroke-width='2.5', stroke-linecap='round', stroke-linejoin='round')
+                                    polyline(points='9 18 15 12 9 6')
+                                span {{ currentProviderRemoteModels.length }} suggested models
+                                span.model-suggest-source(*ngIf='modelListSourceLabel') · {{ modelListSourceLabel }}
+                            .model-suggest-chips(
+                                *ngIf='modelListExpanded',
+                                tabindex='0',
+                                #modelChipsContainer,
+                                (keydown)='onModelChipKeydown($event)')
+                                button.model-suggest-chip(
+                                    *ngFor='let name of currentProviderRemoteModels; let i = index',
+                                    type='button',
+                                    [class.is-active]='profileForm.model === name',
+                                    [class.is-focused]='i === modelListFocusedIndex',
+                                    [attr.data-chip-index]='i',
+                                    (click)='selectSuggestedModel(name)',
+                                    [title]='modelChipTooltip(name)') {{ name }}
+                        //- Persisted blacklist viewer. Shows ids the auto-
+                            heal removed after a rejection so the user can
+                            see WHY a model they expected is missing from
+                            the picker, and restore it individually or
+                            clear the whole set if they regain access.
+                        .model-blacklist(*ngIf='currentProviderBlacklist.length')
+                            .model-blacklist-head
+                                span {{ currentProviderBlacklist.length }} id{{ currentProviderBlacklist.length === 1 ? '' : 's' }} hidden after errors
+                                button.model-blacklist-clear(type='button', (click)='clearBlacklist()') Clear all
+                            .model-blacklist-chips
+                                span.model-blacklist-chip(*ngFor='let name of currentProviderBlacklist', [title]='name')
+                                    | {{ name }}
+                                    button.model-blacklist-restore(
+                                        type='button',
+                                        (click)='unblacklistModel(name)',
+                                        title='Restore this model to the picker') &times;
+                        //- "Selected model not in live list" — surfaces when
+                            the user's saved model was decommissioned or they
+                            typo'd one. One-click switch to the first live
+                            model so they're not stuck reading 20+ chips.
+                        .model-inline-warning(*ngIf='selectedModelNotInLiveList')
+                            svg.model-inline-warning-icon(
+                                aria-hidden='true',
+                                xmlns='http://www.w3.org/2000/svg',
+                                width='12', height='12',
+                                viewBox='0 0 24 24',
+                                fill='none', stroke='currentColor',
+                                stroke-width='2', stroke-linecap='round', stroke-linejoin='round')
+                                path(d='M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z')
+                                line(x1='12', y1='9', x2='12', y2='13')
+                                line(x1='12', y1='17', x2='12.01', y2='17')
+                            span
+                                strong {{ profileForm.model }}
+                                |  isn't in the live model list for this provider.
+                            button.model-inline-warning-action(
+                                type='button',
+                                (click)='pickFirstLiveModel()') Use first live model
+                        //- Inline error: surfaces when a /models probe fails so
+                            the user knows why no suggestions appear. Inline SVG
+                            keeps the warning glyph legible whatever FA subset
+                            is shipped.
+                        .model-inline-warning(*ngIf='currentProviderModelsError')
+                            svg.model-inline-warning-icon(
+                                aria-hidden='true',
+                                xmlns='http://www.w3.org/2000/svg',
+                                width='12', height='12',
+                                viewBox='0 0 24 24',
+                                fill='none', stroke='currentColor',
+                                stroke-width='2', stroke-linecap='round', stroke-linejoin='round')
+                                circle(cx='12', cy='12', r='10')
+                                line(x1='12', y1='8', x2='12', y2='12')
+                                line(x1='12', y1='16', x2='12.01', y2='16')
+                            span Could not load models: {{ currentProviderModelsError }}
+                        //- Model-not-installed warning for Ollama.
+                        .model-inline-warning(*ngIf='shouldShowOllamaModelMissing()')
+                            svg.model-inline-warning-icon(
+                                aria-hidden='true',
+                                xmlns='http://www.w3.org/2000/svg',
+                                width='12', height='12',
+                                viewBox='0 0 24 24',
+                                fill='none', stroke='currentColor',
+                                stroke-width='2', stroke-linecap='round', stroke-linejoin='round')
+                                path(d='M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z')
+                                line(x1='12', y1='9', x2='12', y2='13')
+                                line(x1='12', y1='17', x2='12.01', y2='17')
+                            span
+                                strong {{ profileForm.model }}
+                                |  is not installed on this Ollama server.
+                            button.model-inline-warning-action(
+                                type='button',
+                                (click)='loadOllamaInstalledModels(true)') Re-check
+                    .field.full
+                        label.form-label Base URL
+                        input.form-control(type='text', [(ngModel)]='profileForm.baseUrl', [placeholder]='envBaseUrl || providerDefaultsBaseUrl')
+                    .field
+                        label.form-label Temperature
+                        input.form-control(type='number', step='0.1', min='0', max='2', [(ngModel)]='profileForm.temperature')
+                    .field
+                        label.form-label Max tokens
+                        input.form-control(type='number', min='1', [(ngModel)]='profileForm.maxTokens')
+                    //- gpt-oss thinks before answering; lower effort = shorter
+                        reasoning, faster replies, less chance of using the
+                        whole Max tokens budget on reasoning.
+                    .field(*ngIf='reasoningEffortSupported')
+                        label.form-label Reasoning effort
+                        select.form-control([(ngModel)]='profileForm.reasoningEffort')
+                            option(value='') Default (model decides)
+                            option(*ngFor='let level of reasoningEffortLevels', [value]='level') {{ level | titlecase }}
+                        .form-text Lower = shorter thinking and faster replies.
+            //- AGENT MODE sub-group. The master toggle sits in the subgroup
+                header so the detail fields (max rounds / intent / auto-run)
+                collapse into the subgroup body cleanly — zero visual noise
+                for the 80% of chats that don't use the agent.
+            .subgroup
+                .subgroup-label-with-switch
+                    span.subgroup-label-text Agent mode
+                    label.inline-switch
+                        input(type='checkbox', [(ngModel)]='agentForm.enabled', (change)='onAgentSettingsChange()')
+                        span.inline-switch-slider
+                .form-text.full Uses local tool calls for terminal and connection tasks.
+                .form-text.text-danger.full(*ngIf='agentForm.enabled && !agentModeSupported') Current provider does not support agent tools. Use an OpenAI-compatible or Anthropic provider.
+                .settings-grid(*ngIf='agentForm.enabled')
+                    .field
+                        label.form-label Max rounds
+                        input.form-control(
+                            type='number',
+                            min='1',
+                            max='30',
+                            [(ngModel)]='agentForm.maxRounds',
                             (change)='onAgentSettingsChange()'
                         )
-                        label.form-check-label Run allowlisted commands without prompt
-                    .form-text Leave off to require confirmation for each command.
-            .settings-actions
-                button.btn.btn-primary(type='button', (click)='saveSettings()') Save profile
-                button.btn.btn-outline-secondary(
-                    type='button',
-                    (click)='testProviderConnection()',
-                    [disabled]='providerDiagnosticsRunning'
-                )
-                    i.fas.fa-spinner.fa-spin(aria-hidden='true', *ngIf='providerDiagnosticsRunning')
-                    |  {{ providerDiagnosticsRunning ? 'Testing...' : 'Test provider' }}
-                button.btn.btn-outline-danger(type='button', (click)='clearApiKey()', [disabled]='!profileForm.apiKey.trim().length') Clear API key
-            .form-text(
-                *ngIf='providerDiagnosticsMessage',
-                [class.text-success]='providerDiagnosticsStatus === "success"',
-                [class.text-danger]='providerDiagnosticsStatus === "error"'
-            ) {{ providerDiagnosticsMessage }}
-        .settings-card
-            .section-heading
-                span Network Context
-                span.section-hint Facts about the device you're working on — attached to every prompt
+                    .field
+                        label.form-label Agent intent
+                        select.form-control(
+                            [(ngModel)]='agentForm.intent',
+                            (change)='onAgentSettingsChange()'
+                        )
+                            option(*ngFor='let option of agentIntentOptions', [value]='option.id') {{ option.label }}
+                        .form-text(*ngIf='profileForm.provider === "tlink-agentic"') Sent as routing hint to Tlink Agentic.
+                    .field.full
+                        label.form-label Auto-run safe commands
+                        .form-check
+                            input.form-check-input(
+                                type='checkbox',
+                                [(ngModel)]='agentForm.autoRunSafeCommands',
+                                (change)='onAgentSettingsChange()'
+                            )
+                            label.form-check-label Run allowlisted commands without prompt
+                        .form-text Leave off to require confirmation for each command.
+        .settings-card(*ngIf="activeSettingsTab === 'context'")
+            //- Enable moved out of the fields grid and up next to the
+                section title as a switch — one control, one label, instead
+                of an "Enable" column whose only content was an "Enable
+                network assistant" checkbox.
+            .section-heading.with-switch
+                .section-heading-text
+                    span Network Context
+                    span.section-hint Facts about the device you're working on — attached to every prompt
+                label.inline-switch(title='Attach network context to every prompt')
+                    input(type='checkbox', [(ngModel)]='networkForm.enabled', (change)='onNetworkSettingsChange()')
+                    span.inline-switch-slider
             .settings-grid
-                .field
-                    label.form-label Enable
-                    .form-check
-                        input.form-check-input(type='checkbox', [(ngModel)]='networkForm.enabled', (change)='onNetworkSettingsChange()')
-                        label.form-check-label Enable network assistant
                 .field
                     label.form-label Vendor
                     select.form-control([(ngModel)]='networkForm.vendor', (change)='onNetworkVendorChange()')
@@ -222,7 +571,26 @@
                 .field.full
                     label.form-label System prompt
                     textarea.form-control(rows='3', [(ngModel)]='profileForm.systemPrompt', [placeholder]='envSystemPromptPlaceholder')
-                    .form-text Preamble for every request. Inherits per-profile.
+                    .form-text
+                        | Preamble for every request. Inherits per-profile. Supports&nbsp;
+                        //- Escape the literal braces so Angular's ICU
+                        //- parser doesn't eat them as message syntax.
+                        code &#123;device&#125;
+                        |
+                        code &#123;osVersion&#125;
+                        |
+                        code &#123;variant&#125;
+                        |
+                        code &#123;vendor&#125;
+                        |
+                        code &#123;site&#125;
+                        |
+                        code &#123;role&#125;
+                        |
+                        code &#123;profile&#125;
+                        |
+                        code &#123;model&#125;
+                        |  — resolved from the fields above.
                 .field
                     label.form-label Include raw output in prompt
                     .form-check
@@ -230,10 +598,14 @@
                         label.form-check-label Attach recent terminal output
                     .form-text Parsed facts remain included. Captured: {{ terminalOutput.length }} chars
                 .field
-                    label.form-label Allow run (confirm)
+                    label.form-label Suggested commands
                     .form-check
                         input.form-check-input(type='checkbox', [(ngModel)]='networkForm.allowCommandRun')
+                        label.form-check-label Allow Run from suggestion cards
+                    .form-check
+                        input.form-check-input(type='checkbox', [(ngModel)]='networkForm.requireConfirmation')
                         label.form-check-label Require confirmation before running
+                    .form-text Uncheck confirmation to send commands straight to the terminal. High-risk commands always prompt regardless.
                 .field
                     label.form-label Dry-run mode
                     .form-check
@@ -270,6 +642,14 @@
                         .parsed-empty(*ngIf='!redactionPreview.length') No prompt context available.
                 .field.full
                     label.form-label Target terminal
+                    //- Show the live target + capture state so the user isn't
+                        pressing the two buttons below blind.
+                    .target-terminal-status
+                        span.target-terminal-label Target:
+                        span.target-terminal-value(*ngIf='lastTerminalTitle') {{ lastTerminalTitle }}
+                        span.target-terminal-value.is-muted(*ngIf='!lastTerminalTitle') No terminal captured yet
+                        span.target-terminal-separator(*ngIf='lastTerminalTitle') ·
+                        span.target-terminal-capture(*ngIf='lastTerminalTitle') {{ terminalOutput.length }} chars captured
                     .terminal-actions
                         button.btn.btn-outline-secondary.btn-sm(type='button', (click)='useLastTerminal()', [disabled]='!lastTerminalTitle') Use last terminal
                         button.btn.btn-outline-secondary.btn-sm(type='button', (click)='clearCapturedOutput()', [disabled]='!terminalOutput.length') Clear captured output
@@ -284,38 +664,131 @@
                     .form-text One prefix per line. Leave empty to use defaults.
                     .terminal-actions
                         button.btn.btn-outline-secondary.btn-sm(type='button', (click)='resetAllowlist()') Reset to defaults
-            .settings-actions
-                button.btn.btn-outline-secondary(type='button', (click)='saveNetworkSettings()') Save assistant
-
-    .settings-card.full-width
-        .section-heading
-            span Quick questions
-            span.section-hint Create shortcuts that appear under the chat box
-        .settings-grid
-            .field.full
-                .quick-question-editor
-                    .quick-question-row(*ngFor='let question of quickQuestions')
-                        input.form-control.quick-question-input(
-                            type='text',
-                            [(ngModel)]='question.label',
-                            (ngModelChange)='onQuickQuestionChange()',
-                            placeholder='Label'
-                        )
-                        input.form-control.quick-question-input(
-                            type='text',
-                            [(ngModel)]='question.prompt',
-                            (ngModelChange)='onQuickQuestionChange()',
-                            placeholder='Prompt'
-                        )
-                        button.btn.btn-outline-danger.btn-sm(type='button', (click)='removeQuickQuestion(question)') Remove
-                .form-text Quick questions appear under the input box. Leave prompt empty to hide the button.
-                .terminal-actions
-                    button.btn.btn-outline-primary.btn-sm(type='button', (click)='addQuickQuestion()') Add question
-                    button.btn.btn-outline-secondary.btn-sm(type='button', (click)='resetQuickQuestions()') Reset defaults
+        .settings-card(*ngIf="activeSettingsTab === 'shortcuts'")
+            .section-heading
+                span Quick questions
+                span.section-hint Create shortcuts that appear under the chat box
+            .settings-grid
+                .field.full
+                    .quick-question-editor
+                        .quick-question-row(*ngFor='let question of quickQuestions')
+                            input.form-control.quick-question-input(
+                                type='text',
+                                [(ngModel)]='question.label',
+                                (ngModelChange)='onQuickQuestionChange()',
+                                placeholder='Label'
+                            )
+                            input.form-control.quick-question-input(
+                                type='text',
+                                [(ngModel)]='question.prompt',
+                                (ngModelChange)='onQuickQuestionChange()',
+                                placeholder='Prompt'
+                            )
+                            button.btn.btn-ghost-danger.btn-sm(type='button', (click)='removeQuickQuestion(question)') Remove
+                    .form-text Quick questions appear under the input box. Leave prompt empty to hide the button.
+                    .terminal-actions
+                        button.btn.btn-ghost.btn-sm(type='button', (click)='addQuickQuestion()') Add question
+                        button.btn.btn-ghost.btn-sm(type='button', (click)='resetQuickQuestions()') Reset defaults
+        //- MCP servers: tools Agent mode can call. Fields save as you leave
+            them (like Shortcuts), so this tab has no Save footer.
+        .settings-card(*ngIf="activeSettingsTab === 'mcp'", id='chat-settings-panel-mcp')
+            .section-heading
+                span MCP servers
+                span.section-hint Tools from Model Context Protocol servers, for Agent mode
+            .form-text.text-danger.full(*ngIf='!agentForm.enabled && mcpServers.length') Agent mode is off (Provider tab), so these tools aren't offered to the model.
+            .mcp-server(*ngFor='let server of mcpServers; trackBy: trackMcpServer', [attr.data-state]='mcpStatusOf(server).state')
+                .mcp-server-head
+                    span.mcp-dot([title]='mcpStatusText(server)')
+                    input.form-control.mcp-name(
+                        type='text',
+                        [(ngModel)]='server.name',
+                        (change)='onMcpServerChange(server)',
+                        placeholder='Name',
+                        title='Short name; tools appear to the model as mcp__<name>__<tool>'
+                    )
+                    select.form-control.mcp-transport([(ngModel)]='server.transport', (change)='onMcpServerChange(server)')
+                        option(value='stdio') Command
+                        option(value='http') URL
+                    label.inline-switch(title='Use this server')
+                        input(type='checkbox', [(ngModel)]='server.enabled', (change)='onMcpServerChange(server)')
+                        span.inline-switch-slider
+                ng-container(*ngIf='server.transport === "stdio"')
+                    input.form-control.mcp-mono(
+                        type='text',
+                        [(ngModel)]='server.command',
+                        (change)='onMcpServerChange(server)',
+                        placeholder='npx -y @modelcontextprotocol/server-filesystem ~/projects'
+                    )
+                    textarea.form-control.mcp-mono(
+                        rows='2',
+                        [(ngModel)]='mcpEnvText[server.id]',
+                        (change)='onMcpServerChange(server)',
+                        placeholder='Environment (optional), one KEY=value per line'
+                    )
+                ng-container(*ngIf='server.transport === "http"')
+                    input.form-control.mcp-mono(
+                        type='text',
+                        [(ngModel)]='server.url',
+                        (change)='onMcpServerChange(server)',
+                        placeholder='http://localhost:8000/mcp'
+                    )
+                    textarea.form-control.mcp-mono(
+                        rows='2',
+                        [(ngModel)]='mcpHeadersText[server.id]',
+                        (change)='onMcpServerChange(server)',
+                        placeholder='Headers (optional), one "Name: value" per line, e.g. Authorization: Bearer …'
+                    )
+                .mcp-status {{ mcpStatusText(server) }}
+                .mcp-chips(*ngIf='mcpStatusOf(server).tools.length')
+                    span.mcp-chip(*ngFor='let tool of mcpStatusOf(server).tools', [title]='tool.description || tool.name') {{ tool.name }}
+                .mcp-chips(*ngIf='server.autoApprove.length')
+                    span.mcp-chips-label Always allowed:
+                    span.mcp-chip.approved(*ngFor='let tool of server.autoApprove')
+                        | {{ tool }}
+                        button.mcp-chip-remove(type='button', (click)='removeMcpAutoApprove(server, tool)', title='Ask again before running it') ×
+                .mcp-actions
+                    button.btn.btn-sm.btn-secondary(
+                        type='button',
+                        (click)='testMcpServer(server)',
+                        [disabled]='mcpStatusOf(server).state === "connecting"'
+                    ) {{ mcpStatusOf(server).state === 'connected' ? 'Reconnect' : 'Test connection' }}
+                    button.btn.btn-sm.btn-link.mcp-remove(type='button', (click)='removeMcpServer(server)') Remove
+            .mcp-actions
+                button.btn.btn-sm.btn-secondary(type='button', (click)='addMcpServer()') Add server
+                button.btn.btn-sm.btn-link(type='button', (click)='mcpImportOpen = !mcpImportOpen') Paste JSON config…
+            .mcp-import(*ngIf='mcpImportOpen')
+                textarea.form-control.mcp-mono(
+                    rows='6',
+                    [(ngModel)]='mcpImportText',
+                    placeholder='{ "mcpServers": { "files": { "command": "npx", "args": ["-y", "@modelcontextprotocol/server-filesystem", "/Users/me/projects"] } } }'
+                )
+                button.btn.btn-sm.btn-secondary(type='button', (click)='importMcpJson()', [disabled]='!mcpImportText.trim()') Import
+            .form-text(*ngIf='mcpImportMessage') {{ mcpImportMessage }}
+            .form-text.full
+                | Each tool call asks first; "Always allow this tool" skips the prompt for that tool.
+                | Command servers run on this computer with your permissions: add only servers you trust.
+    //- Persistent footer. One Save button whose target depends on the
+        active tab. Shortcuts and MCP auto-save, so the footer stays
+        hidden there. Discard reverts the current tab's fields to the last
+        saved baseline — safer than hoping the user remembers to save
+        before switching tabs.
+    .chat-settings-footer(*ngIf="activeSettingsTab !== 'shortcuts' && activeSettingsTab !== 'mcp'")
+        span.chat-settings-footer-status(*ngIf='activeTabDirty') Unsaved changes
+        span.chat-settings-footer-status.is-clean(*ngIf='!activeTabDirty') All changes saved
+        .chat-settings-footer-actions
+            button.btn.btn-ghost.btn-sm(
+                type='button',
+                (click)='discardActiveTab()',
+                [disabled]='!activeTabDirty') Discard
+            button.btn.footer-save(
+                type='button',
+                (click)='saveActiveTab()',
+                [disabled]='!activeTabDirty')
+                | {{ activeSettingsTab === 'provider' ? 'Save profile' : 'Save assistant' }}
 
 .chat-messages(#messagesContainer)
     .empty(*ngIf='!messages.length && !sending') Start a conversation to see replies here.
-    .message(*ngFor='let message of messages', [class.user]="message.role === 'user'", [class.assistant]="message.role === 'assistant'", [class.error]="message.role === 'error'")
+    .message(*ngFor='let message of filteredMessages', [class.user]="message.role === 'user'", [class.assistant]="message.role === 'assistant'", [class.error]="message.role === 'error'")
         .message-header
             .label {{ message.label }}
             span(
@@ -323,11 +796,44 @@
                 [class]='getTrustChipClass(message)',
                 [title]='getTrustChipTooltip(message)'
             ) {{ getTrustChipText(message) }}
+            //- Regenerate — only on the LAST assistant message. Drops
+            //- the assistant turn and resends the originating user
+            //- prompt, so it replaces instead of stacking.
             button.message-copy(
-                *ngIf='message.role !== "user"',
+                *ngIf='message.role === "assistant" && message === messages[messages.length - 1] && !sending',
                 type='button',
-                (click)='copyMessage(message)'
+                (click)='regenerateLastResponse()',
+                title='Drop this answer and re-ask') Regenerate
+            //- Retry — on error messages, resend the user prompt that
+            //- caused the failure. Common path after a flaky 429 or a
+            //- model_not_found that the user has since fixed.
+            button.message-copy(
+                *ngIf='message.role === "error" && !sending',
+                type='button',
+                (click)='retryErrorMessage(message.id)',
+                title='Resend the prompt that failed') Retry
+            //- Copy — available on every message (user included).
+            //- Handy for grabbing a long prompt back, or the full
+            //- assistant answer before markdown rendering.
+            button.message-copy(
+                type='button',
+                (click)='copyMessage(message)',
+                title='Copy message text to the clipboard'
             ) Copy
+        //- Agent runs: the plan and each tool call, live while it works.
+        .agent-trail(*ngIf='message.agentTrail && (message.agentTrail.plan.length || message.agentTrail.steps.length)')
+            ul.agent-plan(*ngIf='message.agentTrail.plan.length')
+                li(*ngFor='let item of message.agentTrail.plan', [attr.data-status]='item.status')
+                    span.agent-mark {{ agentMark(item.status) }}
+                    span.agent-text {{ item.step }}
+            details.agent-steps(*ngIf='message.agentTrail.steps.length', [open]='sending && message === messages[messages.length - 1]')
+                summary {{ agentStepsSummary(message) }}
+                ol
+                    li(*ngFor='let step of message.agentTrail.steps', [attr.data-status]='step.status')
+                        span.agent-mark {{ agentMark(step.status) }}
+                        span.agent-text {{ step.text }}
+                        code(*ngIf='step.code') {{ step.code }}
+                        span.agent-detail(*ngIf='step.detail') {{ step.detail }}
         // Assistant text runs through marked (markdown + fenced code
         // wrappers via renderChatMarkdown). User + error messages stay
         // plain so prompts aren't accidentally markdown-interpreted and
@@ -338,6 +844,10 @@
             (click)='handleAssistantClick($event)'
         )
         .content(*ngIf='message.role !== "assistant"') {{ message.content }}
+        //- Per-turn token usage. Hidden when the provider didn't
+            emit usage with the stream (older OpenAI-compat shims,
+            vanilla Ollama). formatMessageUsage returns '' then.
+        .message-usage(*ngIf='message.role === "assistant" && formatMessageUsage(message)') {{ formatMessageUsage(message) }}
     .message.assistant.thinking(*ngIf='sending')
         .label Assistant
         .content Thinking...
@@ -348,21 +858,44 @@
             span Suggested commands
             span.hint Read-only commands only. Confirm before running.
         .suggestions-actions
+            //- Run all: runs every runnable card in order, then one analysis.
+            ng-container(*ngIf='!runAllInProgress')
+                button.btn.btn-primary.btn-sm(
+                    *ngIf='runAllCandidates.length > 1',
+                    type='button',
+                    (click)='runAllSuggestedCommands()',
+                    [disabled]='sending',
+                    title='Run the runnable commands in order, then send one analysis of all their output'
+                ) Run all ({{ runAllCandidates.length }})
+            ng-container(*ngIf='runAllInProgress')
+                span.run-all-progress Running {{ runAllDone + 1 > runAllTotal ? runAllTotal : runAllDone + 1 }}/{{ runAllTotal }}
+                button.btn.btn-outline-danger.btn-sm(type='button', (click)='stopRunAll()') Stop
             span.suggestions-count {{ suggestedCommands.length }} item{{ suggestedCommands.length === 1 ? '' : 's' }}
             button.btn.btn-outline-secondary.btn-sm(type='button', (click)='toggleSuggestedCommands()')
                 | {{ suggestedCommandsCollapsed ? 'Expand' : 'Collapse' }}
             button.btn.btn-outline-secondary.btn-sm(type='button', (click)='clearSuggestedCommands()') Clear
     .suggestion-list(*ngIf='!suggestedCommandsCollapsed')
+        //- Single-row layout: [badge] command ........ [Copy] [Run]
+        //- The old meta line ("Allowlisted read-only command prefix")
+        //- duplicated what the badge already said, so it's gone.
+        //- Reasons from the safety check and Run-block hints still
+        //- render as their own rows when present.
         .suggestion(*ngFor='let suggestion of suggestedCommands')
-            code {{ suggestion.command }}
-            .suggestion-meta
+            .suggestion-main
                 span.suggestion-risk-badge(
                     [class.low]='suggestion.risk === "low"',
                     [class.medium]='suggestion.risk === "medium"',
                     [class.high]='suggestion.risk === "high"'
                 ) {{ suggestion.risk | uppercase }}
-                span {{ suggestion.reason || (suggestion.safe ? 'Allowed by safety check' : 'Blocked by safety check') }}
+                code {{ suggestion.command }}
+                span.run-status(*ngIf='suggestion.status', [ngClass]='"run-status-" + suggestion.status')
+                    | {{ suggestion.status === 'running' ? 'running…' : suggestion.status === 'timeout' ? 'incomplete' : suggestion.status }}
             .suggestion-actions
+                button.btn.btn-link.btn-sm.output-toggle(
+                    *ngIf='suggestion.output',
+                    type='button',
+                    (click)='toggleSuggestionOutput(suggestion)'
+                ) {{ suggestion.outputOpen ? 'Hide output' : 'Output' }}
                 button.btn.btn-outline-secondary.btn-sm(type='button', (click)='copyCommand(suggestion.command)') Copy
                 span.d-inline-block([ngbTooltip]='getRunBlockReason(suggestion)', [disableTooltip]='!getRunBlockReason(suggestion)')
                     button.btn.btn-outline-primary.btn-sm(
@@ -370,6 +903,14 @@
                         (click)='runSuggestedCommand(suggestion.command, suggestion.safe, undefined, suggestion.risk, suggestion.reason)',
                         [disabled]='!!getRunBlockReason(suggestion)'
                     ) Run
+            //- Second-row reason — only when the safety check actually
+            //- has something to say beyond the default "allowlisted".
+            .suggestion-meta(*ngIf='suggestion.reason || !suggestion.safe')
+                span {{ suggestion.reason || 'Blocked by safety check' }}
+            //- Run-block hint ("Allow command run is off", "No terminal
+            //- selected", …) when the Run button is disabled.
+            .suggestion-block(*ngIf='getRunBlockReason(suggestion)') {{ getRunBlockReason(suggestion) }}
+            pre.suggestion-output(*ngIf='suggestion.outputOpen && suggestion.output') {{ suggestion.output }}
 
 .chat-input
     .chat-quick-questions(*ngIf='quickQuestions.length')
@@ -426,6 +967,30 @@
             title='Attach the currently selected text in the active terminal.')
             i.fas.fa-i-cursor(aria-hidden='true')
             |  Selection
+        //- Persistent link to the suggested-commands panel. Shows only
+        //- when there are commands to review — a follow-up turn that
+        //- doesn't emit new ones keeps the existing list sticky.
+        button.context-chip(type='button',
+            *ngIf='suggestedCommands.length',
+            (click)='revealSuggestedCommands()',
+            title='Jump to the suggested commands from this chat')
+            i.fas.fa-list-ul(aria-hidden='true')
+            |  Suggested cmds
+            span.context-chip-count {{ suggestedCommands.length }}
+        //- Session cost chip — read-only, surfaces running $ total so
+        //- users don't have to sum per-message footers.
+        span.context-chip.context-chip-readonly(
+            *ngIf='sessionCostEstimate',
+            title='Session cost estimate — approximate, based on published list pricing.')
+            i.fas.fa-coins(aria-hidden='true')
+            |  {{ sessionCostEstimate }}
+        //- Export the whole chat as markdown to the clipboard.
+        button.context-chip(type='button',
+            *ngIf='messages.length',
+            (click)='exportChatAsMarkdown()',
+            title='Copy the chat as a markdown transcript')
+            i.fas.fa-file-export(aria-hidden='true')
+            |  Export chat
 
     .chat-input-box
         textarea.form-control(
@@ -438,19 +1003,26 @@
             placeholder='Ask a question...'
         )
         .input-actions
-            .hint Shift+Enter for newline
+            .hint Shift+Enter for newline · ↑/↓ recall
             .input-buttons
-                button.btn.btn-outline-secondary(
+                //- Stop while streaming — shows the moment sending starts
+                //- and goes back to the default Send state as soon as the
+                //- stream finishes/errors. Inline SVG avoids the FA-subset
+                //- silent-glyph bug we hit with other icons.
+                button.btn.btn-stop(
+                    *ngIf='sending',
                     type='button',
                     (click)='cancelActiveRequest()',
-                    [disabled]='!sending',
-                    aria-label='Cancel request'
-                )
-                    i.fas.fa-stop-circle(aria-hidden='true')
+                    aria-label='Stop generation')
+                    svg(aria-hidden='true', xmlns='http://www.w3.org/2000/svg',
+                        width='12', height='12', viewBox='0 0 24 24',
+                        fill='currentColor')
+                        rect(x='6', y='6', width='12', height='12', rx='2')
+                    | Stop
                 button.btn.btn-primary(
+                    *ngIf='!sending',
                     type='button',
                     (click)='send()',
-                    [disabled]='sending || !draft.trim().length',
-                    aria-label='Send'
-                )
+                    [disabled]='!draft.trim().length',
+                    aria-label='Send')
                     i.fas.fa-paper-plane(aria-hidden='true')

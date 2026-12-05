@@ -1,5 +1,6 @@
 import { Injectable } from '@angular/core';
 import { LoggerService } from './logger.service';
+import { isPlainDataFileName, migrateLegacyDataFiles } from '../../utils/data-dir-migration.utils';
 
 /**
  * 数据存储位置配置
@@ -30,16 +31,42 @@ export class FileStorageService {
     private initialized = false;
 
     constructor(private logger: LoggerService) {
-        // 确定数据目录路径
-        this.DATA_DIR = this.getDataDirectoryPath();
+        // The plugin's own folder. This used to be the bare home folder
+        // (%APPDATA% on Windows), which put config.json etc. next to the
+        // user's files and let "Clear all data" delete every .json there.
+        this.DATA_DIR = this.getPluginDataDirectory();
         this.ensureDataDir();
+        // Runs before any other service loads its data (they all inject this one).
+        this.migrateLegacyFiles();
         this.logger.info('FileStorageService initialized', { dataDir: this.DATA_DIR });
     }
 
-    /**
-     * 获取数据目录路径
-     */
-    private getDataDirectoryPath(): string {
+    /** Move files written to the old location (see data-dir-migration.utils). */
+    private migrateLegacyFiles(): void {
+        try {
+            const fs = (window as any).require?.('fs') || (global as any).fs;
+            if (!fs?.renameSync) {
+                return;
+            }
+            const result = migrateLegacyDataFiles(
+                this.joinPath(this.getLegacyDataDirectory()),
+                this.DATA_DIR,
+                fs,
+                (...parts: string[]) => this.joinPath(...parts),
+            );
+            if (result.moved.length) {
+                this.logger.info('Moved AI Assistant data into its data folder', { files: result.moved, to: this.DATA_DIR });
+            }
+            if (result.skipped.length) {
+                this.logger.warn('Left files in the old location', { skipped: result.skipped });
+            }
+        } catch (error) {
+            this.logger.error('Failed to move AI Assistant data from the old location', { error });
+        }
+    }
+
+    /** Where data files were written before they moved into the plugin folder. */
+    private getLegacyDataDirectory(): string {
         // 优先使用 APPDATA 环境变量（Windows）
         if (process.env.APPDATA) {
             return process.env.APPDATA;
@@ -244,6 +271,12 @@ export class FileStorageService {
             }
 
             for (const [key, value] of Object.entries(importData.data)) {
+                // Keys become file names in the data folder: only plain names,
+                // never a path ("../../.claude" would write outside it).
+                if (!isPlainDataFileName(key)) {
+                    result.errors.push(`${key}: skipped (not a plain file name)`);
+                    continue;
+                }
                 const filename = `${key}${this.FILE_EXTENSION}`;
                 try {
                     const saved = this.save(filename, value);
@@ -374,19 +407,10 @@ export class FileStorageService {
         try {
             const fs = (window as any).require?.('fs') || (global as any).fs;
             if (fs && fs.mkdirSync) {
-                if (options?.recursive) {
-                    // 手动实现递归创建目录
-                    const dirs = path.split('/').filter(d => d);
-                    let currentPath = '';
-                    for (const dir of dirs) {
-                        currentPath += (currentPath ? '/' : '') + dir;
-                        if (!fs.existsSync(currentPath)) {
-                            fs.mkdirSync(currentPath);
-                        }
-                    }
-                } else {
-                    fs.mkdirSync(path);
-                }
+                // Node's recursive mkdir keeps absolute paths absolute (the
+                // old hand-rolled loop dropped the leading "/" and created
+                // folders relative to the working directory).
+                fs.mkdirSync(path, { recursive: !!options?.recursive });
             }
         } catch (error) {
             this.logger.error('mkdirSync failed', { path, error });

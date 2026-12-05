@@ -1,4 +1,4 @@
-import { Component, Input, Output, EventEmitter, OnInit, OnDestroy, ViewEncapsulation } from '@angular/core';
+import { Component, Input, Output, EventEmitter, NgZone, OnInit, OnDestroy, ViewEncapsulation } from '@angular/core';
 import { Subject } from 'rxjs';
 import { takeUntil } from 'rxjs/operators';
 import { NgbModal } from '@ng-bootstrap/ng-bootstrap';
@@ -14,12 +14,17 @@ import { formatCost } from '../../utils/cost.utils';
 import { OllamaModelService, OllamaModel, ModelPullProgress } from '../../services/ollama/ollama-model.service';
 import { CircuitBreakerSnapshot } from '../../services/providers/circuit-breaker';
 import { DocViewerComponent } from '../doc-viewer/doc-viewer.component';
+import { describeTabbyHealth, isTabbyUp, probeTabbyHealth, TabbyHealth, tabbyRootUrl } from '../../utils/tabby-health.utils';
+import { TabbyStatus, TabbyStatusService } from '../../services/core/tabby-status.service';
 // Bundled vLLM setup guide — webpack `asset/source` rule imports it as a
 // raw string. Shipping the text inside the plugin bundle means the in-app
 // viewer works in both dev and packaged installs with no filesystem lookup.
 import vllmGuideMarkdown from '../../../README-vllm.md';
 
 type TabbyModelKind = 'completion' | 'chat' | 'embedding';
+
+/** Echoed by the start/restart script when launchd (Homebrew) runs Tabby. */
+const HOMEBREW_TABBY_SERVICE_MARKER = 'TLINK_TABBY_HOMEBREW_SERVICE';
 
 interface TabbyCatalogModel {
     id: string;
@@ -58,6 +63,20 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
     configs: { [key: string]: any } = {};
     expandedProvider: string = '';
     localStatus: { [key: string]: boolean } = {};
+    /** Last Tabby health probe: says why a running Tabby can't be used (token). */
+    tabbyHealth: TabbyHealth | null = null;
+    /** Shared Tabby status (TabbyStatusService), shown on the Tabby Server card. */
+    tabbyServerStatus: TabbyStatus | null = null;
+    /**
+     * "checked 10s ago". Stored and updated on a timer: computing it from
+     * the clock during change detection made dev builds throw NG0100 when a
+     * second passed between the check and its verification pass.
+     */
+    tabbyCheckedAgo = '';
+    /** Inline edit of the Tabby URL on the Tabby Server card. */
+    editingTabbyUrl = false;
+    tabbyUrlDraft = '';
+    private checkedAgoTimer?: ReturnType<typeof setInterval>;
     passwordVisibility: { [key: string]: { [fieldKey: string]: boolean } } = {};
 
     // Ollama model management
@@ -157,6 +176,19 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
     proxyModels: { id: string; ownedBy?: string; provider?: string }[] = [];
     proxyModelsLoading = false;
     private lastProxyManualModel?: string;
+
+    // Per-provider model-refresh error. Surfaces inline below the model
+    // field so a failed preload isn't silent — the top complaint users
+    // have hit is "I typed my key, closed the pane, and the model
+    // dropdown stayed empty with no explanation." Empty / absent = no
+    // error; a non-empty string renders as a validation-feedback banner.
+    modelsLoadError: { [providerName: string]: string } = {};
+
+    // Per-provider connection-test state. The persistent banner replaces
+    // the disappearing toast so the user can edit the config while still
+    // seeing whether the last probe succeeded or failed.
+    connectionTestLoading: { [providerName: string]: boolean } = {};
+    connectionTestResult: { [providerName: string]: { ok: boolean; message: string } } = {};
 
     // 翻译对象
     t: any;
@@ -306,12 +338,12 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
     localProviderTemplates = {
         'tabby': {
             name: 'Tabby (Self-hosted)',
-            description: 'Self-hosted AI coding assistant from TabbyML (OpenAI-compatible). Auth optional — leave API Key blank for a stock local install.',
+            description: 'Self-hosted AI coding assistant from TabbyML (OpenAI-compatible). Once Tabby has an admin account (Tabby 0.11+), every request needs its API token: open the Tabby web page, sign in, and copy the token from the home page.',
             icon: 'fa-code',
             defaultURL: 'http://localhost:8080',
             fields: [
                 { key: 'baseURL', label: 'Base URL', type: 'text', default: 'http://localhost:8080', required: true, placeholder: 'e.g. http://localhost:8080' },
-                { key: 'apiKey', label: 'API Key (Optional)', type: 'password', required: false, placeholder: 'Only needed if your Tabby server has auth enabled' },
+                { key: 'apiKey', label: 'API Token', type: 'password', required: false, placeholder: 'From the Tabby web page (home page, after signing in)' },
                 { key: 'model', label: 'Model', type: 'text', default: 'default', required: false, placeholder: 'default (or specific model name, e.g. Qwen2-1.5B-Instruct)' },
                 { key: 'contextWindow', label: 'Context Window', type: 'number', default: 16384, required: false, placeholder: 'Default: 16384' }
             ]
@@ -352,6 +384,8 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
         private providerManager: AiProviderManagerService,
         private chatHistory: ChatHistoryService,
         private usageAggregator: UsageAggregatorService,
+        private tabbyStatus: TabbyStatusService,
+        private zone: NgZone,
     ) {
         this.t = this.translate.t;
     }
@@ -503,6 +537,38 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
         ).subscribe(translation => {
             this.t = translation;
         });
+
+        // Same status the toolbar dot shows; check now so the card is current.
+        // (The token hint follows Test Connection, which uses the token as
+        // typed; this follows the saved settings.)
+        this.tabbyStatus.status$.pipe(takeUntil(this.destroy$)).subscribe(status => {
+            this.tabbyServerStatus = status;
+            this.tabbyCheckedAgo = this.describeCheckedAgo();
+        });
+        this.zone.runOutsideAngular(() => {
+            this.checkedAgoTimer = setInterval(() => {
+                const next = this.describeCheckedAgo();
+                if (next !== this.tabbyCheckedAgo) {
+                    this.zone.run(() => { this.tabbyCheckedAgo = next; });
+                }
+            }, 5000);
+        });
+
+        // The remote installer ("Use this server for Tabby") changes the Tabby
+        // settings from outside this form. Follow it, so Start/Stop act on the
+        // new URL and a later Save here doesn't write the old values back.
+        this.config.onConfigChange().pipe(takeUntil(this.destroy$)).subscribe(change => {
+            if (change.key !== 'providers.tabby' || !change.value) {
+                return;
+            }
+            const current = this.configs['tabby'];
+            if (current?.baseURL !== change.value.baseURL || current?.apiKey !== change.value.apiKey) {
+                this.configs['tabby'] = { ...change.value };
+                delete this.connectionTestResult['tabby'];
+                this.tabbyHealth = null;
+            }
+        });
+        void this.tabbyStatus.refresh();
 
         this.rebuildProviderUsageCache();
         this.loadConfigs();
@@ -739,6 +805,13 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             event.stopPropagation();
         }
 
+        if (!this.isLocallyManagedTabby()) {
+            if (!silent) {
+                this.toast.info(this.remoteTabbyNotice(), 9000);
+            }
+            return false;
+        }
+
         if (this.tabbyStartInProgress) {
             if (!silent) {
                 this.toast.info('Tabby start is already in progress.');
@@ -758,9 +831,28 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             return false;
         }
 
+        // Busy from here: the reachability check below can take seconds, and a
+        // second Start (or a Stop) clicked meanwhile must see it in progress.
+        this.tabbyStartInProgress = true;
+
+        // Already answering (a 401 counts): starting again would kill it or
+        // race it for the port. Restart is the explicit way to relaunch.
+        let alreadyRunning = false;
+        try {
+            alreadyRunning = await this.checkTabbyReachability(true);
+        } catch {
+            alreadyRunning = false;
+        }
+        if (alreadyRunning) {
+            this.tabbyStartInProgress = false;
+            if (!silent) {
+                this.toast.info(`Tabby is already running at ${tabbyRootUrl(this.getTabbyServiceBaseUrl())}. Use Restart to relaunch it.`);
+            }
+            return true;
+        }
+
         this.runTabbyStartModelPrecheck(silent);
 
-        this.tabbyStartInProgress = true;
         if (!silent) {
             this.toast.info('Starting Tabby server...');
         }
@@ -785,6 +877,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             if (reachable) {
                 if (!silent) {
                     this.toast.success('Tabby server started and is reachable.');
+                    this.noteHomebrewTabbyService(result.output);
                 }
                 return true;
             }
@@ -802,6 +895,8 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             return false;
         } finally {
             this.tabbyStartInProgress = false;
+            // Check every few seconds for a minute so the card and toolbar catch up.
+            void this.tabbyStatus.refresh(true);
         }
     }
 
@@ -809,6 +904,11 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
         if (event) {
             event.preventDefault();
             event.stopPropagation();
+        }
+
+        if (!this.isLocallyManagedTabby()) {
+            this.toast.info(this.remoteTabbyNotice(), 9000);
+            return false;
         }
 
         if (this.tabbyRestartInProgress) {
@@ -850,6 +950,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             const reachable = await this.waitForTabbyReachability(20, 2000);
             if (reachable) {
                 this.toast.success('Tabby server restarted and is reachable.');
+                this.noteHomebrewTabbyService(result.output);
                 return true;
             }
 
@@ -862,6 +963,8 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             return false;
         } finally {
             this.tabbyRestartInProgress = false;
+            // Check every few seconds for a minute so the card and toolbar catch up.
+            void this.tabbyStatus.refresh(true);
         }
     }
 
@@ -869,6 +972,11 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
         if (event) {
             event.preventDefault();
             event.stopPropagation();
+        }
+
+        if (!this.isLocallyManagedTabby()) {
+            this.toast.info(this.remoteTabbyNotice(), 9000);
+            return false;
         }
 
         if (this.tabbyStopInProgress) {
@@ -920,6 +1028,8 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             return false;
         } finally {
             this.tabbyStopInProgress = false;
+            // Check every few seconds for a minute so the card and toolbar catch up.
+            void this.tabbyStatus.refresh(true);
         }
     }
 
@@ -1097,7 +1207,171 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
         throw new Error('Direct native install is supported on macOS and Windows. Use Docker on this platform.');
     }
 
-    private getTabbyStartCommandForCurrentPlatform(): string {
+    /**
+     * Shell lines that hand Tabby to launchd when Homebrew installed it as
+     * a service (`brew services start tabby`). That job has KeepAlive, so
+     * killing the process only makes launchd restart it, and a second Tabby
+     * started next to it crashes on the busy port ("Address already in
+     * use"). Stop uses `bootout`, which keeps the job registered to start
+     * at login (unlike `brew services stop`).
+     *
+     * The plist alone doesn't mean launchd runs Tabby (a failed
+     * `brew services start` leaves it while Tabby was started directly), so:
+     * Start/Restart use launchd only if the job is loaded (or loads) and
+     * kickstart succeeds, and otherwise fall through to the direct start;
+     * Stop boots the job out and still runs the pkill lines that follow.
+     */
+    private homebrewTabbyServiceLines(action: 'start' | 'restart' | 'stop'): string[] {
+        const setup = [
+            'TABBY_PLIST="$HOME/Library/LaunchAgents/homebrew.mxcl.tabby.plist"',
+            'TABBY_JOB="gui/$(id -u)/homebrew.mxcl.tabby"',
+        ];
+        if (action === 'stop') {
+            return [
+                ...setup,
+                `if [ -f "$TABBY_PLIST" ] && launchctl print "$TABBY_JOB" >/dev/null 2>&1; then launchctl bootout "$TABBY_JOB" >/dev/null 2>&1; echo "${HOMEBREW_TABBY_SERVICE_MARKER}"; fi`,
+            ];
+        }
+        const loaded = '{ launchctl print "$TABBY_JOB" >/dev/null 2>&1 || launchctl bootstrap "gui/$(id -u)" "$TABBY_PLIST" >/dev/null 2>&1; }';
+        const kick = `launchctl kickstart ${action === 'restart' ? '-k ' : ''}"$TABBY_JOB" >/dev/null 2>&1`;
+        return [
+            ...setup,
+            `if [ -f "$TABBY_PLIST" ] && ${loaded} && ${kick}; then echo "${HOMEBREW_TABBY_SERVICE_MARKER}"; exit 0; fi`,
+        ];
+    }
+
+    /**
+     * Start/Stop/Restart run Tabby on this Mac on port 8080. When the Tabby
+     * URL points anywhere else (another host, or an SSH-forwarded port for a
+     * remote server), they must not act: Start would launch a local Tabby.
+     */
+    isLocallyManagedTabby(): boolean {
+        try {
+            const url = new URL(this.getTabbyServiceBaseUrl());
+            const port = url.port ? Number(url.port) : (url.protocol === 'https:' ? 443 : 80);
+            return ['localhost', '127.0.0.1', '[::1]', '::1'].includes(url.hostname) && port === 8080;
+        } catch {
+            return true;
+        }
+    }
+
+    /** The Tabby URL without its API path, e.g. http://localhost:18080. */
+    tabbyRootUrlForDisplay(): string {
+        return tabbyRootUrl(this.getTabbyServiceBaseUrl());
+    }
+
+    private remoteTabbyNotice(): string {
+        return `Start, Stop and Restart manage the Tabby on this Mac (http://localhost:8080). Your Tabby URL is ${tabbyRootUrl(this.getTabbyServiceBaseUrl())}; manage that server where it runs.`;
+    }
+
+    startEditTabbyUrl(): void {
+        this.tabbyUrlDraft = this.getTabbyBaseUrl();
+        this.editingTabbyUrl = true;
+    }
+
+    /** Save the Tabby URL from the card (the same setting as Providers → Tabby → Base URL). */
+    saveTabbyUrl(): void {
+        const value = this.tabbyUrlDraft.trim().replace(/\/+$/, '');
+        let parsed: URL | null = null;
+        try {
+            parsed = new URL(value);
+        } catch {
+            parsed = null;
+        }
+        if (!parsed || (parsed.protocol !== 'http:' && parsed.protocol !== 'https:')) {
+            this.toast.error('Enter a full http(s) URL, for example http://localhost:18080');
+            return;
+        }
+        const current: any = this.config.getProviderConfig('tabby') ?? this.configs['tabby'] ?? {};
+        // An API token belongs to one server: never send the old one to a
+        // different host (it would also show as "token rejected" there).
+        let previousOrigin = '';
+        try {
+            previousOrigin = new URL(String(current.baseURL || 'http://localhost:8080')).origin;
+        } catch {
+            previousOrigin = '';
+        }
+        const clearToken = !!current.apiKey && previousOrigin !== parsed.origin;
+        const tokenChange = clearToken ? { apiKey: '' } : {};
+        this.config.setProviderConfig('tabby', { ...current, name: 'tabby', baseURL: value, ...tokenChange });
+        this.configs['tabby'] = { ...(this.configs['tabby'] ?? {}), baseURL: value, ...tokenChange };
+        this.editingTabbyUrl = false;
+        this.aiService.refreshProvider('tabby');
+        void this.tabbyStatus.refresh(true);
+        this.toast.success(clearToken
+            ? `Tabby URL set to ${value}. The API token was for the old server, so it was cleared: paste this server's token under Providers → Tabby.`
+            : `Tabby URL set to ${value}.`);
+    }
+
+    /** Status line on the Tabby Server card: checking, running, locked, or stopped. */
+    tabbyStatusState(): 'checking' | 'running' | 'locked' | 'stopped' {
+        const status = this.tabbyServerStatus;
+        if (!status?.checked) {
+            return 'checking';
+        }
+        if (!status.running) {
+            return 'stopped';
+        }
+        const state = status.health.state;
+        return state === 'auth-required' || state === 'token-rejected' ? 'locked' : 'running';
+    }
+
+    tabbyStatusText(): string {
+        const status = this.tabbyServerStatus;
+        if (this.tabbyStartInProgress) { return 'Starting Tabby…'; }
+        if (this.tabbyRestartInProgress) { return 'Restarting Tabby…'; }
+        if (this.tabbyStopInProgress) { return 'Stopping Tabby…'; }
+        if (!status?.checked) {
+            return 'Checking Tabby…';
+        }
+        const health = status.health;
+        switch (this.tabbyStatusState()) {
+            case 'locked':
+                return health.state === 'token-rejected'
+                    ? `Running at ${status.root}, but the API token was rejected. Update it under AI Assistant → Providers → Tabby.`
+                    : `Running at ${status.root}, but it needs an API token. Add it under AI Assistant → Providers → Tabby.`;
+            case 'running': {
+                const details = [health.version, health.chatModel ? `chat model ${health.chatModel}` : ''].filter(Boolean).join(', ');
+                return details ? `Running at ${status.root} (${details})` : `Running at ${status.root}`;
+            }
+            default:
+                return health.state === 'error'
+                    ? `Something else answered at ${status.root} (HTTP ${health.status}); Tabby is not running there.`
+                    : `Not running (nothing answers at ${status.root}).`;
+        }
+    }
+
+    private describeCheckedAgo(): string {
+        const at = this.tabbyServerStatus?.checkedAt;
+        if (!at) { return ''; }
+        const seconds = Math.max(0, Math.round((Date.now() - at) / 1000));
+        return seconds < 5 ? 'checked just now' : `checked ${seconds < 60 ? `${seconds}s` : `${Math.round(seconds / 60)}m`} ago`;
+    }
+
+    refreshTabbyStatus(): void {
+        void this.tabbyStatus.refresh();
+    }
+
+    /** Shown under API Token while Tabby answers 401 (no token, or a wrong one). */
+    tabbyAuthHint(): string {
+        const state = this.tabbyHealth?.state;
+        if (state === 'auth-required') {
+            return 'Tabby is running but needs its API token: open Tabby, sign in, and copy the token from the home page.';
+        }
+        if (state === 'token-rejected') {
+            return 'Tabby rejected this token. Copy the current one from the Tabby home page (after signing in).';
+        }
+        return '';
+    }
+
+    /** After a start/restart through launchd, say where Tabby's models come from. */
+    private noteHomebrewTabbyService(output: string): void {
+        if (output.includes(HOMEBREW_TABBY_SERVICE_MARKER)) {
+            this.toast.info('Tabby runs as a Homebrew service, so it uses the models in ~/.tabby/config.toml; the model choices here apply only when Tlink starts Tabby itself.', 9000);
+        }
+    }
+
+    private getTabbyStartCommandForCurrentPlatform(action: 'start' | 'restart' = 'start'): string {
         const platform = this.getPlatform();
         const completionModel = this.getPreferredTabbyCompletionModel();
         const chatModel = this.getPreferredTabbyChatModel();
@@ -1107,6 +1381,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             const escapedCompletionModel = this.quoteForPosixShell(completionModel);
             const escapedChatModel = this.quoteForPosixShell(chatModel);
             return [
+                ...this.homebrewTabbyServiceLines(action),
                 'TABBY_BIN="$(command -v tabby || true)"',
                 'if [ -z "$TABBY_BIN" ] && [ -x "/opt/homebrew/bin/tabby" ]; then TABBY_BIN="/opt/homebrew/bin/tabby"; fi',
                 'if [ -z "$TABBY_BIN" ] && [ -x "/usr/local/bin/tabby" ]; then TABBY_BIN="/usr/local/bin/tabby"; fi',
@@ -1134,7 +1409,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
         const platform = this.getPlatform();
 
         if (platform === 'darwin') {
-            return this.getTabbyStartCommandForCurrentPlatform();
+            return this.getTabbyStartCommandForCurrentPlatform('restart');
         }
 
         if (platform === 'win32') {
@@ -1151,6 +1426,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
 
         if (platform === 'darwin') {
             return [
+                ...this.homebrewTabbyServiceLines('stop'),
                 'pkill -f "tabby serve" >/dev/null 2>&1 || true',
                 'pkill -f "llama-server -m $HOME/.tabby/models/TabbyML/" >/dev/null 2>&1 || true',
                 'sleep 1',
@@ -1890,17 +2166,19 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
      * Return only the currently active Ollama model (if one is selected).
      * This keeps the list focused on the in-use model instead of all installed models.
      */
-    getActiveOllamaModels(): OllamaModel[] {
+    /** Every installed model, the one in use first (it carries the "Current" badge). */
+    getInstalledOllamaModels(): OllamaModel[] {
         const activeName = this.configs['ollama']?.model;
-        if (!activeName) {
-            return this.ollamaModels;
-        }
-        return this.ollamaModels.filter(m => m.name === activeName);
+        const active = this.ollamaModels.filter(m => m.name === activeName);
+        return [...active, ...this.ollamaModels.filter(m => m.name !== activeName)];
     }
 
     ngOnDestroy(): void {
         this.destroy$.next();
         this.destroy$.complete();
+        if (this.checkedAgoTimer) {
+            clearInterval(this.checkedAgoTimer);
+        }
     }
 
     /**
@@ -2016,6 +2294,13 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
                     continue;
                 }
                 const trimmedBase = base.replace(/\/+$/, '');
+                if (name === 'tabby') {
+                    clearTimeout(timeoutId);
+                    const health = await probeTabbyHealth(trimmedBase, cfg?.apiKey, 2000);
+                    this.tabbyHealth = health;
+                    this.localStatus[name] = isTabbyUp(health);
+                    continue;
+                }
                 let url = trimmedBase;
                 if (name === 'ollama') {
                     if (/\/v1(\/|$)/.test(trimmedBase) || trimmedBase.endsWith('/models')) {
@@ -2023,11 +2308,6 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
                     } else {
                         url = `${trimmedBase}/api/tags`;
                     }
-                } else if (name === 'tabby') {
-                    // Tabby serves /v1/health unauthenticated; previously
-                    // this path hit a bare /models which 404s on Tabby
-                    // and permanently showed Offline.
-                    url = `${trimmedBase}/v1/health`;
                 } else {
                     url = trimmedBase.endsWith('/models') ? trimmedBase : `${trimmedBase}/models`;
                 }
@@ -2065,23 +2345,37 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
 
         if (!baseURL) {
             this.toast.error(this.t.providers.baseURL + ': ' + this.t.providers.testError);
+            this.connectionTestResult[providerName] = { ok: false, message: 'Base URL is required' };
             return;
         }
 
         const testingMessage = `${this.t.providers.testConnection} ${template.name}...`;
         this.logger.info(testingMessage);
+        this.connectionTestLoading[providerName] = true;
+        delete this.connectionTestResult[providerName];
 
         try {
             const trimmedBase = baseURL.replace(/\/+$/, '');
             const isOllama = providerName === 'ollama';
-            const isTabby = providerName === 'tabby';
+            if (providerName === 'tabby') {
+                // /v1/health with the token: a 401 is a running server
+                // that needs one, not a failure to reach it.
+                const health = await probeTabbyHealth(trimmedBase, this.configs['tabby']?.apiKey, 5000);
+                const message = describeTabbyHealth(health, trimmedBase);
+                this.tabbyHealth = health;
+                this.localStatus[providerName] = isTabbyUp(health);
+                this.connectionTestResult[providerName] = { ok: health.state === 'ok', message };
+                if (health.state === 'ok') {
+                    this.toast.success(message);
+                } else if (isTabbyUp(health)) {
+                    this.toast.warning(message, 9000);
+                } else {
+                    this.toast.error(message);
+                }
+                return;
+            }
             let url: string;
-            if (isTabby) {
-                // Tabby's /v1/health is public and lightweight — use it
-                // for the Test Connection button so a stock localhost:8080
-                // install returns success (bare /models 404s on Tabby).
-                url = `${trimmedBase}/v1/health`;
-            } else if (isOllama && !/\/v1(\/|$)/.test(trimmedBase) && !trimmedBase.endsWith('/models')) {
+            if (isOllama && !/\/v1(\/|$)/.test(trimmedBase) && !trimmedBase.endsWith('/models')) {
                 url = `${trimmedBase}/api/tags`;
             } else {
                 url = trimmedBase.endsWith('/models') ? trimmedBase : `${trimmedBase}/models`;
@@ -2095,16 +2389,21 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             if (response.ok) {
                 this.toast.success(`${template.name}: ${this.t.providers.testSuccess}`);
                 this.localStatus[providerName] = true;
+                this.connectionTestResult[providerName] = { ok: true, message: `Reached ${template.name} at ${baseURL}` };
                 this.logger.info('Local provider test successful', { provider: providerName });
             } else {
                 this.toast.error(`${this.t.providers.testFail}: ${response.status}`);
                 this.localStatus[providerName] = false;
+                this.connectionTestResult[providerName] = { ok: false, message: `HTTP ${response.status} from ${baseURL}` };
             }
         } catch (error) {
             const errorMessage = error instanceof Error ? error.message : this.t.providers.testError;
             this.toast.error(`${template.name}\n\n${this.t.providers.testError}\n${errorMessage}`);
             this.localStatus[providerName] = false;
+            this.connectionTestResult[providerName] = { ok: false, message: errorMessage };
             this.logger.error('Local provider test failed', { provider: providerName, error: errorMessage });
+        } finally {
+            this.connectionTestLoading[providerName] = false;
         }
     }
 
@@ -2168,6 +2467,10 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             }
             this.config.setProviderConfig(providerName, providerConfig);
             this.aiService.refreshProvider(providerName);
+            if (providerName === 'tabby') {
+                // A new URL or token changes what the status check sees.
+                void this.tabbyStatus.refresh();
+            }
             this.logger.info('Provider config saved', { provider: providerName });
             this.toast.success(`${this.getProviderTemplate(providerName)?.name || providerName} ${this.t.providers.configSaved || 'Configuration saved'}`);
         }
@@ -2249,12 +2552,45 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
     }
 
     /**
+     * Auto-refresh the provider's model list when the user tabs out of
+     * the API-key field. Removes the "typed a key, dropdown is empty"
+     * gotcha because preload only runs on ngOnInit and misses the key
+     * typed moments later. Non-silent so failures surface a toast too.
+     */
+    onApiKeyBlur(providerName: string): void {
+        const cfg = this.configs[providerName];
+        if (!cfg?.apiKey) { return; }
+        switch (providerName) {
+            case 'openai':
+                this.refreshOpenAiModels(false).catch(() => { /* error already captured */ });
+                break;
+            case 'groq':
+                this.refreshGroqModels(false).catch(() => { /* error already captured */ });
+                break;
+            case 'minimax':
+                this.refreshDeepseekModels(false).catch(() => { /* error already captured */ });
+                break;
+            case 'tabby':
+                this.refreshTabbyModels(false).catch(() => { /* error already captured */ });
+                break;
+            case 'tlink-agentic':
+            case 'tlink-agent':
+            case 'tlink-proxy':
+                if (typeof (this as any).refreshTlinkProxyModels === 'function') {
+                    (this as any).refreshTlinkProxyModels(false).catch(() => { /* error already captured */ });
+                }
+                break;
+        }
+    }
+
+    /**
      * 测试连接
      */
     async testConnection(providerName: string): Promise<void> {
         const providerConfig = this.configs[providerName];
         if (!providerConfig) {
             this.toast.error(this.t.providers.testError);
+            this.connectionTestResult[providerName] = { ok: false, message: this.t.providers.testError };
             return;
         }
 
@@ -2269,11 +2605,17 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
 
         if (!apiKey) {
             this.toast.error(this.t.providers.apiKey + ': ' + this.t.providers.testError);
+            this.connectionTestResult[providerName] = { ok: false, message: 'API key is required' };
             return;
         }
 
         const template = this.cloudProviderTemplates[providerName];
         const providerDisplayName = template?.name || providerName;
+
+        // Persist a loading state so the UI can show a spinner next to
+        // the Test button and clear any previous banner.
+        this.connectionTestLoading[providerName] = true;
+        delete this.connectionTestResult[providerName];
 
         // 显示测试中状态
         const testingMessage = `${this.t.providers.testConnection} ${providerDisplayName}...`;
@@ -2320,16 +2662,22 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
 
             if (response && response.ok) {
                 this.toast.success(this.t.providers.testSuccess);
+                this.connectionTestResult[providerName] = { ok: true, message: `Connected to ${providerDisplayName}` };
                 this.logger.info('Connection test successful', { provider: providerName });
             } else if (response) {
                 const errorData = lastErrorText || (await response.text());
+                const msg = `HTTP ${response.status}: ${errorData.substring(0, 200)}`;
                 this.toast.error(`${this.t.providers.testFail}\n\nStatus: ${response.status}\n${errorData.substring(0, 200)}`);
+                this.connectionTestResult[providerName] = { ok: false, message: msg };
                 this.logger.error('Connection test failed', { provider: providerName, status: response.status });
             }
         } catch (error) {
             const errorMessage = error instanceof Error ? error.message : this.t.providers.testError;
             this.toast.error(`${this.t.providers.testFail}\n\n${errorMessage}`);
+            this.connectionTestResult[providerName] = { ok: false, message: errorMessage };
             this.logger.error('Connection test error', { provider: providerName, error: errorMessage });
+        } finally {
+            this.connectionTestLoading[providerName] = false;
         }
     }
 
@@ -2460,6 +2808,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
 
         const baseURL = (providerConfig.baseURL || 'https://api.groq.com/openai/v1').replace(/\/$/, '');
         this.groqModelsLoading = true;
+        this.modelsLoadError['groq'] = '';
         this.logger.info('Refreshing Groq models...', { baseURL, silent });
 
         try {
@@ -2511,6 +2860,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             this.logger.info('Groq models refreshed', { count: uniqueModels.length, silent });
         } catch (error) {
             const message = error instanceof Error ? error.message : String(error);
+            this.modelsLoadError['groq'] = message.substring(0, 300);
             if (!silent) {
                 this.toast.error(`Failed to refresh models: ${message.substring(0, 200)}`);
             }
@@ -2534,6 +2884,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
 
         const baseURL = (providerConfig.baseURL || 'https://api.deepseek.com').replace(/\/$/, '');
         this.deepseekModelsLoading = true;
+        this.modelsLoadError['minimax'] = '';
         this.logger.info('Refreshing Deepseek models...', { baseURL, silent });
 
         try {
@@ -2582,6 +2933,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             this.logger.info('Deepseek models refreshed', { count: uniqueModels.length, silent });
         } catch (error) {
             const message = error instanceof Error ? error.message : String(error);
+            this.modelsLoadError['minimax'] = message.substring(0, 300);
             if (!silent) {
                 this.toast.error(`Failed to refresh models: ${message.substring(0, 200)}`);
             }
@@ -3318,6 +3670,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
         ];
         const endpoints = Array.from(new Set(endpointCandidates));
         this.tabbyModelsLoading = true;
+        this.modelsLoadError['tabby'] = '';
         this.logger.info('Refreshing Tabby models...', { baseURL, endpoints, silent });
 
         try {
@@ -3460,6 +3813,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             this.logger.info('Tabby models refreshed', { count: uniqueModels.length, silent });
         } catch (error) {
             const message = error instanceof Error ? error.message : String(error);
+            this.modelsLoadError['tabby'] = message.substring(0, 300);
             if (!silent) {
                 this.toast.error(`Failed to refresh Tabby models: ${message.substring(0, 200)}`);
             }
@@ -3499,6 +3853,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
 
         const baseURL = (providerConfig.baseURL || 'https://api.openai.com/v1').replace(/\/$/, '');
         this.openAiModelsLoading = true;
+        this.modelsLoadError['openai'] = '';
         this.logger.info('Refreshing OpenAI models...', { baseURL, silent });
 
         try {
@@ -3538,6 +3893,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             this.logger.info('OpenAI models refreshed', { count: filteredModels.length, silent });
         } catch (error) {
             const message = error instanceof Error ? error.message : String(error);
+            this.modelsLoadError['openai'] = message.substring(0, 300);
             if (!silent) {
                 this.toast.error(`Failed to refresh models: ${message.substring(0, 200)}`);
             }
@@ -3700,9 +4056,10 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
     /**
      * Load Ollama models
      */
-    async loadOllamaModels(): Promise<void> {
+    /** Reload the installed models; false when that failed (the old list stays). */
+    async loadOllamaModels(): Promise<boolean> {
         if (!this.localStatus['ollama']) {
-            return;
+            return false;
         }
 
         try {
@@ -3712,9 +4069,11 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             this.ollamaModels = await this.ollamaModelService.getInstalledModels();
             this.logger.info('Ollama models loaded', { count: this.ollamaModels.length });
             this.ensureOllamaModelSelected();
+            return true;
         } catch (error) {
             this.logger.error('Failed to load Ollama models', error);
             this.toast.error('Failed to load Ollama models');
+            return false;
         } finally {
             this.ollamaModelLoading = false;
         }
@@ -3765,13 +4124,37 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             this.toast.error('Please enter a model name');
             return;
         }
+        this.startOllamaPull(this.newModelName.trim());
+    }
 
-        const modelName = this.newModelName.trim();
+    /**
+     * Update an installed model to the latest version of its tag. Same pull
+     * as `ollama pull <name>`: only layers that changed are downloaded, and
+     * an up-to-date model finishes in seconds.
+     */
+    updateOllamaModel(name: string): void {
+        if (!name || this.ollamaModelPulling[name]) { return; }
+        const previousDigest = this.ollamaModels.find(m => m.name === name)?.digest ?? '';
+        this.startOllamaPull(name, { previousDigest });
+    }
+
+    /**
+     * Pull a model with progress. With `update`, the model is already
+     * installed: the result says whether a newer version arrived, and the
+     * Pull New Model field is left alone.
+     */
+    private startOllamaPull(modelName: string, update?: { previousDigest: string }): void {
+        // One pull per model: a second (e.g. typed while an Update runs) would
+        // share its progress entry, and the first to finish would re-enable Delete.
+        if (this.ollamaModelPulling[modelName]) {
+            this.toast.info(`"${modelName}" is already downloading.`);
+            return;
+        }
         this.ollamaModelPulling[modelName] = true;
         this.ollamaModelProgress[modelName] = {
             model: modelName,
             status: 'pulling',
-            message: 'Starting download...',
+            message: update ? 'Checking for a newer version...' : 'Starting download...',
             progress: 0
         };
 
@@ -3798,6 +4181,10 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
                     setTimeout(() => {
                         delete this.ollamaModelProgress[modelName];
                     }, 2000);
+                    if (update) {
+                        void this.reportOllamaUpdate(modelName, update.previousDigest);
+                        return;
+                    }
                     this.toast.success(`Model "${modelName}" downloaded successfully`);
                     this.newModelName = '';
                     // Reload models list
@@ -3806,7 +4193,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
                 error: (error) => {
                     this.ollamaModelPulling[modelName] = false;
                     const errorMessage = error instanceof Error ? error.message : 'Unknown error';
-                    this.toast.error(`Failed to download model: ${errorMessage}`);
+                    this.toast.error(`Failed to ${update ? 'update' : 'download'} model: ${errorMessage}`);
                     this.logger.error('Model pull failed', { model: modelName, error });
                     // Clear progress on error
                     delete this.ollamaModelProgress[modelName];
@@ -3818,6 +4205,21 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             this.toast.error(`Failed to start model download: ${errorMessage}`);
             this.logger.error('Failed to start model pull', { model: modelName, error });
             delete this.ollamaModelProgress[modelName];
+        }
+    }
+
+    /** After an update pull: reload the list and say whether the model changed. */
+    private async reportOllamaUpdate(modelName: string, previousDigest: string): Promise<void> {
+        if (!await this.loadOllamaModels()) {
+            // The old list (and its old digest) would say "already the latest".
+            this.toast.info(`Pulled "${modelName}", but the model list couldn't be reloaded to tell whether it changed.`);
+            return;
+        }
+        const currentDigest = this.ollamaModels.find(m => m.name === modelName)?.digest ?? '';
+        if (previousDigest && currentDigest && previousDigest === currentDigest) {
+            this.toast.success(`"${modelName}" is already the latest version.`);
+        } else {
+            this.toast.success(`Updated "${modelName}" to the latest version.`);
         }
     }
 

@@ -1,12 +1,12 @@
 import { Injector } from '@angular/core';
-import { Platform, SelectorService } from 'tlink-core';
+import { SelectorService } from 'tlink-core';
 import { ConnectableTerminalTabComponent } from 'tlink-terminal';
 import { SerialSession, SerialProfile } from '../api';
 /** @hidden */
 export declare class SerialTabComponent extends ConnectableTerminalTabComponent<SerialProfile> {
     private selector;
     session: SerialSession | null;
-    Platform: typeof Platform;
+    Platform: any;
     constructor(injector: Injector, selector: SelectorService);
     ngOnInit(): void;
     initializeSession(): Promise<void>;

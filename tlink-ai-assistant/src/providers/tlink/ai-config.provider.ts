@@ -1,5 +1,5 @@
 import { Injectable } from '@angular/core';
-import { ConfigProvider, Platform } from 'tlink-core';
+import { ConfigProvider } from 'tlink-core';
 import { ConfigProviderService } from '../../services/core/config-provider.service';
 
 /**
@@ -12,11 +12,6 @@ export class AiConfigProvider extends ConfigProvider {
      * Default configuration
      */
     defaults = {
-        hotkeys: {
-            'ai-assistant-toggle': ['Ctrl-Shift-A'],
-            'ai-command-generation': ['Ctrl-Shift-G'],
-            'ai-explain-command': ['Ctrl-Shift-E'],
-        },
         aiAssistant: {
             enabled: true,
             defaultProvider: 'ollama', // Use local Ollama by default (no API key needed)
@@ -74,19 +69,6 @@ export class AiConfigProvider extends ConfigProvider {
                 passwordProtection: false,
                 riskAssessmentLevel: 'medium',
                 consentPersistenceDays: 30
-            }
-        }
-    };
-
-    /**
-     * Platform-specific default configuration
-     */
-    platformDefaults = {
-        [Platform.macOS]: {
-            hotkeys: {
-                'ai-assistant-toggle': ['⌘-Shift-A'],
-                'ai-command-generation': ['⌘-Shift-G'],
-                'ai-explain-command': ['⌘-Shift-E'],
             }
         }
     };

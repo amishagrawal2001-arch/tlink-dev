@@ -68,6 +68,8 @@ export default class SSHModule { }
 
 export * from './api'
 export { SFTPFile, SFTPSession } from './session/sftp'
+// For plugins that add a port forward to a live session (SSHSession.addPortForward needs an instance).
+export { ForwardedPort } from './session/forwards'
 export { SFTPPanelComponent, SSHTabComponent }
 export { PasswordStorageService } from './services/passwordStorage.service'
 // Network-vendor awareness — re-exported so other transport plugins

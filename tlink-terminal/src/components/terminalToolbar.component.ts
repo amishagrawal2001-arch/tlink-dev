@@ -12,7 +12,7 @@ import { BaseTerminalTabComponent } from '../api/baseTerminalTab.component'
 export class TerminalToolbarComponent {
     @Input() tab: BaseTerminalTabComponent<any>
 
-    // eslint-disable-next-line @typescript-eslint/no-useless-constructor
+    // eslint-disable-next-line @typescript-eslint/no-useless-constructor, @typescript-eslint/max-params -- Angular dependency injection
     constructor (
         private app: AppService,
         private profiles: ProfilesService,
@@ -51,26 +51,37 @@ export class TerminalToolbarComponent {
         const filtered = allProfiles.filter(p => !p.isBuiltin || p.type === 'chatgpt')
 
         const openProfile = async (profile: PartialProfile<Profile>): Promise<void> => {
+            // A profile that keeps one tab per window (AI Chat) moves that tab
+            // next to this terminal instead of opening a second one.
+            const openTab = this.profiles.findOpenTabForProfile(profile)
+            if (openTab) {
+                const split = this.tab.topmostParent
+                if (
+                    split instanceof SplitTabComponent &&
+                    openTab.parent instanceof SplitTabComponent &&
+                    !split.getAllTabs().includes(openTab)
+                ) {
+                    await split.addTab(openTab, this.tab, 'r')
+                }
+                this.app.showTab(openTab)
+                return
+            }
             const params = await this.profiles.newTabParametersForProfile(profile)
             if (!params) {
                 return
             }
-            const newTab = this.tabs.create(params)
             if (this.tab.topmostParent instanceof SplitTabComponent) {
-                await this.tab.topmostParent.addTab(newTab, this.tab, 'r')
+                await this.tab.topmostParent.addTab(this.tabs.create(params), this.tab, 'r')
             } else {
-                await this.app.openNewTab(params)
+                this.app.openNewTab(params)
             }
         }
 
-        const options: SelectorOption<void>[] = filtered.map(p => {
-            const { result, ...opt } = this.profiles.selectorOptionForProfile(p)
-            return {
-                ...opt,
-                result: undefined,
-                callback: async () => openProfile(p),
-            }
-        })
+        const options: SelectorOption<void>[] = filtered.map(p => ({
+            ...this.profiles.selectorOptionForProfile(p),
+            result: undefined,
+            callback: async () => openProfile(p),
+        }))
 
         // Add quick connect options for each protocol provider
         this.profiles.getProviders().forEach(provider => {
@@ -95,6 +106,6 @@ export class TerminalToolbarComponent {
             }
         })
 
-        await this.selector.show<void>('New with profile', options).catch(() => null)
+        await this.selector.show('New with profile', options).catch(() => null)
     }
 }

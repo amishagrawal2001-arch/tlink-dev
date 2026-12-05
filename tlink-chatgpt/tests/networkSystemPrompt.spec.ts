@@ -1,0 +1,136 @@
+import { buildNetworkSystemPrompt } from '../src/prompts/networkSystemPrompt'
+
+function base (overrides: Partial<Parameters<typeof buildNetworkSystemPrompt>[0]> = {}) {
+    return buildNetworkSystemPrompt({
+        vendorLabel: 'Juniper',
+        variantLabel: 'Junos',
+        safePrefixes: 'show, request, monitor',
+        inAgentMode: false,
+        ...overrides,
+    })
+}
+
+describe('buildNetworkSystemPrompt', () => {
+    describe('shared body (both modes)', () => {
+        it('names the vendor and variant', () => {
+            const out = base({ vendorLabel: 'Cisco IOS XR', variantLabel: 'XR 7.x' })
+            expect(out).toContain('Cisco IOS XR devices (XR 7.x)')
+        })
+
+        it('lists the safe prefixes verbatim', () => {
+            const out = base({ safePrefixes: 'show, display, ping' })
+            expect(out).toContain('Preferred command prefixes for this variant: show, display, ping.')
+        })
+
+        it('includes the read-only / diagnostic constraint', () => {
+            expect(base()).toContain('Only suggest read-only or diagnostic commands')
+            expect(base()).toContain('Never suggest configuration changes')
+        })
+
+        it('includes the anti-fabrication rules in BOTH modes', () => {
+            const expected = [
+                'CRITICAL: Never fabricate command output',
+                'Only reference values that appear verbatim',
+                'Do not produce plausible-looking tables',
+            ]
+            for (const clause of expected) {
+                expect(base({ inAgentMode: true })).toContain(clause)
+                expect(base({ inAgentMode: false })).toContain(clause)
+            }
+        })
+
+        it('is a single space-joined line (no newlines)', () => {
+            expect(base()).not.toMatch(/\n/)
+            expect(base({ inAgentMode: true })).not.toMatch(/\n/)
+        })
+    })
+
+    describe('agent mode', () => {
+        const prompt = base({ inAgentMode: true })
+
+        it('names the agent tools so the model knows what it has', () => {
+            expect(prompt).toContain('run_terminal_command')
+            expect(prompt).toContain('list_terminal_targets')
+            expect(prompt).toContain('select_terminal_target')
+            expect(prompt).toContain('get_terminal_output')
+            expect(prompt).toContain('run_on_terminals')
+            expect(prompt).toContain('update_plan')
+        })
+
+        it('tells the model to CALL the tool instead of asking the user', () => {
+            // This is the agent-mode-refuse bug fix, in prompt form:
+            // the model must not reply "please run it and share the
+            // output" — it has the tool.
+            expect(prompt).toMatch(/CALL run_terminal_command.*instead of asking the user/)
+        })
+
+        it('explicitly allows asking only for destructive or autorun-disabled cases', () => {
+            expect(prompt).toContain('Only ask the user when the command would be destructive or when the user has disabled autorun')
+        })
+
+        it('tells the model to say so plainly when a tool returns empty / errors', () => {
+            expect(prompt).toContain('If a tool returns an error or empty output, say so plainly')
+            expect(prompt).toContain('do not fill the gap with imagined values')
+        })
+
+        it('omits the chat-only "Suggested commands:" clause', () => {
+            // In agent mode the model should run commands, not list
+            // them for the user to paste back.
+            expect(prompt).not.toContain('Suggested commands:')
+            expect(prompt).not.toContain('wait for the user to paste the output')
+        })
+    })
+
+    describe('chat-only mode', () => {
+        const prompt = base({ inAgentMode: false })
+
+        it('instructs the model to suggest commands and wait for a paste', () => {
+            expect(prompt).toContain('Suggested commands:')
+            expect(prompt).toContain('wait for the user to paste the output')
+            expect(prompt).toContain('Ask before suggesting the user run any command')
+        })
+
+        it('does NOT advertise the agent tools as available (they are not)', () => {
+            // The anti-fabrication rule mentions `run_terminal_command`
+            // in both modes as a legit value source, so a bare
+            // substring check would misfire. What must NOT appear in
+            // chat-only mode is the "You have tools (…)" enumeration
+            // or the "CALL run_terminal_command" directive.
+            expect(prompt).not.toMatch(/You have tools \(/)
+            expect(prompt).not.toMatch(/CALL run_terminal_command/)
+            expect(prompt).not.toContain('list_terminal_targets')
+            expect(prompt).not.toContain('select_terminal_target')
+            expect(prompt).not.toContain('get_terminal_output')
+            expect(prompt).not.toContain('run_on_terminals')
+            expect(prompt).not.toContain('update_plan')
+        })
+
+        it('does NOT contain the old canned-refusal phrase', () => {
+            // Regression guard: an older revision baked
+            // "I don't have that output yet — please run the command
+            // and share the result" into the prompt. The model
+            // over-applied it to any under-informed request. The
+            // deterministic bare-confirmation guard in sendPrompt
+            // handles the real case; this phrase must not reappear
+            // in the prompt.
+            expect(prompt).not.toContain("I don't have that output yet")
+            expect(prompt).not.toContain('respond with exactly')
+        })
+    })
+
+    describe('agent vs chat-only divergence', () => {
+        it('produces different prompts for the two modes', () => {
+            expect(base({ inAgentMode: true })).not.toEqual(base({ inAgentMode: false }))
+        })
+
+        it('both modes share the vendor/variant/anti-fabrication prefix', () => {
+            const agent = base({ inAgentMode: true })
+            const chat = base({ inAgentMode: false })
+            // The divergence is at the tail; the head is identical.
+            const sharedHead = 'CRITICAL: Never fabricate command output, interface counters, log lines, or device state.'
+            const agentHead = agent.slice(0, agent.indexOf(sharedHead) + sharedHead.length)
+            const chatHead = chat.slice(0, chat.indexOf(sharedHead) + sharedHead.length)
+            expect(agentHead).toEqual(chatHead)
+        })
+    })
+})

@@ -1,6 +1,6 @@
-import { NewTabParameters, RecoveryToken, TabRecoveryProvider as CoreTabRecoveryProvider } from 'tlink-core';
+import { NewTabParameters, RecoveryToken } from 'tlink-core';
 import { CommandWindowTabComponent } from './components/commandWindowTab.component';
-declare const TabRecoveryProviderRuntime: typeof CoreTabRecoveryProvider;
+declare const TabRecoveryProviderRuntime: any;
 /** @hidden */
 export declare class CommandWindowRecoveryProvider extends TabRecoveryProviderRuntime<CommandWindowTabComponent> {
     applicableTo(recoveryToken: RecoveryToken): Promise<boolean>;

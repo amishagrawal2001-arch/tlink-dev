@@ -3,16 +3,17 @@ import { CommonModule } from '@angular/common'
 import { NgModule, Injectable } from '@angular/core'
 import { FormsModule } from '@angular/forms'
 import { NgbModule } from '@ng-bootstrap/ng-bootstrap'
-import TlinkCorePlugin, { AppService, Command, CommandProvider, ConfigProvider, ProfileProvider, SplitTabComponent } from 'tlink-core'
+import TlinkCorePlugin, { Command, CommandProvider, ConfigProvider, HotkeyProvider, HotkeysService, ProfileProvider } from 'tlink-core'
 
 import { ChatTabComponent } from './components/chatTab.component'
 import { ChatGPTConfigProvider } from './config'
 import { ChatGPTProfilesService } from './profiles'
+import { ChatGPTHotkeyProvider, ChatLauncherService } from './launcher'
 
 @Injectable()
 export class ChatGPTCommandProvider extends CommandProvider {
     constructor (
-        private app: AppService,
+        private launcher: ChatLauncherService,
     ) {
         super()
     }
@@ -23,40 +24,9 @@ export class ChatGPTCommandProvider extends CommandProvider {
                 id: 'tlink-chatgpt:open',
                 label: 'AI Chat',
                 icon: '<i class="fas fa-comments"></i>',
-                run: async () => this.openChatTab(),
+                run: async () => { this.launcher.open() },
             },
         ]
-    }
-
-    private openChatTab (): void {
-        const existing = this.findChatTab()
-        if (existing) {
-            const parent = this.app.getParentTab(existing)
-            if (parent) {
-                parent.focus(existing)
-                this.app.selectTab(parent)
-            } else {
-                this.app.selectTab(existing)
-            }
-            return
-        }
-
-        this.app.openNewTabRaw({ type: ChatTabComponent })
-    }
-
-    private findChatTab (): ChatTabComponent | null {
-        for (const tab of this.app.tabs) {
-            if (tab instanceof ChatTabComponent) {
-                return tab
-            }
-            if (tab instanceof SplitTabComponent) {
-                const nested = tab.getAllTabs().find(t => t instanceof ChatTabComponent) as ChatTabComponent | undefined
-                if (nested) {
-                    return nested
-                }
-            }
-        }
-        return null
     }
 }
 
@@ -71,11 +41,19 @@ export class ChatGPTCommandProvider extends CommandProvider {
         { provide: CommandProvider, useClass: ChatGPTCommandProvider, multi: true },
         { provide: ConfigProvider, useClass: ChatGPTConfigProvider, multi: true },
         { provide: ProfileProvider, useExisting: ChatGPTProfilesService, multi: true },
+        { provide: HotkeyProvider, useClass: ChatGPTHotkeyProvider, multi: true },
     ],
     declarations: [
         ChatTabComponent,
     ],
 })
-export default class ChatGPTModule { }
+// eslint-disable-next-line @typescript-eslint/no-extraneous-class -- Angular @NgModule pattern
+export default class ChatGPTModule {
+    constructor (hotkeys: HotkeysService, launcher: ChatLauncherService) {
+        hotkeys.hotkey$.subscribe(hotkey => {
+            void launcher.handleHotkey(hotkey)
+        })
+    }
+}
 
-export { ChatTabComponent }
+export { ChatTabComponent, ChatLauncherService }

@@ -5,7 +5,7 @@ import { InjectionToken } from '@angular/core'
  * licenseType is INDIVIDUAL, these are denied. TEAM and TRIAL get everything.
  */
 export interface TlinkLicenseConfig {
-    /** License server base URL (default: http://localhost:4000). */
+    /** License server URL — the Tyllink API root (…/api/v1); a bare host gets /api/v1 appended. */
     serverUrl?: string
     /** Product code sent to the server (matches an app row on the license server). */
     productCode?: string
@@ -44,14 +44,14 @@ export interface TlinkLicenseConfig {
 export const TLINK_LICENSE_CONFIG = new InjectionToken<TlinkLicenseConfig>('TLINK_LICENSE_CONFIG')
 
 export const DEFAULT_LICENSE_CONFIG: Required<TlinkLicenseConfig> = {
-    serverUrl: 'http://localhost:4000',
+    serverUrl: 'http://127.0.0.1:8000/api/v1',
     productCode: 'tyllink_terminal',
     appVersion: '1.0.0',
     heartbeatIntervalMs: 4 * 60 * 60 * 1000,
     refreshSkewSec: 120,
     gracePeriodHours: 48,
     trialDurationDays: 30,
-    purchaseUrl: 'https://tlink.io/pricing',
+    purchaseUrl: 'https://www.tyllink.net/',
     appName: 'Tlink Dev',
     appLogoUrl: '',
     splashDurationMs: 2500,

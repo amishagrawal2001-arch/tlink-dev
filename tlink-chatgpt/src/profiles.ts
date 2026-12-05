@@ -1,7 +1,8 @@
 import { Injectable } from '@angular/core'
-import { BaseTabComponent, NewTabParameters, PartialProfile, Profile, ProfileProvider } from 'tlink-core'
+import { AppService, BaseTabComponent, NewTabParameters, PartialProfile, Profile, ProfileProvider } from 'tlink-core'
 
 import { ChatTabComponent } from './components/chatTab.component'
+import { findChatTab } from './launcher'
 
 export interface ChatGPTProfile extends Profile {
     type: 'chatgpt'
@@ -12,6 +13,10 @@ export interface ChatGPTProfile extends Profile {
 export class ChatGPTProfilesService extends ProfileProvider<ChatGPTProfile> {
     id = 'chatgpt'
     name = 'AI Chat'
+
+    constructor (private app: AppService) {
+        super()
+    }
 
     async getBuiltinProfiles (): Promise<PartialProfile<ChatGPTProfile>[]> {
         return [
@@ -30,6 +35,11 @@ export class ChatGPTProfilesService extends ProfileProvider<ChatGPTProfile> {
         return {
             type: ChatTabComponent,
         }
+    }
+
+    /** One AI Chat per window: opening the profile again brings it forward. */
+    findOpenTab (_profile: PartialProfile<ChatGPTProfile>): BaseTabComponent | null {
+        return findChatTab(this.app)
     }
 
     getDescription (_profile: PartialProfile<ChatGPTProfile>): string {

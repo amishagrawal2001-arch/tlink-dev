@@ -30,9 +30,33 @@
                         </div>
                     </div>
 
+                    <!-- Live server status (same as the toolbar dot). -->
+                    <div class="tabby-server-status" [attr.data-state]="tabbyStatusState()" role="status" aria-live="polite">
+                        <span class="tss-dot" aria-hidden="true"></span>
+                        <span class="tss-text">{{ tabbyStatusText() }}</span>
+                        <span class="tss-checked" *ngIf="tabbyCheckedAgo">{{ tabbyCheckedAgo }}</span>
+                        <button type="button" class="btn btn-sm btn-link" (click)="refreshTabbyStatus()">Check now</button>
+                    </div>
+
                     <div class="tabby-current-url">
                         <span>Current URL</span>
-                        <code>{{ getTabbyBaseUrl() }}</code>
+                        <ng-container *ngIf="!editingTabbyUrl">
+                            <code>{{ getTabbyBaseUrl() }}</code>
+                            <button type="button" class="btn btn-sm btn-link" (click)="startEditTabbyUrl()">Change</button>
+                        </ng-container>
+                        <ng-container *ngIf="editingTabbyUrl">
+                            <input type="text" class="form-control form-control-sm tabby-url-input"
+                                   [(ngModel)]="tabbyUrlDraft"
+                                   placeholder="http://localhost:18080"
+                                   (keydown.enter)="saveTabbyUrl()"
+                                   (keydown.escape)="editingTabbyUrl = false">
+                            <button type="button" class="btn btn-sm btn-link" (click)="saveTabbyUrl()">Save</button>
+                            <button type="button" class="btn btn-sm btn-link" (click)="editingTabbyUrl = false">Cancel</button>
+                        </ng-container>
+                    </div>
+                    <div class="tabby-url-hint" *ngIf="editingTabbyUrl">
+                        A Tabby on another server, reached through an SSH port forward, is <code>http://localhost:&lt;local port&gt;</code>
+                        (18080 from "Install on a remote server"). Each Tabby server has its own API token: set it under Providers → Tabby.
                     </div>
 
                     <div class="tabby-guide-actions">
@@ -86,6 +110,8 @@
                         </button>
                     </div>
 
+                    <app-remote-tabby-install></app-remote-tabby-install>
+
                     <div class="tabby-model-manager">
                         <div class="tabby-model-header">
                             <span><i class="fa fa-cubes"></i> Tabby models</span>
@@ -95,6 +121,13 @@
                                 rel="noopener">
                                 Model docs
                             </a>
+                        </div>
+
+                        <div class="tabby-models-local-note" *ngIf="!isLocallyManagedTabby()">
+                            <i class="fa fa-info-circle"></i>
+                            These manage the Tabby models on this computer (<code>~/.tabby</code>). Your Tabby URL is
+                            <code>{{ tabbyRootUrlForDisplay() }}</code>, so installing here doesn't change that server:
+                            its models are the <code>--model</code> and <code>--chat-model</code> it was started with.
                         </div>
 
                         <div class="tabby-model-actions">
@@ -584,7 +617,8 @@
                                     [class]="getInputValidationClass(providerName, field.key)"
                                     [placeholder]="field.placeholder || ''"
                                     [attr.list]="(providerName === 'openai' && field.key === 'model') ? 'openai-models-list' : (providerName === 'groq' && field.key === 'model') ? 'groq-models-list' : (providerName === 'minimax' && field.key === 'model') ? 'deepseek-models-list' : (providerName === 'tabby' && field.key === 'model') ? 'tabby-models-list' : (isAgentic(providerName) && field.key === 'model') ? 'agentic-models-list' : null"
-                                    [(ngModel)]="configs[providerName][field.key]">
+                                    [(ngModel)]="configs[providerName][field.key]"
+                                    (blur)="field.key === 'apiKey' && onApiKeyBlur(providerName)">
                                 <button *ngIf="isPasswordField(field)"
                                         type="button"
                                         class="btn-toggle-visibility"
@@ -637,15 +671,39 @@
                                 <i class="fa" [ngClass]="validateApiKeyFormat(providerName, configs[providerName][field.key]).valid ? 'fa-check-circle' : 'fa-exclamation-circle'"></i>
                                 {{ validateApiKeyFormat(providerName, configs[providerName][field.key]).message || 'Format correct' }}
                             </div>
+                            <!-- Model-list refresh failure. Surfaces inline below the
+                                 Model field so the user understands why the dropdown
+                                 is empty (instead of silently falling back to free-text
+                                 and hitting the wrong-tag bug reported upstream). -->
+                            <div *ngIf="field.key === 'model' && modelsLoadError[providerName]"
+                                 class="validation-feedback invalid"
+                                 style="margin-top: 6px;">
+                                <i class="fa fa-exclamation-circle"></i>
+                                Could not load models: {{ modelsLoadError[providerName] }}
+                            </div>
                         </div>
 
                         <div class="form-actions">
                             <button class="btn btn-primary" (click)="saveConfig(providerName)">
                                 <i class="fa fa-save"></i> {{ t.providers.saveConfig }}
                             </button>
-                            <button class="btn btn-secondary" (click)="testConnection(providerName)">
-                                <i class="fa fa-plug"></i> {{ t.providers.testConnection }}
+                            <button class="btn btn-secondary"
+                                    (click)="testConnection(providerName)"
+                                    [disabled]="connectionTestLoading[providerName]">
+                                <i class="fa" [ngClass]="connectionTestLoading[providerName] ? 'fa-spinner fa-spin' : 'fa-plug'"></i>
+                                {{ t.providers.testConnection }}
                             </button>
+                        </div>
+                        <!-- Persistent connection-test result. Replaces the
+                             disappearing toast with a banner the user can still
+                             read while editing a nearby field. -->
+                        <div *ngIf="connectionTestResult[providerName]"
+                             class="validation-feedback"
+                             [class.valid]="connectionTestResult[providerName].ok"
+                             [class.invalid]="!connectionTestResult[providerName].ok"
+                             style="margin-top: 10px;">
+                            <i class="fa" [ngClass]="connectionTestResult[providerName].ok ? 'fa-check-circle' : 'fa-exclamation-circle'"></i>
+                            {{ connectionTestResult[providerName].message }}
                         </div>
                     </div>
                 </div>
@@ -809,6 +867,12 @@
                                 <i class="fa" [ngClass]="validateApiKeyFormat(providerName, configs[providerName][field.key]).valid ? 'fa-check-circle' : 'fa-exclamation-circle'"></i>
                                 {{ validateApiKeyFormat(providerName, configs[providerName][field.key]).message || 'Format correct' }}
                             </div>
+                            <!-- Tabby is up but locked: say where the token comes from. -->
+                            <div *ngIf="providerName === 'tabby' && field.key === 'apiKey' && tabbyAuthHint()" class="tabby-auth-hint">
+                                <i class="fa fa-key"></i>
+                                <span>{{ tabbyAuthHint() }}</span>
+                                <button type="button" class="btn btn-sm btn-link" (click)="openTabbyServerUrl($event)">Open Tabby</button>
+                            </div>
                         </div>
 
                         <!-- Ollama Model Manager (only for Ollama provider) -->
@@ -864,8 +928,8 @@
                                         <p>No models installed. Pull a model below to get started.</p>
                                     </div>
 
-                                    <div *ngIf="getActiveOllamaModels().length > 0" class="models-list">
-                                        <div *ngFor="let model of getActiveOllamaModels()" class="model-item" [class.active]="configs['ollama']?.model === model.name">
+                                    <div *ngIf="ollamaModels.length > 0" class="models-list">
+                                        <div *ngFor="let model of getInstalledOllamaModels()" class="model-item" [class.active]="configs['ollama']?.model === model.name">
                                             <div class="model-info">
                                                 <div class="model-name">
                                                     <strong>{{ model.name }}</strong>
@@ -888,7 +952,15 @@
                                                         title="Use this model">
                                                     <i class="fa fa-check"></i> Use
                                                 </button>
-                                                <button class="btn btn-sm btn-danger" 
+                                                <button class="btn btn-sm btn-secondary"
+                                                        (click)="updateOllamaModel(model.name)"
+                                                        [disabled]="ollamaModelPulling[model.name]"
+                                                        title="Download the latest version of this model (only changed parts are fetched)">
+                                                    <i class="fa" [ngClass]="ollamaModelPulling[model.name] ? 'fa-spinner fa-spin' : 'fa-refresh'"></i>
+                                                    {{ ollamaModelPulling[model.name] ? 'Updating…' : 'Update' }}
+                                                </button>
+                                                <button class="btn btn-sm btn-danger"
+                                                        [disabled]="ollamaModelPulling[model.name]"
                                                         (click)="deleteOllamaModel(model.name)"
                                                         title="Delete this model">
                                                     <i class="fa fa-trash"></i>
@@ -987,9 +1059,22 @@
                             <button class="btn btn-primary" (click)="saveConfig(providerName)">
                                 <i class="fa fa-save"></i> {{ t.providers.saveConfig }}
                             </button>
-                            <button class="btn btn-info" (click)="testConnection(providerName)">
-                                <i class="fa fa-wifi"></i> {{ t.providers.detectService }}
+                            <button class="btn btn-info"
+                                    (click)="testConnection(providerName)"
+                                    [disabled]="connectionTestLoading[providerName]">
+                                <i class="fa" [ngClass]="connectionTestLoading[providerName] ? 'fa-spinner fa-spin' : 'fa-wifi'"></i>
+                                {{ t.providers.detectService }}
                             </button>
+                        </div>
+                        <!-- Shared persistent test-result banner, mirroring the
+                             cloud-provider section above. -->
+                        <div *ngIf="connectionTestResult[providerName]"
+                             class="validation-feedback"
+                             [class.valid]="connectionTestResult[providerName].ok"
+                             [class.invalid]="!connectionTestResult[providerName].ok"
+                             style="margin-top: 10px;">
+                            <i class="fa" [ngClass]="connectionTestResult[providerName].ok ? 'fa-check-circle' : 'fa-exclamation-circle'"></i>
+                            {{ connectionTestResult[providerName].message }}
                         </div>
                     </div>
                 </div>

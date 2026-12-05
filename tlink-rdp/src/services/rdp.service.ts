@@ -5,6 +5,7 @@ import * as path from 'path'
 import * as fs from 'fs'
 import { HostAppService, Platform } from 'tlink-core'
 import { RDPProfile } from '../api'
+import { FREERDP_STATE_LOG_FILTER, waitForFreeRDPSession } from './freerdpLaunch'
 
 @Injectable({ providedIn: 'root' })
 export class RDPService {
@@ -49,7 +50,7 @@ export class RDPService {
         // Electron apps launched from Dock don't inherit shell DISPLAY
         try {
             const { stdout } = await this.exec('launchctl getenv DISPLAY', { timeout: 3000 })
-            const display = stdout?.toString().trim()
+            const display = stdout.toString().trim()
             if (display) {
                 return display
             }
@@ -59,8 +60,8 @@ export class RDPService {
 
         // Try to get it from running XQuartz process
         try {
-            const { stdout } = await this.exec("lsof -c Xquartz 2>/dev/null | grep '/tmp/.*org.xquartz' | head -1 | awk '{print $NF}'", { timeout: 3000 })
-            const socketPath = stdout?.toString().trim()
+            const { stdout } = await this.exec('lsof -c Xquartz 2>/dev/null | grep \'/tmp/.*org.xquartz\' | head -1 | awk \'{print $NF}\'', { timeout: 3000 })
+            const socketPath = stdout.toString().trim()
             if (socketPath) {
                 return socketPath
             }
@@ -75,7 +76,7 @@ export class RDPService {
 
         throw new Error(
             'XQuartz was detected but DISPLAY is unavailable.\n\n' +
-            'Please log out and back in (or reboot) to let XQuartz start, then retry.'
+            'Please log out and back in (or reboot) to let XQuartz start, then retry.',
         )
     }
 
@@ -85,7 +86,7 @@ export class RDPService {
      */
     private getBundledXFreeRDPPath (): string | null {
         try {
-            const resourcesPath = (process as any).resourcesPath
+            const { resourcesPath } = (process as any)
             if (!resourcesPath) {
                 return null
             }
@@ -101,21 +102,7 @@ export class RDPService {
                     continue
                 }
 
-                // Platform-specific binary paths
-                // On macOS, prefer sdl-freerdp (native rendering, no XQuartz)
-                let candidates: string[]
-                if (this.hostApp.platform === Platform.macOS) {
-                    candidates = [
-                        path.join(baseDir, 'mac', 'sdl-freerdp'),
-                        path.join(baseDir, 'mac', 'xfreerdp'),
-                    ]
-                } else if (this.hostApp.platform === Platform.Windows) {
-                    candidates = [path.join(baseDir, 'windows', 'xfreerdp.exe')]
-                } else {
-                    candidates = [path.join(baseDir, 'linux', 'xfreerdp')]
-                }
-
-                for (const binaryPath of candidates) {
+                for (const binaryPath of this.bundledBinaryCandidates(baseDir)) {
                     if (fs.existsSync(binaryPath)) {
                         if (this.hostApp.platform !== Platform.Windows) {
                             try { fs.chmodSync(binaryPath, 0o755) } catch {}
@@ -129,6 +116,20 @@ export class RDPService {
         } catch {
             return null
         }
+    }
+
+    /** On macOS, prefer sdl-freerdp (native rendering, no XQuartz). */
+    private bundledBinaryCandidates (baseDir: string): string[] {
+        if (this.hostApp.platform === Platform.macOS) {
+            return [
+                path.join(baseDir, 'mac', 'sdl-freerdp'),
+                path.join(baseDir, 'mac', 'xfreerdp'),
+            ]
+        }
+        if (this.hostApp.platform === Platform.Windows) {
+            return [path.join(baseDir, 'windows', 'xfreerdp.exe')]
+        }
+        return [path.join(baseDir, 'linux', 'xfreerdp')]
     }
 
     /**
@@ -170,11 +171,11 @@ export class RDPService {
                 )
             }
 
-            for (const path of commonPaths) {
+            for (const candidate of commonPaths) {
                 try {
                     // Try to execute with --version to check if it exists
-                    await this.exec(`"${path}" --version`, { timeout: 5000 })
-                    return path
+                    await this.exec(`"${candidate}" --version`, { timeout: 5000 })
+                    return candidate
                 } catch {
                     // Try next path
                     continue
@@ -185,7 +186,7 @@ export class RDPService {
             for (const bin of ['xfreerdp3', 'xfreerdp']) {
                 try {
                     const { stdout } = await this.exec(`which ${bin}`)
-                    const foundPath = stdout?.toString().trim()
+                    const foundPath = stdout.toString().trim()
                     if (foundPath) {
                         return foundPath
                     }
@@ -232,101 +233,17 @@ export class RDPService {
         })
     }
 
-    private async execWithEnv (app: string, argv: string[], env: NodeJS.ProcessEnv, stdinData?: string): Promise<void> {
-        return new Promise<void>((resolve, reject) => {
-            const { spawn } = require('child_process')
-            let errorOutput = ''
-            let hasResolved = false
-            let hasStarted = false
-
-            const child = spawn(app, argv, {
-                env,
-                detached: true,
-                stdio: [stdinData ? 'pipe' : 'ignore', 'pipe', 'pipe'],
-            })
-
-            // Write stdin data (password for /from-stdin)
-            if (stdinData && child.stdin) {
-                child.stdin.write(stdinData + '\n')
-                child.stdin.end()
-            }
-            
-            // Capture stderr to detect connection errors
-            const startTime = Date.now()
-            child.stderr?.on('data', (data: Buffer) => {
-                const output = data.toString()
-                errorOutput += output
-                if (output && !hasStarted) {
-                    hasStarted = true
-                }
-
-                // Only check for fatal errors during the initial connection phase (first 5 seconds).
-                // After that, ERRCONNECT_CONNECT_CANCELLED is normal (user closed window).
-                const isEarlyPhase = (Date.now() - startTime) < 5000
-                if (!isEarlyPhase) return
-
-                // Check for fatal connection errors only.
-                // ERRCONNECT_CONNECT_CANCELLED after session start is normal (window close).
-                const isFatal = (
-                    output.includes('LOGON_FAILURE') ||
-                    output.includes('CONNECT_FAILED') ||
-                    output.includes('DNS_NAME_NOT_RESOLVED') ||
-                    output.includes('DNS_ERROR') ||
-                    output.includes('CONNECT_TRANSPORT_FAILED') ||
-                    output.includes('SECURITY_NEGO_CONNECT_FAILED') ||
-                    output.includes('TLS_CONNECT_FAILED') ||
-                    output.includes('AUTHENTICATION_FAILED') ||
-                    output.includes('failed to open display') ||
-                    output.includes('X server not available')
-                )
-                if (isFatal && !hasResolved) {
-                    hasResolved = true
-                    setTimeout(() => {
-                        try { child.kill() } catch {}
-                        reject(new Error(`xfreerdp connection failed:\n${errorOutput}`))
-                    }, 500)
-                }
-            })
-            
-            // Check for immediate process exit (connection failure)
-            child.on('exit', (code: number, signal: string) => {
-                if (hasResolved) return
-                hasResolved = true
-
-                if (code !== 0 && code !== null) {
-                    reject(new Error(`xfreerdp exited with code ${code}${errorOutput ? `:\n${errorOutput}` : ''}`))
-                } else if (signal) {
-                    reject(new Error(`xfreerdp was terminated: ${signal}`))
-                } else {
-                    resolve()
-                }
-            })
-            
-            // Handle immediate errors (process couldn't start)
-            child.on('error', (err: Error) => {
-                if (!hasResolved) {
-                    hasResolved = true
-                    reject(err)
-                }
-            })
-            
-            // Unref the child process so it can run independently, but wait a bit first
-            // to catch early exit errors. Require that we saw any output (hasStarted) before
-            // treating it as launched.
-            setTimeout(() => {
-                if (!hasResolved) {
-                    if (!hasStarted) {
-                        hasResolved = true
-                        try { child.kill() } catch {}
-                        reject(new Error(errorOutput || 'xfreerdp did not start (no output captured)'))
-                        return
-                    }
-                    hasResolved = true
-                    try { child.unref() } catch {}
-                    resolve()
-                }
-            }, 2000) // Wait 2 seconds to catch connection errors
+    private async execWithEnv (app: string, argv: string[], env: typeof process.env): Promise<void> {
+        const { spawn } = require('child_process')
+        const child = spawn(app, argv, {
+            env,
+            detached: true,
+            stdio: ['ignore', 'pipe', 'pipe'],
         })
+        // Reports success only once FreeRDP reaches CONNECTION_STATE_ACTIVE; the
+        // old fixed 2 s timer declared success before NLA finished over slow
+        // links and silently dropped the real logon/TLS error.
+        await waitForFreeRDPSession(child)
     }
 
     /**
@@ -337,7 +254,7 @@ export class RDPService {
         const args: string[] = []
 
         // Server address
-        const host = profile.options.host
+        const { host } = profile.options
         const port = profile.options.port ?? 3389
         args.push(`/v:${host}:${port}`)
 
@@ -362,10 +279,10 @@ export class RDPService {
         const audioRequested = !!profile.options.enableAudio
         let audioAvailable = audioRequested
         let audioDisabled = !audioRequested
-        let macPluginPath: string | undefined
+        let macPluginPath: string | undefined = undefined
 
         if (audioRequested && this.hostApp.platform === Platform.macOS) {
-            const brewPrefix = process.env.HOMEBREW_PREFIX || '/opt/homebrew'
+            const brewPrefix = process.env.HOMEBREW_PREFIX ?? '/opt/homebrew'
             const prefixes = [brewPrefix, '/usr/local']
 
             const cellarCandidates: string[] = []
@@ -468,6 +385,9 @@ export class RDPService {
         }
         // Note: bitmap caching is enabled by default in FreeRDP 3.x (no flag needed)
 
+        // Emits the `--> CONNECTION_STATE_ACTIVE` line waitForFreeRDPSession() treats as success.
+        args.push(FREERDP_STATE_LOG_FILTER)
+
         // Custom parameters
         if (profile.options.customParams) {
             const customArgs = profile.options.customParams.trim().split(/\s+/)
@@ -485,9 +405,9 @@ export class RDPService {
     /**
      * Build environment variables for xfreerdp launch
      */
-    private buildFreeRDPEnv (macPluginPath?: string, audioDisabled = false): NodeJS.ProcessEnv {
+    private buildFreeRDPEnv (macPluginPath?: string, audioDisabled = false): typeof process.env {
         if (this.hostApp.platform === Platform.macOS) {
-            const brewPrefix = process.env.HOMEBREW_PREFIX || '/opt/homebrew'
+            const brewPrefix = process.env.HOMEBREW_PREFIX ?? '/opt/homebrew'
             const prefixes = [brewPrefix, '/usr/local']
 
             const cellarLibs: string[] = []
@@ -557,9 +477,9 @@ export class RDPService {
         return false
     }
 
-    async launchRDPFile (profile: RDPProfile, password?: string): Promise<void> {
+    async launchRDPFile (profile: RDPProfile, _password?: string): Promise<void> {
         const os = require('os')
-        const host = profile.options.host
+        const { host } = profile.options
         const port = profile.options.port ?? 3389
 
         // Check for RDP handler
@@ -660,7 +580,7 @@ export class RDPService {
             throw new Error(
                 'Failed to open .rdp file.\n\n' +
                 'Please install Microsoft Remote Desktop from the App Store,\n' +
-                'or another RDP client that handles .rdp files.'
+                'or another RDP client that handles .rdp files.',
             )
         }
     }
@@ -678,7 +598,7 @@ export class RDPService {
                     'FreeRDP (xfreerdp) is required.\n\n' +
                     'Install via Homebrew:\n' +
                     '  brew install freerdp\n\n' +
-                    'Then restart the app and try again.'
+                    'Then restart the app and try again.',
                 )
             }
             if (this.hostApp.platform === Platform.Windows) {
@@ -690,19 +610,19 @@ export class RDPService {
                     '3) Then run: pacman -S mingw-w64-ucrt-x86_64-freerdp\n' +
                     '4) Add C:\\msys64\\ucrt64\\bin to PATH\n' +
                     '5) Verify in PowerShell: where xfreerdp\n\n' +
-                    'Then restart the app and try again.'
+                    'Then restart the app and try again.',
                 )
             }
             throw new Error('FreeRDP (xfreerdp) is not installed or not found in PATH. Please install it: apt-get install freerdp2-x11 (Linux)')
         }
 
         const effectivePassword = password ?? profile.options.password
-        const host = profile.options.host
+        const { host } = profile.options
         const port = profile.options.port ?? 3389
 
         // Remove stale FreeRDP known host keys
         try {
-            const homeDir = process.env.HOME || process.env.USERPROFILE || ''
+            const homeDir = process.env.HOME ?? process.env.USERPROFILE ?? ''
             const knownHostFile = path.join(homeDir, '.config', 'freerdp', 'server', `${host}_${port}.pem`)
             if (fs.existsSync(knownHostFile)) {
                 fs.unlinkSync(knownHostFile)
@@ -715,7 +635,7 @@ export class RDPService {
         // If user explicitly set a security mode, only try that.
         // Otherwise try NLA first (most Windows servers require it), then auto, tls, rdp.
         const hasExplicitSecurity = profile.options.enableNLA === true || profile.options.enableTLS === true
-        const securityModes: Array<string | undefined> = hasExplicitSecurity
+        const securityModes: (string | undefined)[] = hasExplicitSecurity
             ? [undefined]  // single attempt with profile settings
             : ['nla', undefined, 'tls', 'rdp']
 
@@ -763,7 +683,7 @@ export class RDPService {
                         '2) Start XQuartz: open -a XQuartz\n' +
                         '3) Allow local clients: XQuartz → Preferences → Security → check “Allow connections from network clients”\n' +
                         '4) In a terminal before launching Tlink: export DISPLAY=:0 && xhost +localhost\n' +
-                        'Then retry the RDP connection.'
+                        'Then retry the RDP connection.',
                     )
                 }
 
