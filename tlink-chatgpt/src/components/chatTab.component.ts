@@ -17,7 +17,7 @@
 // the ~140 individual sites belongs in a separate cleanup pass.
 import { Component, ElementRef, HostBinding, HostListener, Injector, ViewChild } from '@angular/core'
 import { DomSanitizer, SafeHtml } from '@angular/platform-browser'
-import { promises as fs } from 'fs'
+import { promises as fs, readFileSync } from 'fs'
 import * as path from 'path'
 import { AppService, BaseTabComponent, NotificationsService, PartialProfile, PlatformService, Profile, ProfilesService, SplitTabComponent } from 'tlink-core'
 import { isSafeChatLinkHref, renderChatMarkdown } from '../utils/markdown.utils'
@@ -37,6 +37,7 @@ import { formatMcpResult, isMcpToolName } from '../mcp/tools'
 import { McpServerConfig, McpTool } from '../mcp/types'
 import { ConversationMeta, ConversationStore, deferredSwitchAction, deviceConversationKey, GENERAL_DEVICE_KEY } from '../utils/conversationStore'
 import { BatchCommandResult, BatchCommandStatus, buildBatchAnalysisPrompt, cleanCapturedOutput, commandFinished } from '../utils/runAll'
+import { assistantConfigPath, SharedProviderConfig, sharedProviderConfig } from '../utils/sharedProviderConfig'
 import { applyReasoningEffort, normalizeReasoningEffort, REASONING_EFFORT_LEVELS, supportsReasoningEffort } from '../providers/reasoning'
 import { addUsage, describeStreamEnd, readEventStream as readChatEventStream, StreamUsage, usageFromPayload } from '../providers/eventStream'
 import { createRequestTimers, describeTimeout } from '../providers/requestTimers'
@@ -88,6 +89,7 @@ import {
     ANTHROPIC_AGENT_MIN_MAX_TOKENS,
     anthropicStopNotice,
     anthropicToolResultsMessage,
+    appendAnthropicUserText,
     buildAnthropicAgentBody,
     OpenAiToolDefinition,
     parseAnthropicAgentReply,
@@ -115,6 +117,8 @@ import { createTabbyProvider, DEFAULT_TABBY_BASE_URL } from '../providers/tabby'
 import { buildNetworkSystemPrompt } from '../prompts/networkSystemPrompt'
 
 const DEFAULT_OPENAI_MODEL = 'gpt-4o-mini'
+/** Sent once when the model ends its turn with no text after tool results. */
+const AGENT_ANSWER_NUDGE = 'You ended your turn without a reply. Using the tool results above, give your final answer now.'
 const DEFAULT_GROQ_MODEL = 'llama-3.3-70b-versatile'
 const DEFAULT_ANTHROPIC_MODEL = 'claude-sonnet-5-5'
 const DEFAULT_GEMINI_MODEL = 'gemini-1.5-pro'
@@ -310,6 +314,8 @@ interface AgentWire {
     /** Reads a reply in the non-streamed shape; null when it isn't one. */
     parseRound: (reply: unknown) => AgentRound | null
     toolResultMessages: (results: AgentToolOutcome[]) => Record<string, any>[]
+    /** Add a user instruction to the conversation, in this API's shape. */
+    appendUserText: (messages: Record<string, any>[], text: string) => void
 }
 
 interface AgentRunProgress {
@@ -3552,31 +3558,19 @@ export class ChatTabComponent extends BaseTabComponent {
     }
 
     /**
-     * Read the matching provider config from tlink-ai-assistant's section
-     * (aiAssistant.providers.*) so a new chat-tab profile inherits whatever
-     * the user already configured in the sidebar — URL, API key, selected
-     * model. Prevents the "set it in one, broken in the other" bug class
-     * without a disruptive config migration.
-     *
-     * Returns empty strings when nothing is configured or the store isn't
-     * ready; callers fall back to the hard-coded per-provider default.
+     * What the user set for this provider in the AI settings tab (URL, API
+     * key, model), so a new profile starts from it; empty strings when
+     * nothing is saved there, and callers fall back to AI Chat's defaults.
+     * See sharedProviderConfig for where that is and why not the config.
      */
-    private getSharedProviderConfig (provider: ChatProvider): { apiKey: string; model: string; baseUrl: string } {
-        const empty = { apiKey: '', model: '', baseUrl: '' }
+    private getSharedProviderConfig (provider: ChatProvider): SharedProviderConfig {
         try {
-            const store = this.config.store as Record<string, any> | undefined
-            const providers = store?.aiAssistant?.providers
-            if (!providers || typeof providers !== 'object') { return empty }
-            const key = provider === 'openai-compatible' ? 'openaiCompatible' : provider
-            const cfg = providers[key]
-            if (!cfg || typeof cfg !== 'object') { return empty }
-            return {
-                apiKey: typeof cfg.apiKey === 'string' ? cfg.apiKey : '',
-                model: typeof cfg.model === 'string' ? cfg.model : '',
-                baseUrl: typeof cfg.baseURL === 'string' ? cfg.baseURL : (typeof cfg.baseUrl === 'string' ? cfg.baseUrl : ''),
-            }
+            const env = { APPDATA: process.env.APPDATA, HOME: process.env.HOME }
+            const file = assistantConfigPath(env, process.cwd(), (...parts) => path.join(...parts))
+            return sharedProviderConfig(JSON.parse(readFileSync(file, 'utf8')), provider)
         } catch {
-            return empty
+            // No such file (nothing saved there), or not JSON.
+            return sharedProviderConfig(null, provider)
         }
     }
 
@@ -4124,6 +4118,10 @@ export class ChatTabComponent extends BaseTabComponent {
         // effect each time. Track the last signature and break if we
         // see it twice in a row.
         let lastToolCallSignature = ''
+        // Tools have run this turn, and whether the model was already asked
+        // once for the answer it left out.
+        let toolsRan = false
+        let askedForAnswer = false
 
         for (let round = 1; round <= maxRounds; round++) {
             // Stop between rounds. Pressing Stop only cancels the
@@ -4196,6 +4194,18 @@ export class ChatTabComponent extends BaseTabComponent {
             }
 
             if (!toolCalls.length) {
+                // After tool results, a reply with no text (Claude can end
+                // its turn that way) isn't an answer: the text so far is an
+                // earlier round's ("Checking both routers."). Ask once.
+                if (toolsRan && !assistantText.length) {
+                    if (!askedForAnswer && round < maxRounds) {
+                        askedForAnswer = true
+                        wire.appendUserText(messages, AGENT_ANSWER_NUDGE)
+                        continue
+                    }
+                    const note = 'The model ended without a final answer; what the tools returned is in the steps above.'
+                    return latestAssistantText.length ? `${latestAssistantText}\n\n_${note}_` : note
+                }
                 if (latestAssistantText.length) {
                     return latestAssistantText
                 }
@@ -4228,6 +4238,7 @@ export class ChatTabComponent extends BaseTabComponent {
             messages.push(reply.assistantMessage(assistantText, toolCalls))
             const execution = await this.runAgentToolCalls(toolCalls, redactor, progress)
             messages.push(...wire.toolResultMessages(execution.outcomes))
+            toolsRan ||= execution.outcomes.length > 0
 
             if (isClosingPlanUpdate(toolNames, assistantText, progress.trail.plan)) {
                 return latestAssistantText
@@ -4367,6 +4378,9 @@ export class ChatTabComponent extends BaseTabComponent {
                 tool_call_id: result.id,
                 content: result.content,
             })),
+            appendUserText: (messages, text) => {
+                messages.push({ role: 'user', content: text })
+            },
         }
     }
 
@@ -4402,6 +4416,7 @@ export class ChatTabComponent extends BaseTabComponent {
                 }
             },
             toolResultMessages: results => results.length ? [anthropicToolResultsMessage(results)] : [],
+            appendUserText: appendAnthropicUserText,
         }
     }
 
