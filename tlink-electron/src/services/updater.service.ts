@@ -93,8 +93,14 @@ export class ElectronUpdaterService extends UpdaterService {
                 }
                 resolve(result)
             }
-            handlers['updater:update-not-available'] = () => done(false)
-            handlers['updater:update-available'] = () => done(this.downloaded)
+            handlers['updater:update-not-available'] = () => {
+                this.lastCheckResult = 'up-to-date'
+                done(false)
+            }
+            handlers['updater:update-available'] = () => {
+                this.lastCheckResult = 'available'
+                done(this.downloaded)
+            }
             // No feed in this build, an unsigned app, offline...: look for a
             // newer release on GitHub instead.
             handlers['updater:error'] = () => done(this.checkLatestRelease())
@@ -183,6 +189,7 @@ export class ElectronUpdaterService extends UpdaterService {
         if (!this.electron.app.isPackaged) {
             // A dev build's version (app/package.json) isn't a release number.
             this.logger.info('Not checking for updates in a dev build')
+            this.lastCheckResult = 'dev-build'
             return false
         }
         try {
@@ -190,8 +197,10 @@ export class ElectronUpdaterService extends UpdaterService {
             const latest = String(data?.tag_name ?? '').replace(/^v/, '')
             if (!isNewerVersion(latest, this.electron.app.getVersion())) {
                 this.logger.info('No updates')
+                this.lastCheckResult = 'up-to-date'
                 return false
             }
+            this.lastCheckResult = 'available'
             this.logger.info('Update available:', latest)
             this.updateURL = data.html_url || RELEASES_PAGE_URL
             this.updateVersion$.next(latest)
@@ -202,6 +211,7 @@ export class ElectronUpdaterService extends UpdaterService {
             return true
         } catch (error) {
             this.logger.warn('Update check failed', error)
+            this.lastCheckResult = 'failed'
             return false
         }
     }

@@ -725,3 +725,8 @@ textarea {
         &:hover { background: rgba(128, 128, 128, 0.15); }
     }
 }
+
+// Result of the last update check, under "Check for updates".
+.update-status {
+    max-width: 320px;
+}
