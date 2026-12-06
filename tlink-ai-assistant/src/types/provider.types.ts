@@ -36,6 +36,12 @@ export interface ProviderConfig {
     enabled?: boolean;
     contextWindow?: number;  // Provider context window limit
     disableStreaming?: boolean;  // Disable streaming response (for OpenAI compatible sites that do not support streaming)
+    // True once the user has typed into the Profile Name field. When false,
+    // the settings UI keeps the displayName in sync with the provider/model
+    // so a "Groq" profile that points at llama-3.3-70b doesn't keep showing
+    // as "Ollama (Local)" after someone swaps backends. Absent = never
+    // touched (legacy configs pre-this-field behave the same way).
+    nameManuallyEdited?: boolean;
 }
 
 // Provider default configuration
@@ -219,7 +225,8 @@ export namespace ProviderConfigUtils {
             authConfig: config.authConfig || defaults.authConfig,
             disableStreaming: config.disableStreaming ?? defaults.disableStreaming,
             enabled: config.enabled ?? true,
-            contextWindow: config.contextWindow ?? defaults.contextWindow
+            contextWindow: config.contextWindow ?? defaults.contextWindow,
+            nameManuallyEdited: config.nameManuallyEdited
         };
     }
 

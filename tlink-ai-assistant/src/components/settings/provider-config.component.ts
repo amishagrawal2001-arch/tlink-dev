@@ -209,6 +209,30 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
     private readonly tabbyServerCommandTimeoutMs = 45_000;
     private readonly tabbyReachabilityRequestTimeoutMs = 3_000;
 
+    /**
+     * Clean provider-brand labels used in the auto-generated profile name
+     * (`<Provider> · <model>`). Deliberately shorter than the full cloud/
+     * local template name — the template name says "Ollama (Local)" because
+     * it has to disambiguate from "Ollama Cloud" in the provider picker,
+     * but once you're inside a profile pointing at one Ollama instance,
+     * "Ollama · llama3.1:8b" reads better than "Ollama (Local) · llama3.1:8b".
+     */
+    private readonly PROVIDER_PRETTY_NAMES: { [key: string]: string } = {
+        'openai': 'OpenAI',
+        'anthropic': 'Anthropic',
+        'minimax': 'Deepseek',
+        'glm': 'GLM',
+        'openai-compatible': 'OpenAI Compatible',
+        'groq': 'Groq',
+        'ollama': 'Ollama',
+        'ollama-cloud': 'Ollama Cloud',
+        'vllm': 'vLLM',
+        'tabby': 'Tabby',
+        'tlink-agentic': 'Tlink Agentic',
+        'tlink-agent': 'Tlink Agentic',
+        'tlink-proxy': 'Tlink Agentic',
+    };
+
     // API Key 格式校验规则
     private apiKeyPatterns: { [key: string]: RegExp } = {
         // OpenAI keys include formats like sk-xxxxx, sk-proj-xxxxx; allow hyphens and varying lengths
@@ -2449,6 +2473,60 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             'gpt-4' // keep legacy base for safety
         ];
         return allowed.includes(model);
+    }
+
+    /**
+     * Clean provider-brand label for the auto-generated profile name.
+     * Falls back to a capitalized form of the raw provider id when the
+     * provider is not in the map (unknown / plugin providers).
+     */
+    getProviderPrettyName(providerName: string): string {
+        const mapped = this.PROVIDER_PRETTY_NAMES[providerName];
+        if (mapped) {return mapped;}
+        if (!providerName) {return providerName;}
+        return providerName.charAt(0).toUpperCase() + providerName.slice(1);
+    }
+
+    /**
+     * Fires from the Profile Name field's `(input)` event. Flips the
+     * `nameManuallyEdited` flag so subsequent provider/model changes stop
+     * overwriting the value. The flag persists with the rest of the profile
+     * through `setProviderConfig`.
+     */
+    onProfileNameInput(providerName: string): void {
+        const cfg = this.configs[providerName];
+        if (!cfg) {return;}
+        cfg.nameManuallyEdited = true;
+    }
+
+    /**
+     * Hook for any field's `(ngModelChange)`. Auto-regenerates the profile
+     * name when the user swaps model (the one knob the settings pane
+     * currently exposes) — but only if they haven't typed their own name.
+     * Field changes other than `model` pass through untouched.
+     */
+    onProfileFieldChange(providerName: string, fieldKey: string): void {
+        if (fieldKey === 'model') {
+            this.autoUpdateDisplayName(providerName);
+        }
+    }
+
+    /**
+     * No-op when the user has customized the Profile Name; otherwise sets
+     * displayName to `<Provider> · <model>` (or just `<Provider>` when the
+     * model field is empty). Centralized here so future auto-renamers
+     * (provider dropdown, cloning) can call the same code path.
+     */
+    private autoUpdateDisplayName(providerName: string): void {
+        const cfg = this.configs[providerName];
+        if (!cfg || cfg.nameManuallyEdited) {return;}
+        cfg.displayName = this.computeAutoDisplayName(providerName);
+    }
+
+    private computeAutoDisplayName(providerName: string): string {
+        const pretty = this.getProviderPrettyName(providerName);
+        const model = String(this.configs[providerName]?.model || '').trim();
+        return model ? `${pretty} · ${model}` : pretty;
     }
 
     /**
