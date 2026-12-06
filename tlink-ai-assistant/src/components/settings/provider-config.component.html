@@ -820,8 +820,7 @@
                                             </div>
                                         </div>
                                         <div class="cost-preview-example">
-                                            A typical 50k-token chat costs ≈ {{ getCostPreviewExampleInput(price) }} input
-                                            + {{ getCostPreviewExampleOutput(price) }} output
+                                            Example: 50k tokens in, 5k out ≈ {{ getCostPreviewExample(price) }}
                                         </div>
                                         <a *ngIf="getProviderPricingUrl(providerName) as pricingUrl"
                                            class="cost-preview-link"

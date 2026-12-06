@@ -568,28 +568,21 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
     }
 
     /**
-     * The example line reads "A typical 50k-token chat costs ≈ X input
-     * + Y output". 50k in / 5k out approximates a chatty turn with
-     * a short reply — the kind of thing a user burns through often
-     * enough that the math matters at configuration time.
+     * The example line reads "Example: 50k tokens in, 5k out ≈ $0.30".
+     * 50k in / 5k out approximates a terminal-heavy turn with a short
+     * reply — the kind of thing a user burns through often enough that
+     * the math matters at configuration time. Whole cents above a cent;
+     * two significant digits below (Haiku's example is $0.0075).
      */
-    private readonly costPreviewExampleInputTokens = 50_000;
-    private readonly costPreviewExampleOutputTokens = 5_000;
+    readonly costPreviewExampleInputTokens = 50_000;
+    readonly costPreviewExampleOutputTokens = 5_000;
 
-    getCostPreviewExampleInput(pricing: ModelPricing): string {
-        const cost = calculateCost(pricing.provider, pricing.model, {
+    getCostPreviewExample(pricing: ModelPricing): string {
+        const { totalCost } = calculateCost(pricing.provider, pricing.model, {
             inputTokens: this.costPreviewExampleInputTokens,
-            outputTokens: 0
-        });
-        return formatCost(cost.inputCost);
-    }
-
-    getCostPreviewExampleOutput(pricing: ModelPricing): string {
-        const cost = calculateCost(pricing.provider, pricing.model, {
-            inputTokens: 0,
             outputTokens: this.costPreviewExampleOutputTokens
         });
-        return formatCost(cost.outputCost);
+        return totalCost >= 0.01 ? `$${totalCost.toFixed(2)}` : `$${totalCost.toPrecision(2)}`;
     }
 
     formatPerMillion(rate: number): string {
@@ -2415,13 +2408,18 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
 
     /**
      * Preset dropdown (change) handler. Pulls the id off the native
-     * event (ngModel's two-way binding fires after our handler, so we
-     * can't rely on `this.selectedPreset`), applies, then resets the
-     * dropdown so re-picking the same preset still triggers (change).
+     * event, applies it, then puts the dropdown back on "Choose a
+     * preset…" so re-picking the same preset still triggers (change).
+     * The reset has to go through the element: `selectedPreset` is
+     * already '' so the [ngModel] binding sees no change to write.
      */
     onPresetSelect(event: Event): void {
-        const presetId = (event.target as HTMLSelectElement)?.value || '';
+        const select = event.target as HTMLSelectElement | null;
+        const presetId = select?.value || '';
         this.selectedPreset = '';
+        if (select) {
+            select.value = '';
+        }
         if (!presetId) {
             return;
         }
