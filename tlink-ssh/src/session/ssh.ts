@@ -108,6 +108,12 @@ export class SSHSession {
     activePrivateKey: russh.KeyPair|null = null
     authUsername: string|null = null
 
+    // Set when this session asks the server for agent / X11 forwarding. The
+    // server can open those channels whenever it likes; without a request
+    // they're refused, so it can't use the user's keys or display unasked.
+    private agentForwardingRequested = false
+    private x11ForwardingRequested = false
+
     open = false
     private destroyed = false
 
@@ -757,7 +763,9 @@ export class SSHSession {
                 return // Connection already closed
             }
 
-            const forward = this.forwardedPorts.find(x => x.port === event.targetPort && x.host === event.targetAddress)
+            // Only a remote forward this session set up: a local forward on the
+            // same address and port must not let the server reach its target.
+            const forward = this.forwardedPorts.find(x => x.type === PortForwardType.Remote && x.port === event.targetPort && x.host === event.targetAddress)
             if (!forward) {
                 this.emitServiceMessage(colors.bgRed.black(' X ') + ` Rejected incoming forwarded connection for unrecognized port ${event.targetAddress}:${event.targetPort}`)
                 channel.close()
@@ -794,6 +802,12 @@ export class SSHSession {
             try {
                 channel = await this.ssh.activateChannel(event.channel)
             } catch {
+                return
+            }
+
+            if (!this.x11ForwardingRequested) {
+                this.emitServiceMessage(colors.bgRed.black(' X ') + ' Refused an X11 connection from the server: X11 forwarding is off for this profile')
+                await channel.close()
                 return
             }
 
@@ -837,6 +851,12 @@ export class SSHSession {
             try {
                 channel = await this.ssh.activateChannel(newChannel)
             } catch {
+                return
+            }
+
+            if (!this.agentForwardingRequested) {
+                this.emitServiceMessage(colors.bgRed.black(' X ') + ' Refused the server\'s request to use your SSH agent: agent forwarding is off for this profile')
+                await channel.close()
                 return
             }
 
@@ -1301,6 +1321,7 @@ export class SSHSession {
             pixWidth: 0,
         })
         if (options.x11) {
+            this.x11ForwardingRequested = true
             await ch.requestX11Forwarding({
                 singleConnection: false,
                 authProtocol: 'MIT-MAGIC-COOKIE-1',
@@ -1309,6 +1330,7 @@ export class SSHSession {
             })
         }
         if (this.profile.options.agentForward) {
+            this.agentForwardingRequested = true
             await ch.requestAgentForwarding()
         }
         await ch.requestShell()

@@ -13,6 +13,20 @@ import { ElectronHostAppService } from './hostApp.service'
 import { configPath } from '../../../app/lib/config'
 const fontManager = require('fontmanager-redux') // eslint-disable-line
 
+/**
+ * `relativePath` inside `base`, or an error when it would end up elsewhere.
+ * Downloaded folders take their names from a remote server, which could
+ * send `..` or (on Windows) `\` in a name.
+ */
+function pathInside (base: string, relativePath: string): string {
+    const full = path.resolve(base, relativePath)
+    const rel = path.relative(path.resolve(base), full)
+    if (!rel || rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) {
+        throw new Error(`Refused to write outside the download folder: ${relativePath}`)
+    }
+    return full
+}
+
 /* eslint-disable block-scoped-var */
 
 try {
@@ -309,6 +323,10 @@ export class ElectronPlatformService extends PlatformService {
             return null
         }
 
+        // One plain name, inside the chosen folder (it can come from a server).
+        if (name !== path.basename(name) || name === '.' || name === '..') {
+            name = 'download'
+        }
         let downloadPath = path.join(selectedFolder, name)
         let counter = 1
         while (fsSync.existsSync(downloadPath)) {
@@ -512,12 +530,12 @@ class ElectronDirectoryDownload extends DirectoryDownload {
     }
 
     async createDirectory (relativePath: string): Promise<void> {
-        const fullPath = path.join(this.basePath, relativePath)
+        const fullPath = pathInside(this.basePath, relativePath)
         await fs.mkdir(fullPath, { recursive: true })
     }
 
     async createFile (relativePath: string, mode: number, size: number): Promise<FileDownload> {
-        const fullPath = path.join(this.basePath, relativePath)
+        const fullPath = pathInside(this.basePath, relativePath)
         await fs.mkdir(path.dirname(fullPath), { recursive: true })
 
         const fileDownload = new ElectronFileDownload(fullPath, mode, size, this.electron)

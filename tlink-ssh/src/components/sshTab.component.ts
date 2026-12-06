@@ -5,7 +5,7 @@ import { marker as _ } from '@biesbjerg/ngx-translate-extract-marker'
 import colors from 'ansi-colors'
 import { Component, HostBinding, Injector } from '@angular/core'
 import { NgbModal } from '@ng-bootstrap/ng-bootstrap'
-import { Platform, ProfilesService, NotificationsService, HostAppService } from 'tlink-core'
+import { Platform, ProfilesService, NotificationsService, HostAppService, SyncedCodeService } from 'tlink-core'
 import { BaseTerminalTabComponent, ConnectableTerminalTabComponent } from 'tlink-terminal'
 import { SSHService } from '../services/ssh.service'
 import { KeyboardInteractivePrompt, SSHSession } from '../session/ssh'
@@ -38,6 +38,8 @@ export class SSHTabComponent extends ConnectableTerminalTabComponent<SSHProfile>
     startInSFTP = false
     @HostBinding('class.sftp-only') sftpOnly = false
     activeKIPrompt: KeyboardInteractivePrompt|null = null
+    /** The session asking: a jump host's prompt must not be saved on (or sent to) this tab's host. */
+    activeKISession: SSHSession|null = null
     openingLogDir = false
     openingLogFile = false
     private suppressAutoReconnect = false
@@ -218,9 +220,17 @@ export class SSHTabComponent extends ConnectableTerminalTabComponent<SSHProfile>
                     throw new Error(`${profile.options.host}: jump host "${profile.options.jumpHost}" not found in your config`)
                 }
 
+                const jumpProfile = this.profilesService.getConfigProxyForProfile<SSHProfile>(jumpConnection)
+                // The jump host is connected here, not opened as a profile, so the
+                // check for commands that came from config sync (a proxy command,
+                // agent forwarding) has to happen here too.
+                if (!await injector.get(SyncedCodeService).confirm(JSON.parse(JSON.stringify(jumpProfile)), `The jump host "${jumpConnection.name}"`)) {
+                    throw new Error(`Not connected: you chose not to run the settings of the jump host "${jumpConnection.name}" that came from config sync`)
+                }
+
                 const jumpSession = await this.setupOneSession(
                     this.injector,
-                    this.profilesService.getConfigProxyForProfile<SSHProfile>(jumpConnection),
+                    jumpProfile,
                 )
 
                 jumpSession.ref()
@@ -269,7 +279,7 @@ export class SSHTabComponent extends ConnectableTerminalTabComponent<SSHProfile>
             // profile setting.
             if (this.frontendIsReady) {
                 const formatted = trimmed.replace(/\r?\n/g, '\r\n')
-                this.write(`\r\n${colors.black.bgYellow(' BANNER ')} ${this.profile.options.host}\r\n${formatted}\r\n`)
+                this.write(`\r\n${colors.black.bgYellow(' BANNER ')} ${profile.options.host}\r\n${formatted}\r\n`)
             }
         })
 
@@ -279,6 +289,7 @@ export class SSHTabComponent extends ConnectableTerminalTabComponent<SSHProfile>
 
         this.attachSessionHandler(session.keyboardInteractivePrompt$, prompt => {
             this.activeKIPrompt = prompt
+            this.activeKISession = session
             setTimeout(() => {
                 this.frontend?.scrollToBottom()
             })

@@ -1,6 +1,7 @@
 .auth-header
     .auth-title
         strong Keyboard-interactive auth
+        .small(*ngIf='host') {{host}} asks
         .text-muted.small {{prompt.name}}
 
 .auth-body
@@ -9,7 +10,7 @@
         input.form-control(
             #input,
             autofocus,
-            [type]='isPassword() ? "password": "text"',
+            [type]='isHidden() ? "password": "text"',
             [placeholder]='isPassword() ? ("Enter password"|translate) : ("Enter response"|translate)',
             (keyup.enter)='next()',
             (click)='onInputClick()',
