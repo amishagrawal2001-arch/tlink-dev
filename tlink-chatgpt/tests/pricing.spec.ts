@@ -29,6 +29,20 @@ describe('rateFor', () => {
         expect(rateFor('claude-3-5-sonnet-20241022')).toEqual({ input: 3, output: 15 })
     })
 
+    test('one table with AI settings: its rows are priced here too', () => {
+        expect(rateFor('claude-3-haiku-20240307')).toEqual({ input: 0.25, output: 1.25 })
+        expect(rateFor('glm-4.6')).toEqual({ input: 0.60, output: 2 })
+        // ...and the longest row wins, whichever provider it belongs to.
+        expect(rateFor('gpt-4o-mini-2024-07-18')).toEqual({ input: 0.15, output: 0.60 })
+    })
+
+    test('snapshot and preview suffixes keep their row; version suffixes do not', () => {
+        expect(rateFor('gpt-3.5-turbo-0125')).toEqual({ input: 0.50, output: 1.50 })
+        expect(rateFor('gemini-2.5-pro-preview-06-05')).toEqual({ input: 1.25, output: 10 })
+        expect(rateFor('gpt-4.5-preview')).toBeNull()
+        expect(rateFor('anthropic.claude-opus-5-5-v1:0')).toEqual({ input: 4, output: 20 })
+    })
+
     test('other providers keep their entries; unknown models get none', () => {
         expect(rateFor('gpt-4o-mini')).toEqual({ input: 0.15, output: 0.60 })
         expect(rateFor('gpt-4o')).toEqual({ input: 2.50, output: 10 })
