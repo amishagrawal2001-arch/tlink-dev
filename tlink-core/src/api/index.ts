@@ -43,6 +43,7 @@ export { BottomPanelService, BottomPanelRegistration } from '../services/bottomP
 export { SidePanelService, SidePanelRegistration } from '../services/sidePanel.service'
 export { LocaleService, TlinkFormatedDatePipe } from '../services/locale.service'
 export { WorkspaceService } from '../services/workspace.service'
+export { SyncedCodeService } from '../services/syncedCode.service'
 export { TranslateService } from '@ngx-translate/core'
 export { ProfileIconComponent } from '../components/profileIcon.component'
 export * from '../utils'

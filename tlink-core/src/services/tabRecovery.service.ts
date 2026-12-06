@@ -4,6 +4,7 @@ import { BaseTabComponent, GetRecoveryTokenOptions } from '../components/baseTab
 import { Logger, LogService } from './log.service'
 import { ConfigService } from './config.service'
 import { NewTabParameters } from './tabs.service'
+import { SyncedCodeService } from './syncedCode.service'
 
 /** @hidden */
 @Injectable({ providedIn: 'root' })
@@ -11,9 +12,11 @@ export class TabRecoveryService {
     logger: Logger
     enabled = false
 
+    // eslint-disable-next-line @typescript-eslint/max-params -- Angular dependency injection
     private constructor (
         @Inject(TabRecoveryProvider) private tabRecoveryProviders: TabRecoveryProvider<BaseTabComponent>[]|null,
         private config: ConfigService,
+        private syncedCode: SyncedCodeService,
         log: LogService,
     ) {
         this.logger = log.create('tabRecovery')
@@ -51,6 +54,10 @@ export class TabRecoveryService {
             try {
                 if (!await provider.applicableTo(token)) {
                     continue
+                }
+                // A workspace or layout from config sync can hold a command that hasn't run here.
+                if (!await this.syncedCode.confirm(token, `The tab "${token.tabTitle ?? token.profile?.name ?? token.type}"`)) {
+                    return null
                 }
                 const tab = await provider.recover(token)
                 tab.inputs = tab.inputs ?? {}
