@@ -798,6 +798,45 @@
                                 <i class="fa fa-exclamation-circle"></i>
                                 Could not load models: {{ modelsLoadError[providerName] }}
                             </div>
+
+                            <!-- Inline cost preview — sits under the Model
+                                 field so users see the tradeoff at
+                                 configuration time, not after a month of
+                                 burning through tokens. Hidden when the
+                                 selected model has no pricing-table
+                                 backing. -->
+                            <ng-container *ngIf="field.key === 'model' && configs[providerName]"
+                                          [ngSwitch]="getCostPreviewKind(providerName, configs[providerName][field.key])">
+                                <div *ngSwitchCase="'priced'" class="cost-preview">
+                                    <ng-container *ngIf="getProviderPricingInfo(providerName, configs[providerName][field.key]) as price">
+                                        <div class="cost-preview-rates">
+                                            <div class="cost-preview-row">
+                                                <span class="cost-preview-label">Input</span>
+                                                <span class="cost-preview-value">{{ formatPerMillion(price.inputPricePerMillion) }} per 1M tokens</span>
+                                            </div>
+                                            <div class="cost-preview-row">
+                                                <span class="cost-preview-label">Output</span>
+                                                <span class="cost-preview-value">{{ formatPerMillion(price.outputPricePerMillion) }} per 1M tokens</span>
+                                            </div>
+                                        </div>
+                                        <div class="cost-preview-example">
+                                            A typical 50k-token chat costs ≈ {{ getCostPreviewExampleInput(price) }} input
+                                            + {{ getCostPreviewExampleOutput(price) }} output
+                                        </div>
+                                        <a *ngIf="getProviderPricingUrl(providerName) as pricingUrl"
+                                           class="cost-preview-link"
+                                           href="#"
+                                           (click)="openExternal(pricingUrl, $event)"
+                                           rel="noopener">
+                                            Pricing <i class="fa fa-arrow-right" aria-hidden="true"></i>
+                                        </a>
+                                    </ng-container>
+                                </div>
+                                <div *ngSwitchCase="'agentic-auto'" class="cost-preview cost-preview--variable">
+                                    <i class="fa fa-random" aria-hidden="true"></i>
+                                    Variable · proxy selects cheapest matching model
+                                </div>
+                            </ng-container>
                         </div>
 
                         <div class="form-actions">
@@ -995,6 +1034,18 @@
                                 <i class="fa fa-key"></i>
                                 <span>{{ tabbyAuthHint() }}</span>
                                 <button type="button" class="btn btn-sm btn-link" (click)="openTabbyServerUrl($event)">Open Tabby</button>
+                            </div>
+
+                            <!-- Self-hosted providers (ollama, vllm, tabby) run
+                                 on the user's own hardware, here or on a server
+                                 they run, so there is no per-token charge. Shown as a quiet green chip
+                                 under the Model field to match the cloud
+                                 providers' cost preview slot. -->
+                            <div *ngIf="field.key === 'model' && configs[providerName]
+                                        && getCostPreviewKind(providerName, configs[providerName][field.key]) === 'local'"
+                                 class="cost-preview cost-preview--local">
+                                <i class="fa fa-home" aria-hidden="true"></i>
+                                Free · self-hosted, no per-token charge
                             </div>
                         </div>
 

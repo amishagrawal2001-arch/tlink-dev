@@ -80,6 +80,19 @@ const DEFAULT_PRICING: ModelPricing[] = [
     { provider: 'anthropic', model: 'claude-sonnet-4', inputPricePerMillion: 3, outputPricePerMillion: 15 },
     { provider: 'anthropic', model: 'claude-opus-4', inputPricePerMillion: 15, outputPricePerMillion: 75 },
 
+    // Anthropic — current models (list prices from Anthropic's model
+    // reference, December 2026). Haiku 5.5 is the rate for prompts of
+    // 100K tokens or fewer; longer prompts cost $0.50 / $2.50.
+    { provider: 'anthropic', model: 'claude-fable-5-2', inputPricePerMillion: 8, outputPricePerMillion: 40 },
+    { provider: 'anthropic', model: 'claude-fable-5-1', inputPricePerMillion: 10, outputPricePerMillion: 50 },
+    { provider: 'anthropic', model: 'claude-fable-5', inputPricePerMillion: 10, outputPricePerMillion: 50 },
+    { provider: 'anthropic', model: 'claude-opus-5-5', inputPricePerMillion: 4, outputPricePerMillion: 20 },
+    { provider: 'anthropic', model: 'claude-opus-5', inputPricePerMillion: 5, outputPricePerMillion: 25 },
+    { provider: 'anthropic', model: 'claude-opus-4-8', inputPricePerMillion: 5, outputPricePerMillion: 25 },
+    { provider: 'anthropic', model: 'claude-sonnet-5-5', inputPricePerMillion: 2, outputPricePerMillion: 10 },
+    { provider: 'anthropic', model: 'claude-sonnet-5', inputPricePerMillion: 2, outputPricePerMillion: 10 },
+    { provider: 'anthropic', model: 'claude-haiku-5-5', inputPricePerMillion: 0.1, outputPricePerMillion: 0.5 },
+
     // Groq — published list prices, mostly llama variants.
     { provider: 'groq', model: 'llama-3.3-70b', inputPricePerMillion: 0.59, outputPricePerMillion: 0.79 },
     { provider: 'groq', model: 'llama-3.1-70b', inputPricePerMillion: 0.59, outputPricePerMillion: 0.79 },
@@ -291,6 +304,54 @@ export function estimateTokenCount(text: string): number {
     const englishCharCount = text.length - chineseCharCount;
 
     return Math.ceil(chineseCharCount / 1.5 + englishCharCount / 4);
+}
+
+/**
+ * Settings-pane cost preview lookup.
+ *
+ * Returns the DEFAULT_PRICING entry for a provider+model, or null when
+ * nothing in the table matches. Unlike `getModelPricing`, this never
+ * falls back to the per-provider "approximate" default — the settings
+ * preview should only quote numbers with a real pricing-table backing.
+ * It also skips entries whose rates are both zero (self-hosted dummies);
+ * the UI renders those as "Free · runs locally" separately.
+ *
+ * Accepts loose string types because the settings component works with
+ * provider IDs that aren't all in the `AIProvider` union (e.g.
+ * `ollama-cloud`, `tlink-agentic`); unknown IDs simply miss the table.
+ */
+export function getProviderPricing(providerId: string, modelId: string): ModelPricing | null {
+    if (!providerId || !modelId) {return null;}
+    const normalized = String(modelId).toLowerCase();
+
+    const exact = DEFAULT_PRICING.find(p => p.provider === providerId && p.model === modelId);
+    if (exact && (exact.inputPricePerMillion > 0 || exact.outputPricePerMillion > 0)) {
+        return exact;
+    }
+
+    const prefix = DEFAULT_PRICING
+        .filter(p => p.provider === providerId && isVariantOf(normalized, p.model.toLowerCase()))
+        .filter(p => p.inputPricePerMillion > 0 || p.outputPricePerMillion > 0)
+        .sort((a, b) => b.model.length - a.model.length);
+    if (prefix.length > 0) {return prefix[0];}
+
+    return null;
+}
+
+/**
+ * True when `model` is the table entry `entry` itself or a dated copy of
+ * it ("claude-3-5-sonnet-20241022", "gpt-4o-2024-08-06", "-latest"), or
+ * one of Groq's names for the same model ("llama-3.3-70b-versatile").
+ * Anything else that merely shares the prefix is a different model with
+ * its own price: "claude-opus-4-6" is not "claude-opus-4", "o1-pro" is
+ * not "o1", "glm-4-flash" is not "glm-4". The settings preview quotes a
+ * price as fact, so a model the table doesn't know shows nothing rather
+ * than a neighbour's price.
+ */
+function isVariantOf(model: string, entry: string): boolean {
+    if (!model.startsWith(entry)) {return false;}
+    const rest = model.slice(entry.length);
+    return rest === '' || /^-(\d{8}|\d{4}-\d{2}-\d{2}|latest|versatile|instant)$/.test(rest);
 }
 
 /**

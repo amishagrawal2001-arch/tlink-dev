@@ -10,7 +10,7 @@ import { AiAssistantService } from '../../services/core/ai-assistant.service';
 import { AiProviderManagerService } from '../../services/core/ai-provider-manager.service';
 import { ChatHistoryService } from '../../services/chat/chat-history.service';
 import { UsageAggregatorService, UsageAggregate } from '../../services/core/usage-aggregator.service';
-import { formatCost } from '../../utils/cost.utils';
+import { formatCost, getProviderPricing, ModelPricing, calculateCost } from '../../utils/cost.utils';
 import { OllamaModelService, OllamaModel, ModelPullProgress } from '../../services/ollama/ollama-model.service';
 import { CircuitBreakerSnapshot } from '../../services/providers/circuit-breaker';
 import { DocViewerComponent } from '../doc-viewer/doc-viewer.component';
@@ -537,6 +537,83 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
         const snap = this.getBreakerSnapshot(providerName);
         if (!snap || snap.state !== 'open') {return 0;}
         return Math.max(0, Math.ceil(snap.remainingCooldownMs / 1000));
+    }
+
+    /**
+     * Cost preview under the Model field. One of:
+     *   - 'priced'       — the selected model has a real DEFAULT_PRICING entry
+     *                      (rates + example + pricing link)
+     *   - 'local'        — self-hosted provider; chat is free
+     *   - 'agentic-auto' — tlink-agentic in auto mode; the gateway picks
+     *   - 'none'         — unknown model / nothing worth showing
+     *
+     * The template renders each kind differently; caller passes the
+     * currently-typed model so the kind updates live as the user edits.
+     */
+    getCostPreviewKind(providerName: string, modelId: string | undefined): 'priced' | 'local' | 'agentic-auto' | 'none' {
+        if (!providerName) {return 'none';}
+        if (this.isSelfHostedProvider(providerName)) {return 'local';}
+        if (this.isAgentic(providerName)) {
+            const model = String(modelId || '').trim().toLowerCase();
+            if (!model || model === 'auto') {return 'agentic-auto';}
+            return 'none';
+        }
+        if (!modelId) {return 'none';}
+        return getProviderPricing(providerName, modelId) ? 'priced' : 'none';
+    }
+
+    getProviderPricingInfo(providerName: string, modelId: string | undefined): ModelPricing | null {
+        if (!providerName || !modelId) {return null;}
+        return getProviderPricing(providerName, modelId);
+    }
+
+    /**
+     * The example line reads "A typical 50k-token chat costs ≈ X input
+     * + Y output". 50k in / 5k out approximates a chatty turn with
+     * a short reply — the kind of thing a user burns through often
+     * enough that the math matters at configuration time.
+     */
+    private readonly costPreviewExampleInputTokens = 50_000;
+    private readonly costPreviewExampleOutputTokens = 5_000;
+
+    getCostPreviewExampleInput(pricing: ModelPricing): string {
+        const cost = calculateCost(pricing.provider, pricing.model, {
+            inputTokens: this.costPreviewExampleInputTokens,
+            outputTokens: 0
+        });
+        return formatCost(cost.inputCost);
+    }
+
+    getCostPreviewExampleOutput(pricing: ModelPricing): string {
+        const cost = calculateCost(pricing.provider, pricing.model, {
+            inputTokens: 0,
+            outputTokens: this.costPreviewExampleOutputTokens
+        });
+        return formatCost(cost.outputCost);
+    }
+
+    formatPerMillion(rate: number): string {
+        // Rates are already in dollars-per-million, so just a direct
+        // 2-decimal format — no routing through formatCost, which scales
+        // tiny numbers up. "$0.59 per 1M tokens" reads cleanly.
+        return `$${rate.toFixed(2)}`;
+    }
+
+    private readonly providerPricingUrls: Record<string, string> = {
+        'openai': 'https://openai.com/api/pricing/',
+        'anthropic': 'https://www.anthropic.com/pricing',
+        'groq': 'https://groq.com/pricing/',
+        'minimax': 'https://api-docs.deepseek.com/quick_start/pricing',
+        'glm': 'https://open.bigmodel.cn/pricing',
+        'ollama-cloud': 'https://ollama.com/pricing'
+    };
+
+    getProviderPricingUrl(providerName: string): string | null {
+        return this.providerPricingUrls[providerName] || null;
+    }
+
+    private isSelfHostedProvider(providerName: string): boolean {
+        return providerName === 'ollama' || providerName === 'vllm' || providerName === 'tabby';
     }
 
     /** Manual reset hook — for the "Retry now" button next to the badge. */

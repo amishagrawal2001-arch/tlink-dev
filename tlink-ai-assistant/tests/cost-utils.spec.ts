@@ -3,6 +3,7 @@ import {
     calculateCost,
     formatCost,
     setCustomPricing,
+    getProviderPricing,
 } from '../src/utils/cost.utils'
 
 describe('getModelPricing', () => {
@@ -128,5 +129,37 @@ describe('formatCost', () => {
         // Verify it doesn't crash at large numbers.
         const out = formatCost(12.345)
         expect(out).toMatch(/^\$\d+\.\d+/)
+    })
+})
+
+describe('getProviderPricing (settings cost preview)', () => {
+    test('current Claude models have their own prices', () => {
+        expect(getProviderPricing('anthropic', 'claude-opus-5-5')).toMatchObject({ inputPricePerMillion: 4, outputPricePerMillion: 20 })
+        expect(getProviderPricing('anthropic', 'claude-sonnet-5-5')).toMatchObject({ inputPricePerMillion: 2, outputPricePerMillion: 10 })
+        expect(getProviderPricing('anthropic', 'claude-haiku-5-5')).toMatchObject({ inputPricePerMillion: 0.1, outputPricePerMillion: 0.5 })
+        // "claude-opus-5" is a prefix of "claude-opus-5-5"; the exact entry wins.
+        expect(getProviderPricing('anthropic', 'claude-opus-5')?.inputPricePerMillion).toBe(5)
+    })
+
+    test('a dated or Groq-tagged id uses its base entry', () => {
+        expect(getProviderPricing('anthropic', 'claude-3-5-sonnet-20241022')?.model).toBe('claude-3-5-sonnet')
+        expect(getProviderPricing('openai', 'gpt-4o-2024-08-06')?.model).toBe('gpt-4o')
+        expect(getProviderPricing('groq', 'llama-3.3-70b-versatile')?.model).toBe('llama-3.3-70b')
+        expect(getProviderPricing('groq', 'llama-3.1-8b-instant')?.model).toBe('llama-3.1-8b')
+    })
+
+    test('a different model that shares a prefix gets no price, not its neighbour\'s', () => {
+        // claude-opus-4 is $15/$75; a later 4.x Opus must not be quoted at that.
+        expect(getProviderPricing('anthropic', 'claude-opus-4-6')).toBeNull()
+        expect(getProviderPricing('anthropic', 'claude-sonnet-4-6')).toBeNull()
+        expect(getProviderPricing('openai', 'o1-pro')).toBeNull()
+        expect(getProviderPricing('openai', 'gpt-4.1')).toBeNull()
+        expect(getProviderPricing('glm', 'glm-4-flash')).toBeNull()
+    })
+
+    test('self-hosted zero-rate entries and unknown providers show nothing', () => {
+        expect(getProviderPricing('ollama', 'default')).toBeNull()
+        expect(getProviderPricing('tlink-agentic', 'auto')).toBeNull()
+        expect(getProviderPricing('anthropic', '')).toBeNull()
     })
 })
