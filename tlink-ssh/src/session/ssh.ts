@@ -15,7 +15,7 @@ import { SFTPSession } from './sftp'
 import { SSHAlgorithmType, SSHProfile, AutoPrivateKeyLocator, PortForwardType } from '../api'
 import { ForwardedPort } from './forwards'
 import { X11Socket } from './x11'
-import { supportedAlgorithms } from '../algorithms'
+import { orderAlgorithms, preferKnownHostKeyTypes, supportedAlgorithms } from '../algorithms'
 import * as russh from 'russh'
 
 const WINDOWS_OPENSSH_AGENT_PIPE = '\\\\.\\pipe\\openssh-ssh-agent'
@@ -543,9 +543,20 @@ export class SSHSession {
 
         const t0 = Date.now()
 
-        const algorithms = {}
-        for (const key of Object.values(SSHAlgorithmType)) {
-            algorithms[key] = this.profile.options.algorithms![key].filter(x => supportedAlgorithms[key].includes(x))
+        // The server takes the first entry of each list it supports: strongest
+        // first (saved lists can predate that order), and host key types
+        // already verified for this host ahead of the rest, so the server
+        // shows the key that was checked before rather than an unknown one.
+        const port = this.profile.options.port ?? 22
+        const knownHosts: { host: string, port: number, type: string }[] = this.config.store.ssh.knownHosts ?? []
+        const knownTypes = knownHosts.filter(x => x.host === this.profile.options.host && x.port === port).map(x => x.type)
+        const preferredList = (key: SSHAlgorithmType): string[]|undefined => {
+            const list: string[]|undefined = this.profile.options.algorithms?.[key]
+            if (!list) {
+                return undefined
+            }
+            const ordered = orderAlgorithms(key, list.filter(x => supportedAlgorithms[key].includes(x)))
+            return key === SSHAlgorithmType.HOSTKEY ? preferKnownHostKeyTypes(ordered, knownTypes) : ordered
         }
 
         this.emitServiceMessage(colors.bgBlue.black(' 1/4 ') + ` Connecting to ${this.profile.options.host}:${this.profile.options.port ?? 22}...`)
@@ -606,11 +617,11 @@ export class SSHSession {
             },
             {
                 preferred: {
-                    ciphers: this.profile.options.algorithms?.[SSHAlgorithmType.CIPHER]?.filter(x => supportedAlgorithms[SSHAlgorithmType.CIPHER].includes(x)),
-                    kex: this.profile.options.algorithms?.[SSHAlgorithmType.KEX]?.filter(x => supportedAlgorithms[SSHAlgorithmType.KEX].includes(x)),
-                    mac: this.profile.options.algorithms?.[SSHAlgorithmType.HMAC]?.filter(x => supportedAlgorithms[SSHAlgorithmType.HMAC].includes(x)),
-                    key: this.profile.options.algorithms?.[SSHAlgorithmType.HOSTKEY]?.filter(x => supportedAlgorithms[SSHAlgorithmType.HOSTKEY].includes(x)),
-                    compression: this.profile.options.algorithms?.[SSHAlgorithmType.COMPRESSION]?.filter(x => supportedAlgorithms[SSHAlgorithmType.COMPRESSION].includes(x)),
+                    ciphers: preferredList(SSHAlgorithmType.CIPHER),
+                    kex: preferredList(SSHAlgorithmType.KEX),
+                    mac: preferredList(SSHAlgorithmType.HMAC),
+                    key: preferredList(SSHAlgorithmType.HOSTKEY),
+                    compression: preferredList(SSHAlgorithmType.COMPRESSION),
                 },
                 keepaliveIntervalSeconds: Math.round((this.profile.options.keepaliveInterval ?? 15000) / 1000),
                 keepaliveCountMax: this.profile.options.keepaliveCountMax,

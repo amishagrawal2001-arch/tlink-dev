@@ -14,9 +14,14 @@ export class CoreConfigProvider extends ConfigProvider {
 
     // Saved connection passwords (SSH, RDP, gNMI, telnet, …), encrypted for
     // this computer in config.yaml, including per-provider and group defaults.
+    // Login scripts too: what they send is often a password (an `enable`
+    // secret, a sudo prompt's answer).
     secretPaths = [
         'profiles.*.options.password',
         'profileDefaults.*.options.password',
         'groups.*.defaults.*.options.password',
+        'profiles.*.options.scripts.*.send',
+        'profileDefaults.*.options.scripts.*.send',
+        'groups.*.defaults.*.options.scripts.*.send',
     ]
 }

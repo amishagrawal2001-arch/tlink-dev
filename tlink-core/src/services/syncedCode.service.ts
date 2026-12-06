@@ -13,12 +13,16 @@ const FIELD_LABELS: Record<CodeItem['field'], string> = {
     scripts: 'Login scripts',
     preScript: 'Pre-request script',
     postScript: 'Post-request script',
+    agentForward: 'Agent forwarding',
+    x11: 'X11 forwarding',
+    forwardedPorts: 'Port forwards',
 }
 
 /**
  * Asks before something that arrived through config sync runs for the first
  * time on this computer: a profile's command, environment, proxy command or
- * login scripts, an API request's scripts (see `CODE_FIELDS`). Config sync
+ * login scripts, its agent or X11 forwarding or port forwards, an API
+ * request's scripts (see `CODE_FIELDS`). Config sync
  * records what a download brought that this computer's config didn't have
  * (`noteDownload`); opening a profile or tab, or sending a request, asks
  * (`confirm`) if it holds any of that. Allowing it once is remembered.
@@ -77,7 +81,7 @@ export class SyncedCodeService {
             type: 'warning',
             message: `Run settings that came from config sync?`,
             detail: [
-                `${what} has settings that run on this computer or on the server, with your permissions. They arrived through config sync and haven't run here before:`,
+                `${what} has settings that run on this computer or on the server with your permissions, or give the server access to this computer. They arrived through config sync and haven't run here before:`,
                 '',
                 ...lines,
                 '',

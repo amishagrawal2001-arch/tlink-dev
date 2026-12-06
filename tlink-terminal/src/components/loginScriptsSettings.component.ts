@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/explicit-module-boundary-types */
 import { Component, Input } from '@angular/core'
 
-import { PlatformService, TranslateService } from 'tlink-core'
+import { isEncryptedSecret, PlatformService, TranslateService } from 'tlink-core'
 import { LoginScript, LoginScriptsOptions } from '../middleware/loginScriptProcessing'
 
 /** @hidden */
@@ -38,6 +38,11 @@ export class LoginScriptsSettingsComponent {
         )).response === 0) {
             this.scripts = this.scripts.filter(x => x !== script)
         }
+    }
+
+    /** What it sends was encrypted on another computer: the session skips it. */
+    isUnreadable (script: LoginScript): boolean {
+        return isEncryptedSecret(script.send)
     }
 
     addScript () {

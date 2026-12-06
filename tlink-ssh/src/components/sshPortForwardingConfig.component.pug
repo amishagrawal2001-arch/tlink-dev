@@ -10,6 +10,7 @@
                 .ms-2(*ngIf='fw.type !== PortForwardType.Dynamic') {{fw.targetAddress}}:{{fw.targetPort}}
                 .ms-2(*ngIf='fw.type === PortForwardType.Dynamic', translate) SOCKS proxy
             div {{fw.description}}
+            .text-warning(*ngIf='isReachableFromNetwork(fw)', translate) Other computers on the network can use this forward.
         button.btn.btn-link.hover-reveal.ms-auto((click)='remove(fw)')
             i.fas.fa-trash-alt
 
@@ -30,6 +31,10 @@ h5(translate) Add a port forward
     input.form-control(type='text', [(ngModel)]='newForward.targetAddress')
     .input-group-text :
     input.form-control(type='number', [(ngModel)]='newForward.targetPort')
+
+.text-warning.mb-2(*ngIf='isReachableFromNetwork(newForward)')
+    i.fas.fa-exclamation-triangle.me-2
+    span(translate) Other computers on the network can use this forward. Use 127.0.0.1 to keep it to this computer.
 
 .input-group.mb-2
     input.form-control(

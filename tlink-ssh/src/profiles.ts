@@ -76,6 +76,7 @@ export class SSHProfilesService extends QuickConnectProfileProvider<SSHProfile> 
         clearServiceMessagesOnConnect: true,
     }
 
+    // eslint-disable-next-line @typescript-eslint/max-params -- Angular dependency injection
     constructor (
         private passwordStorage: PasswordStorageService,
         private translate: TranslateService,
@@ -84,9 +85,9 @@ export class SSHProfilesService extends QuickConnectProfileProvider<SSHProfile> 
         private notifications: NotificationsService,
     ) {
         super()
+        // Not sorted: the order is the preference sent to the server.
         for (const k of Object.values(SSHAlgorithmType)) {
             this.configDefaults.options.algorithms[k] = [...defaultAlgorithms[k]]
-            if (k !== SSHAlgorithmType.COMPRESSION) { this.configDefaults.options.algorithms[k].sort() }
         }
 
         // Auto-sync: watch SSH config importers for changes
@@ -183,6 +184,7 @@ export class SSHProfilesService extends QuickConnectProfileProvider<SSHProfile> 
             return
         }
 
+        // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- a stored profile can lack options.user
         const targetUser = this.resolveUsername(target.options.user ?? source.options.user)
         const usernames = this.getUsernameCandidates(targetUser, credential.username)
         if (!usernames.length) {
@@ -195,7 +197,7 @@ export class SSHProfilesService extends QuickConnectProfileProvider<SSHProfile> 
         }
     }
 
-    private getUsernameCandidates (...values: Array<string|undefined|null>): string[] {
+    private getUsernameCandidates (...values: (string|undefined|null)[]): string[] {
         const result: string[] = []
         const seen = new Set<string>()
         for (const value of values) {

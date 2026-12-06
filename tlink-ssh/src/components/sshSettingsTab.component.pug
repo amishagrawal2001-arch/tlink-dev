@@ -25,7 +25,7 @@ h3 SSH
             )
     toggle(
         [(ngModel)]='config.store.ssh.verifyHostKeys',
-        (ngModelChange)='config.save()',
+        (ngModelChange)='onVerifyHostKeysChanged($event)',
     )
 
 .form-line(*ngIf='hostApp.platform === Platform.Windows')
@@ -95,8 +95,28 @@ h3 SSH
         i.fas.fa-spinner.fa-spin.me-1(*ngIf='reimporting')
         span(translate) Re-import Now
 
+h3.mt-4(translate) Known hosts
+.text-muted.mb-3(translate) Server keys you accepted. A connection to one of these servers warns you if its key changes.
+
+.form-line(*ngIf='knownHosts.length === 0')
+    .header
+        .title(translate) No known hosts
+        .description(translate) A server's key is added here when you accept it while connecting.
+
+.list-group.mb-3(*ngIf='knownHosts.length > 0')
+    .list-group-item.d-flex.align-items-center(*ngFor='let host of knownHosts')
+        i.fas.fa-fingerprint.text-muted.me-3
+        .me-auto.text-break
+            div
+                strong {{host.host}}:{{host.port}}
+                span.badge.text-bg-secondary.ms-2 {{host.type}}
+            code {{fingerprint(host)}}
+        button.btn.btn-sm.btn-outline-danger.ms-3((click)='removeKnownHost(host)')
+            i.fas.fa-trash-alt.me-1
+            span(translate) Remove
+
 h3.mt-4(translate) Saved Credentials
-.text-muted.mb-3(translate) Storage backend: {{storageBackend}}
+.text-muted.mb-3 {{storageBackend}}
 
 .form-line(*ngIf='loadingCredentials')
     .header

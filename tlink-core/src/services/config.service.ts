@@ -230,7 +230,7 @@ export class ConfigService {
         const versionBefore = this._store.version ?? 0
         this.migrate(this._store)
         // A migration that removes data from the file has to reach it: save once.
-        this.saveAfterLoad = versionBefore < 10 && this._store.version >= 10
+        this.saveAfterLoad = versionBefore < 11 && this._store.version >= 11
         this.store = new ConfigProxy(this._store, this.defaults)
         this.vault.setStore(this.store.vault)
     }
@@ -257,6 +257,15 @@ export class ConfigService {
         keepLocalOnly(this._store, local)
         await this.save()
         await this.load()
+    }
+
+    /**
+     * A copy of the config as stored, secrets in plain text where they could
+     * be read here (readRaw() encrypts them). For comparing values: each
+     * encryption uses a new IV, so ciphertext never compares equal.
+     */
+    readPlain (): Record<string, unknown> {
+        return JSON.parse(JSON.stringify(this._store))
     }
 
     /**
@@ -559,6 +568,19 @@ export class ConfigService {
                 stripProfileSecrets(profile?.options?.recoveryToken, keys)
             }
             config.version = 10
+        }
+        if (config.version < 11) {
+            // Login scripts became secrets (what they send is often a
+            // password): drop the plain copies that saved workspaces and
+            // split layouts hold, as for passwords above.
+            const keys = this.secretProfileOptionKeys
+            for (const workspace of config.workspaces ?? []) {
+                stripProfileSecrets(workspace, keys)
+            }
+            for (const profile of config.profiles ?? []) {
+                stripProfileSecrets(profile?.options?.recoveryToken, keys)
+            }
+            config.version = 11
         }
     }
 

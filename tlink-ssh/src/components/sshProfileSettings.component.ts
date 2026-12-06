@@ -8,7 +8,12 @@ import { LoginScriptsSettingsComponent } from 'tlink-terminal'
 import { PasswordStorageService } from '../services/passwordStorage.service'
 import { SSHSession } from '../session/ssh'
 import { ForwardedPortConfig, SSHAlgorithmType, SSHProfile } from '../api'
-import { supportedAlgorithms } from '../algorithms'
+import { algorithmChoices, selectedAlgorithms, supportedAlgorithms } from '../algorithms'
+import { jumpHostChoices } from '../settingsChecks'
+
+function trimmedOrNull (value: string | null | undefined): string | null {
+    return (value ?? '').trim() || null
+}
 
 /** @hidden */
 @Component({
@@ -28,6 +33,7 @@ export class SSHProfileSettingsComponent {
         password: 'Password',
         keyboardInteractive: 'Keyboard Interactive',
     }
+
     tabColors = [
         { name: 'No color', value: null },
         { name: 'Blue', value: '#0275d8' },
@@ -38,15 +44,18 @@ export class SSHProfileSettingsComponent {
         { name: 'Yellow', value: '#ffd500' },
         { name: 'Cream', value: '#fdf6e3' },
     ]
+
     private originalUsername: string|null = null
 
     connectionMode: 'direct'|'proxyCommand'|'jumpHost'|'socksProxy'|'httpProxy' = 'direct'
 
-    supportedAlgorithms = supportedAlgorithms
+    /** The checkboxes per algorithm type, strongest first (strict kex isn't offered). */
+    algorithmOptions = Object.fromEntries(Object.values(SSHAlgorithmType).map(k => [k, algorithmChoices(k, supportedAlgorithms[k])])) as Record<SSHAlgorithmType, string[]>
     algorithms: Record<string, Record<string, boolean>> = {}
     jumpHosts: PartialProfile<SSHProfile>[]
     @ViewChild('loginScriptsSettings') loginScriptsSettings: LoginScriptsSettingsComponent|null
 
+    // eslint-disable-next-line @typescript-eslint/max-params -- Angular dependency injection
     constructor (
         public hostApp: HostAppService,
         private profilesService: ProfilesService,
@@ -58,7 +67,7 @@ export class SSHProfileSettingsComponent {
     ) { }
 
     async ngOnInit () {
-        this.jumpHosts = (await this.profilesService.getProfiles({ includeBuiltin: false })).filter(x => x.type === 'ssh' && x !== this.profile)
+        this.jumpHosts = jumpHostChoices(await this.profilesService.getProfiles({ includeBuiltin: false }) as PartialProfile<SSHProfile>[], this.profile.id)
         this.jumpHosts.sort(firstBy(x => this.getJumpHostLabel(x)))
 
         for (const k of Object.values(SSHAlgorithmType)) {
@@ -89,7 +98,7 @@ export class SSHProfileSettingsComponent {
             }
         }
 
-        this.originalUsername = this.profile.options.user ?? null
+        this.originalUsername = trimmedOrNull(this.profile.options.user)
 
         this.availableGroups = this.profilesService.getSyncProfileGroups().map(g => ({ id: g.id, name: g.name }))
     }
@@ -105,7 +114,7 @@ export class SSHProfileSettingsComponent {
         try {
             const result = await modal.result.catch(() => null)
             if (result?.value) {
-                await this.passwordStorage.savePassword(this.profile, result.value).catch(e => {
+                await this.passwordStorage.savePassword(this.profile, result.value).catch(() => {
                     this.notifications.error('Failed to save password')
                 })
                 this.hasSavedPassword = true
@@ -115,19 +124,32 @@ export class SSHProfileSettingsComponent {
 
     clearSavedPassword () {
         this.hasSavedPassword = false
-        this.passwordStorage.deletePassword(this.profile).catch(e => {
+        this.passwordStorage.deletePassword(this.profile).catch(() => {
             this.notifications.error('Failed to remove saved password')
         })
     }
 
     async testConnection () {
-        this.testingConnection = true
         this.testResult = null
+        if (this.profile.options.jumpHost) {
+            // A direct test would offer this profile's password and keys to
+            // whatever answers at that address from here, not via the jump host.
+            this.testResult = { success: false, message: 'Test doesn\'t go through a jump host. Open the profile to check the connection.' }
+            return
+        }
+        this.testingConnection = true
         const t0 = Date.now()
         let session: SSHSession | null = null
         try {
-            session = new SSHSession(this.injector, this.profile)
-            await session.start()
+            // No port forwards: a test only checks that the login works.
+            session = new SSHSession(this.injector, { ...this.profile, options: { ...this.profile.options, forwardedPorts: [] } })
+            const asking = session.keyboardInteractivePrompt$
+            const needsAnswers = new Promise<never>((_, reject) => {
+                asking.subscribe(() => reject(new Error('The server asks questions to log in. Open the profile to answer them')))
+            })
+            const started = session.start()
+            started.catch(() => undefined) // reported through the race below
+            await Promise.race([started, needsAnswers])
             const elapsed = Date.now() - t0
             this.testResult = { success: true, message: `Connected in ${elapsed}ms` }
         } catch (e) {
@@ -169,11 +191,13 @@ export class SSHProfileSettingsComponent {
 
     save () {
         void this.migrateSavedPasswordOnUsernameChange()
+        // Stored strongest first whatever order they were ticked in: the order
+        // is the preference sent to the server.
         for (const k of Object.values(SSHAlgorithmType)) {
-            this.profile.options.algorithms![k] = Object.entries(this.algorithms[k])
+            const ticked = Object.entries(this.algorithms[k])
                 .filter(([_, v]) => !!v)
                 .map(([key, _]) => key)
-            if(k !== SSHAlgorithmType.COMPRESSION) { this.profile.options.algorithms![k].sort() }
+            this.profile.options.algorithms![k] = selectedAlgorithms(k, ticked)
         }
 
         if (this.connectionMode !== 'jumpHost') {
@@ -195,8 +219,8 @@ export class SSHProfileSettingsComponent {
     }
 
     private async migrateSavedPasswordOnUsernameChange (): Promise<void> {
-        const previous = this.originalUsername?.trim() || null
-        const current = this.profile.options.user?.trim() || null
+        const previous = trimmedOrNull(this.originalUsername)
+        const current = trimmedOrNull(this.profile.options.user)
         if (!previous || !current || previous === current || !this.hasSavedPassword) {
             this.originalUsername = current
             return

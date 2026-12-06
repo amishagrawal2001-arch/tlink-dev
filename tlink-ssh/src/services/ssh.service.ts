@@ -6,11 +6,13 @@ import { ConfigService, FileProvidersService, HostAppService, Platform, Platform
 import { SSHSession } from '../session/ssh'
 import { SSHProfile } from '../api'
 import { PasswordStorageService } from './passwordStorage.service'
+import { WinSCPTunnel, winSCPSessionURL } from '../winscpUrl'
 
 @Injectable({ providedIn: 'root' })
 export class SSHService {
     private detectedWinSCPPath: string | null
 
+    // eslint-disable-next-line @typescript-eslint/max-params -- Angular dependency injection
     private constructor (
         private passwordStorage: PasswordStorageService,
         private config: ConfigService,
@@ -27,56 +29,36 @@ export class SSHService {
         return this.detectedWinSCPPath ?? this.config.store.ssh.winSCPPath
     }
 
-    async generateWinSCPXTunnelURI (jumpHostProfile: SSHProfile|null): Promise<{ uri: string|null, privateKeyFile?: tmp.FileResult|null }> {
-        let uri = ''
-        let tmpFile: tmp.FileResult|null = null
-        if (jumpHostProfile) {
-            uri += ';x-tunnel=1'
-            const jumpHostname = jumpHostProfile.options.host
-            uri += `;x-tunnelhostname=${jumpHostname}`
-            const jumpPort = jumpHostProfile.options.port ?? 22
-            uri += `;x-tunnelportnumber=${jumpPort}`
-            const jumpUsername = jumpHostProfile.options.user
-            uri += `;x-tunnelusername=${jumpUsername}`
-            if (jumpHostProfile.options.auth === 'password') {
-                const jumpPassword = await this.passwordStorage.loadPassword(jumpHostProfile, jumpUsername)
-                if (jumpPassword) {
-                    uri += `;x-tunnelpasswordplain=${encodeURIComponent(jumpPassword)}`
-                }
-            }
-            if (jumpHostProfile.options.auth === 'publicKey' && jumpHostProfile.options.privateKeys && jumpHostProfile.options.privateKeys.length > 0) {
-                const privateKeyPairs = await this.convertPrivateKeyFileToPuTTYFormat(jumpHostProfile)
-                tmpFile = privateKeyPairs.privateKeyFile
-                if (tmpFile) {
-                    uri += `;x-tunnelpublickeyfile=${encodeURIComponent(tmpFile.path)}`
-                }
-                if (privateKeyPairs.passphrase != null) {
-                    uri += `;x-tunnelpassphraseplain=${encodeURIComponent(privateKeyPairs.passphrase)}`
-                }
-            }
-        }
-        return { uri: uri, privateKeyFile: tmpFile?? null }
-    }
-
+    /**
+     * The session URL for WinSCP (see winSCPSessionURL: no passwords in it,
+     * WinSCP asks), and the converted key file for the jump host's login if
+     * it uses a key. The caller removes that file once WinSCP has started.
+     */
     async getWinSCPURI (profile: SSHProfile, cwd?: string, username?: string): Promise<{ uri: string, privateKeyFile?: tmp.FileResult|null }> {
-        let uri = `scp://${username ?? profile.options.user}`
-        const password = await this.passwordStorage.loadPassword(profile, username)
-        if (password) {
-            uri += ':' + encodeURIComponent(password)
-        }
+        let tunnel: WinSCPTunnel|null = null
         let tmpFile: tmp.FileResult|null = null
         if (profile.options.jumpHost) {
-            const jumpHostProfile = this.config.store.profiles.find(x => x.id === profile.options.jumpHost) ?? null
-            const xTunnelParams = await this.generateWinSCPXTunnelURI(jumpHostProfile)
-            uri += xTunnelParams.uri ?? ''
-            tmpFile = xTunnelParams.privateKeyFile ?? null
+            const jumpHostProfile: SSHProfile|undefined = this.config.store.profiles.find(x => x.id === profile.options.jumpHost)
+            if (jumpHostProfile) {
+                tunnel = {
+                    host: jumpHostProfile.options.host,
+                    port: jumpHostProfile.options.port,
+                    user: jumpHostProfile.options.user,
+                }
+                if (jumpHostProfile.options.auth === 'publicKey' && jumpHostProfile.options.privateKeys?.length) {
+                    tmpFile = (await this.convertPrivateKeyFileToPuTTYFormat(jumpHostProfile)).privateKeyFile
+                    tunnel.privateKeyFile = tmpFile?.path
+                }
+            }
         }
-        if (profile.options.host.includes(':')) {
-            uri += `@[${profile.options.host}]:${profile.options.port}${cwd ?? '/'}`
-        }else {
-            uri += `@${profile.options.host}:${profile.options.port}${cwd ?? '/'}`
-        }
-        return { uri, privateKeyFile: tmpFile?? null }
+        const uri = winSCPSessionURL({
+            host: profile.options.host,
+            port: profile.options.port,
+            user: username ?? profile.options.user,
+            path: cwd,
+            tunnel,
+        })
+        return { uri, privateKeyFile: tmpFile }
     }
 
     async convertPrivateKeyFileToPuTTYFormat (profile: SSHProfile): Promise<{ passphrase: string|null, privateKeyFile: tmp.FileResult|null }> {
@@ -123,15 +105,12 @@ export class SSHService {
         let tmpFile: tmp.FileResult|null = null
         try {
             if (session.activePrivateKey && session.profile.options.privateKeys && session.profile.options.privateKeys.length > 0) {
-                const profile = session.profile
-                const privateKeyPairs = await this.convertPrivateKeyFileToPuTTYFormat(profile)
-                tmpFile = privateKeyPairs.privateKeyFile
+                const { profile } = session
+                tmpFile = (await this.convertPrivateKeyFileToPuTTYFormat(profile)).privateKeyFile
                 if (tmpFile) {
                     args.push(`/privatekey=${tmpFile.path}`)
                 }
-                if (privateKeyPairs.passphrase != null) {
-                    args.push(`/passphrase=${privateKeyPairs.passphrase}`)
-                }
+                // No /passphrase: command lines are readable by any local user; WinSCP asks.
             }
             await this.platform.exec(path, args)
         } finally {
