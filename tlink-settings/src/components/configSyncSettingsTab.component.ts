@@ -153,7 +153,9 @@ export class ConfigSyncSettingsTabComponent extends BaseComponent {
     }
 
     openTlinkWebInfo () {
-        this.platform.openExternal('https://github.com/Eugeny/tlink-web')
+        // Config sync speaks the upstream Tabby Web API (/api/1/configs). The
+        // link was github.com/Eugeny/tlink-web, which doesn't exist.
+        this.platform.openExternal('https://github.com/Eugeny/tabby-web')
     }
 
 }

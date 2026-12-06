@@ -10,3 +10,14 @@
         h1 {{release.name}}
         .text-muted {{release.version}} / {{release.date|tlinkDate}}
         section([fastHtmlBind]='release.content')
+
+    .text-muted.py-3(*ngIf='loading')
+        i.fas.fa-circle-notch.fa-spin.me-2
+        span(translate) Loading release notes...
+
+    .alert.alert-warning.d-flex.align-items-center.flex-wrap.gap-2(*ngIf='error')
+        span.me-auto {{ error }}
+        button.btn.btn-sm.btn-secondary((click)='retry()', translate) Try again
+        button.btn.btn-sm.btn-link((click)='openOnGitHub()', translate) Open releases on GitHub
+
+    .text-muted.py-3(*ngIf='finished && !releases.length && !error', translate) No releases have been published yet.
