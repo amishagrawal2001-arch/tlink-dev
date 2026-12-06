@@ -38,6 +38,8 @@ export class SSHTabComponent extends ConnectableTerminalTabComponent<SSHProfile>
     startInSFTP = false
     @HostBinding('class.sftp-only') sftpOnly = false
     activeKIPrompt: KeyboardInteractivePrompt|null = null
+    /** The session asking: a jump host's prompt must not be saved on (or sent to) this tab's host. */
+    activeKISession: SSHSession|null = null
     openingLogDir = false
     openingLogFile = false
     private suppressAutoReconnect = false
@@ -269,7 +271,7 @@ export class SSHTabComponent extends ConnectableTerminalTabComponent<SSHProfile>
             // profile setting.
             if (this.frontendIsReady) {
                 const formatted = trimmed.replace(/\r?\n/g, '\r\n')
-                this.write(`\r\n${colors.black.bgYellow(' BANNER ')} ${this.profile.options.host}\r\n${formatted}\r\n`)
+                this.write(`\r\n${colors.black.bgYellow(' BANNER ')} ${profile.options.host}\r\n${formatted}\r\n`)
             }
         })
 
@@ -279,6 +281,7 @@ export class SSHTabComponent extends ConnectableTerminalTabComponent<SSHProfile>
 
         this.attachSessionHandler(session.keyboardInteractivePrompt$, prompt => {
             this.activeKIPrompt = prompt
+            this.activeKISession = session
             setTimeout(() => {
                 this.frontend?.scrollToBottom()
             })

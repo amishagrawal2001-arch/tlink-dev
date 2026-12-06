@@ -3,6 +3,7 @@ import { posix as path } from 'path'
 import { Component, Input, Output, EventEmitter, Inject, Optional, ElementRef, OnDestroy, ViewChild, AfterViewChecked } from '@angular/core'
 import { FileUpload, DirectoryUpload, DirectoryDownload, FileTransfer, MenuItemOptions, NotificationsService, PlatformService, ConfigService } from 'tlink-core'
 import { SFTPSession, SFTPFile } from '../session/sftp'
+import { remotePathSegments, resolveRemotePath, safeLocalName } from '../session/sftpPaths'
 import { SSHSession } from '../session/ssh'
 import { SFTPContextMenuItemProvider } from '../api'
 import { NgbModal } from '@ng-bootstrap/ng-bootstrap'
@@ -36,18 +37,19 @@ export class SFTPPanelComponent implements OnDestroy, AfterViewChecked {
     navigationWarning = false // Show warning if operation is taking too long
     private navigationAbortController: AbortController|null = null
     private sftpClosedSubscription: any = null
-    private warningTimeoutId: NodeJS.Timeout | null = null
+    private warningTimeoutId: ReturnType<typeof setTimeout> | null = null
     private resizeStartY: number|null = null
     private resizeStartHeight = 0
     private resizeMoveHandler: ((event: MouseEvent) => void)|null = null
     private resizeUpHandler: (() => void)|null = null
     private navigationToken = 0
-    private hardTimeoutId: NodeJS.Timeout|null = null
+    private hardTimeoutId: ReturnType<typeof setTimeout>|null = null
     private pendingPathFocus = false
 
     activeTransfers: FileTransfer[] = []
     private transferPollTimer: ReturnType<typeof setInterval> | null = null
 
+    // eslint-disable-next-line @typescript-eslint/max-params -- Angular dependency injection
     constructor (
         private ngbModal: NgbModal,
         private notifications: NotificationsService,
@@ -105,7 +107,8 @@ export class SFTPPanelComponent implements OnDestroy, AfterViewChecked {
     async ngOnInit (): Promise<void> {
         try {
             // Guard against SFTP handshake hanging forever
-            let timeoutId: NodeJS.Timeout|undefined
+            // eslint-disable-next-line @typescript-eslint/init-declarations -- set inside the timeout promise below
+            let timeoutId: ReturnType<typeof setTimeout>|undefined
             try {
                 const openSftpPromise = this.session.openSFTP()
                 const timeoutPromise = new Promise<never>((_, reject) => {
@@ -200,8 +203,19 @@ export class SFTPPanelComponent implements OnDestroy, AfterViewChecked {
             this.navigationAbortController = null
             return
         }
+        // A relative path (typed, or reported by the server for the terminal's
+        // folder) is taken from the current folder; `~` can't be expanded here.
+        const resolvedPath = resolveRemotePath(this.path, newPath)
+        if (!resolvedPath) {
+            this.notifications.error('Enter a full path, starting with /')
+            this.isNavigating = false
+            this.navigationAbortController = null
+            return
+        }
+        newPath = resolvedPath
 
         // Check if SFTP session is available
+        // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- defensive: the SFTP session can close or the navigation be cancelled while this awaits
         if (!this.sftp) {
             this.notifications.error('SFTP session is not available')
             this.isNavigating = false
@@ -253,24 +267,17 @@ export class SFTPPanelComponent implements OnDestroy, AfterViewChecked {
 
         this.clearFilter()
 
-        let p = newPath
-        this.pathSegments = []
-        while (p !== '/') {
-            this.pathSegments.unshift({
-                name: path.basename(p),
-                path: p,
-            })
-            p = path.dirname(p)
-        }
+        this.pathSegments = remotePathSegments(newPath)
 
         this.fileList = null
         this.filteredFileList = []
 
-        let timeoutId: NodeJS.Timeout | null = null
+        let timeoutId: ReturnType<typeof setTimeout> | null = null
         let readdirPromise: Promise<SFTPFile[]> | null = null
 
         try {
             // Double-check SFTP session is still available
+            // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- defensive: the SFTP session can close or the navigation be cancelled while this awaits
             if (!this.sftp) {
                 throw new Error('SFTP session is not available')
             }
@@ -347,6 +354,7 @@ export class SFTPPanelComponent implements OnDestroy, AfterViewChecked {
             const result = await Promise.race([wrappedReaddir, wrappedTimeout])
 
             // Check if navigation was aborted or invalidated (double-check after await)
+            // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- defensive: the SFTP session can close or the navigation be cancelled while this awaits
             if (abortSignal.aborted || !this.sftp || token !== this.navigationToken) {
                 if (token === this.navigationToken) {
                     this.isNavigating = false
@@ -357,6 +365,7 @@ export class SFTPPanelComponent implements OnDestroy, AfterViewChecked {
             }
 
             // Verify we got a valid result
+            // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- defensive: the SFTP session can close or the navigation be cancelled while this awaits
             if (!result || !Array.isArray(result)) {
                 throw new Error('Invalid response from SFTP server')
             }
@@ -367,6 +376,7 @@ export class SFTPPanelComponent implements OnDestroy, AfterViewChecked {
             }
         } catch (error) {
             // Clear all timeouts in case of error
+            // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- defensive: the SFTP session can close or the navigation be cancelled while this awaits
             if (timeoutId) {
                 clearTimeout(timeoutId)
                 timeoutId = null
@@ -418,6 +428,7 @@ export class SFTPPanelComponent implements OnDestroy, AfterViewChecked {
             return
         } finally {
             // Ensure all timeouts are cleared
+            // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- defensive: the SFTP session can close or the navigation be cancelled while this awaits
             if (timeoutId) {
                 clearTimeout(timeoutId)
                 timeoutId = null
@@ -426,6 +437,7 @@ export class SFTPPanelComponent implements OnDestroy, AfterViewChecked {
                 clearTimeout(this.warningTimeoutId)
                 this.warningTimeoutId = null
             }
+            // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- defensive: the SFTP session can close or the navigation be cancelled while this awaits
             if (this.hardTimeoutId) {
                 clearTimeout(this.hardTimeoutId)
                 this.hardTimeoutId = null
@@ -433,6 +445,7 @@ export class SFTPPanelComponent implements OnDestroy, AfterViewChecked {
         }
 
         // Check again if navigation was aborted after readdir
+        // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- defensive: the SFTP session can close or the navigation be cancelled while this awaits
         if (abortSignal.aborted) {
             this.isNavigating = false
             this.navigationAbortController = null
@@ -456,6 +469,7 @@ export class SFTPPanelComponent implements OnDestroy, AfterViewChecked {
         this.navigationAbortController = null
 
         // Clear hard timeout since navigation completed successfully
+        // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- defensive: the SFTP session can close or the navigation be cancelled while this awaits
         if (this.hardTimeoutId) {
             clearTimeout(this.hardTimeoutId)
             this.hardTimeoutId = null
@@ -671,7 +685,7 @@ export class SFTPPanelComponent implements OnDestroy, AfterViewChecked {
     async download (itemPath: string, mode: number, size: number): Promise<void> {
         // silent: true — same reasoning as upload(): we own the
         // inline progress rendering and the global widget would dup.
-        const transfer = await this.platform.startDownload(path.basename(itemPath), mode, size, true)
+        const transfer = await this.platform.startDownload(safeLocalName(path.basename(itemPath)) ?? 'download', mode, size, true)
         if (!transfer) {
             return
         }
@@ -714,19 +728,24 @@ export class SFTPPanelComponent implements OnDestroy, AfterViewChecked {
 
     async downloadFolder (folder: SFTPFile): Promise<void> {
         try {
-            const transfer = await this.platform.startDownloadDirectory(folder.name, 0, true)
+            // The folder's name comes from the server: one plain name only.
+            const transfer = await this.platform.startDownloadDirectory(safeLocalName(folder.name) ?? 'download', 0, true)
             if (!transfer) {
                 return
             }
 
             // Start background size calculation and download simultaneously
             const sizeCalculationPromise = this.calculateFolderSizeAndUpdate(folder, transfer)
-            const downloadPromise = this.downloadFolderRecursive(folder, transfer, '')
+            const skipped: string[] = []
+            const downloadPromise = this.downloadFolderRecursive(folder, transfer, { relativePath: '', skipped })
 
             try {
                 await Promise.all([sizeCalculationPromise, downloadPromise])
                 transfer.setStatus('')
                 transfer.setCompleted(true)
+                if (skipped.length) {
+                    this.notifications.error(`Skipped ${skipped.length} item(s) whose names can't be used on this computer: ${skipped.slice(0, 3).map(n => JSON.stringify(n)).join(', ')}${skipped.length > 3 ? '…' : ''}`)
+                }
             } catch (error) {
                 transfer.cancel()
                 throw error
@@ -753,7 +772,7 @@ export class SFTPPanelComponent implements OnDestroy, AfterViewChecked {
         return totalSize
     }
 
-    private async downloadFolderRecursive (folder: SFTPFile, transfer: DirectoryDownload, relativePath: string): Promise<void> {
+    private async downloadFolderRecursive (folder: SFTPFile, transfer: DirectoryDownload, { relativePath, skipped }: { relativePath: string, skipped: string[] }): Promise<void> {
         const items = await this.sftp.readdir(folder.fullPath)
 
         for (const item of items) {
@@ -761,12 +780,19 @@ export class SFTPPanelComponent implements OnDestroy, AfterViewChecked {
                 throw new Error('Download cancelled')
             }
 
-            const itemRelativePath = relativePath ? `${relativePath}/${item.name}` : item.name
+            // Names come from the server; one with `\` or `..` could land outside
+            // the chosen folder (on Windows), so it's skipped and reported.
+            const name = safeLocalName(item.name)
+            if (!name) {
+                skipped.push(item.name)
+                continue
+            }
+            const itemRelativePath = relativePath ? `${relativePath}/${name}` : name
 
             transfer.setStatus(itemRelativePath)
             if (item.isDirectory) {
                 await transfer.createDirectory(itemRelativePath)
-                await this.downloadFolderRecursive(item, transfer, itemRelativePath)
+                await this.downloadFolderRecursive(item, transfer, { relativePath: itemRelativePath, skipped })
             } else {
                 const fileDownload = await transfer.createFile(itemRelativePath, item.mode, item.size)
                 await this.sftp.download(item.fullPath, fileDownload)

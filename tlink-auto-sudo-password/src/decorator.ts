@@ -3,23 +3,35 @@ import { Injectable } from '@angular/core'
 import { TerminalDecorator, BaseTerminalTabComponent, XTermFrontend, SessionMiddleware } from 'tlink-terminal'
 import { SSHProfile, SSHTabComponent, PasswordStorageService } from 'tlink-ssh'
 
-const SUDO_PROMPT_REGEX = /^\[sudo\] password for ([^:]+):\s*$/im
+/**
+ * The user a sudo prompt asks for, or null. Only a prompt that is the last
+ * thing printed counts (sudo waits for input there): the same text inside
+ * a log line or a file being shown is followed by more output.
+ */
+export function sudoPromptUser (output: string): string|null {
+    return /(?:^|[\r\n])\[sudo\] password for ([^:\r\n]+):[ \t]*$/.exec(output)?.[1] ?? null
+}
 
 export class AutoSudoPasswordMiddleware extends SessionMiddleware {
     private pendingPasswordToPaste: string | null = null
-    private pasteHint = `${colors.black.bgBlackBright(' Tlink ')} ${colors.gray('Press Enter to paste saved password')}`
-    private pasteHintLength = colors.stripColor(this.pasteHint).length
-
     constructor (
         private profile: SSHProfile,
         private ps: PasswordStorageService,
     ) { super() }
 
+    // Names whose password it is: from a nested `ssh` on the server, the same
+    // prompt text can come from another machine.
+    private get pasteHint (): string {
+        return `${colors.black.bgBlackBright(' Tlink ')} ${colors.gray(`Press Enter to type the saved password of ${this.profile.options.user}@${this.profile.options.host}`)}`
+    }
+
+    private get pasteHintLength (): number {
+        return colors.stripColor(this.pasteHint).length
+    }
+
     feedFromSession (data: Buffer): void {
-        const text = data.toString('utf-8')
-        const match = SUDO_PROMPT_REGEX.exec(text)
-        if (match) {
-            const username = match[1]
+        const username = sudoPromptUser(data.toString('utf-8'))
+        if (username) {
             this.handlePrompt(username)
         }
         this.outputToTerminal.next(data)
@@ -43,8 +55,8 @@ export class AutoSudoPasswordMiddleware extends SessionMiddleware {
     }
 
     async handlePrompt (username: string): Promise<void> {
-        console.log(`Detected sudo prompt for user: ${username}`)
-        const pw = await this.ps.loadPassword(this.profile, username)
+        // Only for the user this profile logs in as: the saved password is that account's.
+        const pw = await this.loadPassword(username)
         if (pw) {
             this.outputToTerminal.next(Buffer.from(this.pasteHint))
             this.pendingPasswordToPaste = pw

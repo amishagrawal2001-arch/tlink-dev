@@ -91,8 +91,9 @@ sftp-panel.bg-dark(
 keyboard-interactive-auth-panel.bg-dark(
     *ngIf='activeKIPrompt',
     [prompt]='activeKIPrompt',
-    [profile]='profile',
-    [username]='sshSession?.authUsername ?? profile.options.user',
+    [profile]='activeKISession?.profile ?? profile',
+    [username]='activeKISession?.authUsername ?? activeKISession?.profile?.options?.user ?? profile.options.user',
+    [host]='(activeKISession?.profile ?? profile).options.host + ":" + ((activeKISession?.profile ?? profile).options.port ?? 22)',
     (click)='$event.stopPropagation()',
     (done)='activeKIPrompt = null; frontend?.focus()'
 )
