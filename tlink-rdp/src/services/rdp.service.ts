@@ -5,11 +5,12 @@ import * as path from 'path'
 import * as fs from 'fs'
 import { HostAppService, Platform, readableSecret } from 'tlink-core'
 import { RDPProfile } from '../api'
-import { FREERDP_STATE_LOG_FILTER, waitForFreeRDPSession } from './freerdpLaunch'
+import { argsFromStdinInput, FREERDP_ARGS_FROM_STDIN, FREERDP_STATE_LOG_FILTER, helpListsArgsFrom, waitForFreeRDPSession } from './freerdpLaunch'
 
 @Injectable({ providedIn: 'root' })
 export class RDPService {
     private exec = promisify(execCallback)
+    private argsFromStdin = new Map<string, boolean>()
 
     constructor (
         private hostApp: HostAppService,
@@ -233,13 +234,43 @@ export class RDPService {
         })
     }
 
-    private async execWithEnv (app: string, argv: string[], env: typeof process.env): Promise<void> {
+    /**
+     * Whether this FreeRDP binary takes its arguments on stdin
+     * (`/args-from`, FreeRDP 3). Asked once per binary.
+     */
+    private async takesArgsFromStdin (app: string): Promise<boolean> {
+        const known = this.argsFromStdin.get(app)
+        if (known !== undefined) {
+            return known
+        }
+        const help = await this.exec(`"${app}" /help`, { timeout: 5000 }).then(
+            ({ stdout, stderr }) => `${stdout}${stderr}`,
+            // Some builds exit non-zero after printing the help.
+            (error: any) => `${error?.stdout ?? ''}${error?.stderr ?? ''}`,
+        )
+        const supported = helpListsArgsFrom(help)
+        this.argsFromStdin.set(app, supported)
+        return supported
+    }
+
+    /**
+     * With `argsOnStdin`, FreeRDP's arguments (the password among them) go
+     * through a pipe instead of its command line, which any user on this
+     * computer can list. FreeRDP reads them once at startup and closes stdin.
+     */
+    private async execWithEnv (app: string, argv: string[], { env, argsOnStdin }: { env: typeof process.env, argsOnStdin: boolean }): Promise<void> {
         const { spawn } = require('child_process')
-        const child = spawn(app, argv, {
+        const input = argsOnStdin ? argsFromStdinInput(argv) : null
+        const child = spawn(app, input === null ? argv : [FREERDP_ARGS_FROM_STDIN], {
             env,
             detached: true,
-            stdio: ['ignore', 'pipe', 'pipe'],
+            stdio: [input === null ? 'ignore' : 'pipe', 'pipe', 'pipe'],
         })
+        if (input !== null) {
+            // If FreeRDP exits before reading, its own output says why.
+            child.stdin.on('error', () => undefined)
+            child.stdin.end(input)
+        }
         // Reports success only once FreeRDP reaches CONNECTION_STATE_ACTIVE; the
         // old fixed 2 s timer declared success before NLA finished over slow
         // links and silently dropped the real logon/TLS error.
@@ -258,7 +289,7 @@ export class RDPService {
         const port = profile.options.port ?? 3389
         args.push(`/v:${host}:${port}`)
 
-        // Credentials — pass password via stdin to avoid exposure in process list
+        // Credentials (the password is added by launchFreeRDP)
         if (profile.options.user) {
             args.push(`/u:${profile.options.user}`)
         }
@@ -390,7 +421,8 @@ export class RDPService {
 
         // Custom parameters
         if (profile.options.customParams) {
-            const customArgs = profile.options.customParams.trim().split(/\s+/)
+            // filter: whitespace-only params would give one empty argument
+            const customArgs = profile.options.customParams.trim().split(/\s+/).filter(Boolean)
             args.push(...customArgs)
         }
 
@@ -640,13 +672,17 @@ export class RDPService {
             : ['nla', undefined, 'tls', 'rdp']
 
         let lastError: Error | null = null
+        // FreeRDP 3 gets all its arguments on stdin, so the password isn't on
+        // its command line. FreeRDP 2 has no way to take them there and still
+        // gets the password as an argument.
+        const argsOnStdin = await this.takesArgsFromStdin(xfreerdpPath)
 
         for (const secMode of securityModes) {
             const { args, macPluginPath, audioDisabled } = this.buildFreeRDPArgs(profile, parentWindow, secMode)
 
-            // Use /p: for password instead of /from-stdin.
-            // FreeRDP 3.x NLA prompts for Domain + Password interactively on stdin,
-            // which breaks piped stdin in spawned/detached processes.
+            // /p: rather than /from-stdin: FreeRDP 3.x NLA prompts for Domain +
+            // Password interactively on stdin, which breaks piped stdin in
+            // spawned/detached processes.
             if (effectivePassword) {
                 args.push(`/p:${effectivePassword}`)
             }
@@ -659,10 +695,10 @@ export class RDPService {
                     // X11-based xfreerdp needs XQuartz + DISPLAY
                     const display = await this.ensureXQuartzDisplay()
                     const macEnv = display ? { ...env, DISPLAY: display } : env
-                    await this.execWithEnv(xfreerdpPath, args, macEnv)
+                    await this.execWithEnv(xfreerdpPath, args, { env: macEnv, argsOnStdin })
                 } else {
                     // sdl-freerdp renders natively on macOS (no XQuartz needed)
-                    await this.execWithEnv(xfreerdpPath, args, env)
+                    await this.execWithEnv(xfreerdpPath, args, { env, argsOnStdin })
                 }
                 // Success
                 return

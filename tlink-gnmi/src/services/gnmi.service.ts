@@ -9,6 +9,7 @@ import {
     GnmiSubscribeRequest,
 } from '../api/interfaces'
 import { GnmicDiscoveryService } from './gnmicDiscovery.service'
+import { gnmicEnv } from './gnmicCredentials'
 import { GnmiGetDataType, getArgs, notificationsFromEvent, parseGetResponse } from './gnmicOutput'
 
 /**
@@ -60,7 +61,7 @@ export class GnmiService {
         // profile timeout (min 30s) so a stalled Capabilities doesn't
         // fail while the device is otherwise healthy.
         const timeout = Math.max(30_000, (target.options.timeoutMs ?? 10_000) * 3)
-        const raw = await this.runOneShot(args, timeout)
+        const raw = await this.runOneShot(args, timeout, gnmicEnv(target.options.password))
         return this.parseCapabilities(raw)
     }
 
@@ -84,7 +85,8 @@ export class GnmiService {
         if (isEncryptedSecret(o.password)) {
             throw new Error('The saved password can\'t be read on this computer (it was saved on another one, or the keychain refused access). Enter it again in the profile.')
         }
-        if (o.password) { args.push('-p', o.password) }
+        // The password isn't an argument: spawnGnmic passes it in gnmic's
+        // environment (gnmicEnv), where other users can't see it.
         if (includeEncoding) { args.push('-e', o.encoding ?? 'JSON_IETF') }
         args.push('--timeout', `${Math.max(1, Math.round((o.timeoutMs ?? 10_000) / 1000))}s`)
 
@@ -115,15 +117,15 @@ export class GnmiService {
      * exit with the stderr tail so the UI can show the actual
      * reason (bad auth, cert mismatch, etc.) instead of "failed".
      */
-    private runOneShot (args: string[], timeoutMs: number): Promise<string> {
+    // eslint-disable-next-line no-undef
+    private runOneShot (args: string[], timeoutMs: number, env: NodeJS.ProcessEnv): Promise<string> {
         return new Promise((resolve, reject) => {
             let stdout = ''
             let stderr = ''
-            const proc = this.spawnGnmic(
-                args,
-                line => { stdout += line + '\n' },
-                line => { stderr += line + '\n' },
-            )
+            const proc = this.spawnGnmic(args, {
+                stdout: line => { stdout += line + '\n' },
+                stderr: line => { stderr += line + '\n' },
+            }, env)
             const timer = setTimeout(() => {
                 proc.kill('SIGTERM')
                 reject(new Error(`gnmic timed out after ${timeoutMs}ms`))
@@ -197,7 +199,7 @@ export class GnmiService {
             throw new Error('Enter a path to get.')
         }
         const timeout = Math.max(30_000, (target.options.timeoutMs ?? 10_000) * 3)
-        const raw = await this.runOneShot([...this.commonArgs(target), ...getArgs(wanted, dataType)], timeout)
+        const raw = await this.runOneShot([...this.commonArgs(target), ...getArgs(wanted, dataType)], timeout, gnmicEnv(target.options.password))
         return parseGetResponse(raw, target.name)
     }
 
@@ -291,16 +293,15 @@ export class GnmiService {
             }
         }
 
-        const proc = this.spawnGnmic(
-            args,
-            line => {
+        const proc = this.spawnGnmic(args, {
+            stdout: line => {
                 // pipeLines strips \n; add a separator character back so
                 // JSON that has `"key":\n"value"` still parses. The
                 // accumulator collapses whitespace between top-level
                 // documents naturally.
                 for (const ch of line + '\n') { feedChar(ch) }
             },
-            line => {
+            stderr: line => {
                 // gnmic writes progress + errors to stderr. Treat lines
                 // that look like errors as transient by default — the
                 // subprocess will retry until it exits.
@@ -308,7 +309,7 @@ export class GnmiService {
                     handle.emit('error', Object.assign(new Error(line), { 'transient': true }))
                 }
             },
-        )
+        }, gnmicEnv(target.options.password))
 
         proc.on('exit', code => {
             if (killed) { return }
@@ -438,17 +439,18 @@ export class GnmiService {
      */
     spawnGnmic (
         args: string[],
-        onStdout: (line: string) => void,
-        onStderr: (line: string) => void,
+        output: { stdout: (line: string) => void, stderr: (line: string) => void },
+        // eslint-disable-next-line no-undef
+        env: NodeJS.ProcessEnv = process.env,
     ): childProcess.ChildProcess {
         const bin = this.discovery.getGnmicPath()
         if (!bin) {
             throw new Error('gnmic binary not found. Reinstall Tlink or `brew install gnmic`.')
         }
         this.logger.debug(`spawn ${bin} ${args.join(' ')}`)
-        const proc = childProcess.spawn(bin, args, { stdio: ['ignore', 'pipe', 'pipe'] })
-        this.pipeLines(proc.stdout, onStdout)
-        this.pipeLines(proc.stderr, onStderr)
+        const proc = childProcess.spawn(bin, args, { stdio: ['ignore', 'pipe', 'pipe'], env })
+        this.pipeLines(proc.stdout, output.stdout)
+        this.pipeLines(proc.stderr, output.stderr)
         return proc
     }
 

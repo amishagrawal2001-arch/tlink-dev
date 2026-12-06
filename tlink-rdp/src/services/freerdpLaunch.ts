@@ -4,6 +4,32 @@ import type { Readable } from 'stream'
 /** FreeRDP log tag/level that prints `STATE_A --> STATE_B` connection transitions (stdout). */
 export const FREERDP_STATE_LOG_FILTER = '/log-filters:com.freerdp.core.rdp:DEBUG'
 
+/**
+ * FreeRDP 3 reads its whole command line from stdin when this is its only
+ * argument. The password then isn't in the process's arguments, which any
+ * user on this computer can list (`ps`).
+ */
+export const FREERDP_ARGS_FROM_STDIN = '/args-from:stdin'
+
+/** Whether a FreeRDP build's `/help` lists `/args-from` (FreeRDP 3; FreeRDP 2 has no such option). */
+export function helpListsArgsFrom (helpText: string): boolean {
+    return helpText.includes('/args-from')
+}
+
+/**
+ * What to write to FreeRDP's stdin for `/args-from:stdin`: one argument per
+ * line. FreeRDP stops at the first empty line and drops a trailing CR, so an
+ * argument that is empty or holds a line break can't be passed this way.
+ */
+export function argsFromStdinInput (args: readonly string[]): string {
+    for (const arg of args) {
+        if (!arg || /[\r\n]/.test(arg)) {
+            throw new Error('A connection setting (host, user, domain or password) is empty or contains a line break, which FreeRDP can\'t read. Check the profile.')
+        }
+    }
+    return args.join('\n') + '\n'
+}
+
 const SESSION_ACTIVE_MARKER = '--> CONNECTION_STATE_ACTIVE'
 
 const FATAL_MARKERS = [
