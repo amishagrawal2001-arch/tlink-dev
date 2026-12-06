@@ -12,6 +12,7 @@ import { writeFile } from 'atomically'
 import { Window, WindowOptions } from './window'
 import { pluginManager } from './pluginManager'
 import { PTYManager } from './pty'
+import { registerSafeStorage } from './safeStorage'
 import { getSessionSharingServer } from './sessionSharingServer'
 
 /* eslint-disable block-scoped-var */
@@ -36,6 +37,7 @@ export class Application {
         remote.initialize()
         this.useBuiltinGraphics()
         this.ptyManager.init(this)
+        registerSafeStorage()
         this.initSessionSharing()
 
         ipcMain.on('open-help-window', () => {

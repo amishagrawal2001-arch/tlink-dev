@@ -5,7 +5,10 @@ import * as path from 'path'
 // The service only needs @Injectable and two types from Angular / tlink-core
 // (whose ESM builds jest doesn't load).
 jest.mock('@angular/core', () => ({ Injectable: () => (target: unknown) => target, NgZone: class {} }))
-jest.mock('tlink-core', () => ({ ConfigService: class {} }), { virtual: true })
+jest.mock('tlink-core', () => ({
+    ConfigService: class {},
+    isEncryptedSecret: (value: unknown) => typeof value === 'string' && value.startsWith('tlink-safe:v1:'),
+}), { virtual: true })
 
 import { McpClient } from '../src/mcp/client'
 import { McpService } from '../src/mcp/mcp.service'
