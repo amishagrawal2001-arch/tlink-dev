@@ -355,6 +355,11 @@ export class SettingsTabComponent extends BaseTabComponent {
         }
     }
 
+    /** A server session (not a local trial and not signed out). */
+    isSignedIn (): boolean {
+        return this.licenseSvc.licenseStatus === 'active' && !this.licenseSvc.isLocalTrial
+    }
+
     async deactivateLicense () {
         await this.licenseSvc.deactivateLicense()
         this.licenseSuccess = ''

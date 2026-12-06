@@ -4,12 +4,16 @@ import { v4 as uuidv4 } from 'uuid'
 import { ConfigService } from './config.service'
 import { PlatformService, BOOTSTRAP_DATA, BootstrapData, HostAppService } from '../api'
 
+/** This app's repository: the same one the updater and the help wiki use. */
+const PROJECT_REPO_URL = 'https://github.com/amishagrawal2001-arch/tlink-dev'
+
 @Injectable({ providedIn: 'root' })
 export class HomeBaseService {
     appVersion: string
     mixpanel: any
 
     /** @hidden */
+    // eslint-disable-next-line @typescript-eslint/max-params -- Angular dependency injection
     private constructor (
         private config: ConfigService,
         private platform: PlatformService,
@@ -24,7 +28,8 @@ export class HomeBaseService {
     }
 
     openGitHub (): void {
-        this.platform.openExternal('https://github.com/Eugeny/tlink')
+        // Was github.com/Eugeny/tlink (a rename of upstream's repo), which doesn't exist.
+        this.platform.openExternal(PROJECT_REPO_URL)
     }
 
     openDiscord (): void {
@@ -41,7 +46,7 @@ export class HomeBaseService {
         const plugins = this.bootstrapData.installedPlugins.filter(x => !x.isBuiltin).map(x => x.name)
         body += `Plugins: ${plugins.join(', ') || 'none'}\n`
         body += `Frontend: ${this.config.store.terminal?.frontend}\n\n`
-        this.platform.openExternal(`https://github.com/Eugeny/tlink/issues/new?body=${encodeURIComponent(body)}`)
+        this.platform.openExternal(`${PROJECT_REPO_URL}/issues/new?body=${encodeURIComponent(body)}`)
     }
 
     enableAnalytics (): void {
