@@ -3,10 +3,10 @@ import * as path from 'path'
 import untildify from 'untildify'
 import { Injectable } from '@angular/core'
 import { ToastrService } from 'ngx-toastr'
-import { PlatformService } from 'tlink-core'
 import { BaseTerminalTabComponent } from 'tlink-terminal'
 
 import { LinkHandler } from './api'
+import { LinkOpenerService } from './linkOpener'
 
 @Injectable()
 export class URLHandler extends LinkHandler {
@@ -16,12 +16,14 @@ export class URLHandler extends LinkHandler {
 
     priority = 5
 
-    constructor (private platform: PlatformService) {
+    constructor (private linkOpener: LinkOpenerService) {
         super()
     }
 
+    // The regex also matches any 3-9 letter scheme (file://, smb://…); the opener asks for those
     handle (uri: string): void {
-        this.platform.openExternal(uri)
+        // A bare www. address has no scheme; treat it as the web link it is
+        this.linkOpener.open(uri.startsWith('www.') ? `http://${uri}` : uri)
     }
 }
 
@@ -31,26 +33,27 @@ export class IPHandler extends LinkHandler {
 
     priority = 4
 
-    constructor (private platform: PlatformService) {
+    constructor (private linkOpener: LinkOpenerService) {
         super()
     }
 
     handle (uri: string): void {
-        this.platform.openExternal(`http://${uri}`)
+        this.linkOpener.open(`http://${uri}`)
     }
 }
 
 export class BaseFileHandler extends LinkHandler {
     constructor (
         protected toastr: ToastrService,
-        protected platform: PlatformService,
+        protected linkOpener: LinkOpenerService,
     ) {
         super()
     }
 
+    // Opening a local path runs its default action (an app, a script), so this asks first too
     async handle (uri: string): Promise<void> {
         try {
-            this.platform.openExternal('file://' + uri)
+            await this.linkOpener.open('file://' + uri)
         } catch (err) {
             this.toastr.error(err.toString())
         }
@@ -84,9 +87,9 @@ export class UnixFileHandler extends BaseFileHandler {
 
     constructor (
         protected toastr: ToastrService,
-        protected platform: PlatformService,
+        protected linkOpener: LinkOpenerService,
     ) {
-        super(toastr, platform)
+        super(toastr, linkOpener)
     }
 }
 
@@ -97,9 +100,9 @@ export class WindowsFileHandler extends BaseFileHandler {
 
     constructor (
         protected toastr: ToastrService,
-        protected platform: PlatformService,
+        protected linkOpener: LinkOpenerService,
     ) {
-        super(toastr, platform)
+        super(toastr, linkOpener)
     }
 
     convert (uri: string, tab?: BaseTerminalTabComponent<any>): Promise<string> {

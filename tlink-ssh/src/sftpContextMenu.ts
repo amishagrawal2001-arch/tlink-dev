@@ -12,6 +12,7 @@ import { SFTPPanelComponent } from './components/sftpPanel.component'
 export class CommonSFTPContextMenu extends SFTPContextMenuItemProvider {
     weight = 10
 
+    // eslint-disable-next-line @typescript-eslint/max-params -- Angular dependency injection
     constructor (
         private platform: PlatformService,
         private ngbModal: NgbModal,
@@ -41,10 +42,14 @@ export class CommonSFTPContextMenu extends SFTPContextMenuItemProvider {
 
         items.push({
             click: async () => {
+                // A folder is deleted with everything in it: say so, and make Cancel the default
+                const message = item.isDirectory
+                    ? this.translate.instant('Delete the folder {fullPath} and everything in it?', item)
+                    : this.translate.instant('Delete {fullPath}?', item)
                 if ((await this.platform.showMessageBox({
                     type: 'warning',
-                    message: this.translate.instant('Delete {fullPath}?', item),
-                    defaultId: 0,
+                    message,
+                    defaultId: 1,
                     cancelId: 1,
                     buttons: [
                         this.translate.instant('Delete'),

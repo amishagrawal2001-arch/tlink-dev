@@ -8,6 +8,7 @@ import { SSHSession } from '../session/ssh'
 import { SFTPContextMenuItemProvider } from '../api'
 import { NgbModal } from '@ng-bootstrap/ng-bootstrap'
 import { SFTPCreateDirectoryModalComponent } from './sftpCreateDirectoryModal.component'
+import { replacePromptText } from '../session/sftpReplacePrompt'
 
 interface PathSegment {
     name: string
@@ -642,7 +643,16 @@ export class SFTPPanelComponent implements OnDestroy, AfterViewChecked {
         // we render inline progress rows in the SFTP panel and don't
         // want to double up.
         const transfers = await this.platform.startUpload({ multiple: true, silent: true })
-        await Promise.all(transfers.map(t => this.uploadOne(t)))
+        if (!transfers.length) {
+            return
+        }
+        // The folder the user looked at when choosing, even if they navigate meanwhile
+        const dir = this.path
+        if (!await this.confirmReplace(dir, transfers)) {
+            this.cancelUploads(transfers)
+            return
+        }
+        await Promise.all(transfers.map(t => this.uploadOne(t, dir)))
     }
 
     async uploadFolder (): Promise<void> {
@@ -650,35 +660,110 @@ export class SFTPPanelComponent implements OnDestroy, AfterViewChecked {
         await this.uploadOneFolder(transfer)
     }
 
-    async uploadOneFolder (transfer: DirectoryUpload, accumPath = ''): Promise<void> {
+    /** Uploads a picked or dropped tree into the current folder. */
+    async uploadOneFolder (transfer: DirectoryUpload): Promise<void> {
+        const dir = this.path
+        const items = transfer.getChildrens()
+        if (!items.length) {
+            return
+        }
+        if (!await this.confirmReplace(dir, items)) {
+            this.cancelUploads(items)
+            return
+        }
+        await this.uploadTree(dir, items)
+        if (this.path === dir) {
+            await this.navigate(this.path)
+        }
+    }
+
+    async uploadOne (transfer: FileUpload, dir = this.path): Promise<void> {
         const savedPath = this.path
-        for(const t of transfer.getChildrens()) {
-            if (t instanceof DirectoryUpload) {
-                try {
-                    await this.sftp.mkdir(path.posix.join(this.path, accumPath, t.getName()))
-                } catch {
-                    // Intentionally ignoring errors from making duplicate dirs.
-                }
-                await this.uploadOneFolder(t, path.posix.join(accumPath, t.getName()))
-            } else {
-                await this.sftp.upload(path.posix.join(this.path, accumPath, t.getName()), t)
-            }
+        this.trackTransfer(transfer)
+        try {
+            await this.sftp.upload(path.join(dir, transfer.getName()), transfer)
+        } finally {
+            this.untrackTransfer(transfer)
         }
         if (this.path === savedPath) {
             await this.navigate(this.path)
         }
     }
 
-    async uploadOne (transfer: FileUpload): Promise<void> {
-        const savedPath = this.path
-        this.trackTransfer(transfer)
-        try {
-            await this.sftp.upload(path.join(this.path, transfer.getName()), transfer)
-        } finally {
-            this.untrackTransfer(transfer)
+    private async uploadTree (remoteDir: string, items: (FileUpload|DirectoryUpload)[]): Promise<void> {
+        for (const t of items) {
+            const remotePath = path.join(remoteDir, t.getName())
+            if (t instanceof DirectoryUpload) {
+                try {
+                    await this.sftp.mkdir(remotePath)
+                } catch {
+                    // Intentionally ignoring errors from making duplicate dirs.
+                }
+                await this.uploadTree(remotePath, t.getChildrens())
+            } else {
+                await this.sftp.upload(remotePath, t)
+            }
         }
-        if (this.path === savedPath) {
-            await this.navigate(this.path)
+    }
+
+    /**
+     * An upload replaces remote files of the same name, so ask once per batch.
+     * Cancel uploads nothing at all (not even the new files): a half-done batch is harder to reason about.
+     */
+    private async confirmReplace (remoteDir: string, items: (FileUpload|DirectoryUpload)[]): Promise<boolean> {
+        const existing = await this.findExistingTargets(remoteDir, items)
+        if (!existing.length) {
+            return true
+        }
+        const text = replacePromptText(existing.map(p => path.relative(remoteDir, p)))
+        const { response } = await this.platform.showMessageBox({
+            type: 'warning',
+            message: text.message,
+            detail: text.detail,
+            buttons: ['Cancel', 'Replace'],
+            defaultId: 0,
+            cancelId: 0,
+        })
+        return response === 1
+    }
+
+    /** Remote files an upload would replace. Lists each remote folder that exists once, rather than a stat per file. */
+    private async findExistingTargets (remoteDir: string, items: (FileUpload|DirectoryUpload)[]): Promise<string[]> {
+        const listing = await this.sftp.readdir(remoteDir).catch(() => null)
+        if (!listing && !await this.remoteExists(remoteDir)) {
+            // A folder that doesn't exist yet has nothing to replace
+            return []
+        }
+        const names = listing ? new Set(listing.map(x => x.name)) : null
+        const found: string[] = []
+        for (const item of items) {
+            const remotePath = path.join(remoteDir, item.getName())
+            // A folder that exists but can't be listed: check entries one by one
+            const exists = names ? names.has(item.getName()) : await this.remoteExists(remotePath)
+            if (!exists) {
+                continue
+            }
+            if (item instanceof DirectoryUpload) {
+                found.push(...await this.findExistingTargets(remotePath, item.getChildrens()))
+            } else {
+                found.push(remotePath)
+            }
+        }
+        return found
+    }
+
+    private remoteExists (remotePath: string): Promise<boolean> {
+        return this.sftp.stat(remotePath).then(() => true, () => false)
+    }
+
+    /** Releases the local files a cancelled batch had opened. */
+    private cancelUploads (items: (FileUpload|DirectoryUpload)[]): void {
+        for (const item of items) {
+            if (item instanceof DirectoryUpload) {
+                this.cancelUploads(item.getChildrens())
+            } else {
+                item.cancel()
+            }
         }
     }
 

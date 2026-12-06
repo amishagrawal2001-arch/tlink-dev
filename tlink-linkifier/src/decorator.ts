@@ -1,14 +1,15 @@
 import { Inject, Injectable } from '@angular/core'
-import { ConfigService, PlatformService } from 'tlink-core'
+import { ConfigService } from 'tlink-core'
 import { TerminalDecorator, BaseTerminalTabComponent, XTermFrontend } from 'tlink-terminal'
 import { WebLinksAddon } from '@xterm/addon-web-links'
 import { LinkHandler } from './api'
+import { LinkOpenerService } from './linkOpener'
 
 @Injectable()
 export class LinkHighlighterDecorator extends TerminalDecorator {
     constructor (
         private config: ConfigService,
-        private platform: PlatformService,
+        private linkOpener: LinkOpenerService,
         @Inject(LinkHandler) private handlers: LinkHandler[],
     ) {
         super()
@@ -20,12 +21,13 @@ export class LinkHighlighterDecorator extends TerminalDecorator {
             return
         }
 
+        // OSC 8 hyperlinks: the target is hidden behind arbitrary text chosen by the remote side
         tab.frontend.xterm.options.linkHandler = {
             activate: (event, uri) => {
                 if (!this.willHandleEvent(event)) {
                     return
                 }
-                this.platform.openExternal(uri)
+                this.linkOpener.open(uri)
             },
         }
 
@@ -68,7 +70,7 @@ export class LinkHighlighterDecorator extends TerminalDecorator {
     }
 
     private willHandleEvent (event: MouseEvent) {
-        const modifier = this.config.store.clickableLinks.modifier
+        const { modifier } = this.config.store.clickableLinks
         return !modifier || event[modifier]
     }
 }

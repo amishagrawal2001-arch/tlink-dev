@@ -3,9 +3,10 @@ import * as path from 'path'
 import * as fs from 'fs'
 import { Subject, debounceTime, debounce } from 'rxjs'
 import { Injectable } from '@angular/core'
-import { MenuItemOptions, TranslateService } from 'tlink-core'
+import { MenuItemOptions, NotificationsService, TranslateService } from 'tlink-core'
 import { SFTPFile, SFTPPanelComponent, SFTPContextMenuItemProvider, SFTPSession } from 'tlink-ssh'
 import { ElectronPlatformService } from './services/platform.service'
+import { chooseEditOpener, safeLocalFileName } from './editLocally'
 
 
 /** @hidden */
@@ -16,6 +17,7 @@ export class EditSFTPContextMenu extends SFTPContextMenuItemProvider {
     constructor (
         private translate: TranslateService,
         private platform: ElectronPlatformService,
+        private notifications: NotificationsService,
     ) {
         super()
     }
@@ -39,20 +41,35 @@ export class EditSFTPContextMenu extends SFTPContextMenuItemProvider {
     }
 
     private async edit (item: SFTPFile, sftp: SFTPSession) {
-        const tempDir = (await tmp.dir({ unsafeCleanup: true })).path
-        const tempPath = path.join(tempDir, item.name)
+        // The name and mode come from the server: never trust them to pick a path or make the file runnable
+        const fileName = safeLocalFileName(item.name)
+        const opener = chooseEditOpener({
+            platform: process.platform,
+            fileName,
+            executable: (item.mode & 0o111) !== 0,
+        })
+        if (opener === 'refuse') {
+            this.notifications.info(this.translate.instant('This file can run as a program, so it was not opened. Download it instead.'))
+            return
+        }
+        const tempDir = path.resolve((await tmp.dir({ unsafeCleanup: true })).path)
+        const tempPath = path.join(tempDir, fileName)
+        if (path.dirname(tempPath) !== tempDir) {
+            return
+        }
         // Open-edit is an internal flow — user already invoked it from
         // the SFTP context menu, no need for the global widget noise.
         // (4th param `silent` true, 5th param `filePath` is the temp path.)
-        const transfer = await this.platform.startDownload(item.name, item.mode, item.size, true, tempPath)
+        const transfer = await this.platform.startDownload(fileName, 0o600, item.size, true, tempPath)
         if (!transfer) {
             return
         }
         await sftp.download(item.fullPath, transfer)
-        this.platform.openPath(tempPath)
+        // No execute bit, whatever the server's mode was
+        fs.chmodSync(tempPath, 0o600)
+        this.openForEditing(tempPath, opener)
 
         const events = new Subject<string>()
-        fs.chmodSync(tempPath, 0o700)
 
         // skip the first burst of events
         setTimeout(() => {
@@ -71,5 +88,19 @@ export class EditSFTPContextMenu extends SFTPContextMenuItemProvider {
             watcher.on('close', () => events.complete())
             sftp.closed$.subscribe(() => watcher.close())
         }, 1000)
+    }
+
+    /** Opens in an editor rather than with the default action, which can run scripts and programs. */
+    private openForEditing (filePath: string, opener: 'textEditor'|'notepad'|'default') {
+        // Not awaited: notepad only exits when the user closes it, and the watcher must start meanwhile
+        const fail = (error: Error) => this.notifications.error(`${this.translate.instant('Could not open the file')}: ${error.message}`)
+        if (opener === 'textEditor') {
+            this.platform.exec('/usr/bin/open', ['-t', filePath]).catch(fail)
+        } else if (opener === 'notepad') {
+            const notepad = path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'notepad.exe')
+            this.platform.exec(notepad, [filePath]).catch(fail)
+        } else {
+            this.platform.openPath(filePath)
+        }
     }
 }
