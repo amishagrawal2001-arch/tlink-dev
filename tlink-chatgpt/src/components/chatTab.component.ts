@@ -24,7 +24,7 @@ import { isSafeChatLinkHref, renderChatMarkdown } from '../utils/markdown.utils'
 import { canAutoRunCommand, checkCommandSafety as checkCommandSafetyForPrefixes, cleanModelCommand, CommandSafetyVerdict, matchesAllowedPrefix } from '../utils/commandSafety'
 import { parseWholeReplyToolCall } from '../utils/inlineToolCall'
 import { interpretRawCompletion } from '../utils/rawCompletion'
-import { adaptCommandForPrompt, currentPromptLine } from '../utils/terminalMode'
+import { adaptCommandForPrompt, currentPromptLine, FULL_SCREEN_NOT_SENT, showsFullScreenProgram } from '../utils/terminalMode'
 import { matchTerminalTarget } from '../utils/terminalTargetMatch'
 import { extractSuggestedCommandLines } from '../utils/suggestedCommands'
 import { appendCapped } from '../utils/outputCapture'
@@ -1275,6 +1275,8 @@ export class ChatTabComponent extends BaseTabComponent {
     /** Output of the Run-all command currently executing. */
     private runAllCapture: { output: string, lastDataAt: number, startedAt: number } | null = null
     private readonly deviceContextByTab = new WeakMap<BaseTerminalTabComponent<any>, { output: string, parsedSummary: string }>()
+    /** Terminals the user said may be typed into while full-screen (tmux, screen). */
+    private readonly fullScreenTypingAllowed = new WeakSet<BaseTerminalTabComponent<any>>()
     private autoDetectedDeviceLabel = false
     private autoDetectedOsVersion = false
     private terminalOutputReceivedAtLastReply = 0
@@ -5018,6 +5020,40 @@ export class ChatTabComponent extends BaseTabComponent {
         return currentPromptLine(output)
     }
 
+    /**
+     * Whether `command` may be typed into `tab`. Asks first when the tab is
+     * showing a full-screen program (vim, less, top…), where the keystrokes
+     * would go to that program instead of the shell. tmux and screen look
+     * the same, so the user can allow a terminal for the rest of its life.
+     */
+    private async confirmTypingInto (tab: BaseTerminalTabComponent<any>, command: string): Promise<boolean> {
+        if (!showsFullScreenProgram(tab) || this.fullScreenTypingAllowed.has(tab)) {
+            return true
+        }
+        const title = tab.title || 'The terminal'
+        const response = await this.platform.showMessageBox({
+            type: 'warning',
+            message: `${title} is showing a full-screen program`,
+            detail: [
+                'An editor, pager or monitor (vim, less, top…) is open there, so the command would be typed into that program instead of the shell. In vim that can change the open file.',
+                'tmux and screen look the same. If the terminal is in tmux or screen at a shell prompt, sending is fine.',
+                '',
+                command,
+            ].join('\n'),
+            buttons: ['Cancel', 'Send', 'Send, and don\'t ask again for this terminal'],
+            defaultId: 0,
+            cancelId: 0,
+        })
+        if (response.response === 2) {
+            this.fullScreenTypingAllowed.add(tab)
+        }
+        if (response.response === 0) {
+            this.addActivity('info', `Not sent: ${title} is showing a full-screen program`, command)
+            return false
+        }
+        return true
+    }
+
     /** Send a command and collect what the terminal prints until it finishes. */
     private async captureCommandOutput (tab: BaseTerminalTabComponent<any>, command: string): Promise<{ output: string, status: AgentRunStatus }> {
         const startedAt = Date.now()
@@ -5030,6 +5066,9 @@ export class ChatTabComponent extends BaseTabComponent {
             }
         })
         try {
+            if (!await this.confirmTypingInto(tab, command)) {
+                return { output: FULL_SCREEN_NOT_SENT, status: 'failed' }
+            }
             try {
                 tab.sendInput(`${command}\r`)
             } catch (err) {
@@ -6302,6 +6341,10 @@ export class ChatTabComponent extends BaseTabComponent {
                     this.notifications.error('Command contains placeholders, edit before running')
                     continue
                 }
+                if (!await this.confirmTypingInto(terminal, command)) {
+                    this.notifications.notice('Runbook stopped: the terminal is showing a full-screen program.')
+                    break
+                }
                 terminal.sendInput(`${command}\r`)
                 this.addActivity('command', `Runbook command: ${command}`, pack.label)
             }
@@ -6410,6 +6453,13 @@ export class ChatTabComponent extends BaseTabComponent {
                     continue
                 }
                 const command = prepare(card)
+                // A command earlier in the run can open one (less, top…), too.
+                if (!await this.confirmTypingInto(terminal, command)) {
+                    card.status = 'skipped'
+                    results.push({ command, output: '', status: 'skipped' })
+                    this.runAllStopRequested = true
+                    continue
+                }
                 card.status = 'running'
                 const startedAt = Date.now()
                 this.runAllCapture = { output: '', lastDataAt: startedAt, startedAt }
@@ -8876,6 +8926,10 @@ export class ChatTabComponent extends BaseTabComponent {
                 this.notifications.notice('Run cancelled.')
                 return false
             }
+        }
+        if (!await this.confirmTypingInto(terminal, prepared)) {
+            this.notifications.notice('Not sent: the terminal is showing a full-screen program.')
+            return false
         }
         try {
             terminal.sendInput(`${prepared}\r`)

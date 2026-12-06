@@ -620,11 +620,38 @@ export class RemoteTabbyInstallComponent implements OnInit, OnDestroy {
         }
     }
 
-    /** Type a command into the SSH tab (no Enter) for the user to review and run. */
-    sendToTerminal(command: string): void {
-        const tab = this.target?.tab;
-        if (!tab) {
+    /**
+     * Type a command into the SSH tab (no Enter) for the user to review and
+     * run. When the tab shows a full-screen program (vim, less, top…: the
+     * alternate screen), the keystrokes would go to that program instead of
+     * the shell, and in vim's normal mode they are editing commands, so ask
+     * first. tmux and screen look the same, hence a question, not a refusal.
+     */
+    async sendToTerminal(command: string): Promise<void> {
+        const target = this.target;
+        const tab = target?.tab;
+        if (!target || !tab) {
             return;
+        }
+        // fullScreenProgramActive: tracked by the tab even when "Disable alternate screen" strips the switch.
+        if ((tab as any).fullScreenProgramActive === true || (tab as any).frontend?.xterm?.buffer?.active?.type === 'alternate') {
+            const result = await this.platform.showMessageBox({
+                type: 'warning',
+                message: `${target.title} is showing a full-screen program`,
+                detail: [
+                    'An editor, pager or monitor (vim, less, top…) is open in that SSH tab, so the command would be typed into that program instead of the shell. In vim that can change the open file.',
+                    'Leave the program first, or use Copy. If the tab is in tmux or screen at a shell prompt, typing it is fine.',
+                    '',
+                    command,
+                ].join('\n'),
+                buttons: ['Cancel', 'Type it anyway'],
+                defaultId: 0,
+                cancelId: 0,
+            });
+            // The dialog is async: never type into a tab that is no longer the selected server's.
+            if (result.response !== 1 || !this.isSelected(target)) {
+                return;
+            }
         }
         const parent = this.app.getParentTab(tab) ?? tab;
         this.app.selectTab(parent);
