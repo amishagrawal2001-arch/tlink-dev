@@ -7,9 +7,16 @@ import { CollectorTelemetryBroker } from '../services/telemetryBroker.service'
 import { CollectorValueFormatterService, FormattedValue } from '../services/valueFormatter.service'
 import { CollectorHistoryRetentionService } from '../services/historyRetention.service'
 import { influxListenAddress } from '../services/influx.service'
+import { snmpAgentAddress } from '../services/snmp.service'
 
 /** Center-pane view mode. Wire is the original per-notification log. */
 export type ViewMode = 'wire' | 'latest' | 'graphical'
+
+/**
+ * SNMP counter columns by MIB naming: ifInOctets, ifHCOutUcastPkts,
+ * ifInErrors, ifOutDiscards, ifInUnknownProtos, hrStorageAllocationFailures…
+ */
+const SNMP_COUNTER_LEAF = /(Octets|Pkts|Errors|Discards|UnknownProtos|Failures)$/
 
 /** One row in the live stream table. Newest-first ring buffer. */
 interface StreamRow {
@@ -854,13 +861,15 @@ export class CollectorSessionTabComponent extends BaseTabComponent implements On
      * chartDisplay setting. Auto-mode heuristic mirrors gNMI's counter
      * naming — `.../counters/*`, `-octets`, `-pkts`, etc. — plus the
      * two collector-native counters `requests_total` / `errors_total`
-     * (Prometheus counters conventionally end in `_total`).
+     * (Prometheus counters conventionally end in `_total`), and SNMP's
+     * camelCase counter columns (`ifHCInOctets`, `ifInErrors`, …).
      */
     shouldPlotRate (path: string): boolean {
         if (this.chartDisplay === 'value') { return false }
         if (this.chartDisplay === 'rate') { return true }
         const p = path.toLowerCase()
         if (p.includes('/counters/')) { return true }
+        if (p.startsWith('/snmp/') && SNMP_COUNTER_LEAF.test(this.formatter.leafName(path))) { return true }
         const leaf = this.formatter.leafName(path).toLowerCase()
         return leaf.endsWith('_total') ||
                leaf.endsWith('-octets') || leaf === 'octets' ||
@@ -1103,6 +1112,8 @@ export class CollectorSessionTabComponent extends BaseTabComponent implements On
         const scrapeSec = opts.scrapeIntervalSec ?? 0
         const intervalLabel = source === 'influx' ? 'push' : scrapeSec > 0 ? `${scrapeSec}s` : '—'
         const listenUrl = this.influxListenUrl ?? ''
+        const snmpAgent = source === 'snmp' ? snmpAgentAddress(p) : ''
+        const snmpSubtrees = (opts.snmpSubtrees ?? '').split(/[\n,]/).map(s => s.trim()).filter(Boolean).join(', ') || 'system, ifTable, ifXTable'
 
         // Source section — one row describing the scrape endpoint.
         // Shape differs per source kind (prometheus has URL + auth +
@@ -1120,6 +1131,12 @@ export class CollectorSessionTabComponent extends BaseTabComponent implements On
                 <td class="mono path">${escape(listenUrl)}</td>
                 <td class="mono">${escape((opts.metricFilter ?? '') || '—')}</td>
                 <td class="mono">${opts.listenToken ? 'token' : 'none'}</td>
+            </tr>` : source === 'snmp' ? `
+            <tr>
+                <td class="mono path">${escape(snmpAgent)}</td>
+                <td class="mono num">${escape(intervalLabel)}</td>
+                <td class="mono">${escape(snmpSubtrees)}</td>
+                <td class="mono">${escape((opts.metricFilter ?? '') || '—')}</td>
             </tr>` : `
             <tr>
                 <td class="mono">${escape(opts.mock?.scenario ?? '—')}</td>
@@ -1131,7 +1148,9 @@ export class CollectorSessionTabComponent extends BaseTabComponent implements On
             ? '<tr><th>URL</th><th class="right">Interval</th><th>Filter</th><th>TLS</th><th>Auth</th></tr>'
             : source === 'influx'
                 ? '<tr><th>Listening on</th><th>Filter</th><th>Auth</th></tr>'
-                : '<tr><th>Scenario</th><th class="right">Hosts</th><th class="right">Interval</th></tr>'
+                : source === 'snmp'
+                    ? '<tr><th>Agent (v2c)</th><th class="right">Interval</th><th>Subtrees</th><th>Filter</th></tr>'
+                    : '<tr><th>Scenario</th><th class="right">Hosts</th><th class="right">Interval</th></tr>'
 
         const groupSections = groups.map(g => `
             <section class="lv-group">
@@ -1313,7 +1332,7 @@ footer { margin-top: 40px; padding-top: 16px; border-top: 1px solid var(--line);
 <section id="overview">
 <div class="meta-grid">
     <div><div class="k">Source</div><div class="v">${escape(source)}</div></div>
-    <div><div class="k">${source === 'prometheus' ? 'URL' : source === 'influx' ? 'Listening on' : 'Scenario'}</div><div class="v">${escape(source === 'prometheus' ? ((opts.url ?? '') || '—') : source === 'influx' ? listenUrl : (opts.mock?.scenario ?? '—'))}</div></div>
+    <div><div class="k">${source === 'prometheus' ? 'URL' : source === 'influx' ? 'Listening on' : source === 'snmp' ? 'Agent' : 'Scenario'}</div><div class="v">${escape(source === 'prometheus' ? ((opts.url ?? '') || '—') : source === 'influx' ? listenUrl : source === 'snmp' ? snmpAgent : (opts.mock?.scenario ?? '—'))}</div></div>
     <div><div class="k">Scrape interval</div><div class="v">${escape(intervalLabel)}</div></div>
     ${source !== 'mock' && opts.metricFilter ? `<div><div class="k">Metric filter</div><div class="v">${escape(opts.metricFilter)}</div></div>` : ''}
     <div><div class="k">Unique paths</div><div class="v big">${this.latestByPath.size.toLocaleString('en-US')}</div></div>
