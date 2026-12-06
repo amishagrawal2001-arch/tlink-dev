@@ -1,9 +1,9 @@
 import { Injectable, NgZone } from '@angular/core'
 import { BehaviorSubject } from 'rxjs'
-import { ConfigService, isEncryptedSecret } from 'tlink-core'
+import { ConfigService, isEncryptedSecret, PlatformService } from 'tlink-core'
 
 import { McpClient } from './client'
-import { normalizeMcpServers } from './config'
+import { mcpCommandFingerprint, normalizeMcpServers } from './config'
 import { describeMcpTool, MCP_TOOLS_MAX, mcpServerSlug, mcpToolName, toParametersSchema } from './tools'
 import { HttpTransport, McpTransport, StdioTransport } from './transports'
 import { McpCallResult, McpServerConfig, McpTool } from './types'
@@ -39,6 +39,9 @@ interface Connection {
     ready?: Promise<void>
 }
 
+/** localStorage key: fingerprints of the stdio commands the user allowed on this computer. */
+const APPROVED_COMMANDS_KEY = 'tlink.mcp.approvedCommands'
+
 /** What to reconnect on: how the server runs, not its name or approvals. */
 const connectionKey = (server: McpServerConfig): string => JSON.stringify(server.transport === 'stdio'
     ? [server.transport, server.command, server.env]
@@ -56,9 +59,13 @@ export class McpService {
     /** Model-facing tool name → server and tool. */
     private toolIndex = new Map<string, { serverId: string, tool: McpTool }>()
 
+    /** One start question at a time, when several servers connect together. */
+    private askQueue: Promise<unknown> = Promise.resolve()
+
     constructor (
         private config: ConfigService,
         private zone: NgZone,
+        private platform: PlatformService,
     ) {
         window.addEventListener('beforeunload', () => this.killAll())
     }
@@ -91,7 +98,14 @@ export class McpService {
      * copy, which another tab or window may have made stale).
      */
 
-    updateServer (server: McpServerConfig): void {
+    /**
+     * `approveCommand`: the user typed or tested this server's command in
+     * Settings → MCP, so starting it needs no question (see allowedToStart).
+     */
+    updateServer (server: McpServerConfig, options: { approveCommand?: boolean } = {}): void {
+        if (options.approveCommand && server.transport === 'stdio' && server.command) {
+            this.rememberApproval(server)
+        }
         this.saveServers(this.getServers().map(item => item.id === server.id ? server : item))
     }
 
@@ -159,6 +173,63 @@ export class McpService {
         this.connections.delete(serverId)
         this.setStatus(serverId, { state: 'off', tools: [] })
         await connection?.client?.close().catch(() => null)
+    }
+
+    /**
+     * Whether this computer may start `server`'s command. A stdio server runs
+     * a program with the user's permissions, and its command can arrive from
+     * an import or another computer's config, so one this computer hasn't
+     * allowed (or whose command or environment changed since) is asked about
+     * once. Approvals are kept in localStorage, never in config.yaml, so they
+     * don't travel with the config.
+     */
+    private async allowedToStart (server: McpServerConfig): Promise<boolean> {
+        const decision = this.askQueue.then(() => this.approvedCommands().has(mcpCommandFingerprint(server)) || this.askToStart(server))
+        this.askQueue = decision.catch(() => false)
+        return decision
+    }
+
+    private async askToStart (server: McpServerConfig): Promise<boolean> {
+        const envNames = Object.keys(server.env)
+        const { response } = await this.platform.showMessageBox({
+            type: 'warning',
+            message: `Start the MCP server "${server.name}"?`,
+            detail: [
+                'AI Chat wants to run this command on this computer, with your permissions:',
+                '',
+                server.command,
+                ...envNames.length ? ['', `Environment variables: ${envNames.join(', ')}`] : [],
+                '',
+                'It wasn\'t typed or tested in Settings → MCP on this computer (it came from an import or a synced config), or it changed since you allowed it.',
+            ].join('\n'),
+            buttons: ['Don\'t start', 'Start'],
+            defaultId: 0,
+            cancelId: 0,
+        })
+        if (response !== 1) {
+            return false
+        }
+        this.rememberApproval(server)
+        return true
+    }
+
+    private approvedCommands (): Set<string> {
+        try {
+            const saved: unknown = JSON.parse(localStorage.getItem(APPROVED_COMMANDS_KEY) ?? '[]')
+            return new Set(Array.isArray(saved) ? saved.filter((item): item is string => typeof item === 'string') : [])
+        } catch {
+            return new Set()
+        }
+    }
+
+    private rememberApproval (server: McpServerConfig): void {
+        const approved = this.approvedCommands()
+        approved.add(mcpCommandFingerprint(server))
+        try {
+            localStorage.setItem(APPROVED_COMMANDS_KEY, JSON.stringify([...approved]))
+        } catch {
+            // No storage (private window): the user is asked again next time.
+        }
     }
 
     /** Tool definitions for the connected servers' tools (capped at MCP_TOOLS_MAX). */
@@ -242,6 +313,9 @@ export class McpService {
             }
             if (server.transport === 'http' && !server.url) {
                 throw new Error('No URL set.')
+            }
+            if (server.transport === 'stdio' && !await this.allowedToStart(server)) {
+                throw new Error('Not started: you didn\'t allow this command to run. Check it in Settings → MCP; Test starts it.')
             }
             const transport = server.transport === 'stdio'
                 ? new StdioTransport({ command: server.command, env: readableEntries(server.env) })

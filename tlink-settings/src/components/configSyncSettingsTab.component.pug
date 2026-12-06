@@ -111,6 +111,9 @@ ul.nav-tabs(ngbNav, #nav='ngbNav')
     li(ngbNavItem)
         a(ngbNavLink, translate) Advanced
         ng-template(ngbNavContent)
+            .alert.alert-info
+                div(translate) Some settings always stay on this computer, because taking them from the sync server could make this computer run something or check less: launch flags, the local shell's environment and default profile, profile and group defaults, SSH host-key checking, AI Chat (including MCP servers), session sharing and disabled plugins. They're never uploaded, and downloads don't change them.
+
             .alert.alert-info(*ngIf='config.store.encrypted')
                 div(translate) Partial config sync is not possible when the config is encrypted via Vault.
 

@@ -4735,8 +4735,13 @@ export class ChatTabComponent extends BaseTabComponent {
      * in another tab or window can't undo other changes. A cleared name gets
      * a placeholder.
      */
-    onMcpServerChange (server: McpServerConfig): void {
-        this.mcp.updateServer(this.mcpServerFromForm(server))
+    onMcpServerChange (server: McpServerConfig, options: { approveCommand?: boolean } = {}): void {
+        const updated = this.mcpServerFromForm(server)
+        const stored = this.mcp.getServers().find(item => item.id === updated.id)
+        // A command or environment typed here is the user's own, so starting
+        // it needs no question (McpService asks about imported / synced ones).
+        const typedHere = !stored || stored.command !== updated.command || JSON.stringify(stored.env) !== JSON.stringify(updated.env)
+        this.mcp.updateServer(updated, { approveCommand: options.approveCommand ?? typedHere })
         this.loadMcpServers()
     }
 
@@ -4765,7 +4770,8 @@ export class ChatTabComponent extends BaseTabComponent {
     }
 
     async testMcpServer (server: McpServerConfig): Promise<void> {
-        this.onMcpServerChange(server)
+        // Test is the user starting this command on purpose.
+        this.onMcpServerChange(server, { approveCommand: true })
         await this.mcp.connect(server.id, true)
     }
 

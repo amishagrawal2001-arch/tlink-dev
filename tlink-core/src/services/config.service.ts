@@ -6,6 +6,7 @@ import { Observable, Subject, AsyncSubject, lastValueFrom } from 'rxjs'
 import { Injectable, Inject } from '@angular/core'
 import { TranslateService } from '@ngx-translate/core'
 import { ConfigProvider } from '../api/configProvider'
+import { keepLocalOnly } from '../configSyncPolicy'
 import { PlatformService } from '../api/platform'
 import { HostAppService } from '../api/hostApp'
 import { Vault, VaultService } from './vault.service'
@@ -239,6 +240,18 @@ export class ConfigService {
         cleanStore = await this.maybeEncryptConfig(cleanStore)
         await this.platform.saveConfig(yaml.dump(cleanStore))
         this.emitChange()
+    }
+
+    /**
+     * After config sync downloaded a config encrypted as a whole (readable
+     * only once loaded): makes the local-only settings (configSyncPolicy.ts)
+     * this computer's again and saves. `local` is this computer's config from
+     * before the download, as readRaw() gave it.
+     */
+    async keepLocalOnlySettings (local: unknown): Promise<void> {
+        keepLocalOnly(this._store, local)
+        await this.save()
+        await this.load()
     }
 
     /**
