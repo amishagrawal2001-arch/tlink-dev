@@ -64,6 +64,9 @@ jobs:
     - name: AI-assistant plugin tests
       run: yarn --cwd tlink-ai-assistant run test
 
+    - name: gNMI plugin tests
+      run: yarn --cwd tlink-gnmi run test
+
     - name: Dashboards plugin tests
       run: yarn --cwd tlink-dashboards run test
 

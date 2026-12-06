@@ -8,9 +8,30 @@ import { GnmiTelemetryBroker } from '../services/telemetryBroker.service'
 import { FormattedValue, GnmiValueFormatterService } from '../services/valueFormatter.service'
 import { GnmiCatalogEntry, GnmiCatalogGroup, GnmiPathCatalogService } from '../services/pathCatalog.service'
 import { GnmiHistoryRetentionService } from '../services/historyRetention.service'
+import { GnmiGetDataType } from '../services/gnmicOutput'
 
 /** Center-pane view mode. Wire is the original per-notification log. */
 export type ViewMode = 'wire' | 'latest' | 'graphical'
+
+/** The Get data types offered in the RPC pane (gnmic `--type`). */
+const GET_DATA_TYPES: GnmiGetDataType[] = ['ALL', 'CONFIG', 'STATE', 'OPERATIONAL']
+
+/** Most Get values the RPC pane lists; Copy as JSON has them all. */
+const GET_ROWS_SHOWN = 200
+
+/** One value of a Get, with its display text worked out once. */
+interface GetRow {
+    path: string
+    text: string
+}
+
+/** The last Get shown in the RPC pane. */
+interface GetResult {
+    path: string
+    dataType: GnmiGetDataType
+    notifications: GnmiNotification[]
+    shown: GetRow[]
+}
 
 /**
  * One row rendered in the live-stream table. We keep a monotonic id so
@@ -330,6 +351,11 @@ export class GnmiSessionTabComponent extends BaseTabComponent implements OnDestr
     capabilities: GnmiCapabilities | null = null
     capabilitiesError = ''
     capabilitiesLoading = false
+    getDataTypes = GET_DATA_TYPES
+    getDataType: GnmiGetDataType = 'ALL'
+    getLoading = false
+    getError = ''
+    getResult: GetResult | null = null
 
     // ─── Center pane state ──────────────────────────────────────────
     /** Which view is showing in the center pane. */
@@ -1027,6 +1053,68 @@ export class GnmiSessionTabComponent extends BaseTabComponent implements OnDestr
             this.capabilitiesError = (err as Error).message
         } finally {
             this.capabilitiesLoading = false
+        }
+    }
+
+    // ─── Right pane: Get (read-only) ────────────────────────────────
+
+    /**
+     * Read the path in the "Add path" box once, with a Get RPC. Nothing on
+     * the device changes. The path stays in the box, so it can be
+     * subscribed to next.
+     */
+    async runGet (): Promise<void> {
+        const path = this.newSubPath.trim()
+        if (!path || this.getLoading) { return }
+        const dataType = this.getDataType
+        this.getLoading = true
+        this.getError = ''
+        this.scheduleCheck()
+        try {
+            const notifications = await this.gnmi.get(this.profile, [path], dataType)
+            this.getResult = {
+                path,
+                dataType,
+                notifications,
+                shown: notifications.slice(0, GET_ROWS_SHOWN).map(n => ({
+                    path: n.path,
+                    text: n.kind === 'delete' ? '(deleted)' : this.getValueText(n.value),
+                })),
+            }
+        } catch (err) {
+            this.getResult = null
+            this.getError = (err as Error).message
+        } finally {
+            this.getLoading = false
+            this.scheduleCheck()
+        }
+    }
+
+    /** The last Get's values as JSON (`[{path, value}]`) on the clipboard. */
+    async copyGetResult (): Promise<void> {
+        if (!this.getResult) { return }
+        const values = this.getResult.notifications.map(n => ({ path: n.path, value: n.value }))
+        try {
+            await navigator.clipboard.writeText(JSON.stringify(values, null, 2))
+            this.notifications.info(`${values.length} values copied as JSON`)
+        } catch (err) {
+            this.notifications.error(`Copy failed: ${(err as Error).message}`)
+        }
+    }
+
+    clearGetResult (): void {
+        this.getResult = null
+        this.getError = ''
+    }
+
+    /** A Get value as text: strings as they are, everything else as JSON. */
+    private getValueText (value: unknown): string {
+        if (typeof value === 'string') { return value }
+        if (value === null || value === undefined) { return 'null' }
+        try {
+            return JSON.stringify(value, null, 2)
+        } catch {
+            return '[uninspectable]'
         }
     }
 
