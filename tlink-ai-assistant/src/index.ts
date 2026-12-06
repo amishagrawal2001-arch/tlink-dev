@@ -37,9 +37,6 @@ import { TlinkProxyProviderService } from './services/providers/tlink-proxy.prov
 import { TlinkAgentProviderService } from './services/providers/tlink-agent.provider';
 import { TabbyProviderService } from './services/providers/tabby-provider.service';
 
-// Security Services
-import { ConsentManagerService } from './services/security/consent-manager.service';
-
 // Chat Services
 import { ChatHistoryService } from './services/chat/chat-history.service';
 
@@ -50,7 +47,6 @@ import { TerminalManagerService } from './services/terminal/terminal-manager.ser
 import { OllamaModelService } from './services/ollama/ollama-model.service';
 
 // Context Engineering Services
-import { ContextManager } from './services/context/manager';
 import { Memory } from './services/context/memory';
 
 // Core Services
@@ -58,15 +54,10 @@ import { CheckpointManager } from './services/core/checkpoint.service';
 import { ToastService } from './services/core/toast.service';
 import { FileStorageService } from './services/core/file-storage.service';
 
-// Components. The chat itself is AI Chat (tlink-chatgpt); ChatSettingsComponent
-// is the Chat tab of these settings.
-import { ChatSettingsComponent } from './components/chat/chat-settings.component';
-
+// Components. The chat itself is AI Chat (tlink-chatgpt).
 import { AiSettingsTabComponent } from './components/settings/ai-settings-tab.component';
 import { ProviderConfigComponent } from './components/settings/provider-config.component';
-import { SecuritySettingsComponent } from './components/settings/security-settings.component';
 import { GeneralSettingsComponent } from './components/settings/general-settings.component';
-import { ContextSettingsComponent } from './components/settings/context-settings.component';
 import { DataSettingsComponent } from './components/settings/data-settings.component';
 import { TabbyServerSettingsTabComponent } from './components/settings/tabby-server-settings-tab.component';
 import { RemoteTabbyInstallComponent } from './components/settings/remote-tabby-install.component';
@@ -113,9 +104,6 @@ import { AiAssistantCLIHandler } from './cli';
         TlinkAgentProviderService,
         TabbyProviderService,
 
-        // Security Services
-        ConsentManagerService,
-
         // Chat Services
         ChatHistoryService,
 
@@ -126,7 +114,6 @@ import { AiAssistantCLIHandler } from './cli';
         OllamaModelService,
 
         // Context Engineering Services
-        ContextManager,
         Memory,
 
         // Core Services
@@ -148,15 +135,10 @@ import { AiAssistantCLIHandler } from './cli';
         { provide: CLIHandler, useClass: AiAssistantCLIHandler, multi: true },
     ],
     declarations: [
-        // Chat Components
-        ChatSettingsComponent,
-
         // Settings Components
         AiSettingsTabComponent,
         ProviderConfigComponent,
-        SecuritySettingsComponent,
         GeneralSettingsComponent,
-        ContextSettingsComponent,
         DataSettingsComponent,
         TabbyServerSettingsTabComponent,
         RemoteTabbyInstallComponent,
