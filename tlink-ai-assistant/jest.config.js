@@ -15,12 +15,13 @@ module.exports = {
         // Angular imports pulled in transitively by some services — we
         // don't exercise DI in these tests, so stub the module out.
         '^@angular/core$': '<rootDir>/tests/stubs/angular-core.ts',
-        // Only tlink-core's pure helpers are used at run time in tests (the
-        // shared price table); its package build needs Angular and isn't
-        // installed in CI.
-        '^tlink-core$': '<rootDir>/../tlink-core/src/aiPricing.ts'
+        // tlink-core's package build needs Angular and isn't installed in CI:
+        // tests get its pure helpers from source (see the stub).
+        '^tlink-core$': '<rootDir>/tests/stubs/tlink-core.ts'
     },
     transform: {
-        '^.+\\.tsx?$': ['ts-jest', { tsconfig: { esModuleInterop: true, target: 'es2020', module: 'commonjs', strict: false } }]
+        // "paths": ts-jest type-checks src/ imports of 'tlink-core' against the
+        // same stub; without it CI fails with TS2307 (nothing installed there).
+        '^.+\\.tsx?$': ['ts-jest', { tsconfig: { esModuleInterop: true, target: 'es2020', module: 'commonjs', strict: false, baseUrl: __dirname, paths: { 'tlink-core': ['tests/stubs/tlink-core'] } } }]
     }
 };

@@ -19,10 +19,9 @@ module.exports = {
     // UMD build (the plugin's webpack config separately aliases the ESM one).
     moduleNameMapper: {
         '^marked$': '<rootDir>/node_modules/marked/lib/marked.umd.js',
-        // Plugin code only uses tlink-core's pure helpers at run time in tests
-        // (the shared price table); its package build needs Angular and isn't
-        // installed in CI. Specs that need more mock 'tlink-core' themselves.
-        '^tlink-core$': '<rootDir>/../tlink-core/src/aiPricing.ts',
+        // tlink-core's package build needs Angular and isn't installed in CI:
+        // tests get its pure helpers from source (see the stub).
+        '^tlink-core$': '<rootDir>/tests/stubs/tlink-core.ts',
     },
     transform: {
         '^.+\\.tsx?$': ['ts-jest', { tsconfig: '<rootDir>/tsconfig.test.json' }],
