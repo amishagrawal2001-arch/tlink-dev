@@ -5,7 +5,7 @@ import { marker as _ } from '@biesbjerg/ngx-translate-extract-marker'
 import colors from 'ansi-colors'
 import { Component, HostBinding, Injector } from '@angular/core'
 import { NgbModal } from '@ng-bootstrap/ng-bootstrap'
-import { Platform, ProfilesService, NotificationsService, HostAppService } from 'tlink-core'
+import { Platform, ProfilesService, NotificationsService, HostAppService, SyncedCodeService } from 'tlink-core'
 import { BaseTerminalTabComponent, ConnectableTerminalTabComponent } from 'tlink-terminal'
 import { SSHService } from '../services/ssh.service'
 import { KeyboardInteractivePrompt, SSHSession } from '../session/ssh'
@@ -220,9 +220,17 @@ export class SSHTabComponent extends ConnectableTerminalTabComponent<SSHProfile>
                     throw new Error(`${profile.options.host}: jump host "${profile.options.jumpHost}" not found in your config`)
                 }
 
+                const jumpProfile = this.profilesService.getConfigProxyForProfile<SSHProfile>(jumpConnection)
+                // The jump host is connected here, not opened as a profile, so the
+                // check for commands that came from config sync (a proxy command,
+                // agent forwarding) has to happen here too.
+                if (!await injector.get(SyncedCodeService).confirm(JSON.parse(JSON.stringify(jumpProfile)), `The jump host "${jumpConnection.name}"`)) {
+                    throw new Error(`Not connected: you chose not to run the settings of the jump host "${jumpConnection.name}" that came from config sync`)
+                }
+
                 const jumpSession = await this.setupOneSession(
                     this.injector,
-                    this.profilesService.getConfigProxyForProfile<SSHProfile>(jumpConnection),
+                    jumpProfile,
                 )
 
                 jumpSession.ref()
