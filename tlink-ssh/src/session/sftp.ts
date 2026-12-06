@@ -110,6 +110,12 @@ export class SFTPSession {
         await this.sftp.chmod(p, mode)
     }
 
+    /** A file's mode as its folder's listing reports it, or 0. */
+    private async listedMode (path: string): Promise<number> {
+        const entries = await this.readdir(posixPath.dirname(path)).catch((): SFTPFile[] => [])
+        return entries.find(entry => entry.name === posixPath.basename(path))?.mode ?? 0
+    }
+
     async upload (path: string, transfer: FileUpload): Promise<void> {
         this.logger.info('Uploading into', path)
         const tempPath = path + '.tlink-upload'
@@ -120,8 +126,9 @@ export class SFTPSession {
             // anyway so no bytes of an older, longer upload survive
             await this.unlink(tempPath).catch(() => null)
             const handle = await this.open(tempPath, russh.OPEN_WRITE | russh.OPEN_CREATE | russh.OPEN_TRUNCATE)
-            // 0 means the server didn't report permissions (stat() maps a missing value to 0)
-            const keptMode = existing && !existing.isDirectory ? existing.mode & 0o7777 : 0
+            // 0 means the server didn't report permissions. russh's stat() never
+            // does (seen live: a 0600 file came back 0644), but a listing of the folder does.
+            const keptMode = existing && !existing.isDirectory ? (existing.mode || await this.listedMode(path)) & 0o7777 : 0
             if (keptMode) {
                 // Before any data is written, so the content is never readable with the default mode
                 await this.chmod(tempPath, keptMode).catch(error => {
