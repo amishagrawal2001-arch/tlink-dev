@@ -1,4 +1,4 @@
-import { dedupeNames, formatKeyValueLines, importMcpServersJson, normalizeMcpServers, parseKeyValueLines, quoteShellArg } from '../src/mcp/config'
+import { dedupeNames, formatKeyValueLines, importMcpServersJson, mcpCommandFingerprint, normalizeMcpServers, parseKeyValueLines, quoteShellArg } from '../src/mcp/config'
 import { SseParser } from '../src/mcp/sse'
 import { describeMcpTool, formatMcpResult, isMcpToolName, mcpServerSlug, mcpToolName, toParametersSchema } from '../src/mcp/tools'
 import { describeAgentToolCall } from '../src/utils/agentProgress'
@@ -127,5 +127,15 @@ describe('SseParser', () => {
         expect(parser.feed('\n\r\n')).toEqual([{ event: 'message', data: 'x', id: '7' }])
         expect(parser.feed('data: tail')).toEqual([])
         expect(parser.end()).toEqual([{ event: 'message', data: 'tail', id: '7' }])
+    })
+})
+
+describe('mcpCommandFingerprint', () => {
+    it('changes with the command or any environment value, not with the order of variables', () => {
+        const base = mcpCommandFingerprint({ command: 'npx server', env: { A: '1', B: '2' } })
+        expect(mcpCommandFingerprint({ command: 'npx server', env: { B: '2', A: '1' } })).toBe(base)
+        expect(mcpCommandFingerprint({ command: 'npx other', env: { A: '1', B: '2' } })).not.toBe(base)
+        expect(mcpCommandFingerprint({ command: 'npx server', env: { A: '1', B: '2', NODE_OPTIONS: '--require x' } })).not.toBe(base)
+        expect(mcpCommandFingerprint({ command: 'npx server', env: { A: '1', B: '3' } })).not.toBe(base)
     })
 })

@@ -34,10 +34,22 @@ const waitFor = async (check: () => boolean, ms = 4000): Promise<boolean> => {
     return check()
 }
 
+/** In-memory localStorage (start approvals live there) and the Start question's answers. */
+const storage = new Map<string, string>()
+;(global as any).localStorage = { getItem: (k: string) => storage.get(k) ?? null, setItem: (k: string, v: string) => { storage.set(k, v) } }
+let startAnswer = 1
+let questions: string[] = []
+beforeEach(() => {
+    storage.clear()
+    startAnswer = 1
+    questions = []
+})
+
 function makeService (servers: Partial<McpServerConfig>[]): McpService {
     (global as any).window ??= { addEventListener: () => null }
     const config = { store: { chatgpt: { mcp: { servers } } }, save: () => null }
-    return new McpService(config as any, { run: (fn: () => void) => fn() } as any)
+    const platform = { showMessageBox: async (options: { message: string }) => { questions.push(options.message); return { response: startAnswer } } }
+    return new McpService(config as any, { run: (fn: () => void) => fn() } as any, platform as any)
 }
 
 const server = (env: Record<string, string>, extra: Partial<McpServerConfig> = {}): Partial<McpServerConfig> => ({
@@ -88,6 +100,54 @@ describe('McpService', () => {
         expect(service.getServers()[0]).toMatchObject({ name: 'renamed', autoApprove: ['run'] })
         service.updateServer({ ...service.getServers()[0], command: 'npx other-server' })
         expect(service.getServers()[0].autoApprove).toEqual([])
+    })
+
+    it('asks before starting a command this computer has not allowed; "Don\'t start" starts nothing', async () => {
+        startAnswer = 0
+        const service = makeService([server({ FAKE_MCP_PID_FILE: pidFile, PATH: process.env.PATH ?? '' })])
+        const status = await service.connect('s1')
+        expect(questions).toEqual(['Start the MCP server "fake"?'])
+        expect(status).toMatchObject({ state: 'error', error: expect.stringContaining('Not started') })
+        expect(pids()).toHaveLength(0)
+    })
+
+    it('asks once: an allowed command starts without asking again, until its command or environment changes', async () => {
+        const service = makeService([server({ FAKE_MCP_PID_FILE: pidFile, PATH: process.env.PATH ?? '' })])
+        await service.connect('s1')
+        await service.connect('s1', true)
+        expect(questions).toHaveLength(1)
+        expect(service.statusOf('s1').state).toBe('connected')
+        await service.disconnect('s1')
+        service.updateServer({ ...service.getServers()[0], env: { ...service.getServers()[0].env, EXTRA: '1' } })
+        await service.connect('s1')
+        expect(questions).toHaveLength(2)
+        await service.disconnect('s1')
+    })
+
+    it('a command typed or tested in Settings (approveCommand) starts without a question', async () => {
+        const service = makeService([server({ FAKE_MCP_PID_FILE: pidFile, PATH: process.env.PATH ?? '' })])
+        service.updateServer(service.getServers()[0], { approveCommand: true })
+        await service.connect('s1')
+        expect(questions).toHaveLength(0)
+        expect(service.statusOf('s1').state).toBe('connected')
+        await service.disconnect('s1')
+    })
+
+    it('several unapproved servers are asked about one at a time', async () => {
+        let open = 0
+        let most = 0
+        const service = makeService([server({}, { id: 'a', name: 'a', command: 'true' }), server({}, { id: 'b', name: 'b', command: 'false' })])
+        ;(service as any).platform.showMessageBox = async (options: { message: string }) => {
+            open++
+            most = Math.max(most, open)
+            await new Promise(resolve => setTimeout(resolve, 20))
+            open--
+            questions.push(options.message)
+            return { response: 0 }
+        }
+        await service.prepare()
+        expect(questions.sort()).toEqual(['Start the MCP server "a"?', 'Start the MCP server "b"?'])
+        expect(most).toBe(1)
     })
 
     it('adds, updates and removes servers against the saved list', () => {

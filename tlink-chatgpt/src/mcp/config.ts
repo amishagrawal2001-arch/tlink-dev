@@ -1,3 +1,4 @@
+import { createHash } from 'crypto'
 import { MCP_SERVER_SLUG_MAX, mcpServerSlug } from './tools'
 import { McpServerConfig } from './types'
 
@@ -156,4 +157,15 @@ export function importMcpServersJson (text: string, windows = process.platform =
         }
     }
     return { servers, warnings }
+}
+
+/**
+ * What a stdio server runs: its command line and environment. Approvals to
+ * start a server are kept by this fingerprint, so a changed command or
+ * environment (NODE_OPTIONS, PATH, …) counts as a different program.
+ */
+export function mcpCommandFingerprint (server: Pick<McpServerConfig, 'command' | 'env'>): string {
+    const { env } = server
+    const entries = Object.keys(env).sort().map(key => [key, env[key]])
+    return createHash('sha256').update(JSON.stringify([server.command, entries])).digest('hex')
 }

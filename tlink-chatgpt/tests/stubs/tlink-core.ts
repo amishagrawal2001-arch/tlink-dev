@@ -11,3 +11,9 @@ export class ConfigService {
     store: any
     save (): void { }
 }
+
+export class PlatformService {
+    async showMessageBox (_options: any): Promise<{ response: number }> {
+        return { response: 0 }
+    }
+}
