@@ -12,7 +12,7 @@ import './styles/ai-assistant.scss';
 import { TranslateService } from './i18n';
 
 // Tlink modules
-import TlinkCorePlugin, { AppService, ConfigService, HostAppService, ToolbarButtonProvider, ConfigProvider, CLIHandler } from 'tlink-core';
+import TlinkCorePlugin, { AppService, ConfigService, ToolbarButtonProvider, ConfigProvider, CLIHandler } from 'tlink-core';
 import TlinkTerminalPlugin from 'tlink-terminal';
 import { SettingsTabProvider } from 'tlink-settings';
 
@@ -24,7 +24,6 @@ import { LoggerService } from './services/core/logger.service';
 import { RequestLogService } from './services/core/request-log.service';
 
 // Providers
-import { BaseAiProvider } from './services/providers/base-provider.service';
 import { OpenAiProviderService } from './services/providers/openai-provider.service';
 import { AnthropicProviderService } from './services/providers/anthropic-provider.service';
 import { MinimaxProviderService } from './services/providers/minimax-provider.service';
@@ -39,16 +38,10 @@ import { TlinkAgentProviderService } from './services/providers/tlink-agent.prov
 import { TabbyProviderService } from './services/providers/tabby-provider.service';
 
 // Security Services
-import { SecurityValidatorService } from './services/security/security-validator.service';
-import { RiskAssessmentService } from './services/security/risk-assessment.service';
-import { PasswordManagerService } from './services/security/password-manager.service';
 import { ConsentManagerService } from './services/security/consent-manager.service';
 
 // Chat Services
-import { ChatSessionService } from './services/chat/chat-session.service';
 import { ChatHistoryService } from './services/chat/chat-history.service';
-import { CommandGeneratorService } from './services/chat/command-generator.service';
-import { AiSidebarService } from './services/chat/ai-sidebar.service';
 
 // Terminal Services
 import { TerminalManagerService } from './services/terminal/terminal-manager.service';
@@ -58,32 +51,16 @@ import { OllamaModelService } from './services/ollama/ollama-model.service';
 
 // Context Engineering Services
 import { ContextManager } from './services/context/manager';
-import { Compaction } from './services/context/compaction';
 import { Memory } from './services/context/memory';
-import { TokenBudget } from './services/context/token-budget';
-
-// Platform Services
-import { PlatformDetectionService } from './services/platform/platform-detection.service';
 
 // Core Services
 import { CheckpointManager } from './services/core/checkpoint.service';
 import { ToastService } from './services/core/toast.service';
 import { FileStorageService } from './services/core/file-storage.service';
 
-// Enhanced Terminal Services
-import { BufferAnalyzerService } from './services/terminal/buffer-analyzer.service';
-
-// MCP Services
-
-// Tlink Providers (enabled for proper integration)
-
-// Components
-import { ChatInterfaceComponent } from './components/chat/chat-interface.component';
-import { ChatMessageComponent } from './components/chat/chat-message.component';
-import { ChatInputComponent } from './components/chat/chat-input.component';
+// Components. The chat itself is AI Chat (tlink-chatgpt); ChatSettingsComponent
+// is the Chat tab of these settings.
 import { ChatSettingsComponent } from './components/chat/chat-settings.component';
-import { AiSidebarComponent } from './components/chat/ai-sidebar.component';
-import { FirstRunWizardComponent } from './components/onboarding/first-run-wizard.component';
 
 import { AiSettingsTabComponent } from './components/settings/ai-settings-tab.component';
 import { ProviderConfigComponent } from './components/settings/provider-config.component';
@@ -93,18 +70,6 @@ import { ContextSettingsComponent } from './components/settings/context-settings
 import { DataSettingsComponent } from './components/settings/data-settings.component';
 import { TabbyServerSettingsTabComponent } from './components/settings/tabby-server-settings-tab.component';
 import { RemoteTabbyInstallComponent } from './components/settings/remote-tabby-install.component';
-
-import { RiskConfirmDialogComponent } from './components/security/risk-confirm-dialog.component';
-import { PasswordPromptComponent } from './components/security/password-prompt.component';
-import { ConsentDialogComponent } from './components/security/consent-dialog.component';
-import { SecretScrubConfirmDialogComponent } from './components/security/secret-scrub-confirm-dialog.component';
-
-import { CommandSuggestionComponent } from './components/terminal/command-suggestion.component';
-import { CommandPreviewComponent } from './components/terminal/command-preview.component';
-import { AiToolbarButtonComponent } from './components/terminal/ai-toolbar-button.component';
-
-import { LoadingSpinnerComponent } from './components/common/loading-spinner.component';
-import { ErrorMessageComponent } from './components/common/error-message.component';
 
 import { DocViewerComponent } from './components/doc-viewer/doc-viewer.component';
 
@@ -149,16 +114,10 @@ import { AiAssistantCLIHandler } from './cli';
         TabbyProviderService,
 
         // Security Services
-        SecurityValidatorService,
-        RiskAssessmentService,
-        PasswordManagerService,
         ConsentManagerService,
 
         // Chat Services
-        ChatSessionService,
         ChatHistoryService,
-        CommandGeneratorService,
-        AiSidebarService,
 
         // Terminal Services
         TerminalManagerService,
@@ -168,12 +127,7 @@ import { AiAssistantCLIHandler } from './cli';
 
         // Context Engineering Services
         ContextManager,
-        Compaction,
         Memory,
-        TokenBudget,
-
-        // Platform Services
-        PlatformDetectionService,
 
         // Core Services
         CheckpointManager,
@@ -183,10 +137,6 @@ import { AiAssistantCLIHandler } from './cli';
 
         // File Storage Service
         FileStorageService,
-
-        // Enhanced Terminal Services
-        BufferAnalyzerService,
-
 
         // Tlink Integration Providers. The chat itself is AI Chat (tlink-chatgpt),
         // which also owns the AI hotkeys; this plugin keeps the AI settings,
@@ -199,12 +149,7 @@ import { AiAssistantCLIHandler } from './cli';
     ],
     declarations: [
         // Chat Components
-        ChatInterfaceComponent,
-        ChatMessageComponent,
-        ChatInputComponent,
         ChatSettingsComponent,
-        AiSidebarComponent,
-        FirstRunWizardComponent,
 
         // Settings Components
         AiSettingsTabComponent,
@@ -216,33 +161,10 @@ import { AiAssistantCLIHandler } from './cli';
         TabbyServerSettingsTabComponent,
         RemoteTabbyInstallComponent,
 
-        // Security Components
-        RiskConfirmDialogComponent,
-        PasswordPromptComponent,
-        ConsentDialogComponent,
-        SecretScrubConfirmDialogComponent,
-
-        // Terminal Components
-        CommandSuggestionComponent,
-        CommandPreviewComponent,
-        AiToolbarButtonComponent,
-
-        // Common Components
-        LoadingSpinnerComponent,
-        ErrorMessageComponent,
-
         // Bundled-doc viewer (vLLM setup guide, etc.)
         DocViewerComponent
     ],
     entryComponents: [
-        ChatInterfaceComponent,
-        AiSidebarComponent,
-        RiskConfirmDialogComponent,
-        PasswordPromptComponent,
-        ConsentDialogComponent,
-        SecretScrubConfirmDialogComponent,
-        CommandSuggestionComponent,
-        CommandPreviewComponent,
         DocViewerComponent
     ]
 })
@@ -250,9 +172,7 @@ export default class AiAssistantModule {
     constructor(
         private app: AppService,
         private config: ConfigService,
-        private aiService: AiAssistantService,
-        private sidebarService: AiSidebarService,
-        hostApp: HostAppService
+        private aiService: AiAssistantService
     ) {
         console.log('[AiAssistantModule] Module initialized');
 
@@ -261,17 +181,7 @@ export default class AiAssistantModule {
             this.config.ready$.toPromise().then(() => {
                 // Initialize AI service
                 this.aiService.initialize();
-
-                // Delay 1 second to initialize sidebar, wait for Tlink DOM to be fully ready
-                // This matches the implementation of tlink-ssh-sidebar
-                setTimeout(() => {
-                    this.sidebarService.initialize();
-                }, 1000);
             });
-        });
-
-        hostApp.aiAssistantRequest$.subscribe(() => {
-            this.aiService.openChatInterface();
         });
     }
 

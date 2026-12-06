@@ -26,7 +26,6 @@ export abstract class HostAppService {
     protected workspaceLoadRequest = new Subject<void>()
     protected workspaceExportRequest = new Subject<void>()
     protected workspaceImportRequest = new Subject<void>()
-    protected aiAssistantRequest = new Subject<void>()
     protected openCodeEditorRequest = new Subject<void>()
     protected commandPaletteRequest = new Subject<void>()
     protected toggleBookmarksRequest = new Subject<void>()
@@ -43,6 +42,7 @@ export abstract class HostAppService {
     openSettingsUI (): void {
         this.settingsUIRequest.next()
     }
+
     /**
      * Fired when Command Window is selected from the menu
      */
@@ -52,10 +52,6 @@ export abstract class HostAppService {
      * Fired when Command Window (Bottom) is selected from the menu
      */
     get commandWindowBottomRequest$ (): Observable<void> { return this.commandWindowBottomRequest }
-    /**
-     * Fired when AI Assistant window should be opened
-     */
-    get aiAssistantRequest$ (): Observable<void> { return this.aiAssistantRequest }
     /**
      * Fired when Code Editor should be opened in this window
      */
@@ -83,6 +79,7 @@ export abstract class HostAppService {
     requestSessionLogFile (): void {
         this.sessionLogFileRequest.next()
     }
+
     /**
      * Fired when Save Workspace is selected from the menu
      */

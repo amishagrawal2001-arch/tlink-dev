@@ -22,7 +22,7 @@ export interface WindowOptions {
     hidden?: boolean
     width?: number
     height?: number
-    windowRole?: 'default'|'code-editor'|'ai-assistant'
+    windowRole?: 'default'|'code-editor'
 }
 
 abstract class GlasstronWindow extends BrowserWindow {
@@ -44,8 +44,8 @@ export class Window {
     private windowConfig: any
     private windowBounds?: Rectangle
     private closing = false
-    private hasCustomSize = false // Track if window was created with custom size (e.g., AI Assistant)
-    private windowRole: 'default'|'code-editor'|'ai-assistant' = 'default'
+    private hasCustomSize = false // Track if window was created with custom size (e.g., the code editor)
+    private windowRole: 'default'|'code-editor' = 'default'
     private lastVibrancy: { enabled: boolean, type?: string } | null = null
     private disableVibrancyWhileDragging = false
     private touchBarControl: any
@@ -86,7 +86,7 @@ export class Window {
             acceptFirstMouse: true,
         }
 
-        // Don't use saved bounds if custom size is specified (e.g., for AI Assistant window)
+        // Don't use saved bounds if custom size is specified (e.g., for the code editor window)
         if (this.windowBounds && !options.width && !options.height) {
             Object.assign(bwOptions, this.windowBounds)
             const closestDisplay = screen.getDisplayNearestPoint( { x: this.windowBounds.x, y: this.windowBounds.y } )
@@ -392,7 +392,7 @@ export class Window {
             }
         }).pipe(debounceTime(500)).subscribe(() => {
             // Save window bounds to config periodically (debounced to avoid excessive writes)
-            // Don't save bounds for windows with custom size (e.g., AI Assistant window)
+            // Don't save bounds for windows with custom size (e.g., the code editor window)
             if (this.windowBounds && this.window && !this.window.isDestroyed() && !this.window.isMaximized() && !this.hasCustomSize) {
                 this.windowConfig.set('windowBoundaries', this.windowBounds)
             }
