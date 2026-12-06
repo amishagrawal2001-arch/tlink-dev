@@ -33,6 +33,9 @@ npm-debug.log
 
 builtin-plugins/*
 !builtin-plugins/
+# Staged by scripts/prepackage-plugins.mjs (it deletes and rebuilds this folder
+# before every package); never edit or commit it.
+/build/builtin-plugins/
 package-lock.json
 yarn-error.log
 
