@@ -28,6 +28,7 @@ import { adaptCommandForPrompt, currentPromptLine, FULL_SCREEN_NOT_SENT, showsFu
 import { describeTerminal, matchTerminalTarget } from '../utils/terminalTargetMatch'
 import { INSECURE_KEY_TRANSPORT_MESSAGE, requestSendsKeyInsecurely } from '../utils/keyTransport'
 import { extractSuggestedCommandLines } from '../utils/suggestedCommands'
+import { agentOffCommandReply, isTypedCommand } from '../utils/typedCommand'
 import { appendCapped } from '../utils/outputCapture'
 import { costOf, formatUsd, rateFor } from '../utils/pricing'
 import { BAD_DEVICE_LABEL, detectDeviceInfo, detectDeviceOs, DeviceOs, terminalDeviceOs } from '../utils/deviceDetect'
@@ -248,6 +249,8 @@ interface AgentSettings {
     maxRounds: number
     intent: AgentIntent
     autoRunSafeCommands: boolean
+    /** Switched off by the app (a provider that can't run it was picked), not by the user: comes back on with a provider that can. */
+    autoDisabled: boolean
 }
 
 /** One agent round's reply, read from whichever API answered. */
@@ -418,6 +421,7 @@ const AGENT_DEFAULTS: AgentSettings = {
     maxRounds: 10,
     intent: 'auto',
     autoRunSafeCommands: false,
+    autoDisabled: false,
 }
 
 const NETWORK_OUTPUT_MAX_CHARS = 6000
@@ -2274,12 +2278,20 @@ export class ChatTabComponent extends BaseTabComponent {
         this.apiKeyVisible = false
 
         // Flip Agent Mode off automatically when switching to a
-        // provider that can't run it (Anthropic, Gemini). The toggle
+        // provider that can't run it (Tabby, Gemini). The toggle
         // used to stay on and quietly fall back to plain chat with a
-        // warning banner — now it matches reality.
+        // warning banner — now it matches reality. Remember that the
+        // app did it, so picking a provider that can run it turns it
+        // back on instead of leaving it off for good.
+        const providerLabel = nextDefinition.label
         if (this.agentForm.enabled && !this.supportsAgentProvider(provider)) {
             this.agentForm.enabled = false
-            this.persistAgentSettings()
+            this.agentForm.autoDisabled = true
+            this.persistAgentSettings(`Agent mode is off: ${providerLabel} can't run it. It comes back on when you pick a provider that can.`)
+        } else if (this.agentForm.autoDisabled && this.supportsAgentProvider(provider)) {
+            this.agentForm.enabled = true
+            this.agentForm.autoDisabled = false
+            this.persistAgentSettings(`Agent mode is back on for ${providerLabel}.`)
         }
 
         this.refreshEffectiveSettings()
@@ -2323,6 +2335,18 @@ export class ChatTabComponent extends BaseTabComponent {
         this.agentForm = this.normalizeAgentSettings(this.agentForm)
         this.persistAgentSettings()
         this.refreshEffectiveSettings()
+    }
+
+    /** The header's Agent button: shown on and off, so the state is always visible and one click away. */
+    toggleAgentMode (): void {
+        this.agentForm.enabled = !this.agentForm.enabled
+        this.onAgentSettingsChange()
+    }
+
+    get agentPillTitle (): string {
+        return this.agentForm.enabled
+            ? 'Agent mode on: the assistant can run commands in the terminal. Click to turn off.'
+            : 'Agent mode off: the assistant can\'t run commands and only sees the terminal text. Click to turn on.'
     }
 
     onAllowlistChange (): void {
@@ -5909,6 +5933,8 @@ export class ChatTabComponent extends BaseTabComponent {
             maxRounds: safeRounds,
             intent,
             autoRunSafeCommands: !!settings.autoRunSafeCommands,
+            // Turning it on by hand ends the app's switch-off.
+            autoDisabled: !settings.enabled && !!settings.autoDisabled,
         }
     }
 
@@ -5925,6 +5951,7 @@ export class ChatTabComponent extends BaseTabComponent {
         store.agent.maxRounds = normalized.maxRounds
         store.agent.intent = normalized.intent
         store.agent.autoRunSafeCommands = normalized.autoRunSafeCommands
+        store.agent.autoDisabled = normalized.autoDisabled
         this.config.save()
         if (noticeMessage) {
             this.notifications.notice(noticeMessage)
@@ -7141,6 +7168,24 @@ export class ChatTabComponent extends BaseTabComponent {
         // original text (it may carry the SSH password), and store/show it
         // with the password masked.
         const localIntent = !!this.getDisconnectProtocol(prompt) || !!this.getConnectionProtocol(prompt)
+
+        // Second deterministic guard: a command typed into the chat
+        // ("show interface counters") while agent mode can't run it.
+        // Nothing would run it, and small models answer with invented
+        // output despite the prompt's rules. Say so, and offer the
+        // command as a card the user can run, without calling the model.
+        if (!localIntent
+            && !(this.agentForm.enabled && this.agentModeSupported)
+            && isTypedCommand(prompt, this.getAllowlistForVariant(this.networkForm.variant))) {
+            this.appendMessage('user', prompt)
+            this.appendMessage('assistant', agentOffCommandReply({
+                command: prompt.trim(),
+                agentSupported: this.agentModeSupported,
+                providerLabel: settings.providerLabel,
+            }))
+            return
+        }
+
         let outboundPrompt = prompt
         let userTrust: MessageTrust | undefined
         if (!localIntent) {

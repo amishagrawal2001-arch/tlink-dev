@@ -42,6 +42,7 @@ export class ChatGPTConfigProvider extends ConfigProvider {
                 maxRounds: 10,
                 intent: 'auto',
                 autoRunSafeCommands: false,
+                autoDisabled: false,
             },
             profiles: [],
             activeProfileId: '',

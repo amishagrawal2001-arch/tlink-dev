@@ -90,6 +90,12 @@ describe('buildNetworkSystemPrompt', () => {
             expect(prompt).toContain('Ask before suggesting the user run any command')
         })
 
+        it('tells the model it cannot run commands, so it must not write their output', () => {
+            expect(prompt).toContain('In this mode you cannot run commands')
+            expect(prompt).toContain('Never write output for a command that does not appear in it')
+            expect(base({ inAgentMode: true })).not.toContain('In this mode you cannot run commands')
+        })
+
         it('does NOT advertise the agent tools as available (they are not)', () => {
             // The anti-fabrication rule mentions `run_terminal_command`
             // in both modes as a legit value source, so a bare
