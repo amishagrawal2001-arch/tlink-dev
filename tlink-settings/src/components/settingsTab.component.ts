@@ -141,7 +141,7 @@ export class SettingsTabComponent extends BaseTabComponent {
         private app: AppService,
         @Inject(SettingsTabProvider) public settingsProviders: SettingsTabProvider[],
         public licenseSvc: TlinkLicenseService,
-        translate: TranslateService,
+        private translate: TranslateService,
         injector: Injector,
     ) {
         super(injector)
@@ -213,11 +213,22 @@ export class SettingsTabComponent extends BaseTabComponent {
     }
 
     async toggleShellIntegration () {
-        if (!this.isShellIntegrationInstalled) {
-            await this.platform.installShellIntegration()
-        } else {
-            await this.platform.uninstallShellIntegration()
+        try {
+            if (!this.isShellIntegrationInstalled) {
+                await this.platform.installShellIntegration()
+            } else {
+                await this.platform.uninstallShellIntegration()
+            }
+        } catch (error) {
+            // Was an uncaught promise rejection: the switch flipped and nothing said why.
+            await this.platform.showMessageBox({
+                type: 'error',
+                message: this.translate.instant('Could not change shell integration'),
+                detail: error instanceof Error ? error.message : String(error),
+                buttons: [this.translate.instant('OK')],
+            })
         }
+        // Show what's really installed, whatever happened.
         this.isShellIntegrationInstalled = await this.platform.isShellIntegrationInstalled()
     }
 

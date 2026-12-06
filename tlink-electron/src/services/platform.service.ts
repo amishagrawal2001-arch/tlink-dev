@@ -135,7 +135,9 @@ export class ElectronPlatformService extends PlatformService {
     }
 
     isShellIntegrationSupported (): boolean {
-        return this.hostApp.platform !== Platform.Linux
+        // A dev run (`yarn start`) has no packaged extras to install, and the
+        // Explorer/Finder entries would launch bare Electron, not this app.
+        return this.hostApp.platform !== Platform.Linux && this.electron.app.isPackaged
     }
 
     async isShellIntegrationInstalled (): Promise<boolean> {
