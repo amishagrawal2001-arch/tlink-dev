@@ -1,7 +1,7 @@
 import * as yaml from 'js-yaml'
 import axios from 'axios'
 import { Injectable } from '@angular/core'
-import { ConfigService, HostAppService, keepLocalOnly, Logger, LogService, Platform, PlatformService, readableSecret, withoutLocalOnly } from 'tlink-core'
+import { ConfigService, HostAppService, keepLocalOnly, Logger, LogService, Platform, PlatformService, readableSecret, SyncedCodeService, withoutLocalOnly } from 'tlink-core'
 
 export interface User {
     id: number
@@ -41,6 +41,7 @@ export class ConfigSyncService {
         private platform: PlatformService,
         private hostApp: HostAppService,
         private config: ConfigService,
+        private syncedCode: SyncedCodeService,
     ) {
         this.logger = log.create('configSync')
         config.ready$.toPromise().then(() => {
@@ -150,6 +151,8 @@ export class ConfigSyncService {
                 // Encrypted as a whole: readable only now that it's loaded.
                 await this.config.keepLocalOnlySettings(localData)
             }
+            // Commands and scripts this computer didn't have ask before they first run.
+            this.syncedCode.noteDownload(localData, yaml.load(this.config.readRaw()))
             this.logger.debug('Config downloaded')
         } catch (error) {
             this.logger.error('Download failed:', error)

@@ -332,6 +332,12 @@ export class APIClientTabComponent extends BaseTabComponent implements OnDestroy
         // Snapshot the current form into options for this run.
         let options = this.snapshotOptions()
 
+        if (!await this.scriptService.confirmSynced(options, `The request "${this.method} ${this.getShortUrl()}"`)) {
+            this.notifications.info('Not sent: its scripts came from config sync and you chose not to run them.')
+            this.sending = false
+            return
+        }
+
         // Pre-script — runs against a deep clone, so failed mutations
         // don't poison the open form.
         if (this.preScript.trim()) {

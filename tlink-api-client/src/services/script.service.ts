@@ -1,16 +1,18 @@
 import { Injectable } from '@angular/core'
+import { SyncedCodeService } from 'tlink-core'
 import { APIClientOptions, APIResponse } from '../api/interfaces'
 import { EnvironmentService } from './environment.service'
 
 /**
  * Minimal pre/post-request script runner.
  *
- * Security note: this is a Function-constructor sandbox, not a full
- * VM. The Electron renderer it runs in already has Node access, so we
- * can't pretend this is hard isolation. We deliberately:
- *   - hide `globalThis`, `window`, `process`, `require` from the
- *     script's lexical scope by passing only the `tlink` API object,
- *   - cap execution time via a wall-clock timeout,
+ * Security note: this is not a sandbox. A Function-constructor script
+ * sees every global of the Electron renderer it runs in — `window`,
+ * `process`, Node's `require` — so it can do anything the app can.
+ * Hence scripts that came from config sync ask before their first run
+ * (`confirmSynced`). We also:
+ *   - pass the `tlink` API object as the script's only parameter,
+ *   - warn when a script overruns a wall-clock budget (it can't be stopped),
  *   - swallow throws and return them as visible errors, not silent.
  *
  * The shape of the API mirrors Postman's `pm.*` so transferring scripts
@@ -25,7 +27,19 @@ import { EnvironmentService } from './environment.service'
 export class ScriptService {
     private readonly TIMEOUT_MS = 2_000
 
-    constructor (private envService: EnvironmentService) {}
+    constructor (
+        private envService: EnvironmentService,
+        private syncedCode: SyncedCodeService,
+    ) {}
+
+    /**
+     * Scripts run with full access to this computer (see the note above), so
+     * ones that came from config sync ask before their first run here.
+     * True to go ahead.
+     */
+    async confirmSynced (options: APIClientOptions, what: string): Promise<boolean> {
+        return this.syncedCode.confirm({ preScript: options.preScript, postScript: options.postScript }, what)
+    }
 
     /** Run the pre-request script. Mutations to req.headers / req.body
      *  are reflected in the returned options. Returns the new options

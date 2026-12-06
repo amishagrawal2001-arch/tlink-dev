@@ -9,6 +9,7 @@ import { SplitDirection } from '../components/splitTab.component'
 import { configMerge, ConfigProxy, ConfigService } from './config.service'
 import { NotificationsService } from './notifications.service'
 import { SelectorService } from './selector.service'
+import { SyncedCodeService } from './syncedCode.service'
 import { TlinkLicenseService } from '../../../tlink-license-client/src/lib/tlink-license.service'
 import deepClone from 'clone-deep'
 import { v4 as uuidv4 } from 'uuid'
@@ -42,6 +43,7 @@ export class ProfilesService {
         private translate: TranslateService,
         private licenseSvc: TlinkLicenseService,
         @Inject(ProfileProvider) private profileProviders: ProfileProvider<Profile>[],
+        private syncedCode: SyncedCodeService,
     ) { }
 
     /*
@@ -245,6 +247,10 @@ export class ProfilesService {
 
     async newTabParametersForProfile <P extends Profile> (profile: PartialProfile<P>): Promise<NewTabParameters<BaseTabComponent>|null> {
         const fullProfile = this.getConfigProxyForProfile(profile)
+        // A command or script that came from config sync asks before its first run.
+        if (!await this.syncedCode.confirm(JSON.parse(JSON.stringify(fullProfile)), `The profile "${fullProfile.name}"`)) {
+            return null
+        }
         const params = await this.providerForProfile(fullProfile)?.getNewTabParameters(fullProfile) ?? null
         if (params) {
             params.inputs ??= {}
