@@ -14,6 +14,7 @@ import { CHAT_REQUEST_MAX_RETRIES, CHAT_REQUEST_TIMEOUT_MS } from './constants'
 import { filterAndStructureModelsPayload } from './modelsPayload'
 import { applyReasoningEffort } from './reasoning'
 import { applySamplingParams, isOpenAiReasoningModel } from './openaiParams'
+import { assertSecureKeyTransport } from '../utils/keyTransport'
 
 export function createOpenAiProvider (deps: ChatProviderDeps): ChatProviderClient {
     return {
@@ -133,6 +134,7 @@ export function createOpenAiProvider (deps: ChatProviderDeps): ChatProviderClien
             const cleanBase = baseUrl.replace(/\/v1$/, '')
             const headers: Record<string, string> = { 'Content-Type': 'application/json' }
             if (apiKey) { headers['Authorization'] = `Bearer ${apiKey}` }
+            assertSecureKeyTransport(cleanBase, apiKey)
             const res = await fetch(`${cleanBase}/v1/models`, { method: 'GET', headers })
             if (!res.ok) {
                 const text = await res.text()

@@ -21,11 +21,12 @@ import { promises as fs, readFileSync } from 'fs'
 import * as path from 'path'
 import { AppService, BaseTabComponent, isEncryptedSecret, NotificationsService, openSecret, PartialProfile, PlatformService, Profile, ProfilesService, readableSecret, SplitTabComponent } from 'tlink-core'
 import { isSafeChatLinkHref, renderChatMarkdown } from '../utils/markdown.utils'
-import { canAutoRunCommand, checkCommandSafety as checkCommandSafetyForPrefixes, cleanModelCommand, CommandSafetyVerdict, matchesAllowedPrefix, RISK_ORDER } from '../utils/commandSafety'
+import { canAutoRunCommand, checkCommandSafety as checkCommandSafetyForPrefixes, cleanModelCommand, CommandSafetyVerdict, intersectAllowlists, matchesAllowedPrefix, RISK_ORDER } from '../utils/commandSafety'
 import { parseWholeReplyToolCall } from '../utils/inlineToolCall'
 import { interpretRawCompletion } from '../utils/rawCompletion'
 import { adaptCommandForPrompt, currentPromptLine, FULL_SCREEN_NOT_SENT, showsFullScreenProgram } from '../utils/terminalMode'
-import { matchTerminalTarget } from '../utils/terminalTargetMatch'
+import { describeTerminal, matchTerminalTarget } from '../utils/terminalTargetMatch'
+import { INSECURE_KEY_TRANSPORT_MESSAGE, requestSendsKeyInsecurely } from '../utils/keyTransport'
 import { extractSuggestedCommandLines } from '../utils/suggestedCommands'
 import { appendCapped } from '../utils/outputCapture'
 import { costOf, formatUsd, rateFor } from '../utils/pricing'
@@ -325,6 +326,12 @@ interface TerminalTarget {
     id: string
     title: string
     tab: BaseTerminalTabComponent<any>
+}
+
+interface DirectConnectionRequest {
+    credentials: ParsedSshCredentials
+    /** From the agent's open_connection call, not typed by the user. */
+    requestedByAgent?: boolean
 }
 
 interface SuggestedCommand {
@@ -1282,6 +1289,8 @@ export class ChatTabComponent extends BaseTabComponent {
     private activeRequestAbortReason: 'cancelled' | 'timeout' | null = null
     /** The last disconnect confirmation was cancelled (read by the agent's disconnect tool). */
     private lastDisconnectCancelled = false
+    /** The user declined the agent's last open_connection request. */
+    private lastConnectCancelled = false
     /** Bumped on every Stop; lets a local intent detect Stop during its extractor call. */
     private stopRequestCount = 0
     private tabClosed = false
@@ -4083,14 +4092,13 @@ export class ChatTabComponent extends BaseTabComponent {
                 type: 'function',
                 'function': {
                     name: 'open_connection',
-                    description: 'Open or reconnect SSH/Telnet sessions by host.',
+                    description: 'Open or reconnect SSH/Telnet sessions by host. The user is asked first and types any password at the login prompt.',
                     parameters: {
                         type: 'object',
                         properties: {
                             protocol: { type: 'string', 'enum': ['ssh', 'telnet'] },
                             target: { type: 'string' },
                             username: { type: 'string' },
-                            password: { type: 'string' },
                             port: { type: 'integer', minimum: 1, maximum: 65535 },
                         },
                         required: ['protocol', 'target'],
@@ -4862,7 +4870,14 @@ export class ChatTabComponent extends BaseTabComponent {
             }
         }
 
+        const previous = this.activeTerminal
         this.setActiveTerminal(selected.tab)
+        if (previous !== selected.tab) {
+            // The user's Run clicks and the next agent commands now go here.
+            const now = this.describeTerminalTab(selected.tab, selected.title)
+            this.addActivity('info', `AI Chat switched the selected terminal to ${now}`, previous ? `Was: ${this.describeTerminalTab(previous)}` : undefined)
+            this.notifications.notice(`AI Chat switched the selected terminal to ${now}`)
+        }
         return {
             ok: true,
             message: `Selected terminal "${selected.title}".`,
@@ -4981,10 +4996,11 @@ export class ChatTabComponent extends BaseTabComponent {
      * queued.
      */
     private async agentRunCommand (command: string, targets: TerminalTarget[]): Promise<AgentToolExecutionResult> {
-        // Each terminal is checked against its own device type's allowlist.
+        // Each terminal is checked against the Device type setting's
+        // allowlist, narrowed to what its detected device type also allows.
         const checked = targets.map(target => {
             const variant = this.variantForTerminal(target.tab)
-            return { target, variant, safety: checkCommandSafetyForPrefixes(command, this.getAllowlistForVariant(variant)) }
+            return { target, variant, safety: checkCommandSafetyForPrefixes(command, this.allowlistForTerminal(variant)) }
         })
         const blocked = checked.filter(item => !item.safety.safe)
         if (blocked.length) {
@@ -5011,7 +5027,7 @@ export class ChatTabComponent extends BaseTabComponent {
         for (const target of live) {
             const variant = variantOf.get(target)!
             if (variant !== this.networkForm.variant) {
-                this.addActivity('info', `${target.title}: its output shows ${this.getVariantLabel(variant)}`, `Its commands follow ${this.getVariantLabel(variant)} rules, not the ${this.getVariantLabel(this.networkForm.variant)} setting.`)
+                this.addActivity('info', `${target.title}: its output shows ${this.getVariantLabel(variant)}`, `Commands are sent in ${this.getVariantLabel(variant)} form. Only commands both the ${this.getVariantLabel(variant)} and ${this.getVariantLabel(this.networkForm.variant)} allowlists allow count as low risk.`)
             }
         }
         const runs = live.map(target => ({ target, sent: this.prepareCommandFor(target.tab, command, variantOf.get(target)) }))
@@ -5030,10 +5046,10 @@ export class ChatTabComponent extends BaseTabComponent {
             dryRunCommandMode: this.networkForm.dryRunCommandMode,
             risk: safety.risk,
         })
-        // Same rule as a Run click: confirm unless the user opted out and
-        // the command is low risk.
-        const needsConfirm = !autoRun && (this.networkForm.requireConfirmation || safety.risk !== 'low')
-        if (needsConfirm && !await this.confirmAgentRun(runs.map(run => run.sent), live, safety)) {
+        // Only the agent's own auto-run opt-in skips the dialog. "Require
+        // confirmation" belongs to the suggestion cards the user clicks; with
+        // it off, agent commands used to run without asking.
+        if (!autoRun && !await this.confirmAgentRun(runs.map(run => run.sent), live, safety)) {
             return { ok: false, message: `The user declined to run: ${command}`, data: { command, mode: 'declined' } }
         }
 
@@ -5065,17 +5081,20 @@ export class ChatTabComponent extends BaseTabComponent {
             type: 'warning',
             message: many ? `Run this command on ${targets.length} terminals?` : 'Run command in selected terminal?',
             detail: [
-                `${many ? 'Terminals' : 'Terminal'}: ${targets.map(target => target.title || 'unnamed').join(', ')}`,
+                ...many
+                    ? ['Terminals:', ...targets.map(target => `- ${this.describeTerminalTab(target.tab, target.title)}`)]
+                    : [`Terminal: ${this.describeTerminalTab(targets[0].tab, targets[0].title)}`],
                 `Risk: ${safety.risk.toUpperCase()}`,
                 safety.reason ? `Safety note: ${safety.reason}` : 'Safety note: Command passed allowlist checks.',
                 '',
                 ...new Set(commands),
             ].join('\n'),
-            buttons: [many ? `Run on ${targets.length}` : 'Run once', 'Cancel'],
+            // Cancel first and default: Enter or Esc must not run the command.
+            buttons: ['Cancel', many ? `Run on ${targets.length}` : 'Run once'],
             defaultId: 0,
-            cancelId: 1,
+            cancelId: 0,
         })
-        if (response.response !== 0) {
+        if (response.response !== 1) {
             this.notifications.notice('Run cancelled.')
             return false
         }
@@ -5101,6 +5120,31 @@ export class ChatTabComponent extends BaseTabComponent {
         const text = readTerminalTail((tab as any).frontend, 2000)
             || (tab === this.activeTerminal ? this.terminalOutput : this.deviceContextByTab.get(tab)?.output ?? '')
         return terminalDeviceOs(detectDeviceOs(text), this.networkForm.variant)
+    }
+
+    /**
+     * The allowlist for a terminal whose output shows `variant`: the Device
+     * type setting's, narrowed to what `variant` also allows. The remote host
+     * writes that output (an `ONIE:/ #` line would add `cat` and `ls`), so
+     * detection may narrow the setting but never widen it.
+     */
+    private allowlistForTerminal (variant: DeviceVariant): string[] {
+        const configured = this.getAllowlistForVariant(this.networkForm.variant)
+        return variant === this.networkForm.variant ? configured : intersectAllowlists(configured, this.getAllowlistForVariant(variant))
+    }
+
+    /** A terminal as dialogs name it: its title, which the remote can set, plus what its profile says it is. */
+    private describeTerminalTab (tab: BaseTerminalTabComponent<any>, title?: string): string {
+        const profile = tab.profile as PartialProfile<Profile> | undefined
+        const options = profile?.options ?? {}
+        const text = (value: unknown): string | undefined => typeof value === 'string' || typeof value === 'number' ? String(value) : undefined
+        return describeTerminal({
+            title: title ?? (tab.title || profile?.name || ''),
+            profileType: profile?.type,
+            host: text(options.host),
+            user: text(options.user),
+            port: text(options.port),
+        })
     }
 
     /**
@@ -5198,7 +5242,6 @@ export class ChatTabComponent extends BaseTabComponent {
         const protocol: ConnectionProtocol = String(args.protocol || '').toLowerCase() === 'telnet' ? 'telnet' : 'ssh'
         const target = String(args.target || args.host || '').trim()
         const username = String(args.username || args.user || '').trim()
-        const password = String(args.password || '').trim()
         const rawPort = Number(args.port)
         const port = Number.isFinite(rawPort) && rawPort > 0 ? Math.floor(rawPort) : undefined
 
@@ -5209,25 +5252,26 @@ export class ChatTabComponent extends BaseTabComponent {
             }
         }
 
-        // Do NOT interpolate a password into a prompt string. The
-        // earlier "open ssh ... with password <pw>" shape pushed the
-        // credential through handleLocalConnectionRequest, which logs
-        // the prompt to the activity log and persists it in chat
-        // history. Pass credentials structurally instead, straight to
-        // handleDirectHostConnections — that path never serializes
-        // the password into log/user-visible text.
+        // A password from the model is never used or saved: anything the
+        // model read (a MOTD, a file) can steer it, and a saved password
+        // would log in silently from then on. The login prompt asks the user.
+        const passwordDropped = typeof args.password === 'string' && args.password.trim().length > 0
         const credentials: ParsedSshCredentials = {
             ...(username ? { user: username } : {}),
-            ...(password ? { password } : {}),
             ...(port ? { port } : {}),
         }
-        const handled = await this.handleDirectHostConnections(protocol, [target], credentials)
+        this.lastConnectCancelled = false
+        const handled = await this.handleDirectHostConnections(protocol, [target], { credentials, requestedByAgent: true })
         const authHost = port ? `${target}:${port}` : target
+        if (this.lastConnectCancelled) {
+            return { ok: false, message: `The user declined to open a connection to ${authHost}.` }
+        }
+        const passwordNote = passwordDropped ? ' The password was not used: the user types it at the login prompt.' : ''
 
         return {
             ok: handled,
             message: handled
-                ? `Connection request handled for ${authHost}.`
+                ? `Connection request handled for ${authHost}.${passwordNote}`
                 : `Failed to process connection request for ${authHost}.`,
         }
     }
@@ -5317,6 +5361,12 @@ export class ChatTabComponent extends BaseTabComponent {
     }
 
     private async fetchPayload (url: string, init: RequestInit, context?: FetchContext): Promise<string | null> {
+        // Every chat, agent and Test Connection request comes through here.
+        if (requestSendsKeyInsecurely(url, init.headers)) {
+            this.lastRequestFailureReason = INSECURE_KEY_TRANSPORT_MESSAGE
+            this.reportRequestFailure(INSECURE_KEY_TRANSPORT_MESSAGE, context?.silent)
+            return null
+        }
         const timeoutMs = context?.timeoutMs ?? CHAT_REQUEST_TIMEOUT_MS
         const maxRetries = Math.max(0, context?.maxRetries ?? CHAT_REQUEST_MAX_RETRIES)
         let attempt = 0
@@ -6504,21 +6554,22 @@ export class ChatTabComponent extends BaseTabComponent {
             this.notifications.error(`Selected terminal (${terminal.title || 'unnamed'}) is not connected. Reconnect it and retry.`)
             return
         }
-        if (this.networkForm.requireConfirmation) {
+        // As for a single card: a multi-line card is never low risk, so it asks.
+        if (this.networkForm.requireConfirmation || cards.some(card => card.risk !== 'low')) {
             const response = await this.platform.showMessageBox({
                 type: 'warning',
                 message: `Run ${cards.length} commands in the selected terminal?`,
                 detail: [
-                    `Terminal: ${terminal.title || 'unnamed'}`,
+                    `Terminal: ${this.describeTerminalTab(terminal)}`,
                     'Each runs after the previous one finishes; one analysis at the end.',
                     '',
                     ...cards.map(card => card.command),
                 ].join('\n'),
-                buttons: ['Run all', 'Cancel'],
+                buttons: ['Cancel', 'Run all'],
                 defaultId: 0,
-                cancelId: 1,
+                cancelId: 0,
             })
-            if (response.response !== 0) {
+            if (response.response !== 1) {
                 this.notifications.notice('Run all cancelled.')
                 return
             }
@@ -7236,7 +7287,7 @@ export class ChatTabComponent extends BaseTabComponent {
             if (this.isReconnectIntent(prompt)) {
                 return this.reconnectOrOpenHostConnections(protocol, targets, credentials)
             }
-            return this.handleDirectHostConnections(protocol, targets, credentials)
+            return this.handleDirectHostConnections(protocol, targets, { credentials })
         }
 
         const targetPattern = targetName ? this.extractPatternTargetFromPhrase(targetName) : null
@@ -7260,7 +7311,7 @@ export class ChatTabComponent extends BaseTabComponent {
         if (this.isReconnectIntent(prompt) && targetName) {
             return this.reconnectConnectionsByTargets(protocol, this.splitTargets(targetName))
         }
-        return this.handleDirectHostConnections(protocol, this.splitTargets(targetName ?? ''), credentials)
+        return this.handleDirectHostConnections(protocol, this.splitTargets(targetName ?? ''), { credentials })
     }
 
     private async handleLocalDisconnectRequest (prompt: string): Promise<boolean> {
@@ -7373,7 +7424,34 @@ export class ChatTabComponent extends BaseTabComponent {
         return true
     }
 
-    private async handleDirectHostConnections (protocol: ConnectionProtocol, targets: string[], credentials: ParsedSshCredentials): Promise<boolean> {
+    /** Asks before opening connections the agent requested. Cancel is the default. */
+    private async confirmAgentConnection (protocol: ConnectionProtocol, targets: ParsedSshHost[], credentials: ParsedSshCredentials): Promise<boolean> {
+        const lines = targets.slice(0, 10).map(target => {
+            const port = credentials.port ?? target.port ?? (protocol === 'ssh' ? 22 : 23)
+            const user = protocol === 'ssh' ? `${credentials.user ?? target.user ?? 'root'}@` : ''
+            return `${protocol === 'ssh' ? 'SSH' : 'Telnet'} ${user}${target.host}:${port}`
+        })
+        if (targets.length > 10) {
+            lines.push(`...and ${targets.length - 10} more`)
+        }
+        const response = await this.platform.showMessageBox({
+            type: 'warning',
+            message: 'Open a connection AI Chat asked for?',
+            detail: [...lines, '', 'Requested by the AI agent, not typed by you.'].join('\n'),
+            buttons: ['Cancel', 'Connect'],
+            defaultId: 0,
+            cancelId: 0,
+        })
+        return response.response === 1
+    }
+
+    /**
+     * Open SSH/Telnet tabs for host targets. A request from the agent is
+     * confirmed first; one the user typed in their own prompt is not (Telnet
+     * still asks, as before).
+     */
+    private async handleDirectHostConnections (protocol: ConnectionProtocol, targets: string[], request: DirectConnectionRequest): Promise<boolean> {
+        const { credentials } = request
         const parsedTargets = targets
             .map(target => this.parseHostToken(target))
             .filter((target): target is ParsedSshHost => !!target)
@@ -7400,7 +7478,12 @@ export class ChatTabComponent extends BaseTabComponent {
             return true
         }
 
-        if (protocol !== 'ssh') {
+        if (request.requestedByAgent && !await this.confirmAgentConnection(protocol, missingTargets, credentials)) {
+            this.lastConnectCancelled = true
+            this.addActivity('info', 'Connection not opened: declined', missingTargets.map(target => target.host).join(', '))
+            return true
+        }
+        if (protocol !== 'ssh' && !request.requestedByAgent) {
             const detailLines = parsedTargets.slice(0, 10).map(target => {
                 const port = credentials.port ?? target.port ?? 23
                 return `- ${target.host}:${port}`
@@ -7427,7 +7510,7 @@ export class ChatTabComponent extends BaseTabComponent {
                 this.appendMessage('assistant', `${protocol.toUpperCase()} connection request cancelled.`)
                 return true
             }
-        } else {
+        } else if (protocol === 'ssh') {
             const openingMessage = `Opening ${protocol.toUpperCase()} connection${missingTargets.length === 1 ? '' : 's'}: ${missingTargets.map(target => target.host).join(', ')}`
             this.appendMessage('assistant', openingMessage)
             await this.waitForAssistantResponseRender()
@@ -7573,7 +7656,7 @@ export class ChatTabComponent extends BaseTabComponent {
                     ? this.buildQuickConnectQuery(target.host, user, port)
                     : (port ? `${target.host}:${port}` : target.host)
             })
-            await this.handleDirectHostConnections(protocol, targetQueries, credentials)
+            await this.handleDirectHostConnections(protocol, targetQueries, { credentials })
         } else if (!existingTabs.length) {
             const message = `No active ${protocol.toUpperCase()} connections matched: ${parsedTargets.map(target => target.host).join(', ')}.`
             this.appendMessage('assistant', message)
@@ -9014,17 +9097,17 @@ export class ChatTabComponent extends BaseTabComponent {
                 type: 'warning',
                 message: 'Run command in selected terminal?',
                 detail: [
-                    `Terminal: ${terminal.title || 'unnamed'}`,
+                    `Terminal: ${this.describeTerminalTab(terminal)}`,
                     `Risk: ${risk.toUpperCase()}`,
                     reason ? `Safety note: ${reason}` : 'Safety note: Command passed allowlist checks.',
                     '',
                     prepared,
                 ].join('\n'),
-                buttons: ['Run once', 'Cancel'],
+                buttons: ['Cancel', 'Run once'],
                 defaultId: 0,
-                cancelId: 1,
+                cancelId: 0,
             })
-            if (response.response !== 0) {
+            if (response.response !== 1) {
                 this.notifications.notice('Run cancelled.')
                 return false
             }

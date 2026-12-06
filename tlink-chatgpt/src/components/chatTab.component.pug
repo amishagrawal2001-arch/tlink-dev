@@ -609,7 +609,7 @@
                     .form-check
                         input.form-check-input(type='checkbox', [(ngModel)]='networkForm.requireConfirmation')
                         label.form-check-label Require confirmation before running
-                    .form-text Uncheck confirmation to send commands straight to the terminal. High-risk commands always prompt regardless.
+                    .form-text Uncheck to send low-risk suggestion-card commands straight to the terminal. Agent commands follow the agent's "Run allowlisted commands without prompt" setting.
                 .field
                     label.form-label Dry-run mode
                     .form-check

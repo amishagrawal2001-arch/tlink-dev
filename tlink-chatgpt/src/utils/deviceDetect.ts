@@ -110,6 +110,11 @@ export function detectDeviceOs (output: string): DeviceOs | null {
  * terminal's own output shows another vendor, or (Juniper) shows Junos, EVO
  * or ONIE, which its banner and prompt tell apart reliably. Within Cisco the
  * setting wins: CDP neighbour details print "Cisco IOS Software" lines too.
+ *
+ * The result picks how commands are sent (`| no-more`, `cli -c`), not what
+ * is allowed: the remote host writes the output this reads, so the caller
+ * intersects the two device types' allowlists (intersectAllowlists) and
+ * detection can only narrow the user's setting.
  */
 export function terminalDeviceOs (detected: DeviceOs | null, chosen: DeviceOs): DeviceOs {
     if (!detected || detected === chosen) {

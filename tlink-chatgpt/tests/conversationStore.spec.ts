@@ -1,30 +1,40 @@
 import { ConversationStore, deferredSwitchAction, deviceConversationKey, GENERAL_DEVICE_KEY, mergeConversationMessages, messageIds, SyncFs } from '../src/utils/conversationStore'
 
-function memoryFs (): SyncFs & { files: Map<string, string>, dirs: Set<string> } {
+function memoryFs (): SyncFs & { files: Map<string, string>, dirs: Set<string>, modes: Map<string, number> } {
     const files = new Map<string, string>()
     const dirs = new Set<string>()
+    // Like the real fs, `mode` applies only to what a call creates.
+    const modes = new Map<string, number>()
     return {
         files,
         dirs,
+        modes,
         existsSync: p => files.has(p),
         readFileSync: p => {
             const value = files.get(p)
             if (value === undefined) { throw new Error(`ENOENT ${p}`) }
             return value
         },
-        writeFileSync: (p, data) => { files.set(p, data) },
+        writeFileSync: (p, data, options) => {
+            if (!files.has(p)) { modes.set(p, options.mode) }
+            files.set(p, data)
+        },
         renameSync: (from, to) => {
             const value = files.get(from)
             if (value === undefined) { throw new Error(`ENOENT ${from}`) }
             files.delete(from)
             files.set(to, value)
+            modes.set(to, modes.get(from) ?? 0o644)
+            modes.delete(from)
         },
         mkdirSync: (p, options) => {
             if (dirs.has(p) && !options.recursive) {
                 throw Object.assign(new Error(`EEXIST ${p}`), { code: 'EEXIST' })
             }
+            if (!dirs.has(p) && options.mode !== undefined) { modes.set(p, options.mode) }
             dirs.add(p)
         },
+        chmodSync: (p, mode) => { modes.set(p, mode) },
         rmdirSync: p => {
             if (!dirs.delete(p)) { throw Object.assign(new Error(`ENOENT ${p}`), { code: 'ENOENT' }) }
         },
@@ -82,6 +92,43 @@ describe('ConversationStore', () => {
         expect([...fs.files.keys()].some(k => k.endsWith('.tmp'))).toBe(false)
         expect(store.list()).toEqual([saved.meta])
         expect(fs.dirs.has('/cfg/ai-chat/index.lock')).toBe(false)
+    })
+
+    it('writes conversations and the index for this user only (0600, folders 0700)', () => {
+        const fs = memoryFs()
+        const store = new ConversationStore('/cfg/ai-chat', fs)
+        store.save(store.create('c1', { key: 'host:r1', label: 'r1' }, 1000), [msg('a')])
+        expect(fs.modes.get('/cfg/ai-chat/conversations/c1.json')).toBe(0o600)
+        expect(fs.modes.get('/cfg/ai-chat/index.json')).toBe(0o600)
+        expect(fs.modes.get('/cfg/ai-chat')).toBe(0o700)
+        expect(fs.modes.get('/cfg/ai-chat/conversations')).toBe(0o700)
+    })
+
+    it('tightens files and folders an earlier version left readable', () => {
+        const fs = memoryFs()
+        for (const [path, mode] of [['/cfg/ai-chat', 0o755], ['/cfg/ai-chat/conversations', 0o755]] as const) {
+            fs.dirs.add(path)
+            fs.modes.set(path, mode)
+        }
+        fs.files.set('/cfg/ai-chat/conversations/c1.json', '[]')
+        fs.modes.set('/cfg/ai-chat/conversations/c1.json', 0o644)
+        // A temp file left by a crash keeps its mode when rewritten.
+        fs.files.set('/cfg/ai-chat/index.json.tmp', '[]')
+        fs.modes.set('/cfg/ai-chat/index.json.tmp', 0o644)
+        const store = new ConversationStore('/cfg/ai-chat', fs)
+        store.save(store.create('c1', { key: 'host:r1', label: 'r1' }, 1000), [msg('a')])
+        expect(fs.modes.get('/cfg/ai-chat/conversations/c1.json')).toBe(0o600)
+        expect(fs.modes.get('/cfg/ai-chat/index.json')).toBe(0o600)
+        expect(fs.modes.get('/cfg/ai-chat')).toBe(0o700)
+        expect(fs.modes.get('/cfg/ai-chat/conversations')).toBe(0o700)
+    })
+
+    it('still saves where modes cannot be set', () => {
+        const fs = memoryFs()
+        fs.chmodSync = () => { throw new Error('EPERM') }
+        const store = new ConversationStore('/cfg/ai-chat', fs)
+        store.save(store.create('c1', { key: 'host:r1', label: 'r1' }, 1000), [msg('a')])
+        expect(store.load('c1')).toEqual([msg('a')])
     })
 
     it('keeps conversations per device, newest first', () => {

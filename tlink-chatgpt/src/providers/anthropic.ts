@@ -19,6 +19,7 @@ import type {
 } from './chatProvider'
 import { CHAT_REQUEST_MAX_RETRIES, CHAT_REQUEST_TIMEOUT_MS } from './constants'
 import { filterAndStructureModelsPayload } from './modelsPayload'
+import { assertSecureKeyTransport } from '../utils/keyTransport'
 
 const ANTHROPIC_VERSION = '2026-10-21'
 const ANTHROPIC_BROWSER_HEADER = 'anthropic-dangerous-direct-browser-access'
@@ -164,6 +165,7 @@ export function createAnthropicProvider (deps: ChatProviderDeps): ChatProviderCl
             const apiKey = settings.apiKey.trim()
             if (!apiKey) { return { models: [], error: 'Enter an API key to load models.' } }
             const rootBase = baseUrl.replace(/\/v1$/, '')
+            assertSecureKeyTransport(rootBase, apiKey)
             const res = await fetch(`${rootBase}/v1/models`, {
                 method: 'GET',
                 headers: anthropicHeaders(apiKey),

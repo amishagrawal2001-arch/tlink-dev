@@ -16,12 +16,17 @@ export interface ConversationMeta {
 export interface SyncFs {
     existsSync: (path: string) => boolean
     readFileSync: (path: string, encoding: 'utf8') => string
-    writeFileSync: (path: string, data: string, encoding: 'utf8') => void
+    writeFileSync: (path: string, data: string, options: { encoding: 'utf8', mode: number }) => void
     renameSync: (from: string, to: string) => void
-    mkdirSync: (path: string, options: { recursive: boolean }) => unknown
+    mkdirSync: (path: string, options: { recursive: boolean, mode?: number }) => unknown
+    chmodSync: (path: string, mode: number) => void
     rmdirSync: (path: string) => void
     unlinkSync: (path: string) => void
 }
+
+// Conversations hold terminal output and commands: readable by this user only.
+const FILE_MODE = 0o600
+const DIR_MODE = 0o700
 
 /** What a window last read or wrote of a conversation. */
 export interface ConversationSnapshot {
@@ -238,7 +243,7 @@ export class ConversationStore {
             if (maxMessages !== undefined && result.length > maxMessages) {
                 result = result.slice(-maxMessages)
             }
-            this.fs.mkdirSync(this.conversationsDir, { recursive: true })
+            this.fs.mkdirSync(this.conversationsDir, { recursive: true, mode: DIR_MODE })
             this.writeAtomic(this.conversationPath(meta.id), JSON.stringify(result))
             const saved = { ...meta, messageCount: result.length }
             const index = this.list().filter(entry => entry.id !== meta.id)
@@ -270,7 +275,7 @@ export class ConversationStore {
      * taken over.
      */
     private locked<T> (fn: () => T): T {
-        this.fs.mkdirSync(this.rootDir, { recursive: true })
+        this.fs.mkdirSync(this.rootDir, { recursive: true, mode: DIR_MODE })
         let deadline = Date.now() + this.lockWaitMs
         for (;;) {
             try {
@@ -302,10 +307,26 @@ export class ConversationStore {
         }
     }
 
+    /**
+     * Write via a temp file, owner-only. The rename replaces the old file, so
+     * one written by an earlier version (0644) is tightened on its next save.
+     */
     private writeAtomic (file: string, data: string): void {
         const tmp = `${file}.tmp`
-        this.fs.writeFileSync(tmp, data, 'utf8')
+        this.restrict(nodePath.dirname(file), DIR_MODE)
+        this.fs.writeFileSync(tmp, data, { encoding: 'utf8', mode: FILE_MODE })
+        // `mode` applies only when the file is created: a temp file left by
+        // a crash keeps its old mode.
+        this.restrict(tmp, FILE_MODE)
         this.fs.renameSync(tmp, file)
+    }
+
+    private restrict (path: string, mode: number): void {
+        try {
+            this.fs.chmodSync(path, mode)
+        } catch {
+            // A filesystem without POSIX modes: saving matters more.
+        }
     }
 
     private assertId (id: string): void {
