@@ -52,13 +52,13 @@ div
             color-picker(
                 [(model)]='config.store.terminal.colorScheme.selection',
                 (modelChange)='config.save()',
-                title='SB',
+                caption='Background',
                 hint='Selection background'
             )
             color-picker(
                 [(model)]='config.store.terminal.colorScheme.selectionForeground',
                 (modelChange)='config.save()',
-                title='SF',
+                caption='Text',
                 hint='Selection foreground'
             )
 
@@ -70,13 +70,13 @@ div
             color-picker(
                 [(model)]='config.store.terminal.lightColorScheme.selection',
                 (modelChange)='config.save()',
-                title='SB',
+                caption='Background',
                 hint='Selection background'
             )
             color-picker(
                 [(model)]='config.store.terminal.lightColorScheme.selectionForeground',
                 (modelChange)='config.save()',
-                title='SF',
+                caption='Text',
                 hint='Selection foreground'
             )
 

@@ -132,7 +132,9 @@ export class CollectorProfilesService extends QuickConnectProfileProvider<Collec
             return `mock · ${m?.hostCount ?? 5}× ${m?.scenario ?? 'idle'}`
         }
         if (src === 'prometheus') {
-            const u = profile.options?.url ?? '?'
+            // An empty URL (the default) used to show as "prom · ".
+            const u = profile.options?.url
+            if (!u) { return 'prom · no URL set' }
             try { return `prom · ${new URL(u).host}` } catch { return `prom · ${u}` }
         }
         if (src === 'influx') {

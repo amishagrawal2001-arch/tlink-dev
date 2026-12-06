@@ -10,5 +10,7 @@ export class ColorPickerComponent {
     @Input() model: string
     @Input() title: string
     @Input() hint: string
+    /** Optional word shown under the swatch, e.g. "Dark" or "Background". */
+    @Input() caption?: string
     @Output() modelChange = new EventEmitter<string>()
 }

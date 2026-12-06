@@ -1,7 +1,7 @@
 {
   "name": "tlink-chatgpt",
   "version": "1.0.197-nightly.1",
-  "description": "ChatGPT prompt command for Tlink terminals",
+  "description": "AI Chat: ask about terminal output, or let the agent run read-only commands (OpenAI-compatible, Anthropic, Groq, Ollama, Tabby)",
   "keywords": [
     "tlink-builtin-plugin"
   ],

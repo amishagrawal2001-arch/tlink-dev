@@ -304,7 +304,7 @@
                                 type='button',
                                 (click)='testProviderConnection()',
                                 [disabled]='providerDiagnosticsRunning || sending')
-                                i.fas.fa-spinner.fa-spin.mr-1(aria-hidden='true', *ngIf='providerDiagnosticsRunning')
+                                i.fas.fa-spinner.fa-spin.me-1(aria-hidden='true', *ngIf='providerDiagnosticsRunning')
                                 svg.test-connection-icon(
                                     *ngIf='!providerDiagnosticsRunning',
                                     aria-hidden='true',

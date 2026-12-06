@@ -91,7 +91,11 @@ export class GnmiProfilesService extends QuickConnectProfileProvider<GnmiProfile
      */
     getDescription (profile: PartialProfile<GnmiProfile>): string {
         const port = profile.options?.port ? `:${profile.options.port}` : ''
-        const host = profile.options?.host ?? '?'
+        const host = profile.options?.host
+        // An empty host (the built-in template) used to show as just ":6030".
+        if (!host) {
+            return 'no host set'
+        }
         return profile.options?.username
             ? `${profile.options.username}@${host}${port}`
             : `${host}${port}`

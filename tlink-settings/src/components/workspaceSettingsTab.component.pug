@@ -4,11 +4,11 @@
         p.text-muted {{ 'Save and restore your terminal sessions, code editor folders, and layouts' | translate }}
 
         .mb-3
-            button.btn.btn-primary.mr-2((click)='saveCurrentWorkspace()')
-                i.fas.fa-save.mr-2
+            button.btn.btn-primary.me-2((click)='saveCurrentWorkspace()')
+                i.fas.fa-save.me-2
                 | {{ 'Save Current Workspace' | translate }}
-            button.btn.btn-outline-primary.mr-2((click)='importWorkspaceFromUrl()')
-                i.fas.fa-download.mr-2
+            button.btn.btn-outline-primary.me-2((click)='importWorkspaceFromUrl()')
+                i.fas.fa-download.me-2
                 | {{ 'Import from URL' | translate }}
 
         h4 {{ 'Saved Workspaces' | translate }}
@@ -24,7 +24,7 @@
                         p.mb-1.text-muted.small(*ngIf='workspace.description') {{ workspace.description }}
                         p.mb-0.small
                             | {{ 'Tabs' | translate }}: {{ workspace.tabs.length }}
-                            span.ml-2(*ngIf='workspace.codeEditorFolders.length > 0')
+                            span.ms-2(*ngIf='workspace.codeEditorFolders.length > 0')
                                 | {{ 'Folders' | translate }}: {{ workspace.codeEditorFolders.length }}
                     .btn-group.btn-group-sm
                         button.btn.btn-outline-primary(

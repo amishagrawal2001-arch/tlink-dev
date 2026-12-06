@@ -135,13 +135,13 @@ h3.mb-3(translate) Appearance
             color-picker(
                 [(model)]='config.store.terminal.colorScheme.cursor',
                 (modelChange)='config.save()',
-                title='CD',
+                caption='Dark',
                 hint='Cursor color (dark mode)'
             )
             color-picker(
                 [(model)]='config.store.terminal.lightColorScheme.cursor',
                 (modelChange)='config.save()',
-                title='CL',
+                caption='Light',
                 hint='Cursor color (light mode)'
             )
 
@@ -196,13 +196,13 @@ h3.mb-3(translate) Appearance
             color-picker(
                 [(model)]='config.store.appearance.sidePanelTextColorDark',
                 (modelChange)='config.save()',
-                title='RTD',
+                caption='Dark',
                 hint='Right dock tab text color (dark mode)'
             )
             color-picker(
                 [(model)]='config.store.appearance.sidePanelTextColorLight',
                 (modelChange)='config.save()',
-                title='RTL',
+                caption='Light',
                 hint='Right dock tab text color (light mode)'
             )
             .input-group.w-auto

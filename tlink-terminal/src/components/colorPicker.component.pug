@@ -1,7 +1,11 @@
-div(
+.swatch(
     [style.background]='model',
     ngx-colors-trigger,
     [(ngModel)]='model',
     (ngModelChange)='modelChange.emit($event)',
-    [ngbTooltip]='hint'
+    [ngbTooltip]='hint',
+    [attr.aria-label]='hint || caption || title'
 ) {{ title }}
+//- Optional word under the swatch ("Dark", "Background"): the 2–3 letter
+//- swatch text alone ("CD", "SB") didn't say what the colour was for.
+.caption(*ngIf='caption') {{ caption }}
