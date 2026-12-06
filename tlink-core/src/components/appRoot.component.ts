@@ -1215,8 +1215,13 @@ export class AppRootComponent implements OnInit {
         let rawGroups: string[][]
         if (Array.isArray(groupsValue) && groupsValue.length) {
             rawGroups = groupsValue
-        } else if (Array.isArray(legacyValue) && legacyValue.length) {
-            rawGroups = [legacyValue]
+        } else if (Array.isArray(legacyValue)) {
+            // leftDockGroups defaults to [] too, so only this list tells "no
+            // groups" from "never set": it's saved with them (setLeftDockGroups)
+            // and defaults to the default group, so an empty one means every
+            // group was removed. Falling back to the default here brought the
+            // 8-icon group back on the next refresh.
+            rawGroups = legacyValue.length ? [legacyValue] : []
         } else {
             rawGroups = [this.defaultLeftDockGroup]
         }
