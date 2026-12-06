@@ -4,6 +4,7 @@ import { TranslateService } from '@ngx-translate/core'
 import { BaseTabComponent } from './baseTab.component'
 import { ConfigService } from '../services/config.service'
 import { LocaleService } from '../services/locale.service'
+import { HomeBaseService } from '../services/homeBase.service'
 
 /** @hidden */
 @Component({
@@ -15,9 +16,11 @@ export class WelcomeTabComponent extends BaseTabComponent {
     enableGlobalHotkey = true
     allLanguages = LocaleService.allLanguages
 
+    // eslint-disable-next-line @typescript-eslint/max-params -- Angular dependency injection
     constructor (
         public config: ConfigService,
         public locale: LocaleService,
+        public homeBase: HomeBaseService,
         translate: TranslateService,
         injector: Injector,
     ) {

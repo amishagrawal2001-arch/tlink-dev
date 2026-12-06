@@ -337,30 +337,33 @@ h3.mt-4(translate) Tabs
     .header
         .title(translate) Side tab colors
         .description(translate) Applies when tabs are on the left or right. Leave empty for defaults.
-    .input-group.mb-2
-        span.input-group-text(translate) Inactive
-        input.form-control(
-            type='text',
-            placeholder='transparent',
-            [(ngModel)]='config.store.appearance.sideTabInactiveColor',
-            (ngModelChange)='saveConfiguration()',
-        )
-    .input-group.mb-2
-        span.input-group-text(translate) Hover
-        input.form-control(
-            type='text',
-            placeholder='rgba(0, 0, 0, 0.125)',
-            [(ngModel)]='config.store.appearance.sideTabHoverColor',
-            (ngModelChange)='saveConfiguration()',
-        )
-    .input-group
-        span.input-group-text(translate) Active
-        input.form-control(
-            type='text',
-            placeholder='rgba(0, 0, 0, 0.25)',
-            [(ngModel)]='config.store.appearance.sideTabActiveColor',
-            (ngModelChange)='saveConfiguration()',
-        )
+    //- One per row: side by side they were squeezed to ~120px each and cut
+    //- off their values ("trans", "rgba(0,").
+    .d-flex.flex-column.gap-2(style='width: 260px')
+        .input-group
+            span.input-group-text(translate) Inactive
+            input.form-control(
+                type='text',
+                placeholder='transparent',
+                [(ngModel)]='config.store.appearance.sideTabInactiveColor',
+                (ngModelChange)='saveConfiguration()',
+            )
+        .input-group
+            span.input-group-text(translate) Hover
+            input.form-control(
+                type='text',
+                placeholder='rgba(0, 0, 0, 0.125)',
+                [(ngModel)]='config.store.appearance.sideTabHoverColor',
+                (ngModelChange)='saveConfiguration()',
+            )
+        .input-group
+            span.input-group-text(translate) Active
+            input.form-control(
+                type='text',
+                placeholder='rgba(0, 0, 0, 0.25)',
+                [(ngModel)]='config.store.appearance.sideTabActiveColor',
+                (ngModelChange)='saveConfiguration()',
+            )
 
 .form-line
     .header

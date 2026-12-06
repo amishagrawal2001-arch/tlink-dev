@@ -57,7 +57,7 @@
             )
                 span(translate) Always light
 
-    .form-line
+    .form-line(*ngIf='homeBase.analyticsAvailable')
         .header
             .title(translate) Enable analytics
             .description(translate) Help track the number of Tlink installs across the world!

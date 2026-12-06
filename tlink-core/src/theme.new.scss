@@ -451,6 +451,13 @@ ngx-colors-panel .opened {
     }
 }
 
+// Unchecked checkboxes and radios had a border the same colour as their
+// fill and the page (white on near-white in the light theme, dark on dark
+// in the dark one), so only checked ones were visible.
+.form-check-input:not(:checked) {
+    border-color: color-mix(in srgb, var(--theme-fg) 40%, transparent);
+}
+
 .form-control:focus {
     border-color: var(--theme-fg-more-2);
 }

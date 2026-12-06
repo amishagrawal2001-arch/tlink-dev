@@ -787,6 +787,10 @@ export class TlinkLicenseService implements OnDestroy {
      * remain, we show 0 and let the UI nudge with "less than a day".
      */
     get trialDaysRemaining (): number {
+        // A secondary instance (another plugin's bundle) mirrors the primary
+        // but not trialStartAt, so Settings showed "0 of 30 trial days left"
+        // next to "Expires … · 28 days left". Ask the primary.
+        if (this.proxy) {return this.proxy.trialDaysRemaining}
         if (!this.trialStartAt) {return 0}
         const endMs = this.trialStartAt + this.config.trialDurationDays * 24 * 60 * 60 * 1000
         return Math.max(0, Math.floor((endMs - Date.now()) / (24 * 60 * 60 * 1000)))
@@ -838,6 +842,7 @@ export class TlinkLicenseService implements OnDestroy {
      * abrupt flip.
      */
     get trialHoursRemaining (): number {
+        if (this.proxy) {return this.proxy.trialHoursRemaining}
         if (!this.trialStartAt) {return 0}
         const endMs = this.trialStartAt + this.config.trialDurationDays * 24 * 60 * 60 * 1000
         return Math.max(0, Math.ceil((endMs - Date.now()) / (60 * 60 * 1000)))

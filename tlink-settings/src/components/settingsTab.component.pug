@@ -105,7 +105,7 @@
                             .description(translate) Allows quickly opening a terminal in the selected folder
                         toggle([ngModel]='isShellIntegrationInstalled', (ngModelChange)='toggleShellIntegration()')
 
-                    .form-line(*ngIf='hostApp.platform !== Platform.Web')
+                    .form-line(*ngIf='hostApp.platform !== Platform.Web && homeBase.analyticsAvailable')
                         .header
                             .title(translate) Enable analytics
                             .description(translate) We're only tracking your Tlink and OS versions.
@@ -128,7 +128,7 @@
                             i.fas.fa-bug
                             span(translate) Open DevTools
 
-                    h3(translate) Accessibility
+                    h3.mt-4(translate) Accessibility
                     .form-line
                         .header
                             .title(translate) Enable animations
@@ -186,9 +186,14 @@
                             //- state even when there's no active session
                             //- (useful when the bundle is stale or the
                             //- trial is stuck).
-                            button.btn.btn-outline-danger((click)='deactivateLicense()')
+                            //- "Sign out" only with a real session; on a local
+                            //- trial or with no license it reads as what it does.
+                            button.btn.btn-outline-danger(
+                                (click)='deactivateLicense()',
+                                [title]='isSignedIn() ? "Sign out of your license account on this device" : "Clear this device\'s saved license and sign-in state"',
+                            )
                                 i.fas.fa-sign-out-alt.me-2
-                                | Sign out
+                                | {{ isSignedIn() ? 'Sign out' : 'Reset license' }}
                             a.btn.btn-primary(href='https://tlink.io/buy', target='_blank')
                                 i.fas.fa-shopping-cart.me-2
                                 | Buy License

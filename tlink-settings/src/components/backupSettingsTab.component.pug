@@ -73,14 +73,14 @@
         // Manual Backup Section
         .mb-3.mt-4
             h4 {{ 'Manual Backup' | translate }}
-            button.btn.btn-primary.mr-2(
+            button.btn.btn-primary.me-2(
                 (click)='createManualBackup()',
                 [disabled]='creatingBackup'
             )
-                i.fas.fa-save.mr-2
+                i.fas.fa-save.me-2
                 | {{ creatingBackup ? ('Creating...' | translate) : ('Create Backup Now' | translate) }}
-            button.btn.btn-outline-primary.mr-2((click)='importBackup()')
-                i.fas.fa-upload.mr-2
+            button.btn.btn-outline-primary.me-2((click)='importBackup()')
+                i.fas.fa-upload.me-2
                 | {{ 'Import Backup' | translate }}
 
         // Statistics
@@ -115,27 +115,30 @@
                     div
                         h5.mb-1
                             | {{ 'Backup' | translate }} - {{ formatDate(backup.timestamp) }}
-                            small.text-muted.ml-2 {{ '(' + backup.id.substring(0, 8) + ')' }}
+                            small.text-muted.ms-2 {{ '(' + backup.id.substring(0, 8) + ')' }}
                         p.mb-1.text-muted.small
                             | {{ 'Size' | translate }}: {{ formatSize(backup.size) }}
-                            span.ml-2 {{ 'Checksum' | translate }}: {{ backup.checksum.substring(0, 16) }}...
+                            span.ms-2 {{ 'Checksum' | translate }}: {{ backup.checksum.substring(0, 16) }}...
                         p.mb-0.small
-                            span.badge.badge-secondary.mr-1(*ngFor='let item of backup.metadata.items') {{ item }}
+                            span.badge.bg-secondary.me-1(*ngFor='let item of backup.metadata.items') {{ item }}
                     .btn-group.btn-group-sm
                         button.btn.btn-outline-success(
                             (click)='restoreBackup(backup); $event.stopPropagation()',
                             [disabled]='restoringBackup',
-                            [ngbTooltip]='"Restore this backup" | translate'
+                            [ngbTooltip]='"Restore this backup" | translate',
+                            [attr.aria-label]='"Restore this backup" | translate'
                         )
                             i.fas.fa-undo
                         button.btn.btn-outline-info(
                             (click)='exportBackup(backup); $event.stopPropagation()',
-                            [ngbTooltip]='"Export backup to file" | translate'
+                            [ngbTooltip]='"Export backup to file" | translate',
+                            [attr.aria-label]='"Export backup to file" | translate'
                         )
                             i.fas.fa-download
                         button.btn.btn-outline-danger(
                             (click)='deleteBackup(backup); $event.stopPropagation()',
-                            [ngbTooltip]='"Delete backup" | translate'
+                            [ngbTooltip]='"Delete backup" | translate',
+                            [attr.aria-label]='"Delete backup" | translate'
                         )
                             i.fas.fa-trash
 
