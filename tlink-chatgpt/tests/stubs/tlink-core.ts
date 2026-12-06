@@ -1,9 +1,12 @@
-// Type stand-in for 'tlink-core' in the unit tests (tsconfig.test.json maps
-// the module here). The tests never load tlink-core's Angular build: those
-// that reach it mock it at runtime (jest.mock, as in mcpService.spec.ts).
-// ts-jest still type-checks the import, and without this mapping it found
-// tlink-core's untyped dist build locally and nothing in CI (TS2307).
-// Add names here when more of src/ that imports tlink-core gets tested.
+// Stand-in for 'tlink-core' in the unit tests, for both type-checking
+// (tsconfig.test.json "paths") and run time (jest.config.js moduleNameMapper).
+// tlink-core's package build needs Angular and isn't installed in CI, so the
+// tests use its pure helpers straight from source, plus empty classes for
+// the Angular services src/ only uses as types. Specs that need more mock
+// 'tlink-core' themselves (jest.mock, as in mcpService.spec.ts).
+export * from '../../../tlink-core/src/aiPricing'
+export * from '../../../tlink-core/src/secrets'
+
 export class ConfigService {
     store: any
     save (): void { }
