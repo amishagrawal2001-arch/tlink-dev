@@ -5,6 +5,7 @@ import { TabRecoveryProvider, RecoveryToken } from '../api/tabRecovery'
 import { TabsService, NewTabParameters } from '../services/tabs.service'
 import { HotkeysService } from '../services/hotkeys.service'
 import { TabRecoveryService } from '../services/tabRecovery.service'
+import { splitTokenHasTabs } from '../splitRecovery'
 import { CodeEditorTabComponent } from './codeEditorTab.component'
 
 export type SplitOrientation = 'v' | 'h'
@@ -387,6 +388,12 @@ export class SplitTabComponent extends BaseTabComponent implements AfterViewInit
     async ngAfterViewInit (): Promise<void> {
         if (this._recoveredState) {
             await this.recoverContainer(this.root, this._recoveredState)
+            if (!this.getAllTabs().length) {
+                // Every tab inside failed to come back (its profile was
+                // deleted, its plugin is off): close instead of staying blank.
+                this.destroy()
+                return
+            }
             this.updateTitle()
             this.layout()
             setTimeout(() => {
@@ -836,7 +843,10 @@ export class SplitTabComponent extends BaseTabComponent implements AfterViewInit
 
     /** @hidden */
     async getRecoveryToken (options?: GetRecoveryTokenOptions): Promise<any> {
-        return this.root.serialize(this.tabRecovery, options)
+        const token = await this.root.serialize(this.tabRecovery, options)
+        // None of the tabs inside can be saved (e.g. only AI Chat): save
+        // nothing rather than an empty split that restores as a blank tab.
+        return splitTokenHasTabs(token) ? token : null
     }
 
     /** @hidden */
@@ -1216,7 +1226,8 @@ export class SplitTabComponent extends BaseTabComponent implements AfterViewInit
 @Injectable({ providedIn: 'root' })
 export class SplitTabRecoveryProvider extends TabRecoveryProvider<SplitTabComponent> {
     async applicableTo (recoveryToken: RecoveryToken): Promise<boolean> {
-        return recoveryToken.type === 'app:split-tab'
+        // An empty split saved by older versions isn't restored at all.
+        return recoveryToken.type === 'app:split-tab' && splitTokenHasTabs(recoveryToken)
     }
 
     async recover (recoveryToken: RecoveryToken): Promise<NewTabParameters<SplitTabComponent>> {

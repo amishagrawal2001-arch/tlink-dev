@@ -21,6 +21,7 @@ export class HotkeySettingsTabComponent {
     hotkeyDescriptions: HotkeyDescription[]
     allDuplicateHotkeys = this.getAllDuplicateHotkeys()
 
+    // eslint-disable-next-line @typescript-eslint/max-params -- Angular dependency injection
     constructor (
         public config: ConfigService,
         public hostApp: HostAppService,
@@ -33,17 +34,21 @@ export class HotkeySettingsTabComponent {
     }
 
     getHotkeys (id: string): Hotkey[] {
+        // A dotted id (`api-client.send`) whose group a plugin didn't put in
+        // its config defaults has no bindings: show it empty. Reading on
+        // through `undefined` threw on every render and froze this page.
         let ptr = this.config.store.hotkeys
         for (const token of id.split(/\./g)) {
-            ptr = ptr[token]
+            ptr = ptr?.[token]
         }
-        return (ptr || []).map(hotkey => this.detectDuplicates(hotkey))
+        return (Array.isArray(ptr) ? ptr : []).map(hotkey => this.detectDuplicates(hotkey))
     }
 
     setHotkeys (id: string, hotkeys: Hotkey[]) {
         let ptr = this.config.store
         let prop = 'hotkeys'
         for (const token of id.split(/\./g)) {
+            ptr[prop] = ptr[prop] ?? {}
             ptr = ptr[prop]
             prop = token
         }
