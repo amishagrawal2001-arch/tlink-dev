@@ -1,4 +1,4 @@
-import { ENCRYPTED_SECRET_PREFIX, isEncryptedSecret, mapSecretPaths, openSecret, readableSecret, sealSecret, SecretCipher } from '../src/secrets'
+import { ENCRYPTED_SECRET_PREFIX, isEncryptedSecret, mapSecretPaths, openSecret, profileSecretOptionKeys, readableSecret, restoreProfileSecrets, sealSecret, SecretCipher, stripProfileSecrets } from '../src/secrets'
 
 /** Reversible stand-in for safeStorage: base64 of the reversed text. */
 const cipher: SecretCipher = {
@@ -79,5 +79,61 @@ describe('mapSecretPaths', () => {
     test('tolerates missing or odd shapes', () => {
         expect(() => mapSecretPaths(null, paths, v => v)).not.toThrow()
         expect(() => mapSecretPaths({ chatgpt: { profiles: 'x' } }, paths, v => v)).not.toThrow()
+    })
+})
+
+describe('profile secrets in saved tab state', () => {
+    const keys = profileSecretOptionKeys([
+        'profiles.*.options.password',
+        'profiles.*.options.bearerToken',
+        'profileDefaults.*.options.password',
+        'chatgpt.profiles.*.apiKey',
+    ])
+
+    test('only profile option paths count', () => {
+        expect(keys.sort()).toEqual(['bearerToken', 'password'])
+    })
+
+    const token = (): any => ({
+        type: 'app:split-tab',
+        children: [
+            { type: 'app:ssh-tab', profile: { id: 'ssh-1', type: 'ssh', name: 'r1', options: { host: 'r1', user: 'u', password: 'pw1' } } },
+            { type: 'app:split-tab', children: [
+                { type: 'app:gnmi-tab', profile: { id: 'g-1', type: 'gnmi', options: { host: 'g', password: 'pw2' } } },
+                { type: 'app:ssh-tab', profile: { type: 'ssh', options: { host: 'quick', password: 'pw3' } } },
+            ] },
+        ],
+        savedState: 'terminal contents',
+    })
+
+    test('strip removes secrets from profiles at any depth and nothing else', () => {
+        const t = token()
+        stripProfileSecrets(t, keys)
+        expect(JSON.stringify(t)).not.toMatch(/pw[123]/)
+        expect(t.children[0].profile.options).toEqual({ host: 'r1', user: 'u' })
+        expect(t.savedState).toBe('terminal contents')
+    })
+
+    test('restore puts them back from the stored profile with the same id', () => {
+        const t = token()
+        stripProfileSecrets(t, keys)
+        const stored: Record<string, Record<string, unknown>> = { 'ssh-1': { password: 'pw1-stored' }, 'g-1': { password: 'pw2-stored' } }
+        restoreProfileSecrets(t, keys, id => stored[id])
+        expect(t.children[0].profile.options.password).toBe('pw1-stored')
+        expect((t.children[1].children as any)[0].profile.options.password).toBe('pw2-stored')
+        // No id: not stored, so it stays without (the connection asks).
+        expect((t.children[1].children as any)[1].profile.options.password).toBeUndefined()
+    })
+
+    test('restore keeps a value the profile already has', () => {
+        const t = token()
+        restoreProfileSecrets(t, keys, () => ({ password: 'other' }))
+        expect(t.children[0].profile.options.password).toBe('pw1')
+    })
+
+    test('no keys: nothing changes', () => {
+        const t = token()
+        stripProfileSecrets(t, [])
+        expect(t.children[0].profile.options.password).toBe('pw1')
     })
 })

@@ -16,4 +16,12 @@ export class CollectorConfigProvider extends ConfigProvider {
     }
 
     platformDefaults = {}
+
+    // Encrypted for this computer in config.yaml (tlink-core secrets.ts); the
+    // profile password is covered by tlink-core's own declaration.
+    secretPaths = [
+        'profiles.*.options.bearerToken',
+        'profiles.*.options.listenToken',
+        'profiles.*.options.snmpCommunity',
+    ]
 }

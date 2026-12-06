@@ -11,4 +11,12 @@ export class CoreConfigProvider extends ConfigProvider {
     }
 
     defaults = require('./configDefaults.yaml').default
+
+    // Saved connection passwords (SSH, RDP, gNMI, telnet, …), encrypted for
+    // this computer in config.yaml, including per-provider and group defaults.
+    secretPaths = [
+        'profiles.*.options.password',
+        'profileDefaults.*.options.password',
+        'groups.*.defaults.*.options.password',
+    ]
 }

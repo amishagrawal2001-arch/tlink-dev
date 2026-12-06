@@ -1,4 +1,5 @@
 import { Injectable } from '@angular/core'
+import { isEncryptedSecret } from 'tlink-core'
 import { CollectorProfile } from '../api'
 import { CollectorHandle } from './mock.service'
 import { compileFilter } from './metricFilter'
@@ -29,6 +30,9 @@ export class InfluxCollectorService {
         const { host, port } = influxListenAddress(profile)
         if (!Number.isInteger(port) || port < 1 || port > 65535) {
             throw new Error(`InfluxDB listener port must be 1-65535 — got ${profile.options.listenPort}`)
+        }
+        if (isEncryptedSecret(profile.options.listenToken)) {
+            throw new Error('The listener token can\'t be read on this computer (it was saved on another one, or the keychain refused access). Enter it again in the profile.')
         }
         return startInfluxListener({
             host,

@@ -5,7 +5,7 @@ import stripAnsi from 'strip-ansi'
 import * as shellQuote from 'shell-quote'
 import { Injector } from '@angular/core'
 import { NgbModal } from '@ng-bootstrap/ng-bootstrap'
-import { ConfigService, FileProvidersService, NotificationsService, PromptModalComponent, LogService, Logger, TranslateService, Platform, HostAppService, ProfilesService } from 'tlink-core'
+import { ConfigService, FileProvidersService, NotificationsService, PromptModalComponent, LogService, Logger, TranslateService, Platform, HostAppService, ProfilesService, readableSecret } from 'tlink-core'
 import { Socket } from 'net'
 import { Subject, Observable } from 'rxjs'
 import { HostKeyPromptModalComponent } from '../components/hostKeyPromptModal.component'
@@ -425,7 +425,7 @@ export class SSHSession {
         }
         const port = this.profile.options.port ?? 22
         // eslint-disable-next-line @typescript-eslint/prefer-nullish-coalescing, @typescript-eslint/no-unnecessary-condition -- an empty saved password falls back to the profile's
-        const rememberedPassword = this.savedPassword || this.profile.options?.password
+        const rememberedPassword = this.savedPassword || readableSecret(this.profile.options?.password) || undefined
         try {
             const existingProfiles = await this.profilesService.getProfiles({ includeBuiltin: false, clone: true })
             const existing = existingProfiles.find(p =>
@@ -730,7 +730,7 @@ export class SSHSession {
                 await this.passwordStorage.savePassword(this.profile, this.savedPassword, this.authUsername ?? undefined)
             } catch (error) {
                 this.logger.warn('Failed to persist remembered SSH password', error)
-                this.notifications.error('Failed to save password to keychain')
+                this.notifications.error('Failed to save the password')
             }
         }
         await this.saveEphemeralProfileIfNeeded()

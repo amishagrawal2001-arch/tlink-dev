@@ -10,7 +10,7 @@ import { PlatformService } from '../api/platform'
 import { HostAppService } from '../api/hostApp'
 import { Vault, VaultService } from './vault.service'
 import { serializeFunction } from '../utils'
-import { mapSecretPaths, openSecret, sealSecret, SecretCipher } from '../secrets'
+import { mapSecretPaths, openSecret, profileSecretOptionKeys, sealSecret, SecretCipher, stripProfileSecrets } from '../secrets'
 import { PartialProfileGroup, ProfileGroup } from '../api/profileProvider'
 const deepmerge = require('deepmerge')
 
@@ -150,6 +150,8 @@ export class ConfigService {
     private changed = new Subject<void>()
     private _store: any
     private defaults: any
+    /** Set by load() when a migration has to be written back right away. */
+    private saveAfterLoad = false
     /** From every plugin's `ConfigProvider.secretPaths`. */
     private secretPaths: string[]
     private secretCipher: SecretCipher
@@ -224,7 +226,10 @@ export class ConfigService {
         this._store = await this.maybeDecryptConfig(this._store)
         // API keys and tokens: encrypted in the file, plain in memory.
         mapSecretPaths(this._store, this.secretPaths, value => openSecret(this.secretCipher, value))
+        const versionBefore = this._store.version ?? 0
         this.migrate(this._store)
+        // A migration that removes data from the file has to reach it: save once.
+        this.saveAfterLoad = versionBefore < 10 && this._store.version >= 10
         this.store = new ConfigProxy(this._store, this.defaults)
         this.vault.setStore(this.store.vault)
     }
@@ -248,6 +253,15 @@ export class ConfigService {
         // Scrub undefined values. Secrets as stored: encrypted for this computer.
         const cleanStore = this.sealSecrets(JSON.parse(JSON.stringify(this._store)))
         return yaml.dump(cleanStore)
+    }
+
+    /**
+     * Profile option names that hold secrets (`password`, `bearerToken`, …),
+     * from the declared `profiles.*.options.<name>` secret paths. Tab
+     * recovery leaves these out of saved tab state.
+     */
+    get secretProfileOptionKeys (): string[] {
+        return profileSecretOptionKeys(this.secretPaths)
     }
 
     /**
@@ -311,6 +325,10 @@ export class ConfigService {
         await this.load()
         this.ready.next(true)
         this.ready.complete()
+        if (this.saveAfterLoad) {
+            this.saveAfterLoad = false
+            void this.save()
+        }
 
         this.hostApp.configChangeBroadcast$.subscribe(async () => {
             await this.load()
@@ -514,6 +532,20 @@ export class ConfigService {
                 }
             }
             config.version = 9
+        }
+        if (config.version < 10) {
+            // Saved workspaces and split layouts held whole tab state,
+            // connection passwords included, in plain text. Tab recovery now
+            // leaves secrets out (they come back from the stored profile), so
+            // drop the copies already saved.
+            const keys = this.secretProfileOptionKeys
+            for (const workspace of config.workspaces ?? []) {
+                stripProfileSecrets(workspace, keys)
+            }
+            for (const profile of config.profiles ?? []) {
+                stripProfileSecrets(profile?.options?.recoveryToken, keys)
+            }
+            config.version = 10
         }
     }
 

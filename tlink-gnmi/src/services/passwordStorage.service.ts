@@ -13,9 +13,11 @@ import { GnmiProfile } from '../api'
  *     Credential Manager / libsecret on Linux) keyed by
  *     `gnmi@<host>:<port>` + the username.
  *
- * The password is NEVER persisted to disk in plaintext; the config
- * file stores only a reference (or null when the user picks "don't
- * save"), and load-time hydration goes through the service.
+ * This service is only used by the profile editor's explicit keychain
+ * button. The password typed in the profile is saved with the profile in
+ * config.yaml, encrypted for this computer (tlink-core secrets.ts, the
+ * `profiles.*.options.password` secret path), and gnmi.service reads it
+ * from the profile.
  */
 export const VAULT_SECRET_TYPE_GNMI_PASSWORD = 'gnmi:password'
 

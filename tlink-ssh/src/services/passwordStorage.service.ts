@@ -1,12 +1,12 @@
 import * as keytar from 'keytar'
 import { Injectable } from '@angular/core'
-import { VaultService, LogService, Logger, ConfigService } from 'tlink-core'
+import { VaultService, LogService, Logger, ConfigService, readableSecret } from 'tlink-core'
 import { SSHProfile } from '../api'
 
 export const VAULT_SECRET_TYPE_PASSWORD = 'ssh:password'
 export const VAULT_SECRET_TYPE_PASSPHRASE = 'ssh:key-passphrase'
 type PortValue = number|string|null|undefined
-type SavedPasswordRecord = { password: string, username?: string }
+interface SavedPasswordRecord { password: string, username?: string }
 
 @Injectable({ providedIn: 'root' })
 export class PasswordStorageService {
@@ -47,6 +47,7 @@ export class PasswordStorageService {
         const account = this.normalizeAccount(username ?? profile.options.user)
 
         // 1. Always set password on the in-memory profile object
+        // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- defensive: profiles from quick connect, tab recovery and old configs may lack options / vault secrets
         if (profile.options) {
             profile.options.password = password
         }
@@ -105,6 +106,7 @@ export class PasswordStorageService {
         const account = this.normalizeAccount(username ?? profile.options.user)
 
         // Clear from config store
+        // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- defensive: profiles from quick connect, tab recovery and old configs may lack options / vault secrets
         if (profile.options) {
             profile.options.password = undefined
         }
@@ -115,7 +117,7 @@ export class PasswordStorageService {
                     for (const p of profiles) {
                         if (p?.id === profile.id && p.options) {
                             delete p.options.password
-                            this.configService.save().catch(() => {})
+                            this.configService.save().catch(() => { /* best effort: the in-memory profile is already updated */ })
                             break
                         }
                     }
@@ -136,9 +138,13 @@ export class PasswordStorageService {
     async loadPassword (profile: SSHProfile, username?: string): Promise<string|null> {
         const account = this.normalizeAccount(username ?? profile.options.user)
 
-        // Check profile object first (in-memory)
-        if (profile.options?.password) {
-            return profile.options.password
+        // Check profile object first (in-memory). A password still encrypted
+        // couldn't be read on this computer: treat it as not saved, so the
+        // user is asked rather than the server sent ciphertext.
+        // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- defensive: profiles from quick connect, tab recovery and old configs may lack options / vault secrets
+        const own = readableSecret(profile.options?.password)
+        if (own) {
+            return own
         }
 
         // Check config store (the profile object might be a stale copy from tab recovery)
@@ -147,12 +153,14 @@ export class PasswordStorageService {
                 const profiles = this.configService.store?.profiles
                 if (profiles) {
                     for (const p of profiles) {
-                        if (p?.id === profile.id && p.options?.password) {
+                        const stored = p?.id === profile.id ? readableSecret(p.options?.password) : ''
+                        if (stored) {
                             // Sync back to the in-memory profile so future lookups are fast
+                            // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- defensive: profiles from quick connect, tab recovery and old configs may lack options / vault secrets
                             if (profile.options) {
-                                profile.options.password = p.options.password
+                                profile.options.password = stored
                             }
-                            return p.options.password
+                            return stored
                         }
                     }
                 }
@@ -191,6 +199,7 @@ export class PasswordStorageService {
             }
             const hostCandidates = new Set(this.getHostCandidates(profile.options.host).map(x => x.toLowerCase()))
             const portCandidates = new Set(this.getPortCandidates(profile.options.port).map(x => `${typeof x}:${x ?? 'default'}`))
+            // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- defensive: profiles from quick connect, tab recovery and old configs may lack options / vault secrets
             for (const secret of vault.secrets ?? []) {
                 if (secret.type !== VAULT_SECRET_TYPE_PASSWORD || !secret.value) {
                     continue
@@ -285,7 +294,7 @@ export class PasswordStorageService {
 
     private parseKeytarServiceToVaultKey (service: string, account: string): { user?: string, host?: string, port?: PortValue } | null {
         // keytar keys are in format "ssh@host" or "ssh@host:port"
-        const match = service.match(/^ssh@(.+?)(?::(\d+))?$/)
+        const match = /^ssh@(.+?)(?::(\d+))?$/.exec(service)
         if (match) {
             return {
                 user: account || undefined,
@@ -304,7 +313,7 @@ export class PasswordStorageService {
         const hosts = this.getHostCandidates(profile.options.host)
         const ports = this.getPortCandidates(profile.options.port)
 
-        const keys: Array<{ user?: string, host?: string, port?: PortValue }> = []
+        const keys: { user?: string, host?: string, port?: PortValue }[] = []
         for (const user of users) {
             for (const host of hosts) {
                 for (const port of ports) {
@@ -357,12 +366,12 @@ export class PasswordStorageService {
         return [...new Set(candidates)]
     }
 
-    private getUserCandidates (user?: string|null): Array<string|undefined> {
+    private getUserCandidates (user?: string|null): (string|undefined)[] {
         const raw = user ?? undefined
         const normalized = this.normalizeAccount(user)
         const candidates = [raw, normalized]
         const seen = new Set<string>()
-        const result: Array<string|undefined> = []
+        const result: (string|undefined)[] = []
         for (const candidate of candidates) {
             const key = candidate ?? '__undefined__'
             if (seen.has(key)) {
@@ -374,16 +383,16 @@ export class PasswordStorageService {
         return result
     }
 
-    private getPortCandidates (port: PortValue): Array<PortValue> {
+    private getPortCandidates (port: PortValue): PortValue[] {
         const normalized = this.normalizePort(port)
-        const candidates: Array<PortValue> = [port, normalized]
+        const candidates: PortValue[] = [port, normalized]
 
         if (normalized === undefined || normalized === 22 || port === null || port === undefined || port === '') {
             candidates.push(undefined, 22, null)
         }
 
         const seen = new Set<string>()
-        const result: Array<PortValue> = []
+        const result: PortValue[] = []
         for (const candidate of candidates) {
             const key = `${typeof candidate}:${candidate ?? 'default'}`
             if (seen.has(key)) {

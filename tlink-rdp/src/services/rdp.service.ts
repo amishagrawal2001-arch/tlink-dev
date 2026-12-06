@@ -3,7 +3,7 @@ import { exec as execCallback } from 'child_process'
 import { promisify } from 'util'
 import * as path from 'path'
 import * as fs from 'fs'
-import { HostAppService, Platform } from 'tlink-core'
+import { HostAppService, Platform, readableSecret } from 'tlink-core'
 import { RDPProfile } from '../api'
 import { FREERDP_STATE_LOG_FILTER, waitForFreeRDPSession } from './freerdpLaunch'
 
@@ -616,7 +616,7 @@ export class RDPService {
             throw new Error('FreeRDP (xfreerdp) is not installed or not found in PATH. Please install it: apt-get install freerdp2-x11 (Linux)')
         }
 
-        const effectivePassword = password ?? profile.options.password
+        const effectivePassword = password ?? (readableSecret(profile.options.password) || undefined)
         const { host } = profile.options
         const port = profile.options.port ?? 3389
 
