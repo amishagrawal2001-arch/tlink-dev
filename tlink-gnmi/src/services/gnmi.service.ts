@@ -9,6 +9,7 @@ import {
     GnmiSubscribeRequest,
 } from '../api/interfaces'
 import { GnmicDiscoveryService } from './gnmicDiscovery.service'
+import { GnmiGetDataType, getArgs, notificationsFromEvent, parseGetResponse } from './gnmicOutput'
 
 /**
  * Top-level façade over `gnmic` for the four gNMI RPCs the plugin
@@ -21,8 +22,9 @@ import { GnmicDiscoveryService } from './gnmicDiscovery.service'
  *   Reimplementing those in pure JS is ~5x the code with no user-
  *   visible benefit. See docs/code-graph.md for the deploy plan.
  *
- * This file is intentionally the SKELETON — actual JSON parsing and
- * error mapping arrive in M2 (Subscribe) and M3 (Get/Set).
+ * Capabilities, Get and Subscribe work; Set is still a stub. Reading
+ * gnmic's JSON output lives in ./gnmicOutput (shared by Get and
+ * Subscribe).
  */
 @Injectable({ providedIn: 'root' })
 export class GnmiService {
@@ -180,16 +182,20 @@ export class GnmiService {
     }
 
     /**
-     * Snapshot one or more paths. Returns the notifications the target
-     * emitted in a single Get response — no streaming.
-     *
-     * Not implemented in M1 — arrives in M3 (Get/Set).
+     * Snapshot one or more paths with a Get RPC (read-only): the
+     * notifications the target returns, no streaming. `dataType` picks
+     * config, state, operational or all data. Uses the profile's encoding,
+     * like Capabilities, and the same timeout allowance.
      */
-    async get (target: GnmiProfile, paths: string[]): Promise<GnmiNotification[]> {
+    async get (target: GnmiProfile, paths: string[], dataType: GnmiGetDataType = 'ALL'): Promise<GnmiNotification[]> {
         this.assertGnmicAvailable()
-        // TODO(M3): spawn `gnmic -a host:port [tls flags] get --path <p1> --path <p2>`
-        //           parse notifications.
-        throw new Error(`GnmiService.get not implemented (M3). ${paths.length} paths requested for ${target.name}`)
+        const wanted = paths.map(path => path.trim()).filter(Boolean)
+        if (!wanted.length) {
+            throw new Error('Enter a path to get.')
+        }
+        const timeout = Math.max(30_000, (target.options.timeoutMs ?? 10_000) * 3)
+        const raw = await this.runOneShot([...this.commonArgs(target), ...getArgs(wanted, dataType)], timeout)
+        return parseGetResponse(raw, target.name)
     }
 
     /**
@@ -407,84 +413,14 @@ export class GnmiService {
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     private emitEventNotifications (event: any, handle: GnmiSubscribeHandle, targetName: string): void {
-        if (!event || typeof event !== 'object') { return }
-
-        // sync_response is variously tagged across formats.
-        if (event.name === 'sync' || event.sync === true || event.tags?.event === 'sync') {
+        const { sync, notifications } = notificationsFromEvent(event, targetName)
+        if (sync) {
             handle.emit('sync')
             return
         }
-
-        const ts = Number(event.timestamp) || Date.now() * 1_000_000
-
-        // Shape A — `--format json` with prefix + updates[].
-        if (Array.isArray(event.updates)) {
-            const rawPrefix = String(event.prefix ?? '').replace(/^\/+/, '')
-            const prefix = rawPrefix ? '/' + rawPrefix : ''
-            for (const upd of event.updates) {
-                // Prefer values entry keyed by upd.Path; fall back to
-                // the first entry when the key doesn't match (some
-                // Juniper builds emit the values map with a slightly
-                // different key than Path).
-                const values = upd?.values ?? {}
-                const valueEntries = Object.entries(values)
-                if (!valueEntries.length && upd?.val !== undefined) {
-                    // Some gnmic versions emit `val` directly on the update.
-                    const path = this.joinPath(prefix, upd.Path ?? upd.path ?? '')
-                    handle.emit('notification', {
-                        timestampNs: ts, path, value: upd.val,
-                        kind: 'update', target: targetName,
-                    } satisfies GnmiNotification)
-                    continue
-                }
-                for (const [key, value] of valueEntries) {
-                    // The values-map key may be a relative path repeat
-                    // of upd.Path, or (rarely) a different sub-leaf.
-                    // Trust upd.Path as the canonical path when present.
-                    const path = this.joinPath(prefix, upd.Path ?? upd.path ?? key)
-                    handle.emit('notification', {
-                        timestampNs: ts, path, value,
-                        kind: 'update', target: targetName,
-                    } satisfies GnmiNotification)
-                }
-            }
-        } else if (event.values && typeof event.values === 'object') {
-            // Shape B — `--format event` with a flat values map keyed
-            // by the fully-resolved path.
-            for (const [path, value] of Object.entries(event.values)) {
-                handle.emit('notification', {
-                    timestampNs: ts, path, value,
-                    kind: 'update', target: targetName,
-                } satisfies GnmiNotification)
-            }
+        for (const notification of notifications) {
+            handle.emit('notification', notification)
         }
-
-        // Deletes — shape is the same in both formats.
-        if (Array.isArray(event.deletes)) {
-            const rawPrefix = String(event.prefix ?? '').replace(/^\/+/, '')
-            const prefix = rawPrefix ? '/' + rawPrefix : ''
-            for (const p of event.deletes) {
-                handle.emit('notification', {
-                    timestampNs: ts,
-                    path: this.joinPath(prefix, String(p)),
-                    value: null,
-                    kind: 'delete',
-                    target: targetName,
-                } satisfies GnmiNotification)
-            }
-        }
-    }
-
-    /**
-     * Concatenate a prefix and a relative path with exactly one `/`
-     * between them, tolerating leading/trailing slashes on either side.
-     */
-    private joinPath (prefix: string, rel: string): string {
-        const p = prefix.replace(/\/+$/, '')
-        const r = String(rel).replace(/^\/+/, '')
-        if (!p) { return '/' + r }
-        if (!r) { return p }
-        return `${p}/${r}`
     }
 
     /**

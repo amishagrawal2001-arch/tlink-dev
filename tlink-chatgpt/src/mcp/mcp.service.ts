@@ -1,12 +1,21 @@
 import { Injectable, NgZone } from '@angular/core'
 import { BehaviorSubject } from 'rxjs'
-import { ConfigService } from 'tlink-core'
+import { ConfigService, isEncryptedSecret } from 'tlink-core'
 
 import { McpClient } from './client'
 import { normalizeMcpServers } from './config'
 import { describeMcpTool, MCP_TOOLS_MAX, mcpServerSlug, mcpToolName, toParametersSchema } from './tools'
 import { HttpTransport, McpTransport, StdioTransport } from './transports'
 import { McpCallResult, McpServerConfig, McpTool } from './types'
+
+/**
+ * Headers / environment variables for connecting, without the values still
+ * encrypted (saved on another computer, or the keychain refused): sending
+ * the ciphertext as a token would only fail in a more confusing way.
+ */
+function readableEntries (values: Record<string, string>): Record<string, string> {
+    return Object.fromEntries(Object.entries(values).filter(([, value]) => !isEncryptedSecret(value)))
+}
 
 export interface McpServerStatus {
     state: 'off' | 'connecting' | 'connected' | 'error'
@@ -235,8 +244,8 @@ export class McpService {
                 throw new Error('No URL set.')
             }
             const transport = server.transport === 'stdio'
-                ? new StdioTransport({ command: server.command, env: server.env })
-                : new HttpTransport({ url: server.url, headers: server.headers })
+                ? new StdioTransport({ command: server.command, env: readableEntries(server.env) })
+                : new HttpTransport({ url: server.url, headers: readableEntries(server.headers) })
             const client = new McpClient(transport)
             connection.transport = transport
             connection.client = client

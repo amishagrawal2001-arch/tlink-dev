@@ -2,6 +2,7 @@ import { Component, Input, Output, EventEmitter, NgZone, OnInit, OnDestroy, View
 import { Subject } from 'rxjs';
 import { takeUntil } from 'rxjs/operators';
 import { NgbModal } from '@ng-bootstrap/ng-bootstrap';
+import { isEncryptedSecret } from 'tlink-core';
 import { ConfigProviderService } from '../../services/core/config-provider.service';
 import { LoggerService } from '../../services/core/logger.service';
 import { ToastService } from '../../services/core/toast.service';
@@ -14,7 +15,7 @@ import { formatCost } from '../../utils/cost.utils';
 import { OllamaModelService, OllamaModel, ModelPullProgress } from '../../services/ollama/ollama-model.service';
 import { CircuitBreakerSnapshot } from '../../services/providers/circuit-breaker';
 import { DocViewerComponent } from '../doc-viewer/doc-viewer.component';
-import { describeTabbyHealth, isTabbyUp, probeTabbyHealth, TabbyHealth, tabbyRootUrl } from '../../utils/tabby-health.utils';
+import { describeTabbyHealth, identifyTabby, isTabbyUp, probeTabbyHealth, TabbyHealth, tabbyRootUrl } from '../../utils/tabby-health.utils';
 import { TabbyStatus, TabbyStatusService } from '../../services/core/tabby-status.service';
 // Bundled vLLM setup guide — webpack `asset/source` rule imports it as a
 // raw string. Shipping the text inside the plugin bundle means the in-app
@@ -845,8 +846,16 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
         }
         if (alreadyRunning) {
             this.tabbyStartInProgress = false;
+            const root = tabbyRootUrl(this.getTabbyServiceBaseUrl());
+            // Something answers there; Tabby could only start on a free port.
+            if (await identifyTabby(root, 3000) === 'other') {
+                if (!silent) {
+                    this.toast.error(`Another service, not Tabby, is answering at ${root}, so Tabby can't start on that port. Stop it, or change the Tabby URL and port.`, 9000);
+                }
+                return false;
+            }
             if (!silent) {
-                this.toast.info(`Tabby is already running at ${tabbyRootUrl(this.getTabbyServiceBaseUrl())}. Use Restart to relaunch it.`);
+                this.toast.info(`Tabby is already running at ${root}. Use Restart to relaunch it.`);
             }
             return true;
         }
@@ -4024,6 +4033,9 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
     validateApiKeyFormat(providerName: string, apiKey: string): { valid: boolean; message: string } {
         if (!apiKey || apiKey.trim().length === 0) {
             return { valid: false, message: this.t?.providers?.apiKeyRequired || 'API Key cannot be empty' };
+        }
+        if (isEncryptedSecret(apiKey)) {
+            return { valid: false, message: "The saved key can't be read on this computer (it was saved on another one, or the keychain refused access). Enter it again." };
         }
 
         const pattern = this.apiKeyPatterns[providerName];

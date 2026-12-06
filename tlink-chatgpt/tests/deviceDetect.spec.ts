@@ -1,4 +1,4 @@
-import { BAD_DEVICE_LABEL, detectDeviceInfo } from '../src/utils/deviceDetect'
+import { BAD_DEVICE_LABEL, detectDeviceInfo, detectDeviceOs, terminalDeviceOs } from '../src/utils/deviceDetect'
 
 describe('detectDeviceInfo — hostname', () => {
     it('ignores the login noise the old detector picked up', () => {
@@ -52,5 +52,54 @@ describe('BAD_DEVICE_LABEL', () => {
 
     it('real hostnames are fine', () => {
         expect(BAD_DEVICE_LABEL.test('la-q5130-05')).toBe(false)
+    })
+})
+
+describe('detectDeviceOs', () => {
+    it.each([
+        ['Junos login banner', '--- JUNOS 23.4R2.13 Kernel 64-bit  JNPR-12.1-20231011\nadmin@r1> ', 'junos'],
+        ['EVO login banner', '--- JUNOS 25.2X100-D20.6-EVO Linux (none) built 2025-08-14\n[vrf:none] root@la-q5130-05:~# ', 'evo'],
+        ['Junos show version', 'Hostname: r1\nModel: mx204\nJunos: 23.4R2.13\n', 'junos'],
+        ['ONIE prompt', 'Info: Fetching http://10.0.0.1/onie-installer ...\nONIE:/ # ', 'onie'],
+        ['IOS show version', 'Cisco IOS Software, C2960X Software (C2960X-UNIVERSALK9-M), Version 15.2(7)E8\nrouter1#', 'ios'],
+        ['IOS XE show version', 'Cisco IOS XE Software, Version 17.03.04a\nCisco IOS Software [Amsterdam], Catalyst L3 Switch Software (CAT9K_IOSXE), Version 17.3.4a\nsw1#', 'ios-xe'],
+        ['IOS XE image line alone', 'Cisco IOS Software [Bengaluru], ASR1000 Software (X86_64_LINUX_IOSD-UNIVERSALK9-M), Version 17.6.1\n', 'ios-xe'],
+        ['IOS XR show version', 'Cisco IOS XR Software, Version 7.3.2\nRP/0/RP0/CPU0:xr1#', 'ios-xr'],
+        ['NX-OS show version', 'Cisco Nexus Operating System (NX-OS) Software\nSoftware\n  NXOS: version 9.3(8)\nnx1#', 'nx-os'],
+        ['EOS show version', 'Arista DCS-7050SX3-48YC8\nHardware version: 11.02\nSoftware image version: 4.28.3M\neos1#', 'eos'],
+    ])('%s', (_name, output, expected) => {
+        expect(detectDeviceOs(output)).toBe(expected)
+    })
+
+    it('returns null when nothing identifies the device', () => {
+        expect(detectDeviceOs('Last login: Thu Dec  3 21:30:02 2026\nadmin@r1> show interfaces terse\n')).toBeNull()
+    })
+
+    it('ignores neighbours in indented LLDP/CDP details', () => {
+        const output = [
+            'admin@r1> show lldp neighbors interface et-0/0/1',
+            '  System Description : Cisco IOS XR Software, Version 7.3.2',
+            '    Arista DCS-7280SR-48C6 running EOS',
+            'admin@r1> ',
+        ].join('\n')
+        expect(detectDeviceOs(output)).toBeNull()
+    })
+
+    it('goes by the most recent line: a later login to another device wins', () => {
+        const output = 'Cisco IOS XE Software, Version 17.03.04a\nsw1#exit\n--- JUNOS 23.4R2.13 Kernel 64-bit\nadmin@r1> '
+        expect(detectDeviceOs(output)).toBe('junos')
+    })
+})
+
+describe('terminalDeviceOs', () => {
+    it.each([
+        ['nothing detected keeps the setting', null, 'junos', 'junos'],
+        ['another vendor wins over the setting', 'ios-xe', 'junos', 'ios-xe'],
+        ['Juniper: EVO detected on a Junos setting', 'evo', 'junos', 'evo'],
+        ['Juniper: Junos detected on an EVO setting', 'junos', 'evo', 'junos'],
+        ['Cisco: the setting wins (CDP neighbour lines look alike)', 'ios', 'ios-xe', 'ios-xe'],
+        ['Arista detected on a Cisco setting', 'eos', 'nx-os', 'eos'],
+    ] as const)('%s', (_name, detected, chosen, expected) => {
+        expect(terminalDeviceOs(detected, chosen)).toBe(expected)
     })
 })

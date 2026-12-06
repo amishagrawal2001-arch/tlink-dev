@@ -941,6 +941,79 @@ $lv-cols: 1fr 110px 110px 80px 70px;
     &:hover:not(:disabled) { filter: brightness(1.1); }
 }
 
+.ctrl-secondary {
+    background: var(--theme-bg-more);
+    border: 1px solid var(--theme-bg-less);
+    color: var(--theme-fg);
+    padding: 6px 12px;
+    border-radius: $border-radius;
+    font-size: 12px;
+    cursor: pointer;
+    white-space: nowrap;
+
+    &:disabled { opacity: 0.5; cursor: not-allowed; }
+    &:hover:not(:disabled) { border-color: var(--bs-primary); }
+}
+
+// Get: data-type select + button under Subscribe.
+.get-controls {
+    display: flex;
+    gap: 6px;
+
+    .get-type { flex: 1; min-width: 0; }
+}
+
+.get-block .get-actions {
+    display: flex;
+    gap: 10px;
+}
+
+.get-result {
+    background: var(--theme-bg-more);
+    border: 1px solid var(--theme-bg-less);
+    border-radius: $border-radius;
+    font-family: $mono-font;
+    font-size: 11px;
+    max-height: 360px;
+    overflow: auto;
+
+    .get-summary {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        padding: 6px 10px;
+        border-bottom: 1px solid var(--theme-bg-less);
+        color: var(--theme-fg-more-2);
+        font-size: 10px;
+    }
+    .get-summary-path { color: var(--theme-fg); word-break: break-all; }
+
+    .get-empty, .get-more {
+        padding: 6px 10px;
+        color: var(--theme-fg-more-2);
+        font-family: inherit;
+        font-size: 10px;
+    }
+
+    .get-entry {
+        padding: 6px 10px;
+        border-bottom: 1px solid var(--theme-bg-less);
+        &:last-child { border-bottom: none; }
+    }
+    .get-path {
+        color: var(--theme-fg-more-1);
+        font-size: 10px;
+        word-break: break-all;
+    }
+    .get-value {
+        margin: 2px 0 0;
+        color: var(--theme-fg);
+        font-size: 11px;
+        white-space: pre-wrap;
+        word-break: break-word;
+    }
+}
+
 // ─────────────────────── EXPANDED CARD VIEW ───────────────────────
 
 .gr-card {
