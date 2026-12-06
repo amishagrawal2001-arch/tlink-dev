@@ -362,6 +362,8 @@
                             [(ngModel)]='profileForm.model',
                             [placeholder]='envModel || providerDefaultsModel',
                             [attr.list]="profileForm.provider === 'ollama' && ollamaInstalledModels.length ? 'chatgpt-ollama-models' : (currentProviderRemoteModels.length ? 'chatgpt-remote-models' : null)")
+                        //- What the chosen model costs (pricing.ts); nothing for an unknown model.
+                        .form-text.model-cost-preview(*ngIf='modelCostPreview') {{ modelCostPreview }}
                         datalist#chatgpt-ollama-models(*ngIf="profileForm.provider === 'ollama' && ollamaInstalledModels.length")
                             option(*ngFor='let name of ollamaInstalledModels', [value]='name')
                         //- Cloud-provider model datalist, populated by
