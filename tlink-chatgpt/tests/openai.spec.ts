@@ -204,6 +204,19 @@ describe('createOpenAiProvider', () => {
             expect(result.models).toEqual(['gpt-4o'])
         })
 
+        it('refuses to send an API key over plain http to another machine', async () => {
+            const stub = createStubDeps()
+            const fetchMock = jest.fn().mockResolvedValue({ ok: true, status: 200, json: async () => ({ data: [] }) })
+            global.fetch = fetchMock as any
+
+            const provider = createOpenAiProvider(stub.deps)
+            await expect(provider.listModels(settings({ baseUrl: 'http://10.0.0.5:8000/v1' }))).rejects.toThrow(/Use https:\/\//)
+            expect(fetchMock).not.toHaveBeenCalled()
+
+            await provider.listModels(settings({ provider: 'ollama', apiKey: '', baseUrl: 'http://10.0.0.5:11434/v1' }))
+            expect(fetchMock).toHaveBeenCalledWith('http://10.0.0.5:11434/v1/models', expect.anything())
+        })
+
         it('strips a trailing /v1 off baseUrl before appending /v1/models', async () => {
             const stub = createStubDeps()
             const fetchMock = jest.fn().mockResolvedValue({

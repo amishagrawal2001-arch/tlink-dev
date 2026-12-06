@@ -2,6 +2,16 @@ import { detectSecrets, redactSecrets, redactSecretsDeep } from '../src/utils/se
 
 const redact = (text: string): string => redactSecrets(text).redacted
 
+// Token-shaped fixtures are built at runtime: a literal in the source looks
+// like a real token to secret scanners (GitHub push protection blocks it).
+const fake = (prefix: string, ...parts: string[]): string => prefix + parts.join('')
+const ALNUM = 'AbCdEfGhIjKlMnOpQrStUvWxYz0123456789'
+const GITLAB = fake('glpat', '-', ALNUM.slice(0, 20))
+const NPM = fake('npm', '_', ALNUM)
+const HF = fake('hf', '_', ALNUM.slice(0, 34))
+const SENDGRID_ID = fake('SG', '.', ALNUM.slice(0, 22))
+const SENDGRID = fake(SENDGRID_ID, '.', ALNUM, 'abcdefg')
+
 describe('secret scrubber — network-device secrets', () => {
     // [label, config text, secret value that must disappear, text that must remain]
     it.each([
@@ -106,5 +116,62 @@ describe('redactSecretsDeep — agent tool results', () => {
         const out = redactSecretsDeep(input)
         expect(out).toEqual(input)
         expect(out).not.toBe(input)
+    })
+})
+
+describe('secret scrubber — tokens and passwords the audit found missing', () => {
+    // [label, text, secret value that must disappear, text that must remain]
+    it.each([
+        ['GitLab PAT', `token ${GITLAB} here`, GITLAB, 'here'],
+        ['npm token', `//registry.npmjs.org/:_authToken=${NPM}`, NPM, 'registry.npmjs.org'],
+        ['Hugging Face token', `HF ${HF}`, HF, 'HF'],
+        ['SendGrid key', `key ${SENDGRID}`, SENDGRID_ID, 'key'],
+        ['Azure connection string', 'DefaultEndpointsProtocol=https;AccountName=x;AccountKey=AbCdEfGhIjKlMnOpQrStUvWxYz0123456789+/AbCdEfGhIjKlMnOpQrStUv==;', 'AbCdEfGhIjKlMnOpQrStUvWxYz0123456789', 'AccountName=x;AccountKey='],
+        ['kubeconfig client key', 'users:\n- name: admin\n  user:\n    client-key-data: LS0tLS1CRUdJTiBSU0EgUFJJVkFURSBLRVktLS0tLQpNSUlF', 'LS0tLS1CRUdJTiBSU0EgUFJJVkFURSBLRVktLS0tLQpNSUlF', 'client-key-data:'],
+        ['kubeconfig client certificate', '    client-certificate-data: LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0t', 'LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0t', 'client-certificate-data:'],
+        ['kubeconfig token', '    token: eyJhbGciOiJSUzI1NiIsImtpZCI6Ik1hYWFh', 'eyJhbGciOiJSUzI1NiIsImtpZCI6Ik1hYWFh', 'token:'],
+        ['Docker config auth', '{"auths":{"registry.example.com":{"auth":"Ym9iOmh1bnRlcjJzZWNyZXQ="}}}', 'Ym9iOmh1bnRlcjJzZWNyZXQ=', 'registry.example.com'],
+        ['encrypted PEM key', '-----BEGIN ENCRYPTED PRIVATE KEY-----\nMIIFHzBJBgkqhkiG9w0BBQ0wPDAbBgkqhkiG9w0BBQwwDgQI\n-----END ENCRYPTED PRIVATE KEY-----\nafter', 'MIIFHzBJBgkqhkiG9w0BBQ0wPDAbBgkqhkiG9w0BBQwwDgQI', 'after'],
+        ['PGP private key block', '-----BEGIN PGP PRIVATE KEY BLOCK-----\nlQOYBF0abc\n-----END PGP PRIVATE KEY BLOCK-----', 'lQOYBF0abc', '[REDACTED:'],
+        ['one-line .netrc', 'machine api.example.com login bob password hunter2secret', 'hunter2secret', 'machine api.example.com login bob password'],
+        ['.netrc default entry', 'default login bob password hunter2secret', 'hunter2secret', 'default login bob'],
+        ['DB_PASS=', 'export DB_PASS=hunter2secret', 'hunter2secret', 'export DB_PASS='],
+        ['MYSQL_PWD=', 'MYSQL_PWD=hunter2secret mysql -u root', 'hunter2secret', 'mysql -u root'],
+        ['*_PASSWORD=', 'REDIS_PASSWORD="hunter2secret"', 'hunter2secret', 'REDIS_PASSWORD='],
+        ['*_SECRET=', 'JWT_SECRET=hunter2secret', 'hunter2secret', 'JWT_SECRET='],
+        ['*_TOKEN=', 'VAULT_TOKEN=hvs.hunter2secret', 'hvs.hunter2secret', 'VAULT_TOKEN='],
+        ['PGPASSWORD=', 'PGPASSWORD=hunter2 psql', 'hunter2', 'psql'],
+        ['mysql -p<pw>', 'mysql -u root -phunter2secret prod', 'hunter2secret', 'mysql -u root -p'],
+        ['--password=', 'mysqldump --password=hunter2secret prod', 'hunter2secret', 'prod'],
+        ['--passwd= with a short value', 'tool --passwd=abc123 run', 'abc123', 'tool --passwd='],
+        ['--token=', 'kubectl --token=abc123def456 get pods', 'abc123def456', 'get pods'],
+        ['curl -u user:pass', 'curl -u bob:hunter2secret https://api.example.com', 'hunter2secret', 'https://api.example.com'],
+        ['curl --user', 'curl --user "bob:hunter2secret" https://api.example.com', 'hunter2secret', 'https://api.example.com'],
+        ['sshpass -p', 'sshpass -p hunter2secret ssh root@host', 'hunter2secret', 'ssh root@host'],
+        ['sshpass -p quoted', 'sshpass -p \'hunter2secret\' ssh root@host', 'hunter2secret', 'ssh root@host'],
+        ['Junos plain-text-password-value', 'set system login user bob authentication plain-text-password-value hunter2', 'hunter2', 'authentication plain-text-password-value'],
+    ])('%s', (_label, text, secret, keep) => {
+        const out = redact(text)
+        expect(out).not.toContain(secret)
+        expect(out).toContain(keep)
+        expect(out).toContain('[REDACTED:')
+    })
+
+    it.each([
+        'npm_modules and npm_config_cache',
+        'from huggingface_hub import hf_hub_download',
+        'SG.short.x',
+        'the default password is admin',
+        'PWD=/Users/bob\nOLDPWD=/tmp\nSSH_AUTH_SOCK=/private/tmp/x',
+        'GIT_ASKPASS=/usr/bin/true',
+        'mysql -u root -p',
+        'curl -u bob https://api.example.com',
+        'sshpass -f ~/.pw ssh -p 2222 root@host',
+        'token: <none>',
+        'Password:',
+        'ssh -p 2222 admin@10.0.0.1',
+        'BUILD_TOKEN=$CI_TOKEN',
+    ])('leaves %p alone', (text) => {
+        expect(detectSecrets(text)).toEqual([])
     })
 })

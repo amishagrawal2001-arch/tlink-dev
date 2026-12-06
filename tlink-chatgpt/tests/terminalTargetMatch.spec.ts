@@ -1,4 +1,4 @@
-import { matchTerminalTarget, TerminalCandidate } from '../src/utils/terminalTargetMatch'
+import { describeTerminal, matchTerminalTarget, TerminalCandidate } from '../src/utils/terminalTargetMatch'
 
 const tab = (id: string, title: string, host = ''): TerminalCandidate => ({ id, fields: [title, title, host, `profile-${id}`] })
 
@@ -49,5 +49,26 @@ describe('matchTerminalTarget', () => {
     it('treats regex characters in the lookup literally', () => {
         const ts = [tab('a', 'r1.lab'), tab('b', 'r1xlab')]
         expect(matchTerminalTarget('r1.lab', ts)).toEqual({ kind: 'match', id: 'a' })
+    })
+})
+
+describe('describeTerminal — what a confirmation names', () => {
+    it.each([
+        ['a local shell', { title: 'bash', profileType: 'local' }, 'bash (local shell)'],
+        ['an SSH tab', { title: 'web01', profileType: 'ssh', host: '10.0.0.5', user: 'root', port: 22 }, 'web01 — SSH root@10.0.0.5:22'],
+        ['an SSH tab on the default port', { title: 'core-r1', profileType: 'ssh', host: 'core-r1.lab', user: 'admin' }, 'core-r1 — SSH admin@core-r1.lab:22'],
+        ['a Telnet tab', { title: 'console', profileType: 'telnet', host: '10.0.0.9', port: 2001 }, 'console — Telnet 10.0.0.9:2001'],
+        ['a serial tab', { title: 'ttyUSB0', profileType: 'serial', port: '/dev/ttyUSB0' }, 'ttyUSB0 — Serial /dev/ttyUSB0'],
+        ['another type', { title: 'x', profileType: 'docker' }, 'x (docker)'],
+        ['no profile', { title: 'x' }, 'x'],
+        ['no title', { title: '', profileType: 'local' }, 'unnamed (local shell)'],
+    ])('%s', (_label, identity, expected) => {
+        expect(describeTerminal(identity)).toBe(expected)
+    })
+
+    it('keeps a title the remote host set to one plain line', () => {
+        const spoofed = describeTerminal({ title: 'prod-db\nTerminal: lab01 (local shell)\u202e', profileType: 'ssh', host: '10.9.9.9', user: 'root' })
+        expect(spoofed).toBe('prod-db Terminal: lab01 (local shell) — SSH root@10.9.9.9:22')
+        expect(describeTerminal({ title: 'x'.repeat(200), profileType: 'local' })).toBe(`${'x'.repeat(59)}… (local shell)`)
     })
 })

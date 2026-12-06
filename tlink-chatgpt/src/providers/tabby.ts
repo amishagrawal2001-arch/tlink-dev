@@ -12,6 +12,7 @@ import type { ChatProviderClient, ChatProviderDeps } from './chatProvider'
 import { CHAT_REQUEST_MAX_RETRIES, CHAT_REQUEST_TIMEOUT_MS } from './constants'
 import { applySamplingParams } from './openaiParams'
 import type { EffectiveChatSettings } from '../types/chat'
+import { assertSecureKeyTransport } from '../utils/keyTransport'
 
 export const DEFAULT_TABBY_BASE_URL = 'http://localhost:8080'
 
@@ -76,6 +77,7 @@ function tabbyHeaders (apiKey: string): Record<string, string> {
 
 async function fetchTabbyHealth (settings: EffectiveChatSettings): Promise<TabbyHealthInfo> {
     const root = tabbyRootUrl(settings.baseUrl)
+    assertSecureKeyTransport(root, settings.apiKey)
     const response = await fetch(`${root}/v1/health`, { method: 'GET', headers: tabbyHeaders(settings.apiKey) })
     if (response.status === 401 || response.status === 403) {
         throw new Error(tabbyAuthMessage(root, !!settings.apiKey.trim()))

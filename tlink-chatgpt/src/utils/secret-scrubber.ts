@@ -38,6 +38,14 @@ export type SecretKind =
     | 'aaa_key'
     | 'pre_shared_key'
     | 'auth_header'
+    | 'gitlab_token'
+    | 'npm_token'
+    | 'huggingface_token'
+    | 'sendgrid_key'
+    | 'azure_key'
+    | 'kube_credential'
+    | 'docker_auth'
+    | 'cli_password'
 
 export interface SecretMatch {
     kind: SecretKind
@@ -76,10 +84,26 @@ const PATTERNS: PatternDef[] = [
     { kind: 'stripe_key', label: 'Stripe key', pattern: /\b(?:sk|rk|pk)_(?:live|test)_[A-Za-z0-9]{20,}\b/g },
     // Google API key: AIza + 35 chars
     { kind: 'google_api_key', label: 'Google API key', pattern: /\bAIza[0-9A-Za-z_-]{35}\b/g },
+    // GitLab personal/project/deploy/runner/CI tokens.
+    { kind: 'gitlab_token', label: 'GitLab token', pattern: /\bgl(?:pat|ptt|dt|rt|cbt|imt|oas|soat|ffct|agent)-[A-Za-z0-9_.-]{20,}/g },
+    { kind: 'npm_token', label: 'npm token', pattern: /\bnpm_[A-Za-z0-9]{36}\b/g },
+    { kind: 'huggingface_token', label: 'Hugging Face token', pattern: /\bhf_[A-Za-z0-9]{30,}\b/g },
+    { kind: 'sendgrid_key', label: 'SendGrid API key', pattern: /\bSG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{20,}/g },
+    // Azure storage / Service Bus connection strings.
+    { kind: 'azure_key', label: 'Azure account key', pattern: /\b(?:AccountKey|SharedAccessKey)=([A-Za-z0-9+/=]{20,})/g, valueOnly: true },
+    // kubeconfig: client key and certificate, bearer and OIDC tokens.
+    {
+        kind: 'kube_credential',
+        label: 'kubeconfig credential',
+        pattern: /^[ \t]*-?[ \t]*(?:client-key-data|client-certificate-data|token|id-token|refresh-token|access-token):[ \t]*["']?([^\s"']{16,})/gim,
+        valueOnly: true,
+    },
+    // ~/.docker/config.json: "auth" is base64 user:password.
+    { kind: 'docker_auth', label: 'Docker registry credential', pattern: /"(?:auth|identitytoken|registrytoken|password)"\s*:\s*"([^"\s]{8,})"/gi, valueOnly: true },
     // JWT: three base64url chunks separated by dots, first one starts with "eyJ"
     { kind: 'jwt', label: 'JWT token', pattern: /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/g },
     // PEM private keys - match the header line, we'll expand to the full block later
-    { kind: 'private_key', label: 'PEM private key', pattern: /-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP )?PRIVATE KEY-----[\s\S]+?-----END (?:RSA |EC |DSA |OPENSSH |PGP )?PRIVATE KEY-----/g },
+    { kind: 'private_key', label: 'PEM private key', pattern: /-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP |ENCRYPTED )?PRIVATE KEY(?: BLOCK)?-----[\s\S]+?-----END (?:RSA |EC |DSA |OPENSSH |PGP |ENCRYPTED )?PRIVATE KEY(?: BLOCK)?-----/g },
     // Credentials in URLs: scheme://user:password@host
     { kind: 'url_password', label: 'URL credentials', pattern: /\b[a-z][a-z0-9+.-]*:\/\/[^\s/:@]+:([^\s/:@]+)@/gi },
     // .env-style lines: KEY=value where KEY smells secret and value is non-trivial.
@@ -90,6 +114,22 @@ const PATTERNS: PatternDef[] = [
         label: 'Environment secret',
         pattern: /\b(?:API[_-]?KEY|SECRET[_-]?KEY|ACCESS[_-]?TOKEN|AUTH[_-]?TOKEN|PRIVATE[_-]?KEY|CLIENT[_-]?SECRET|DB[_-]?PASSWORD|DATABASE[_-]?URL|BEARER[_-]?TOKEN|PASSWORD)\s*[:=]\s*["']?([^\s"'`]{8,})["']?/gi,
     },
+    // Shell assignments: DB_PASS=, MYSQL_PWD=, *_PASSWORD=, *_SECRET=, *_TOKEN=.
+    // Upper-case names with a prefix only, so `PWD=/home/bob` stays.
+    {
+        kind: 'env_secret',
+        label: 'Environment secret',
+        pattern: /\b(?:(?:[A-Z][A-Z0-9]*_)+(?:PASS|PASSWD|PWD|PASSWORD|SECRET|TOKEN)|PGPASSWORD)=["']?([^\s"'`$;&|][^\s"'`;&|]{3,})/g,
+        valueOnly: true,
+    },
+    // Passwords on command lines and in ~/.netrc.
+    { kind: 'cli_password', label: 'Password', pattern: /\bmachine\s+\S+(?:\s+(?:login|account)\s+\S+)*\s+password\s+(\S+)/gi, valueOnly: true },
+    { kind: 'cli_password', label: 'Password', pattern: /\bdefault\s+login\s+\S+(?:\s+account\s+\S+)?\s+password\s+(\S+)/gi, valueOnly: true },
+    { kind: 'cli_password', label: 'Password', pattern: /\b(?:mysql|mysqldump|mysqladmin|mariadb)\b[^\n]*?\s-p["']?([^\s"'-][^\s"']*)/g, valueOnly: true },
+    { kind: 'cli_password', label: 'Password', pattern: /--(?:password|passwd|pass|token|secret|api-key|apikey|access-token|auth-token)=["']?([^\s"']{3,})/gi, valueOnly: true },
+    { kind: 'cli_password', label: 'Password', pattern: /\bcurl\b[^\n]*?\s(?:-u|--user)[ \t]*["']?[^\s:"']*:([^\s"']+)/g, valueOnly: true },
+    // sshpass's own options only, so a later `ssh -p 2222` is left alone.
+    { kind: 'cli_password', label: 'Password', pattern: /\bsshpass(?:\s+-[fdP][ \t]*\S+|\s+-[evhV])*\s+-p[ \t]*["']?([^\s"']+)/g, valueOnly: true },
     // ---- Network-device secrets (show configuration / show running-config output) ----
     // crypt-style hashes and encrypted secrets: Junos $9$ and $1$/$5$/$6$,
     // Cisco type 5/8/9, EOS sha512 — whole token is the secret.
@@ -105,6 +145,7 @@ const PATTERNS: PatternDef[] = [
         valueOnly: true,
     },
     { kind: 'device_password', label: 'Device password', pattern: /\bneighbor\s+\S+\s+password\s+(?:\d\s+)?(\S+)/gi, valueOnly: true },
+    { kind: 'device_password', label: 'Device password', pattern: /\bplain-text-password-value\s+"?([^\s";]+)/gi, valueOnly: true },
     { kind: 'snmp_community', label: 'SNMP community', pattern: /^[ \t]*snmp-server\s+community\s+(\S+)/gim, valueOnly: true },
     { kind: 'snmp_community', label: 'SNMP community', pattern: /\bset\s+snmp\s+community\s+"?([^\s"]+)/gi, valueOnly: true },
     { kind: 'snmp_community', label: 'SNMP community', pattern: /^[ \t]*community\s+"?([^\s";{]+)"?\s*\{/gim, valueOnly: true },
@@ -148,6 +189,14 @@ function kindToToken (kind: SecretKind): string {
         case 'aaa_key': return 'AAA_KEY'
         case 'pre_shared_key': return 'PRE_SHARED_KEY'
         case 'auth_header': return 'AUTH_TOKEN'
+        case 'gitlab_token': return 'GITLAB_TOKEN'
+        case 'npm_token': return 'NPM_TOKEN'
+        case 'huggingface_token': return 'HUGGINGFACE_TOKEN'
+        case 'sendgrid_key': return 'SENDGRID_KEY'
+        case 'azure_key': return 'AZURE_KEY'
+        case 'kube_credential': return 'KUBE_CREDENTIAL'
+        case 'docker_auth': return 'DOCKER_AUTH'
+        case 'cli_password': return 'PASSWORD'
     }
 }
 

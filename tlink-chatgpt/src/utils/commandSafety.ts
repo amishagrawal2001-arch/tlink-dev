@@ -16,9 +16,10 @@ const DISRUPTIVE_WORDS = /\b(reboot|reload|shutdown|poweroff|power-off|halt|zero
 const REQUEST_STATE_CHANGE = /^request\s+(system|chassis|pfe|shell|vmhost|routing-engine|virtual-chassis)\b/
 
 // Read-only output filters across Junos, IOS/IOS-XE/XR, NX-OS, EOS and Linux shells.
+// Not `ex`: in a shell that is vim's line editor, which runs `+cmd` and `!cmd`.
 const SAFE_PIPE_FILTERS = new Set([
     'match', 'except', 'count', 'no-more', 'display', 'last', 'trim', 'find', 'hold', 'resolve', 'compare', 'refresh',
-    'include', 'exclude', 'begin', 'section', 'i', 'in', 'inc', 'incl', 'e', 'ex', 'exc', 'excl', 'b', 'be', 'beg', 's', 'sec',
+    'include', 'exclude', 'begin', 'section', 'i', 'in', 'inc', 'incl', 'e', 'exc', 'excl', 'b', 'be', 'beg', 's', 'sec',
     'json', 'xml', 'nz', 'grep', 'egrep', 'fgrep', 'head', 'tail', 'wc',
 ])
 
@@ -28,7 +29,23 @@ const WRITING_PIPE_TARGETS = new Set([
     'ftp', 'tftp', 'scp', 'python', 'python3', 'perl', 'ruby', 'xargs', 'awk', 'sed', 'dd',
 ])
 
-const IP_WRITE_WORDS = new Set(['add', 'del', 'delete', 'set', 'flush', 'change', 'replace', 'append', 'prepend', 'exec', 'save', 'restore'])
+// Filters that read a pipe and take only options there; any other argument is a file to read.
+const OPTION_ONLY_FILTERS = new Set(['head', 'tail', 'wc'])
+const GREP_FILTERS = new Set(['grep', 'egrep', 'fgrep'])
+// Options of head/tail/wc whose value is the next word.
+const FILTER_VALUE_OPTIONS = new Set(['-n', '-c', '--lines', '--bytes'])
+// `find` predicates that run programs, delete, or write files.
+const FIND_ACTIONS = new Set(['-exec', '-execdir', '-ok', '-okdir', '-delete', '-fprint', '-fprint0', '-fprintf', '-fls'])
+// grep short options that take a value, and the ones that read other files.
+const GREP_VALUE_SHORT = new Set(['A', 'B', 'C', 'e', 'm'])
+const GREP_FILE_SHORT = new Set(['r', 'R', 'd', 'D', 'f'])
+const GREP_FILE_LONG = ['file', 'recursive', 'dereference-recursive', 'include', 'exclude', 'exclude-from', 'exclude-dir', 'directories', 'devices']
+const GREP_VALUE_LONG = new Set(['regexp', 'max-count', 'after-context', 'before-context', 'context', 'label', 'binary-files'])
+
+const IP_READ_VERBS = new Set(['show', 'list', 'lst', 'ls', 'sh', 'get'])
+const IP_WRITE_VERBS = ['add', 'del', 'delete', 'deleteall', 'set', 'flush', 'change', 'chg', 'replace', 'append', 'prepend', 'exec', 'save', 'restore', 'test', 'attach', 'detach']
+// Objects whose first word names a sub-object: `ip xfrm state list`.
+const IP_SUB_OBJECTS = new Set(['xfrm', 'mptcp', 'ioam'])
 
 const ETHTOOL_READ_FLAGS = new Set([
     '-i', '-S', '-k', '-a', '-c', '-g', '-l', '-m', '-d', '-e', '-T', '-n', '-x', '-P', '-h',
@@ -38,19 +55,90 @@ const ETHTOOL_READ_FLAGS = new Set([
     '--json', '--help', '--version',
 ])
 
-const DMESG_WRITE_FLAGS = new Set(['-c', '-C', '--clear', '-D', '--console-off', '-E', '--console-on', '-n', '--console-level'])
+// dmesg short options that clear the ring buffer or change console logging,
+// that read a file, and that take a value.
+const DMESG_WRITE_SHORT = new Set(['c', 'C', 'D', 'E', 'n'])
+const DMESG_FILE_SHORT = new Set(['F', 'K'])
+const DMESG_VALUE_SHORT = new Set(['f', 'l', 's'])
+const DMESG_WRITE_LONG = ['--clear', '--read-clear', '--console-off', '--console-on', '--console-level']
+const DMESG_FILE_LONG = ['--file', '--kmsg-file']
+
+// Listing flags (Linux net-tools, BSD/macOS); others such as `-arp` or
+// `-promisc` change the interface.
+const IFCONFIG_READ_FLAGS = new Set(['-a', '-s', '-v', '-l', '-u', '-d', '-L', '-m', '-C'])
 
 const FILE_READERS = new Set(['cat', 'less', 'more', 'head', 'tail', 'strings', 'xxd', 'od', 'grep', 'ls'])
-const SENSITIVE_PATH = /\/etc\/(shadow|gshadow|sudoers)\b|\.ssh\/|\bid_(rsa|dsa|ecdsa|ed25519)\b|\.(pem|key)\b/
+const SENSITIVE_PATH = new RegExp([
+    String.raw`\/etc\/(?:shadow|gshadow|sudoers|master\.passwd)\b`,
+    String.raw`\/etc\/ssh\/ssh_host_\w*key\b`,
+    String.raw`\bid_(?:rsa|dsa|ecdsa|ed25519)\b`,
+    String.raw`\.(?:pem|key|p12|pfx|jks|keystore|kdbx)\b`,
+    // ~/.ssh, ~/.aws/credentials, ~/.kube/config, ~/.docker/config.json, ~/.netrc, …
+    String.raw`(?:^|\/)\.(?:ssh|aws|kube|docker|gnupg|azure|netrc|git-credentials|pgpass|my\.cnf|npmrc|pypirc|vault-token|env)\b`,
+    String.raw`(?:^|\/)\.config\/(?:gh|gcloud|hub)\b`,
+    String.raw`(?:^|\/)\.\w*_history\b`,
+    String.raw`\/proc\/[^/]+\/environ\b`,
+].join('|'))
+
+// `cli -c '<junos command>'` from a Junos/evo shell, in a form whose quoted
+// text reaches the CLI unchanged: one single-quoted string, or a double-quoted
+// one without `"`, `\`, `$`, backticks or `!`, and nothing after it.
+const CLI_WRAPPED = /^cli\s+-c\s+('[^']*'|"[^"\\$`!]*")$/i
+
+// Typed into a terminal, a C0 control character is a keystroke: Ctrl-U
+// erases what was typed before it, so only the text after it runs. DEL and
+// C1 controls act the same in some terminals. Bidi controls and zero-width
+// characters make the command display differently from what is sent.
+const HIDDEN_CHARACTER = /[\u0000-\u0009\u000b\u000c\u000e-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b-\u200f\u202a-\u202e\u2028\u2029\u2060-\u2064\u2066-\u2069\ufeff]/u
+// Spaces a shell doesn't split words on, though the checks below would.
+const UNUSUAL_SPACE = /[\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]/u
+const BIDI_CHARACTER = /[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/u
 
 export const RISK_ORDER: Record<CommandRisk, number> = { low: 0, medium: 1, high: 2 }
 
 const high = (reason: string): CommandSafetyVerdict => ({ safe: false, risk: 'high', reason })
 const medium = (reason: string): CommandSafetyVerdict => ({ safe: false, risk: 'medium', reason })
 
+function codePointLabel (ch: string): string {
+    const code = ch.codePointAt(0) ?? 0
+    const hex = `U+${code.toString(16).toUpperCase().padStart(4, '0')}`
+    if (code === 0x09) {
+        return `${hex}, Tab`
+    }
+    if (code === 0x1b) {
+        return `${hex}, Esc`
+    }
+    return code < 0x20 ? `${hex}, Ctrl-${String.fromCharCode(code + 0x40)}` : hex
+}
+
+/** Characters a terminal acts on, or that hide part of the command, outside plain line breaks. */
+function checkHiddenCharacters (command: string): CommandSafetyVerdict | null {
+    const hidden = HIDDEN_CHARACTER.exec(command)?.[0]
+    if (hidden !== undefined) {
+        const label = codePointLabel(hidden)
+        if (BIDI_CHARACTER.test(hidden)) {
+            return high(`Contains an invisible text-direction character (${label}): what is shown is not what would run`)
+        }
+        const code = hidden.codePointAt(0) ?? 0
+        if (code < 0x20 || (code >= 0x7f && code <= 0x9f)) {
+            return high(`Contains a control character (${label}) that the terminal would act on as a keystroke`)
+        }
+        return high(`Contains an invisible character (${label})`)
+    }
+    const space = UNUSUAL_SPACE.exec(command)?.[0]
+    if (space !== undefined) {
+        return medium(`Contains an unusual space character (${codePointLabel(space)}); use plain spaces`)
+    }
+    return null
+}
+
 interface QuoteScan {
     /** Text with quoted segments removed (quotes themselves kept). */
     outside: string
+    /** Text outside any quotes, escaped characters dropped. */
+    unquoted: string
+    /** Text the shell expands: outside single quotes, escaped characters dropped. */
+    expandable: string
     /** Pipe-separated stages, split only on `|` outside quotes. */
     stages: string[]
     balanced: boolean
@@ -58,6 +146,8 @@ interface QuoteScan {
 
 function scanQuotes (line: string): QuoteScan {
     let outside = ''
+    let unquoted = ''
+    let expandable = ''
     let stage = ''
     const stages: string[] = []
     let quote: '"' | '\'' | null = null
@@ -75,6 +165,8 @@ function scanQuotes (line: string): QuoteScan {
             if (ch === quote) {
                 quote = null
                 outside += ch
+            } else if (quote === '"') {
+                expandable += ch
             }
             stage += ch
             continue
@@ -85,6 +177,8 @@ function scanQuotes (line: string): QuoteScan {
             stage += ch
             continue
         }
+        unquoted += ch
+        expandable += ch
         if (ch === '|') {
             stages.push(stage)
             stage = ''
@@ -95,7 +189,68 @@ function scanQuotes (line: string): QuoteScan {
         stage += ch
     }
     stages.push(stage)
-    return { outside, stages: stages.map(s => s.trim()), balanced: quote === null }
+    return { outside, unquoted, expandable, stages: stages.map(s => s.trim()), balanced: quote === null }
+}
+
+/** The words a shell passes to the program: quotes removed, escapes resolved. */
+function shellWords (text: string): string[] {
+    const words: string[] = []
+    let word = ''
+    let inWord = false
+    let quote: '"' | '\'' | null = null
+    for (let i = 0; i < text.length; i++) {
+        const ch = text[i]
+        if (quote) {
+            if (ch === quote) {
+                quote = null
+            } else if (ch === '\\' && quote === '"' && i + 1 < text.length && '"\\$`'.includes(text[i + 1])) {
+                word += text[i + 1]
+                i++
+            } else {
+                word += ch
+            }
+        } else if (ch === '\\' && i + 1 < text.length) {
+            word += text[i + 1]
+            inWord = true
+            i++
+        } else if (ch === '"' || ch === '\'') {
+            quote = ch
+            inWord = true
+        } else if (/\s/.test(ch)) {
+            if (inWord) {
+                words.push(word)
+                word = ''
+                inWord = false
+            }
+        } else {
+            word += ch
+            inWord = true
+        }
+    }
+    if (inWord) {
+        words.push(word)
+    }
+    return words
+}
+
+/** `/a//b/./c/../d` → `/a/b/d`, so a path can't dodge SENSITIVE_PATH. */
+function normalizePath (word: string): string {
+    const parts: string[] = []
+    for (const part of word.split('/')) {
+        if (part === '' || part === '.') {
+            continue
+        }
+        if (part === '..' && parts.length && parts[parts.length - 1] !== '..') {
+            parts.pop()
+            continue
+        }
+        parts.push(part)
+    }
+    return (word.startsWith('/') ? '/' : '') + parts.join('/')
+}
+
+function mentionsSensitivePath (words: string[]): boolean {
+    return words.some(word => SENSITIVE_PATH.test(word) || SENSITIVE_PATH.test(normalizePath(word)))
 }
 
 /** Case-insensitive prefix match on whole words: `ip` matches `ip link` but not `ipmitool`. */
@@ -107,14 +262,209 @@ export function matchesAllowedPrefix (command: string, prefixes: string[]): bool
         .some(p => normalized === p || normalized.startsWith(`${p} `))
 }
 
-function checkLinuxWriteForms (tokens: string[]): CommandSafetyVerdict | null {
-    const [head, ...rest] = tokens
-    const name = head.toLowerCase()
-    if (name === 'ip' && rest.some(t => IP_WRITE_WORDS.has(t.toLowerCase()))) {
-        return high('`ip` with a write action (add/del/set/flush/exec…) changes the system')
+/**
+ * The prefixes both lists allow: where one entry extends the other
+ * (`show` and `show interfaces`), the longer one.
+ */
+export function intersectAllowlists (first: string[], second: string[]): string[] {
+    const normalize = (list: string[]): string[] => list.map(p => p.trim().replace(/\s+/g, ' ').toLowerCase()).filter(Boolean)
+    const others = normalize(second)
+    const result = new Set<string>()
+    for (const prefix of normalize(first)) {
+        for (const other of others) {
+            if (prefix === other || prefix.startsWith(`${other} `)) {
+                result.add(prefix)
+            } else if (other.startsWith(`${prefix} `)) {
+                result.add(other)
+            }
+        }
     }
-    if (name === 'ifconfig' && rest.filter(t => !t.startsWith('-')).length > 1) {
-        return high('`ifconfig` with parameters changes interface settings')
+    return [...result]
+}
+
+/** The first file argument of a head/tail/wc filter, if any. */
+function filterFileArgument (args: string[]): string | null {
+    for (let i = 0; i < args.length; i++) {
+        const arg = args[i]
+        if (arg === '--') {
+            return i + 1 < args.length ? args[i + 1] : null
+        }
+        if (arg.startsWith('--files0')) {
+            // wc --files0-from=FILE reads the names of files to count.
+            return arg
+        }
+        if (FILTER_VALUE_OPTIONS.has(arg)) {
+            i++
+        } else if (!arg.startsWith('-') || arg === '-') {
+            return arg === '-' ? null : arg
+        }
+    }
+    return null
+}
+
+/** grep as a pipe filter: options and one pattern, nothing that reads files. */
+function checkGrepFilter (verb: string, args: string[]): CommandSafetyVerdict | null {
+    const fileOption = (option: string): CommandSafetyVerdict => medium(`\`${verb} ${option}\` reads files; as a pipe filter it may only search the output`)
+    let pattern = false
+    let operands = false
+    for (let i = 0; i < args.length; i++) {
+        const arg = args[i]
+        if (operands || !arg.startsWith('-') || arg === '-') {
+            if (pattern) {
+                return medium(`\`${verb}\` with a file argument (${arg}) reads that file; as a pipe filter it takes only a pattern`)
+            }
+            pattern = true
+        } else if (arg === '--') {
+            operands = true
+        } else if (arg.startsWith('--')) {
+            const [name] = arg.slice(2).split('=')
+            if (GREP_FILE_LONG.some(option => option.startsWith(name))) {
+                return fileOption(arg)
+            }
+            if (GREP_VALUE_LONG.has(name) && !arg.includes('=')) {
+                i++
+            }
+            pattern ||= name === 'regexp'
+        } else {
+            for (let j = 1; j < arg.length; j++) {
+                if (GREP_FILE_SHORT.has(arg[j])) {
+                    return fileOption(arg)
+                }
+                if (GREP_VALUE_SHORT.has(arg[j])) {
+                    pattern ||= arg[j] === 'e'
+                    if (j === arg.length - 1) {
+                        i++
+                    }
+                    break
+                }
+            }
+        }
+    }
+    return null
+}
+
+/**
+ * Arguments a read-only pipe filter may take. Several filter names are also
+ * programs in a Linux or macOS shell (`find`, `head`, `grep`, `last`,
+ * ImageMagick `display`/`compare`, npm `json`), where other arguments read
+ * files, write them or run commands.
+ */
+function checkFilterArguments (words: string[]): CommandSafetyVerdict | null {
+    const verb = words[0].toLowerCase()
+    const args = words.slice(1)
+    if (verb === 'find') {
+        const action = args.find(arg => FIND_ACTIONS.has(arg))
+        if (action) {
+            return high(`\`find ${action}\` runs programs or changes files`)
+        }
+        if (args.length !== 1 || args[0].startsWith('-')) {
+            return medium('`| find` takes one pattern and nothing else')
+        }
+        return null
+    }
+    if (OPTION_ONLY_FILTERS.has(verb)) {
+        const file = filterFileArgument(args)
+        return file === null ? null : medium(`\`${verb}\` with a file argument (${file}) reads that file; as a pipe filter it takes only options`)
+    }
+    if (GREP_FILTERS.has(verb)) {
+        return checkGrepFilter(verb, args)
+    }
+    const option = args.find(arg => /^[-+]./.test(arg))
+    if (option) {
+        return medium(`\`${verb} ${option}\`: output filters take no options`)
+    }
+    if (verb === 'compare' && args.length > 2) {
+        return medium('`| compare` takes `rollback <n>` or one file')
+    }
+    return null
+}
+
+/** iproute2: low only for `ip [options] <object> [show|list|get …]`. */
+function checkIp (args: string[]): CommandSafetyVerdict | null {
+    // iproute2 accepts any prefix of an option name: `-b` is -batch, `-fo` -force.
+    const abbreviates = (option: string, full: string, minLength: number): boolean => option.length >= minLength && full.startsWith(option)
+    let i = 0
+    while (i < args.length && args[i].startsWith('-')) {
+        const option = args[i].replace(/^--/, '-')
+        if (abbreviates(option, '-batch', 2) || abbreviates(option, '-force', 3)) {
+            return high('`ip -batch` runs `ip` commands from a file')
+        }
+        const takesValue = abbreviates(option, '-family', 2) || abbreviates(option, '-netns', 2)
+            || abbreviates(option, '-loops', 2) || abbreviates(option, '-rcvbuf', 3)
+        i += takesValue ? 2 : 1
+    }
+    if (i >= args.length) {
+        return null
+    }
+    const object = args[i].toLowerCase()
+    let verbAt = i + 1
+    if (IP_SUB_OBJECTS.has(object)) {
+        verbAt++
+    }
+    if (verbAt >= args.length) {
+        return null
+    }
+    const verb = args[verbAt].toLowerCase()
+    if (object.length >= 2 && 'monitor'.startsWith(object)) {
+        return args.slice(i + 1).some(arg => arg.toLowerCase() === 'file') ? medium('`ip monitor file` reads a file') : null
+    }
+    if (IP_READ_VERBS.has(verb)) {
+        return null
+    }
+    // A prefix of a write verb is that verb: `ip link s` is `ip link set`.
+    if (IP_WRITE_VERBS.some(write => write.startsWith(verb))) {
+        return high(`\`ip ${object} ${verb}\` changes the system (only show, list and get are read-only)`)
+    }
+    return medium(`\`ip ${object} ${verb}\`: only show, list and get are known to be read-only`)
+}
+
+function checkDmesg (args: string[]): CommandSafetyVerdict | null {
+    const clears = (option: string): CommandSafetyVerdict => high(`\`dmesg ${option}\` clears the kernel log or changes console logging`)
+    const readsFile = (option: string): CommandSafetyVerdict => medium(`\`dmesg ${option}\` reads a file`)
+    for (let i = 0; i < args.length; i++) {
+        const arg = args[i]
+        if (arg.startsWith('--')) {
+            // getopt accepts an unambiguous prefix: `--cl` is --clear.
+            const [name] = arg.split('=')
+            if (name.length >= 4 && DMESG_WRITE_LONG.some(option => option.startsWith(name))) {
+                return clears(arg)
+            }
+            if (name.length >= 4 && DMESG_FILE_LONG.some(option => option.startsWith(name))) {
+                return readsFile(arg)
+            }
+        } else if (arg.startsWith('-')) {
+            // A cluster such as -cT: each letter is an option until one takes a value.
+            for (let j = 1; j < arg.length; j++) {
+                if (DMESG_WRITE_SHORT.has(arg[j])) {
+                    return clears(arg)
+                }
+                if (DMESG_FILE_SHORT.has(arg[j])) {
+                    return readsFile(arg)
+                }
+                if (DMESG_VALUE_SHORT.has(arg[j])) {
+                    if (j === arg.length - 1) {
+                        i++
+                    }
+                    break
+                }
+            }
+        }
+    }
+    return null
+}
+
+/** Write forms of the Linux tools on the shell-based allowlists. */
+function checkLinuxWriteForms (words: string[]): CommandSafetyVerdict | null {
+    const [head, ...rest] = words
+    const name = head.toLowerCase()
+    if (name === 'ip') {
+        return checkIp(rest)
+    }
+    if (name === 'ifconfig') {
+        const option = rest.find(t => t.startsWith('-') && !IFCONFIG_READ_FLAGS.has(t))
+        if (option !== undefined || rest.filter(t => !t.startsWith('-')).length > 1) {
+            return high('`ifconfig` with parameters changes interface settings')
+        }
     }
     if (name === 'ethtool') {
         const writeFlag = rest.find(t => t.startsWith('-') && !ETHTOOL_READ_FLAGS.has(t) && !t.startsWith('--show-'))
@@ -122,20 +472,32 @@ function checkLinuxWriteForms (tokens: string[]): CommandSafetyVerdict | null {
             return high(`\`ethtool ${writeFlag}\` changes NIC settings`)
         }
     }
-    if (name === 'dmesg' && rest.some(t => DMESG_WRITE_FLAGS.has(t))) {
-        return high('`dmesg` with a clear/console flag changes kernel log state')
+    if (name === 'dmesg') {
+        return checkDmesg(rest)
     }
-    if (FILE_READERS.has(name) && rest.some(t => SENSITIVE_PATH.test(t))) {
-        return medium('Reads a file that may contain secrets')
+    return null
+}
+
+/** Reads of secret files, or file names a shell would expand to one. */
+function checkFileReads (stages: string[][]): CommandSafetyVerdict | null {
+    for (const words of stages) {
+        const name = words[0].toLowerCase()
+        if (mentionsSensitivePath(words)) {
+            return medium(FILE_READERS.has(name) ? 'Reads a file that may contain secrets' : 'Names a file that may contain secrets')
+        }
+        if (FILE_READERS.has(name) && name !== 'grep' && words.slice(1).some(word => /[*?[{]/.test(word))) {
+            return medium(`\`${name}\` with a wildcard or {…} in a file name can reach a file that holds secrets`)
+        }
     }
     return null
 }
 
 function checkLine (line: string, allowedPrefixes: string[]): CommandSafetyVerdict {
-    // `cli -c "<junos command>"` from a Junos/evo shell: judge the inner command.
-    const cliWrapped = /^cli\s+-c\s+(["'])(.*)\1$/i.exec(line)
+    // `cli -c '<junos command>'` from a Junos/evo shell: the wrapper passes
+    // the quoted text through unchanged, so judge that text as a command.
+    const cliWrapped = CLI_WRAPPED.exec(line)
     if (cliWrapped) {
-        return checkLine(cliWrapped[2].trim(), allowedPrefixes)
+        return checkLine(cliWrapped[1].slice(1, -1).trim(), allowedPrefixes)
     }
 
     // The shell expands $( ), ${ } and backticks even inside double quotes.
@@ -153,22 +515,39 @@ function checkLine (line: string, allowedPrefixes: string[]): CommandSafetyVerdi
     if (/[<>]/.test(scan.outside)) {
         return high('Contains < or > (a redirect or an unfilled placeholder)')
     }
+    // zsh runs code from glob qualifiers on any word: `/tmp(e:'cmd':)`.
+    if (/[()]/.test(scan.unquoted)) {
+        return high('Contains ( or ) outside quotes, which a shell can use to run commands')
+    }
+    // Both spell out arguments the checks below can't see: `dmesg {-c,}` and
+    // `dmesg $'-\x63'` both run `dmesg -c`.
+    if (/[{}]/.test(scan.unquoted)) {
+        return high('Contains { or } outside quotes, which the shell expands into other arguments')
+    }
+    if (/\$['"]/.test(scan.outside)) {
+        return high('Contains $\'…\' quoting, which can spell out any text')
+    }
 
     const [first, ...filters] = scan.stages
     if (!first) {
         return medium('Empty command')
     }
-    for (const filter of filters) {
-        const verb = (filter.split(/\s+/)[0] ?? '').toLowerCase()
-        if (!verb) {
+    const stageWords = scan.stages.map(shellWords)
+    let filterVerdict: CommandSafetyVerdict | null = null
+    for (const [index, filter] of filters.entries()) {
+        const words = stageWords[index + 1]
+        if (!words.length) {
             return medium('Empty pipe stage')
         }
+        const verb = words[0].toLowerCase()
         if (WRITING_PIPE_TARGETS.has(verb)) {
             return high(`Pipes output into \`${verb}\`, which can write files, send data off-box, or run programs`)
         }
-        if (!SAFE_PIPE_FILTERS.has(verb)) {
-            return medium(`Unrecognised pipe filter \`${verb}\``)
+        const verdict = SAFE_PIPE_FILTERS.has(verb) ? checkFilterArguments(words) : medium(`Unrecognised pipe filter \`${filter.split(/\s+/)[0]}\``)
+        if (verdict?.risk === 'high') {
+            return verdict
         }
+        filterVerdict ??= verdict
     }
 
     const firstLower = first.replace(/\s+/g, ' ').toLowerCase()
@@ -185,9 +564,28 @@ function checkLine (line: string, allowedPrefixes: string[]): CommandSafetyVerdi
         return high('`request` command that changes system or hardware state')
     }
 
-    const linux = checkLinuxWriteForms(first.split(/\s+/))
+    const linux = checkLinuxWriteForms(stageWords[0])
+    if (linux?.risk === 'high') {
+        return linux
+    }
+    if (filterVerdict) {
+        return filterVerdict
+    }
     if (linux) {
         return linux
+    }
+    // `$GITHUB_TOKEN.evil.example` puts a secret into a DNS lookup; zsh
+    // also has `$=name`, `$~name`, `$^name`, `$+name` and `$#name`. A regex
+    // anchor (`match "down$"`) is left alone.
+    if (/\$[=~^+#]*[A-Za-z_{(]/.test(scan.expandable)) {
+        return medium('Uses a shell variable ($NAME), which can put a secret into the command')
+    }
+    if (/![^\s]/.test(scan.expandable)) {
+        return medium('Contains `!` history expansion, which can insert an earlier command')
+    }
+    const fileRead = checkFileReads(stageWords)
+    if (fileRead) {
+        return fileRead
     }
 
     if (!matchesAllowedPrefix(first, allowedPrefixes)) {
@@ -256,6 +654,10 @@ export function canAutoRunCommand (settings: AutoRunSettings): boolean {
  * confirmed.
  */
 export function checkCommandSafety (command: string, allowedPrefixes: string[]): CommandSafetyVerdict {
+    const hidden = checkHiddenCharacters(command)
+    if (hidden) {
+        return hidden
+    }
     const lines = command.split(/\r\n|\r|\n/).map(l => l.trim()).filter(Boolean)
     if (!lines.length) {
         return medium('Empty command')
