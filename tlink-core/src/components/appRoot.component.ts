@@ -25,6 +25,7 @@ import { AppService, BottomPanelRegistration, BottomPanelService, Command, Comma
 import { TabsService } from '../services/tabs.service'
 import { SessionSharingService } from '../services/sessionSharing.service'
 import { CodeEditorTabComponent } from './codeEditorTab.component'
+import { normalizeLeftDockGroups, savedLeftDockGroups } from '../leftDockGroups'
 import { TlinkLicenseService } from '../../../tlink-license-client/src/lib/tlink-license.service'
 
 type SplitDirection = 'r' | 'l' | 't' | 'b'
@@ -1209,21 +1210,12 @@ export class AppRootComponent implements OnInit {
     }
 
     private buildLeftDockGroups (): string[][] {
-        const groupsValue = this.config.store?.appearance?.leftDockGroups as string[][] | undefined
-        const legacyValue = this.config.store?.appearance?.leftDockGroup as string[] | undefined
-        // eslint-disable-next-line @typescript-eslint/init-declarations -- assigned on every branch below
-        let rawGroups: string[][]
-        if (Array.isArray(groupsValue) && groupsValue.length) {
-            rawGroups = groupsValue
-        } else if (Array.isArray(legacyValue) && legacyValue.length) {
-            rawGroups = [legacyValue]
-        } else {
-            rawGroups = [this.defaultLeftDockGroup]
-        }
-        if (this.isLegacyDefaultGroups(rawGroups)) {
-            rawGroups = [this.defaultLeftDockGroup]
-        }
-        return this.normalizeLeftDockGroups(rawGroups)
+        const appearance = this.config.store?.appearance
+        const raw = savedLeftDockGroups(
+            { groups: appearance?.leftDockGroups, flat: appearance?.leftDockGroup },
+            { group: this.defaultLeftDockGroup, legacyGroup: this.legacyDefaultLeftDockGroup },
+        )
+        return this.normalizeLeftDockGroups(raw)
     }
 
     private isLegacyDefaultOrder (order: string[]): boolean {
@@ -1231,17 +1223,6 @@ export class AppRootComponent implements OnInit {
             return false
         }
         return order.every((item, index) => item === this.legacyDefaultLeftDockOrder[index])
-    }
-
-    private isLegacyDefaultGroups (groups: string[][]): boolean {
-        if (groups.length !== 1) {
-            return false
-        }
-        const [group] = groups
-        if (!Array.isArray(group) || group.length !== this.legacyDefaultLeftDockGroup.length) {
-            return false
-        }
-        return group.every((item, index) => item === this.legacyDefaultLeftDockGroup[index])
     }
 
     private flattenLeftDockGroups (groups: string[][]): string[] {
@@ -1255,38 +1236,8 @@ export class AppRootComponent implements OnInit {
     }
 
     private normalizeLeftDockGroups (groups: string[][]): string[][] {
-        const known = new Set(this.defaultLeftDockOrder)
         const order = this.leftDockOrder.length ? this.leftDockOrder : this.defaultLeftDockOrder
-        const indexMap = new Map(order.map((id, idx) => [id, idx]))
-        const seen = new Set<string>()
-        const normalized: string[][] = []
-
-        for (const group of groups) {
-            if (!Array.isArray(group)) {
-                continue
-            }
-            const cleaned: string[] = []
-            for (const item of group) {
-                if (!known.has(item) || seen.has(item)) {
-                    continue
-                }
-                cleaned.push(item)
-                seen.add(item)
-            }
-            cleaned.sort((a, b) => (indexMap.get(a) ?? Number.MAX_SAFE_INTEGER) - (indexMap.get(b) ?? Number.MAX_SAFE_INTEGER))
-            // A single icon should not be treated as a group.
-            if (cleaned.length >= 2) {
-                normalized.push(cleaned)
-            }
-        }
-
-        normalized.sort((a, b) => {
-            const aMin = Math.min(...a.map(item => indexMap.get(item) ?? Number.MAX_SAFE_INTEGER))
-            const bMin = Math.min(...b.map(item => indexMap.get(item) ?? Number.MAX_SAFE_INTEGER))
-            return aMin - bMin
-        })
-
-        return normalized
+        return normalizeLeftDockGroups(groups, this.defaultLeftDockOrder, order)
     }
 
     private setLeftDockGroups (groups: string[][], save = true): void {

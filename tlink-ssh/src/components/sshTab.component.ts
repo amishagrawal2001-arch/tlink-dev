@@ -40,9 +40,6 @@ export class SSHTabComponent extends ConnectableTerminalTabComponent<SSHProfile>
     activeKIPrompt: KeyboardInteractivePrompt|null = null
     openingLogDir = false
     openingLogFile = false
-    aiAvailable = false
-    private aiSidebarService: any = null
-    private aiChatSessionService: any = null
     private suppressAutoReconnect = false
     private sftpAutostarted = false
     private initializationPromise: Promise<void>|null = null
@@ -115,81 +112,9 @@ export class SSHTabComponent extends ConnectableTerminalTabComponent<SSHProfile>
         this.sftpOnly = this.startInSFTP
         super.ngOnInit()
 
-        // Try to detect AI assistant plugin
-        try {
-            this.aiSidebarService = this.injector.get('AiSidebarService' as any, null)
-            this.aiChatSessionService = this.injector.get('ChatSessionService' as any, null)
-            this.aiAvailable = !!(this.aiSidebarService && this.aiChatSessionService)
-        } catch {
-            this.aiAvailable = false
-        }
-
-        // Monitor terminal output for error patterns
-        if (this.aiAvailable) {
-            this.setupErrorDetection()
-        }
-
         if (!this.session?.open) {
             void this.initializeSession()
         }
-    }
-
-    askAI (): void {
-        if (!this.aiSidebarService || !this.aiChatSessionService) {
-            return
-        }
-        const selection = this.frontend?.getSelection() ?? ''
-        const lastLines = selection.trim() || 'No text selected. Please select terminal output first.'
-        const host = this.profile.options.host.trim()
-        if (lastLines) {
-            this.aiSidebarService.show()
-            this.aiChatSessionService.sendMessage(
-                `Analyze this SSH terminal output from ${host}:\n\`\`\`\n${lastLines}\n\`\`\``,
-            )
-        } else {
-            this.aiSidebarService.toggle()
-        }
-    }
-
-    private setupErrorDetection (): void {
-        const errorPatterns = [
-            /command not found/i,
-            /permission denied/i,
-            /no such file or directory/i,
-            /connection refused/i,
-            /traceback \(most recent/i,
-            /fatal:/i,
-            /segmentation fault/i,
-        ]
-        let lastErrorTime = 0
-        let outputSub: any = null
-
-        this.subscribeUntilDestroyed(this.sessionChanged$, () => {
-            outputSub?.unsubscribe()
-            outputSub = null
-            if (!this.session) {
-                return
-            }
-            outputSub = this.session.output$.subscribe(data => {
-                const text = String(data)
-                const now = Date.now()
-                if (now - lastErrorTime < 10000) {
-                    return
-                }
-                for (const pattern of errorPatterns) {
-                    if (pattern.test(text)) {
-                        lastErrorTime = now
-                        this.sshNotifications.actionable(
-                            'Error detected in terminal output',
-                            'Click to ask AI',
-                            () => this.askAI(),
-                            8000,
-                        )
-                        break
-                    }
-                }
-            })
-        })
     }
 
     async openSessionLogDirectory (): Promise<void> {

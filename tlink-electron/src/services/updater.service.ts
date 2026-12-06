@@ -5,9 +5,12 @@ import { BehaviorSubject } from 'rxjs'
 import { Logger, LogService, ConfigService, UpdaterService, PlatformService, TranslateService } from 'tlink-core'
 import { ElectronService } from '../services/electron.service'
 
-// Releases are published on this repo's GitHub Releases. Builds carry no
-// electron-updater feed (CI publishes to it only when KEYGEN_TOKEN is set),
-// so this check is what finds updates; electron-updater is still tried first.
+// Releases are published on this repo's GitHub Releases. Windows and Linux
+// AppImage builds carry an electron-updater feed on them (scripts/
+// update-feed.mjs): updates download in the background and install on quit.
+// Elsewhere (macOS needs a signed app; deb/rpm/portable can't replace
+// themselves), or when that feed fails, this check finds the newer release
+// and Update opens its page.
 const LATEST_RELEASE_URL = 'https://api.github.com/repos/amishagrawal2001-arch/tlink-dev/releases/latest'
 const RELEASES_PAGE_URL = 'https://github.com/amishagrawal2001-arch/tlink-dev/releases/latest'
 
@@ -32,6 +35,17 @@ export function isNewerVersion (latest: string, current: string): boolean {
         }
     }
     return b.prerelease && !a.prerelease
+}
+
+/**
+ * Whether electron-updater can replace this install: not a Windows portable
+ * build, and on Linux only an AppImage (APPIMAGE is set when one runs).
+ */
+export function canSelfUpdate (platform: string, env: Record<string, string | undefined>): boolean {
+    if (env.PORTABLE_EXECUTABLE_FILE) {
+        return false
+    }
+    return platform !== 'linux' || !!env.APPIMAGE
 }
 
 @Injectable()
@@ -59,7 +73,7 @@ export class ElectronUpdaterService extends UpdaterService {
         this.logger = log.create('updater')
 
         // The app checks at launch and every 12 hours (AppRootComponent).
-        if (process.platform === 'linux' || process.env.PORTABLE_EXECUTABLE_FILE) {
+        if (!canSelfUpdate(process.platform, process.env)) {
             this.electronUpdaterAvailable = false
         } else {
             this.listenToElectronUpdater()

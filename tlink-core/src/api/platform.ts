@@ -186,6 +186,7 @@ export abstract class PlatformService {
 
         // Electron drag/drop exposes absolute paths on dataTransfer.files, which we
         // need later for file operations (rename/delete on disk).
+        // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- defensive: not every drag carries files
         const directFiles = Array.from(event.dataTransfer.files ?? [])
         if (directFiles.length) {
             for (const file of directFiles) {
@@ -243,6 +244,20 @@ export abstract class PlatformService {
     }
 
     getConfigPath (): string|null {
+        return null
+    }
+
+    /**
+     * Encrypts `plain` for storage on this computer (base64), or null where
+     * that isn't available. Synchronous, so code that reads and writes its
+     * files synchronously can use it. See `secrets.ts` for the stored format.
+     */
+    encryptSecretData (plain: string): string|null {
+        return null
+    }
+
+    /** Decrypts what `encryptSecretData` returned, or null when it can't (another computer, keychain refused). */
+    decryptSecretData (data: string): string|null {
         return null
     }
 

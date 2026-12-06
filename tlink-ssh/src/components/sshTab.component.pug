@@ -66,14 +66,6 @@ terminal-toolbar([tab]='this')
     )
         i.fas.fa-bolt
 
-    button.btn.btn-sm.btn-link(
-        *ngIf='aiAvailable && session && session.open',
-        (click)='askAI()',
-        [ngbTooltip]='"Ask AI"|translate',
-        container='body'
-    )
-        i.fas.fa-robot
-
     //- Help dialog — searchable quick-reference. Always available
     //- (whether the session is open or not — the docs are equally
     //- relevant when troubleshooting a failed connect).

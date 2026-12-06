@@ -8,6 +8,7 @@ import * as url from 'url'
 import * as vars from './vars.mjs'
 import { getArtifactSuffix, getExtraResources, isOllamaBundleEnabled } from './bundle-ollama.mjs'
 import { ensureBuiltinPlugins } from './ensure-builtin-plugins.mjs'
+import { updateFeed } from './update-feed.mjs'
 
 const __dirname = url.fileURLToPath(new URL('.', import.meta.url))
 
@@ -83,13 +84,14 @@ builder({
         linux: {
             artifactName: `tlink-Nexterm-\${version}-linux-\${arch}${artifactSuffix}.\${ext}`,
         },
-        publish: process.env.KEYGEN_TOKEN ? [
-            vars.keygenConfig,
-            {
-                provider: 'github',
-                channel: `latest-${process.env.ARCH}`,
-            },
-        ] : undefined,
+        // The update feed installed apps check (see update-feed.mjs).
+        publish: updateFeed({
+            platform: 'linux',
+            arch: process.env.ARCH ?? process.arch,
+            ollama: bundleOllama,
+            keygenConfig: vars.keygenConfig,
+            keygenToken: process.env.KEYGEN_TOKEN,
+        }),
     },
     publish: (process.env.KEYGEN_TOKEN && isTag) ? 'always' : 'never',
 }).catch(e => {
