@@ -8,6 +8,20 @@
     select.form-control { color: var(--theme-fg); }
     label { color: var(--theme-fg); }
 
+    // telegraf.conf snippet on the InfluxDB tab.
+    .telegraf-snippet {
+        background: var(--theme-bg-more);
+        border: 1px solid var(--theme-bg-less);
+        border-radius: 6px;
+        padding: 8px 12px;
+        margin: 4px 0;
+        font-size: 12px;
+        color: var(--theme-fg);
+        white-space: pre;
+        overflow-x: auto;
+        user-select: text;
+    }
+
     // Retention status strip — mirrors the gNMI profile settings
     // retention block so the two UIs read identically.
     .retention-status {

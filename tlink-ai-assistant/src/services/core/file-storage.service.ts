@@ -1,6 +1,7 @@
-import { Injectable } from '@angular/core';
+import { Injectable, Optional } from '@angular/core';
+import { PlatformService } from 'tlink-core';
 import { LoggerService } from './logger.service';
-import { isPlainDataFileName, migrateLegacyDataFiles } from '../../utils/data-dir-migration.utils';
+import { copySharedDataFiles, isPlainDataFileName, migrateLegacyDataFiles } from '../../utils/data-dir-migration.utils';
 
 /**
  * 数据存储位置配置
@@ -30,15 +31,43 @@ export class FileStorageService {
     /** 数据目录是否已初始化 */
     private initialized = false;
 
-    constructor(private logger: LoggerService) {
-        // The plugin's own folder. This used to be the bare home folder
-        // (%APPDATA% on Windows), which put config.json etc. next to the
-        // user's files and let "Clear all data" delete every .json there.
+    constructor(
+        private logger: LoggerService,
+        @Optional() private platform?: PlatformService,
+    ) {
+        // This app's own folder, next to its config. It was the bare home
+        // folder (%APPDATA% on Windows), then one folder shared by every copy
+        // of the app, so a development build used the installed app's data.
         this.DATA_DIR = this.getPluginDataDirectory();
         this.ensureDataDir();
         // Runs before any other service loads its data (they all inject this one).
+        this.copyFromSharedFolder();
         this.migrateLegacyFiles();
         this.logger.info('FileStorageService initialized', { dataDir: this.DATA_DIR });
+    }
+
+    /** First start with a per-app folder: take over the shared folder's files (see copySharedDataFiles). */
+    private copyFromSharedFolder(): void {
+        try {
+            const fs = (window as any).require?.('fs') || (global as any).fs;
+            if (!fs?.copyFileSync) {
+                return;
+            }
+            const result = copySharedDataFiles(
+                this.getSharedDataDirectory(),
+                this.DATA_DIR,
+                fs,
+                (...parts: string[]) => this.joinPath(...parts),
+            );
+            if (result.moved.length) {
+                this.logger.info('Copied AI Assistant data from the shared folder', { files: result.moved, to: this.DATA_DIR });
+            }
+            if (result.skipped.length) {
+                this.logger.warn('Did not copy some files from the shared folder', { skipped: result.skipped });
+            }
+        } catch (error) {
+            this.logger.error('Failed to copy AI Assistant data from the shared folder', { error });
+        }
     }
 
     /** Move files written to the old location (see data-dir-migration.utils). */
@@ -102,10 +131,24 @@ export class FileStorageService {
     }
 
     /**
-     * Get plugin data directory
-     * Format: {APPDATA}/tlink/plugins/tlink-ai-assistant/data
+     * This app's data folder: `ai-assistant` next to its config file (e.g.
+     * ~/Library/Application Support/NexTerm/ai-assistant, or NexTerm-dev for a
+     * development build), like AI Chat's `ai-chat`. Without a config path
+     * (tests), the shared folder.
      */
     getPluginDataDirectory(): string {
+        const configPath = this.platform?.getConfigPath?.() ?? null;
+        const configDir = configPath
+            ? configPath.replace(/\\/g, '/').replace(/\/[^/]*$/, '')
+            : process.env.TLINK_CONFIG_DIRECTORY;
+        if (configDir) {
+            return this.joinPath(configDir, 'ai-assistant');
+        }
+        return this.getSharedDataDirectory();
+    }
+
+    /** The folder every copy of the app shared before: {APPDATA or HOME}/tlink/plugins/tlink-ai-assistant/data. */
+    private getSharedDataDirectory(): string {
         const baseDir = process.env.APPDATA ||
                        process.env.HOME ||
                        process.cwd();

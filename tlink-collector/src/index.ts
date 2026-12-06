@@ -7,6 +7,8 @@ import TlinkCoreModule, { ConfigProvider, ProfileProvider, TabRecoveryProvider }
 import { CollectorConfigProvider } from './config'
 import { CollectorMockService } from './services/mock.service'
 import { PrometheusCollectorService } from './services/prometheus.service'
+import { InfluxCollectorService } from './services/influx.service'
+import { SnmpCollectorService } from './services/snmp.service'
 import { CollectorValueFormatterService } from './services/valueFormatter.service'
 import { CollectorHistoryRetentionService } from './services/historyRetention.service'
 import { CollectorTelemetryBroker } from './services/telemetryBroker.service'
@@ -45,6 +47,8 @@ import { CollectorSessionTabComponent } from './components/collectorSessionTab.c
         { provide: TabRecoveryProvider, useClass: CollectorRecoveryProvider, multi: true },
         CollectorMockService,
         PrometheusCollectorService,
+        InfluxCollectorService,
+        SnmpCollectorService,
         CollectorProfilesService,
         CollectorValueFormatterService,
         CollectorHistoryRetentionService,
@@ -61,6 +65,8 @@ export default class CollectorModule { }
 
 export * from './api'
 export { CollectorMockService } from './services/mock.service'
+export { InfluxCollectorService } from './services/influx.service'
+export { SnmpCollectorService } from './services/snmp.service'
 export { CollectorTelemetryBroker } from './services/telemetryBroker.service'
 export { CollectorPathCatalogService } from './services/pathCatalog.service'
 export { CollectorProfilesService } from './profiles'

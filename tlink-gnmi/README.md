@@ -16,6 +16,7 @@ Subscribe to streaming telemetry from network devices — Arista, Cisco IOS-XR, 
 3. **Connect** → new "gNMI Session" tab opens.
 4. **Add a path.** Either type a gNMI path directly (`/interfaces/interface/state/counters`) or click the 📖 icon next to *Add path* to browse the built-in catalog — CPU, Memory, Interfaces, System, BGP, LLDP, Routing, Junos-native.
 5. **Subscribe.** Notifications stream into the center pane.
+6. **Or Get.** To read a path once instead, pick a data type (ALL, CONFIG, STATE, OPERATIONAL) under *Subscribe* and press **Get**. The values show under the path box; copy them as JSON. Get is read-only: nothing on the device changes.
 
 ## View modes
 
@@ -87,12 +88,13 @@ Per-profile options (Settings → Profiles → your gNMI target):
 The plugin spawns [`gnmic`](https://github.com/openconfig/gnmic) (Apache-2.0) as a child process rather than talking gRPC directly. Trade-off: an extra process per sub, in exchange for gnmic handling TLS/mTLS, encoding quirks per vendor, reconnect + backoff, and target management. Binary is bundled per-platform under `<app>/Resources/extras/gnmic/<platform>/gnmic`.
 
 - **Subscribe** uses `--format json` — one JSON document per notification; a brace-depth accumulator handles multi-line output.
+- **Get** runs `gnmic get --path <p> --type <type> --format json` once and reads the notifications it prints with the same parser as Subscribe (`src/services/gnmicOutput.ts`).
 - **Rate mode** computes `(v[i] − v[i-1]) / (t[i] − t[i-1])` between consecutive samples; skips negative deltas (counter reset on interface flap) rather than plotting a downward spike.
 - **Change detection** runs OnPush at 10 Hz max regardless of notification rate (throttled `detectChanges()`) — a 51-way subscribe emitting 5-10 notif/sec was previously running 250-500 CD passes per second and hanging the tab. Now capped at 10.
 
 ## Not yet supported
 
-- **Get** and **Set** RPCs (planned for v1.3.0).
+- **Set** RPC (writing config). It needs a per-profile write switch, a confirmation step and an audit log first.
 - **Persistent background subscriptions** across tabs / dashboards (planned for v2.0.0).
 - **Cross-session queries** on retained history (a real time-series store; not on the roadmap).
 

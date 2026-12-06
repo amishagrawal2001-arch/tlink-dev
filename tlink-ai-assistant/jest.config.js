@@ -14,7 +14,11 @@ module.exports = {
     moduleNameMapper: {
         // Angular imports pulled in transitively by some services — we
         // don't exercise DI in these tests, so stub the module out.
-        '^@angular/core$': '<rootDir>/tests/stubs/angular-core.ts'
+        '^@angular/core$': '<rootDir>/tests/stubs/angular-core.ts',
+        // Only tlink-core's pure helpers are used at run time in tests (the
+        // shared price table); its package build needs Angular and isn't
+        // installed in CI.
+        '^tlink-core$': '<rootDir>/../tlink-core/src/aiPricing.ts'
     },
     transform: {
         '^.+\\.tsx?$': ['ts-jest', { tsconfig: { esModuleInterop: true, target: 'es2020', module: 'commonjs', strict: false } }]

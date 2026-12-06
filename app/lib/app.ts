@@ -12,6 +12,7 @@ import { writeFile } from 'atomically'
 import { Window, WindowOptions } from './window'
 import { pluginManager } from './pluginManager'
 import { PTYManager } from './pty'
+import { registerSafeStorage } from './safeStorage'
 import { getSessionSharingServer } from './sessionSharingServer'
 
 /* eslint-disable block-scoped-var */
@@ -26,7 +27,6 @@ export class Application {
     private sessionSharingServer = getSessionSharingServer()
     private windows: Window[] = []
     private helpWindow: any = null
-    private aiAssistantWindow: Window | null = null
     private codeEditorWindow: Window | null = null
     private globalHotkey$ = new Subject<void>()
     private quitRequested = false
@@ -37,6 +37,7 @@ export class Application {
         remote.initialize()
         this.useBuiltinGraphics()
         this.ptyManager.init(this)
+        registerSafeStorage()
         this.initSessionSharing()
 
         ipcMain.on('open-help-window', () => {
@@ -600,9 +601,6 @@ export class Application {
         })
         window.closed$.subscribe(() => {
             this.windows = this.windows.filter(x => x !== window)
-            if (this.aiAssistantWindow === window) {
-                this.aiAssistantWindow = null
-            }
             if (this.codeEditorWindow === window) {
                 this.codeEditorWindow = null
             }
@@ -639,41 +637,6 @@ export class Application {
         this.helpWindow = win
         win.on('closed', () => {
             this.helpWindow = null
-        })
-    }
-
-    async openAIAssistantWindow (): Promise<void> {
-        // Check if AI assistant window already exists and is not destroyed
-        if (this.aiAssistantWindow && !this.aiAssistantWindow.isDestroyed()) {
-            // Focus existing window
-            this.aiAssistantWindow.present()
-            this.aiAssistantWindow.focus()
-            // Send message to open AI assistant in full-window mode
-            this.aiAssistantWindow.send('host:open-ai-assistant', true)
-            return
-        }
-
-        // Create new window for AI assistant with specific size (800x700)
-        const window = await this.newWindow({
-            width: 800,
-            height: 700,
-            windowRole: 'ai-assistant',
-        })
-        this.aiAssistantWindow = window
-
-        // Set window title
-        window.webContents.once('did-finish-load', () => {
-            window.webContents.executeJavaScript(`
-                if (document.title) {
-                    document.title = 'AI Assistant - NexTerm';
-                }
-            `)
-        })
-
-        // Wait for window to be ready, then send message to open AI assistant in full-window mode
-        window.ready.then(() => {
-            // Send flag indicating this is an AI Assistant window (full-window mode)
-            window.send('host:open-ai-assistant', true)
         })
     }
 

@@ -31,10 +31,6 @@ export const enUS: TranslationKeys = {
         title: 'Settings',
         generalTab: 'General',
         providersTab: 'AI Providers',
-        contextTab: 'Context',
-        securityTab: 'Security',
-        chatTab: 'Chat',
-        mcpTab: 'MCP Servers',
         dataTab: 'Data',
         advancedTab: 'Advanced'
     },
@@ -177,13 +173,6 @@ export const enUS: TranslationKeys = {
         providerBadge: 'Provider'
     },
 
-    riskLevel: {
-        low: 'Low Risk',
-        medium: 'Medium Risk',
-        high: 'High Risk',
-        unknown: 'Unknown'
-    },
-
     advancedSettings: {
         title: 'Advanced Settings',
         configManagement: 'Configuration Management',
@@ -201,66 +190,6 @@ export const enUS: TranslationKeys = {
         pluginVersion: 'Plugin Version',
         supportedProviders: 'Supported Providers',
         currentProvider: 'Current Provider'
-    },
-
-    contextSettings: {
-        title: 'Context Management',
-        autoCompact: 'Auto Compact',
-        enableAutoCompact: 'Enable Auto Compact',
-        autoCompactDesc: 'Automatically compress history when context exceeds threshold',
-        autoCompactEnabled: 'Auto Compact Enabled',
-        autoCompactDisabled: 'Auto Compact Disabled',
-        tokenConfig: 'Token Configuration',
-        currentProviderLimit: 'Current Provider Context Limit',
-        maxContextTokens: 'Max Context Tokens',
-        maxContextTokensDesc: 'Cannot exceed current provider context limit',
-        reservedOutputTokens: 'Reserved Output Tokens',
-        reservedOutputTokensDesc: 'Token count reserved for AI response',
-        thresholdConfig: 'Compression Thresholds',
-        pruneThreshold: 'Prune Threshold',
-        pruneThresholdDesc: 'Prune redundant content when usage exceeds this (default: 70%)',
-        compactThreshold: 'Compact Threshold',
-        compactThresholdDesc: 'Generate summary when usage exceeds this (default: 85%)',
-        messagesToKeep: 'Messages to Keep',
-        messagesToKeepDesc: 'Recent messages to always preserve (default: 3)',
-        configSaved: 'Context config saved'
-    },
-
-    mcpSettings: {
-        title: 'MCP Server Configuration',
-        description: 'Configure Model Context Protocol servers to extend AI assistant capabilities',
-        noServers: 'No MCP servers configured',
-        addServerHint: 'Click the button below to add a new MCP server',
-        addServer: 'Add Server',
-        editServer: 'Edit Server',
-        serverName: 'Server Name',
-        serverNamePlaceholder: 'Enter server name',
-        transportType: 'Transport Type',
-        transportStdio: 'Standard Input/Output (Stdio)',
-        transportSSE: 'Server-Sent Events (SSE)',
-        transportHTTP: 'Streamable HTTP',
-        command: 'Command',
-        commandPlaceholder: 'e.g., python server.py',
-        args: 'Arguments',
-        argsPlaceholder: 'e.g., -p 3000',
-        argsHint: 'One argument per line',
-        workingDir: 'Working Directory',
-        workingDirPlaceholder: 'Server working directory',
-        envVars: 'Environment Variables',
-        envVarsPlaceholder: 'KEY=value',
-        serverURL: 'Server URL',
-        urlPlaceholder: 'http://localhost:3000',
-        headers: 'Request Headers',
-        headersPlaceholder: 'Authorization: Bearer xxx',
-        autoConnect: 'Auto-connect',
-        toolsAvailable: 'Available tools: {count}',
-        deleteConfirm: 'Are you sure you want to delete this server configuration?',
-        validationError: 'Please fill in all required fields',
-        moreServers: 'More Servers',
-        connect: 'Connect',
-        disconnect: 'Disconnect',
-        connecting: 'Connecting...',
-        retry: 'Retry'
     },
 
     dataSettings: {

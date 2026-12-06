@@ -12,6 +12,8 @@
  * account exists) private.
  */
 
+import { classifyTabbyIdentity, TABBY_IDENTITY_PATHS, TabbyIdentity, TabbyIdentityProbe } from './tabby-health.utils';
+
 export const EXIT_MARKER = '__TLINK_EXIT__';
 
 export const REMOTE_COMPLETION_MODELS = [
@@ -76,6 +78,8 @@ export interface RemoteTabbyCheck {
     container: string;
     /** HTTP status of Tabby's /v1/health on the server (0 = nothing answered or no curl). */
     health: number;
+    /** Whether what answers there names itself Tabby (asked only when /v1/health answers 200, 401 or 403). */
+    identity: TabbyIdentity;
 }
 
 export type TabbyDevice = 'cuda' | 'cpu';
@@ -160,9 +164,31 @@ export function buildCheckScript(remotePort: number): string {
         '  [ -n "$f" ] && [ "$(od -An -t u1 -j 4 -N 1 "$f" 2>/dev/null | tr -d " ")" = 1 ] && echo "secure_boot=on"',
         'fi',
         'command -v snap >/dev/null 2>&1 && snap list docker >/dev/null 2>&1 && echo "docker_snap=yes"',
-        // --noproxy: a proxy set for the server (http_proxy) must not answer for 127.0.0.1.
-        `echo "health=$(curl --noproxy '*' -s -o /dev/null -m 3 -w '%{http_code}' "http://127.0.0.1:\${tabby_port:-${port}}/v1/health" 2>/dev/null)"`,
+        ...buildHealthProbeLines(port),
     ].join('\n');
+}
+
+/**
+ * The check script's last part: /v1/health on the existing container's port
+ * ($tabby_port), else `port`, and whether what answers is Tabby.
+ */
+export function buildHealthProbeLines(port: number): string[] {
+    const url = (path: string) => `"http://127.0.0.1:$p${path}"`;
+    // --noproxy: a proxy set for the server (http_proxy) must not answer for 127.0.0.1.
+    const status = (path: string) => `$(curl --noproxy '*' -s -o /dev/null -m 3 -w '%{http_code}' ${url(path)} 2>/dev/null)`;
+    const { api, page } = TABBY_IDENTITY_PATHS;
+    return [
+        `p=\${tabby_port:-${Math.floor(port)}}`,
+        `health=${status('/v1/health')}`,
+        'echo "health=$health"',
+        // Another service can answer /v1/health too (a 401 is common). Tabby
+        // names itself, without a token, in its API description and web page.
+        'case "$health" in 200|401|403)',
+        `  if curl --noproxy '*' -s -m 3 ${url(api)} 2>/dev/null | grep -qiE '"title" *: *"Tabby'; then echo "tabby_api=yes"; else echo "tabby_api=${status(api)}"; fi`,
+        `  if curl --noproxy '*' -s -m 3 ${url(page)} 2>/dev/null | grep -qiE '<title> *Tabby'; then echo "tabby_page=yes"; else echo "tabby_page=${status(page)}"; fi`,
+        '  ;;',
+        'esac',
+    ];
 }
 
 /**
@@ -179,8 +205,10 @@ export function parseRemoteCheck(output: string): RemoteTabbyCheck {
         os: '', distro: '', distroId: '', nvidiaToolkit: false, nvidiaKernelModule: false, dockerSnap: false, dockerRootless: false,
         nvidiaPciDrivers: [], nvidiaSmi: 'missing', kernel: '', nvidiaModuleOnDisk: null, nvidiaModuleVersion: '', nouveau: false, secureBoot: false,
         memoryMiB: 0, diskFreeMiB: 0, docker: 'missing', dockerVersion: '', gpus: [], container: '', containerPort: 0, health: 0,
+        identity: 'unknown',
     };
     const number = (value: string) => /^\d+$/.test(value) ? Number(value) : 0;
+    const identityProbes: TabbyIdentityProbe[] = [];
     for (const line of output.split(/\r?\n/)) {
         const eq = line.indexOf('=');
         if (eq <= 0) {
@@ -212,6 +240,10 @@ export function parseRemoteCheck(output: string): RemoteTabbyCheck {
             case 'container_port': check.containerPort = number(value); break;
             case 'container': check.container = value; break;
             case 'health': check.health = number(value); break;
+            case 'tabby_api':
+            case 'tabby_page':
+                identityProbes.push(value === 'yes' ? 'yes' : number(value));
+                break;
             case 'gpu': {
                 // "name, memory"; anything else is nvidia-smi's error text.
                 const [name, memory] = value.split(',').map(part => part.trim());
@@ -224,12 +256,49 @@ export function parseRemoteCheck(output: string): RemoteTabbyCheck {
                 break;
         }
     }
+    check.identity = classifyTabbyIdentity(identityProbes);
     return check;
 }
 
-/** Tabby already answers on the server (200, or 401 once an admin account exists). */
-export function isRemoteTabbyRunning(check: Pick<RemoteTabbyCheck, 'health'>): boolean {
-    return check.health === 200 || check.health === 401;
+/**
+ * Tabby already answers on the server (200, or 401 once an admin account
+ * exists), unless the check found that what answers isn't Tabby.
+ */
+export function isRemoteTabbyRunning(check: Pick<RemoteTabbyCheck, 'health'> & Partial<Pick<RemoteTabbyCheck, 'identity'>>): boolean {
+    return (check.health === 200 || check.health === 401) && check.identity !== 'other';
+}
+
+/**
+ * Something other than Tabby answers on the port Tabby would use, so
+ * `docker run` there would fail with "port is already allocated".
+ */
+export function portTakenByOtherService(check: RemoteTabbyCheck): boolean {
+    return check.health > 0 && !isRemoteTabbyRunning(check) && containerState(check) === 'none';
+}
+
+/** The label on the SSH forward the installer adds (and the one it replaces). */
+export const TABBY_FORWARD_DESCRIPTION = 'Tabby (remote)';
+
+/**
+ * An earlier "Tabby (remote)" forward that the new one replaces: it holds
+ * the same local port (the new forward couldn't listen there), or it leads
+ * to a server port Tabby no longer uses. One on another local port to the
+ * same server port still works, and the Tabby URL may use it, so it stays.
+ */
+export function isStaleTabbyForward(
+    forward: { type?: unknown; port?: unknown; targetPort?: unknown; description?: unknown },
+    localPort: number,
+    remotePort: number,
+): boolean {
+    if (String(forward.type) !== 'Local' || forward.description !== TABBY_FORWARD_DESCRIPTION) {
+        return false;
+    }
+    const port = Number(forward.port);
+    const targetPort = Number(forward.targetPort);
+    if (port === localPort && targetPort === remotePort) {
+        return false;
+    }
+    return port === localPort || targetPort !== remotePort;
 }
 
 /**
@@ -436,6 +505,9 @@ const NETWORK_OS = /\b(junos|evo|eos|arista|nx-?os|ios-?xr|cumulus|sonic|wind ri
  */
 export function checkWarnings(check: RemoteTabbyCheck, plan: RemoteTabbyPlan | null): string[] {
     const warnings: string[] = [];
+    if (plan && portTakenByOtherService(check)) {
+        warnings.push(`Something other than Tabby answers on the server's port ${plan.remotePort} (HTTP ${check.health}), so Install would fail there ("port is already allocated"). Pick another server port, then Check again.`);
+    }
     if (NETWORK_OS.test(check.distro) || NETWORK_OS.test(check.os)) {
         warnings.push(`This looks like a network device (${check.distro || check.os}). Install Tabby on a general-purpose Linux server instead.`);
     }

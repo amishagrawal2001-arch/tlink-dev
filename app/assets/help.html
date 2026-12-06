@@ -126,8 +126,8 @@ a:hover { text-decoration: underline; }
     <a href="#terminal">Terminal Settings</a>
     <a href="#highlighting">Output Highlighting</a>
     <a href="#shortcuts">Keyboard Shortcuts</a>
-    <a href="#ai">AI Assistant</a>
-    <a href="#agent">AI Agent (coding + lab)</a>
+    <a href="#ai">AI Chat</a>
+    <a href="#agent">AI Chat agent mode</a>
     <a href="#tabby">Tabby (Self-hosted AI)</a>
     <a href="#sharing">Session Sharing &amp; WebSocket</a>
     <a href="#license">License</a>
@@ -239,7 +239,7 @@ a:hover { text-decoration: underline; }
 <p><kbd>Cmd+S</kbd> saves. For remote files, the save round-trips over the same SFTP session you opened from &mdash; if the SSH connection has dropped, Studio prompts to reconnect before writing. Unsaved files show a dot on the tab; closing prompts to save.</p>
 
 <h3>AI in the editor</h3>
-<p>When the AI Assistant is configured (<b>Settings &rarr; AI Assistant</b>), Studio surfaces inline explain / fix actions from the right-click menu &mdash; selects code, sends it to the configured provider, returns suggestions inline or in the AI sidebar. Works with any AI provider, not just cloud ones &mdash; Ollama / vLLM / Tabby all route through the same path.</p>
+<p>When the AI Assistant is configured (<b>Settings &rarr; AI Assistant</b>), Studio surfaces inline explain / fix actions from the right-click menu &mdash; selects code, sends it to the configured provider, returns suggestions inline. Works with any AI provider, not just cloud ones &mdash; Ollama / vLLM / Tabby all route through the same path.</p>
 
 <h3>Limits</h3>
 <p>Studio isn't a full IDE &mdash; no language-server integration, no debugger, no project tree. Studio is for quick edits without tab-switching to a full editor.</p>
@@ -365,112 +365,42 @@ a:hover { text-decoration: underline; }
 </div>
 <a href="#" class="back-top">&uarr; Back to top</a>
 
-<h2 id="ai">AI Assistant</h2>
+<h2 id="ai">AI Chat</h2>
 <div class="section">
-<p>Click the <b>robot icon</b> in the SSH toolbar to send selected terminal text to the AI for analysis.</p>
-<p>The AI detects common errors (command not found, permission denied) and offers to help via a toast notification.</p>
-<p>Configure providers in <b>Settings &rarr; AI Assistant</b>. Supports OpenAI, Anthropic, Ollama, vLLM, Tabby, and more.</p>
-<p>For <b>task-oriented work</b> (edit files, drive a lab switch, multi-step debugging), see the <a href="#agent">AI Agent</a> section below.</p>
+<p><b>AI Chat</b> is the app's AI assistant. Open it from the <b>AI Chat</b> icon in the left dock, the <b>AI Chat</b> profile, or its shortcut (<kbd>Cmd+Shift+A</kbd> on macOS, <kbd>Ctrl+Shift+O</kbd> on Windows/Linux). One AI Chat tab serves the whole window; it follows the terminal you're working in.</p>
+<p><b>Providers:</b> each AI Chat profile picks a provider and model &mdash; OpenAI, Anthropic, Google Gemini, Groq, any OpenAI-compatible server (vLLM, LM Studio&hellip;), local Ollama, Tabby, or Tlink Agentic. Open the chat's settings (gear icon) to add or edit profiles. A new profile starts from what you set for that provider under <b>Settings &rarr; AI Assistant &rarr; Providers</b>.</p>
+<p><b>Conversations per device:</b> each terminal's device (its SSH host, or its profile) keeps its own conversation history. Switching terminals shows that device's latest conversation; the picker in the header lists older ones.</p>
+<p><b>From the terminal:</b> <kbd>Cmd/Ctrl+Shift+G</kbd> suggests a command for the current terminal; <kbd>Cmd/Ctrl+Shift+X</kbd> explains the selected text or the last command. Shortcuts can be changed in <b>Settings &rarr; Hotkeys</b>.</p>
+<p><b>Commands it suggests</b> appear as buttons you can run in the chosen terminal, one at a time or with <b>Run all</b>; Run all captures each command's output and asks the AI to analyse them together.</p>
 </div>
 <a href="#" class="back-top">&uarr; Back to top</a>
 
-<h2 id="agent">AI Agent (coding + lab)</h2>
+<h2 id="agent">AI Chat agent mode</h2>
 <div class="section">
-<p>The AI Assistant sidebar has a built-in <b>agent mode</b> that plans and executes multi-step tasks. Same sidebar, same input field, but when a task is running the chat stream turns into tool-call cards with approvals.</p>
+<p>With <b>Agent mode</b> on (chat settings &rarr; Agent), the AI can act on your terminals instead of only suggesting commands: it plans, runs read-only commands, reads their output and reports back. It works with providers that support tool calls (Anthropic, OpenAI and OpenAI-compatible models, Ollama models such as <code>qwen2.5-coder</code> or <code>llama3.1</code>).</p>
 
-<h3>When to use it</h3>
-<p>Chat mode is for one-shot Q&amp;A (<i>"what does this command do?"</i>). Agent mode is for anything task-shaped (<i>"add a health endpoint and a test"</i>, <i>"figure out why VLAN 42 has no internet"</i>, <i>"commit these changes with a good message"</i>). The sidebar auto-routes non-trivial questions to agent mode; the <b>agent toggle</b> in the sidebar header pins the choice.</p>
-
-<h3>Prerequisites (one-time)</h3>
+<h3>What it can do</h3>
 <table>
-<tr><td><b>Provider</b></td><td><b>Settings &rarr; AI Assistant &rarr; Providers</b>. For Claude-quality agent behavior: Anthropic. For free local: Ollama with a tool-capable model (<code>qwen2.5-coder:7b</code>, <code>llama3.1:8b</code>). For self-hosted: vLLM or Tabby.</td></tr>
-<tr><td><b>Workspace</b></td><td><b>Settings &rarr; AI Assistant &rarr; General &rarr; Agent working directory</b>. Point at your project root for coding tasks.</td></tr>
-<tr><td><b>Terminal session</b></td><td>For lab / network tasks, open the SSH / Telnet / Serial tab to the device first &mdash; the agent drives an <i>existing</i> tab, it doesn't spawn new ones.</td></tr>
+<tr><th>Tool</th><th>What it does</th></tr>
+<tr><td><code>list_terminal_targets</code>, <code>select_terminal_target</code></td><td>See the open terminals and pick one.</td></tr>
+<tr><td><code>run_terminal_command</code>, <code>run_on_terminals</code></td><td>Run a command in one terminal, or the same command in several, and read the output.</td></tr>
+<tr><td><code>get_terminal_output</code></td><td>Read a terminal's recent output.</td></tr>
+<tr><td><code>open_connection</code>, <code>disconnect_connection</code></td><td>Open or close an SSH / Telnet / serial session (you confirm closing).</td></tr>
+<tr><td><code>update_plan</code>, <code>task_complete</code></td><td>Show its plan as steps, and finish with a summary.</td></tr>
+<tr><td>MCP tools</td><td>Tools from MCP servers you add in chat settings &rarr; MCP (asks before each call unless you choose <i>Always allow</i>).</td></tr>
 </table>
 
-<h3>Coding workflow</h3>
-<p>Example task: <i>"Add a /health endpoint to this Node app and a test for it."</i></p>
-<p>1. Open the sidebar (<kbd>Cmd+Shift+A</kbd>). Type the task, hit <kbd>Enter</kbd>.</p>
-<p>2. Agent streams a plan as a bulleted list in the chat.</p>
-<p>3. Tool calls fire one at a time, each rendered as a collapsible card showing name + inputs + output. Typical chain: <code>list_files</code> &rarr; <code>read_file</code> &rarr; <code>git_status</code> &rarr; <code>apply_patch</code> &rarr; <code>network_exec</code> to run tests.</p>
-<p>4. Risky tools (<code>apply_patch</code>, <code>git_commit</code>) pause for an approval dialog with a diff preview.</p>
-<p>5. On completion the agent summarises what it changed and points at the files.</p>
-
-<h3>Lab / network workflow</h3>
-<p>Example task: <i>"VLAN 42 users can't reach the internet &mdash; I'm SSH'd into core-sw-01. Figure out why."</i></p>
-<p>1. Make sure you have the SSH tab open and logged in.</p>
-<p>2. Sidebar: describe the problem and tell it which tab to use (<i>"tab 0"</i> or <i>"the core switch SSH"</i>).</p>
-<p>3. Agent runs <code>network_exec</code> calls for diagnostic commands (<code>show vlan</code>, <code>show interfaces</code>, <code>show ip route</code>, <code>ping</code>). Low-risk reads auto-approve; the output streams into cards.</p>
-<p>4. Agent proposes a fix (<i>"interface Vlan42 is shutdown; run <code>no shutdown</code>?"</i>). HIGH-risk commands prompt for approval.</p>
-<p>5. After the fix, agent re-runs the diagnostic and confirms the change worked.</p>
-
-<h3>Approval tiers</h3>
-<table>
-<tr><th>Risk</th><th>What happens</th><th>Examples</th></tr>
-<tr><td><span class="badge badge-green">LOW</span></td><td>Auto-approved, runs immediately</td><td><code>show</code>, <code>ping</code>, <code>traceroute</code>, <code>git_status</code>, <code>read_file</code>, <code>list_files</code></td></tr>
-<tr><td><span class="badge badge-orange">MEDIUM</span></td><td>One-click approval dialog</td><td><code>git_add</code>, <code>git_commit</code>, <code>apply_patch</code>, <code>configure terminal</code>, <code>clear ip route</code></td></tr>
-<tr><td><span class="badge badge-red">HIGH</span></td><td>Approval dialog with command details</td><td><code>shutdown</code> (interface), <code>no ip address</code>, <code>chmod 777</code>, <code>mv</code> to <code>/</code></td></tr>
-<tr><td><span class="badge badge-red">CRITICAL</span></td><td>Password-gated &mdash; always prompts</td><td><code>reload</code>, <code>write erase</code>, <code>rm -rf /</code>, <code>request system reboot</code>, <code>format</code></td></tr>
-</table>
-<p><b>Pair-programming mode</b> (on by default) turns MEDIUM into "approve each time". Turn it off in <b>Settings &rarr; AI Assistant &rarr; Security</b> once you trust the setup.</p>
-
-<h3>Tools available to the agent</h3>
-<table>
-<tr><th>Category</th><th>Tools</th></tr>
-<tr><td><b>Files</b></td><td><code>read_file</code>, <code>list_files</code>, <code>find_files</code>, <code>apply_patch</code>, <code>search_code_content</code></td></tr>
-<tr><td><b>Terminal</b></td><td><code>get_terminal_list</code>, <code>read_terminal_output</code>, <code>write_to_terminal</code>, <code>network_exec</code> (network-gear helper), <code>get_terminal_cwd</code>, <code>focus_terminal</code></td></tr>
-<tr><td><b>Editor</b></td><td><code>get_active_editor_context</code>, <code>get_editor_diagnostics</code>, <code>insert_at_cursor</code>, <code>replace_selection</code></td></tr>
-<tr><td><b>Code intel</b></td><td><code>search_symbols</code>, <code>get_type_info</code>, <code>get_definition</code>, <code>get_references</code>, <code>get_hover_info</code>, <code>get_project_info</code></td></tr>
-<tr><td><b>Git</b></td><td><code>git_status</code>, <code>git_diff</code>, <code>git_log</code>, <code>git_show</code>, <code>git_branch_list</code>, <code>git_add</code>, <code>git_commit</code></td></tr>
-<tr><td><b>External</b></td><td>Any tool exposed by connected MCP servers</td></tr>
-</table>
-<p>Destructive git operations (<code>reset --hard</code>, <code>push --force</code>, <code>branch -D</code>, <code>--amend</code>, <code>--no-verify</code>) are deliberately NOT exposed. The agent will ask you to run those in a terminal if it thinks they're needed.</p>
-
-<h3>Engine selection</h3>
-<p><b>Settings &rarr; AI Assistant &rarr; General &rarr; Agent engine</b>:</p>
+<h3>Safety</h3>
 <ul>
-<li><b>Auto</b> (default) &mdash; picks the right engine for your provider. Claude / Anthropic &rarr; Legacy (matches Claude's native tool-use). Everything else &rarr; LangGraph (planner+reviewer stages that help weaker models).</li>
-<li><b>LangGraph</b> &mdash; forces the StateGraph-based loop with planner and reviewer nodes. Best for Ollama / Qwen / smaller models.</li>
-<li><b>Legacy (Claude-native)</b> &mdash; forces the simpler loop (model decides each round, no extra stages). Best for Claude / GPT-4o / top-tier models.</li>
+<li><b>Allow command run</b> must be on for the AI to run anything; with it off, commands are only suggested.</li>
+<li><b>Dry-run mode</b> shows what would run without running it.</li>
+<li>Commands are checked against the device type's allowlist (Junos, EVO, IOS, IOS XE, IOS XR, NX-OS, EOS, ONIE&hellip;). The type is detected per terminal from its own banner, <code>show version</code> or prompt, falling back to the chat's <b>Device type</b> setting. Anything that isn't low risk asks for your confirmation first.</li>
+<li><b>Redact sensitive data</b> masks passwords, keys, IP addresses and hostnames before anything is sent to a cloud provider; <b>Redaction preview</b> shows exactly what would be sent.</li>
+<li><b>Stop</b> cancels the run between steps; commands already sent to a device have already run.</li>
 </ul>
 
-<h3>Cancel / pause / history</h3>
-<p>The sidebar shows a red <b>Abort</b> button while the agent is running. Click to stop cleanly; the agent emits a <i>"run cancelled"</i> system message and leaves any partial work in place (you'll see which tools ran and which didn't).</p>
-<p>Past agent runs stay in the chat scroll-back. You can ask follow-ups about something the agent did three runs ago &mdash; the session remembers.</p>
-
-<h3>Troubleshooting</h3>
-<table>
-<tr><td>Agent doesn't start</td><td>Provider not configured, or the selected model doesn't support tool use. Anthropic Claude 3.5+, OpenAI GPT-4o, GLM-4.6, Qwen 2.5 Coder+, and Llama 3.1+ all work. GPT-3.5 and tiny Ollama models often don't.</td></tr>
-<tr><td>Tool keeps saying "Unknown tool"</td><td>MCP server disconnected, or the model hallucinated a tool name. Restart the agent or the connected MCP server.</td></tr>
-<tr><td>Weak model gets stuck in a loop</td><td>Switch the engine to LangGraph explicitly &mdash; planner/reviewer scaffolding helps small models.</td></tr>
-<tr><td>Agent won't run a command it should be allowed to</td><td>Check <b>Settings &rarr; AI Assistant &rarr; Security</b> &mdash; the risk band might be stricter than you want. Password-gated commands always prompt regardless of settings.</td></tr>
-<tr><td>Agent loops with no tool calls, same text each round</td><td>Empty-round retries are capped at 1 &mdash; the second empty round terminates with a warning. If you hit this often, the model likely doesn't support tool use well; switch to a stronger model or use Chat mode for that question.</td></tr>
-<tr><td>Conversation feels slow / hitting token limits on long sessions</td><td>History compression kicks in at 40 messages &mdash; the middle turns get folded into a one-line summary per round. If you want to disable it, set <code>agentCompressionEnabled: false</code> in <b>Settings</b> (full history still sends, but you pay for every token).</td></tr>
-</table>
-
-<h3>Debug panel (inspect the conversation)</h3>
-<p>The sidebar header has a <b>bug icon</b> next to <b>Export</b>. Click it to toggle a compact inspector between the header and the message list. Shows:</p>
-<ul>
-<li><b>Provider / model / message count / token estimate</b> at the top.</li>
-<li><b>Orphaned tool_use_ids</b> in red when present &mdash; the class of bug where a tool result can't find its tool call is now one click away instead of a log-diving session.</li>
-<li>One row per message with role, token estimate, tool_use &amp; tool_result ids, and a one-line preview. Rows with mismatched ids get highlighted red.</li>
-</ul>
-<p>Press <kbd>Esc</kbd> to close the panel. Safe to leave open; it's reactive and doesn't change agent behavior.</p>
-
-<h3>Context compression knobs</h3>
-<p>Three config keys govern how aggressively long conversations get collapsed before dispatch:</p>
-<table>
-<tr><th>Key</th><th>Default</th><th>What it does</th></tr>
-<tr><td><code>agentCompressionEnabled</code></td><td><code>true</code></td><td>Master switch. Set <code>false</code> to always send full history (and pay the tokens).</td></tr>
-<tr><td><code>agentCompressionTrigger</code></td><td><code>40</code></td><td>How many messages the history must reach before compression fires. Lower = more aggressive.</td></tr>
-<tr><td><code>agentCompressionKeepTail</code></td><td><code>20</code></td><td>How many recent messages are kept verbatim. The head (system + first user turn) is always preserved.</td></tr>
-</table>
-<p>Compression is non-destructive &mdash; the UI and debug panel still see the full history. Only the payload sent to the provider is trimmed.</p>
-
-<h3>Regression tests</h3>
-<p>The plugin ships a small jest suite covering the pieces that have historically drifted: risk-pattern coverage, provider <code>transformMessages</code> round-tripping, <code>withRetry</code> 4xx handling, and history compression. Run from <code>tlink-ai-assistant/</code>:</p>
-<pre><code>./node_modules/.bin/jest</code></pre>
-<p>57 tests across 4 suites; takes ~5 seconds. Any change to the risk catalog, provider message shapes, or retry logic should keep them green.</p>
+<h3>Limits</h3>
+<p><b>Max rounds</b> (chat settings &rarr; Agent) caps how many steps one request can take. A command that's still running when its output is captured is reported as still running; the agent is told the terminal may be busy.</p>
 </div>
 <a href="#" class="back-top">&uarr; Back to top</a>
 
@@ -509,7 +439,7 @@ a:hover { text-decoration: underline; }
 
 <h3>What you get</h3>
 <table>
-<tr><td><b>Chat</b></td><td>Ask the AI sidebar questions; responses come from your Tabby server instead of a cloud API.</td></tr>
+<tr><td><b>Chat</b></td><td>Pick Tabby in an AI Chat profile; answers come from your Tabby server instead of a cloud API.</td></tr>
 <tr><td><b>Completion</b></td><td>If you wire the completion model, Tabby drives inline code suggestions.</td></tr>
 <tr><td><b>Command help</b></td><td>The terminal's AI helpers (explain error, fix command) route through Tabby the same way they route through OpenAI.</td></tr>
 </table>

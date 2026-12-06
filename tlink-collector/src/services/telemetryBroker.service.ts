@@ -4,6 +4,8 @@ import { PathedSample, ProfilesService, TelemetryBroker, TelemetrySample, Teleme
 import { CollectorProfile, CollectorSample } from '../api'
 import { CollectorHandle, CollectorMockService } from './mock.service'
 import { PrometheusCollectorService } from './prometheus.service'
+import { InfluxCollectorService } from './influx.service'
+import { SnmpCollectorService } from './snmp.service'
 
 const TEARDOWN_GRACE_MS = 500
 
@@ -51,10 +53,14 @@ interface ScrapeEntry {
 export class CollectorTelemetryBroker implements TelemetryBroker {
     private readonly scrapes = new Map<string, ScrapeEntry>()
 
+    // Angular DI: one parameter per source service.
+    // eslint-disable-next-line @typescript-eslint/max-params
     constructor (
         private readonly profiles: ProfilesService,
         private readonly mock: CollectorMockService,
         private readonly prometheus: PrometheusCollectorService,
+        private readonly influx: InfluxCollectorService,
+        private readonly snmp: SnmpCollectorService,
     ) { }
 
     observe (ref: TelemetrySourceRef, path: string): Observable<TelemetrySample> {
@@ -80,8 +86,7 @@ export class CollectorTelemetryBroker implements TelemetryBroker {
                 // Drop the per-path Subject when nothing is listening on
                 // it anymore. Scrape loop stays alive as long as any
                 // path OR an `observeAll` subscriber is observed.
-                // eslint-disable-next-line deprecation/deprecation
-                if (subj!.observers.length === 0) {
+                if (!subj!.observed) {
                     entry.pathSubjects.delete(path)
                 }
                 this.maybeScheduleTeardown(entry)
@@ -148,10 +153,21 @@ export class CollectorTelemetryBroker implements TelemetryBroker {
         if (entry.totalRefCount > 0 || entry.allRefCount > 0) { return }
         entry.graceTimer = setTimeout(() => {
             if (entry.totalRefCount === 0 && entry.allRefCount === 0) {
+                // handle is still null if the source never started.
+                // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
                 entry.handle?.stop()
                 this.scrapes.delete(entry.profileId)
             }
         }, TEARDOWN_GRACE_MS)
+    }
+
+    private startSource (source: CollectorProfile['options']['source'], profile: CollectorProfile): CollectorHandle {
+        switch (source) {
+            case 'mock': return this.mock.start(profile)
+            case 'influx': return this.influx.start(profile)
+            case 'snmp': return this.snmp.start(profile)
+            default: return this.prometheus.start(profile)
+        }
     }
 
     private async spawn (profileId: string, entry: ScrapeEntry): Promise<void> {
@@ -160,9 +176,8 @@ export class CollectorTelemetryBroker implements TelemetryBroker {
         if (!found) {
             throw new Error(`Collector profile not found: ${profileId}`)
         }
-        const handle = found.options.source === 'mock'
-            ? this.mock.start(found)
-            : this.prometheus.start(found)
+        const { source } = found.options
+        const handle = this.startSource(source, found)
         entry.handle = handle
         handle.on('sample', (s: CollectorSample) => {
             const sample: TelemetrySample = { timestampNs: s.timestampNs, value: s.value, kind: s.kind }

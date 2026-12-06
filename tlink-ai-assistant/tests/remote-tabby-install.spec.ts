@@ -26,6 +26,10 @@ import {
     WAIT_LOG_MARKER,
     viaSh,
     gpuSelectable,
+    buildHealthProbeLines,
+    isStaleTabbyForward,
+    portTakenByOtherService,
+    TABBY_FORWARD_DESCRIPTION,
 } from '../src/utils/remote-tabby-install.utils';
 
 describe('exit marker', () => {
@@ -42,7 +46,8 @@ describe('check script', () => {
         const script = buildCheckScript(8080);
         // The existing container's published port, else the chosen one; never through a proxy.
         expect(script).toContain('curl --noproxy \'*\'');
-        expect(script).toContain('"http://127.0.0.1:${tabby_port:-8080}/v1/health"');
+        expect(script).toContain('p=${tabby_port:-8080}');
+        expect(script).toContain('"http://127.0.0.1:$p/v1/health"');
         expect(script).not.toMatch(/docker (run|rm|start|stop|pull)\b/);
         expect(script).not.toMatch(/\bsudo\b/);
     });
@@ -85,6 +90,7 @@ describe('check script', () => {
             container: '',
             containerPort: 0,
             health: 0,
+            identity: 'unknown',
         });
     });
 
@@ -361,5 +367,89 @@ describe('review fixes: shell, Docker service, ports, GPU', () => {
         expect(gpuSelectable(snap)).toBe(true);
         expect(recommendTabbyPlan(snap).device).toBe('cpu');
         expect(gpuSelectable(mismatch)).toBe(false);
+    });
+});
+
+describe('what answers on the port: Tabby, or another service', () => {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const http = require('http');
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const { execFile } = require('child_process');
+
+    /** Serve `routes` (path → [status, body]; others 404), run the probe lines under sh, parse them. */
+    async function probe(routes: Record<string, [number, string]>) {
+        const server = http.createServer((req: any, res: any) => {
+            const [status, body] = routes[req.url] ?? [404, 'not found'];
+            res.writeHead(status, { 'content-type': 'text/plain' });
+            res.end(body);
+        });
+        await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+        try {
+            const script = buildHealthProbeLines(server.address().port).join('\n');
+            const output: string = await new Promise((resolve, reject) => {
+                execFile('/bin/sh', ['-c', script], { encoding: 'utf8' }, (error: Error | null, stdout: string) => error ? reject(error) : resolve(stdout));
+            });
+            return parseRemoteCheck(output);
+        } finally {
+            server.close();
+        }
+    }
+
+    const openapi = (title: string) => JSON.stringify({ openapi: '3.1.0', info: { title, version: '0.32.0' } });
+
+    it('a 401 from Tabby (admin account set up): running', async () => {
+        const check = await probe({ '/v1/health': [401, ''], '/api-docs/openapi.json': [200, openapi('Tabby Server')], '/': [200, '<title>Tabby</title>'] });
+        expect(check).toEqual(expect.objectContaining({ health: 401, identity: 'tabby' }));
+        expect(isRemoteTabbyRunning(check)).toBe(true);
+        expect(portTakenByOtherService(check)).toBe(false);
+    });
+
+    it('a 401 from another service: not Tabby, and its port is taken', async () => {
+        const check = await probe({ '/v1/health': [401, 'Unauthorized'], '/': [200, '<html><head><title>Grafana</title></head></html>'] });
+        expect(check).toEqual(expect.objectContaining({ health: 401, identity: 'other' }));
+        expect(isRemoteTabbyRunning(check)).toBe(false);
+        expect(portTakenByOtherService(check)).toBe(true);
+        const plan = recommendTabbyPlan(check, 8080);
+        expect(checkWarnings(check, plan)).toContainEqual(expect.stringMatching(/Something other than Tabby answers on the server's port 8080 \(HTTP 401\)/));
+    });
+
+    it('a sign-in in front of everything: can\'t tell, so a 401 still counts as Tabby', async () => {
+        const check = await probe({ '/v1/health': [401, ''], '/api-docs/openapi.json': [401, ''], '/': [401, ''] });
+        expect(check.identity).toBe('unknown');
+        expect(isRemoteTabbyRunning(check)).toBe(true);
+    });
+
+    it('a 200 /v1/health from another service isn\'t Tabby either', async () => {
+        const check = await probe({ '/v1/health': [200, '{"status":"ok"}'], '/': [200, '<title>Other</title>'] });
+        expect(check.identity).toBe('other');
+        expect(isRemoteTabbyRunning(check)).toBe(false);
+    });
+
+    it('nothing listening: no identity probes, nothing taken', async () => {
+        const check = parseRemoteCheck('docker=ok\nhealth=000');
+        expect(check).toEqual(expect.objectContaining({ health: 0, identity: 'unknown' }));
+        expect(portTakenByOtherService(check)).toBe(false);
+    });
+
+    it('an existing tabby container answering is never reported as another service', () => {
+        const check = parseRemoteCheck('docker=ok\ncontainer=Up 2 minutes\nhealth=503');
+        expect(portTakenByOtherService(check)).toBe(false);
+    });
+});
+
+describe('replacing an earlier Tabby forward', () => {
+    const forward = (port: number, targetPort: number, description = TABBY_FORWARD_DESCRIPTION) => ({ type: 'Local', port, targetPort, description });
+
+    it('replaces one holding the same local port, or leading to a port Tabby has left', () => {
+        // Tabby's container now publishes 9090; the old forward took 18080 to 8080.
+        expect(isStaleTabbyForward(forward(18080, 8080), 18080, 9090)).toBe(true);
+        expect(isStaleTabbyForward(forward(18081, 8080), 18080, 9090)).toBe(true);
+    });
+
+    it('keeps the current one, one on another local port to the same server port, and other forwards', () => {
+        expect(isStaleTabbyForward(forward(18080, 8080), 18080, 8080)).toBe(false);
+        expect(isStaleTabbyForward(forward(18081, 8080), 18080, 8080)).toBe(false);
+        expect(isStaleTabbyForward(forward(18080, 5432, 'Postgres'), 18080, 8080)).toBe(false);
+        expect(isStaleTabbyForward({ ...forward(18080, 9090), type: 'Remote' }, 18080, 8080)).toBe(false);
     });
 });

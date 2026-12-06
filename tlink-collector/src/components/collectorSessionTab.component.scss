@@ -175,6 +175,13 @@ $border-radius: 5px;
     font-size: 12px;
     padding: 20px 12px;
     text-align: center;
+
+    // InfluxDB listener: where to point Telegraf, under "Waiting…".
+    .listen-hint {
+        display: block;
+        margin-top: 6px;
+        font-size: 11px;
+    }
 }
 
 // ─────────────────────── MODE TABS ───────────────────────

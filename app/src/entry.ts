@@ -60,9 +60,6 @@ ipcRenderer.once('start', async (_$event, bootstrapData: BootstrapData) => {
     if (bootstrapData.windowRole === 'code-editor') {
         ;(window as any).__codeEditorFullWindowMode = true
     }
-    if (bootstrapData.windowRole === 'ai-assistant') {
-        ;(window as any).__aiAssistantFullWindowMode = true
-    }
 
     initModuleLookup(bootstrapData.userPluginsPath)
 

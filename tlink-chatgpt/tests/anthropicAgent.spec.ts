@@ -2,6 +2,7 @@ import {
     ANTHROPIC_AGENT_MIN_MAX_TOKENS,
     anthropicStopNotice,
     anthropicToolResultsMessage,
+    appendAnthropicUserText,
     buildAnthropicAgentBody,
     parseAnthropicAgentReply,
     toAnthropicMessages,
@@ -144,5 +145,27 @@ describe('anthropicToolResultsMessage', () => {
                 { type: 'tool_result', tool_use_id: 'toolu_2', content: '{"ok":false,"message":"User declined"}', is_error: true },
             ],
         })
+    })
+})
+
+describe('appendAnthropicUserText', () => {
+    it('joins the tool results\' user message, after its tool_result blocks', () => {
+        const messages: Record<string, any>[] = [
+            { role: 'user', content: 'check r1' },
+            { role: 'assistant', content: [{ type: 'tool_use', id: 't1', name: 'run_on_terminals', input: {} }] },
+            anthropicToolResultsMessage([{ id: 't1', content: 'ok', isError: false }]),
+        ]
+        appendAnthropicUserText(messages, 'Give your final answer now.')
+        expect(messages).toHaveLength(3)
+        expect(messages[2].content).toEqual([
+            { type: 'tool_result', tool_use_id: 't1', content: 'ok' },
+            { type: 'text', text: 'Give your final answer now.' },
+        ])
+    })
+
+    it('adds a user message after an assistant turn', () => {
+        const messages: Record<string, any>[] = [{ role: 'assistant', content: [{ type: 'text', text: 'Hi' }] }]
+        appendAnthropicUserText(messages, 'Go on.')
+        expect(messages[1]).toEqual({ role: 'user', content: [{ type: 'text', text: 'Go on.' }] })
     })
 })

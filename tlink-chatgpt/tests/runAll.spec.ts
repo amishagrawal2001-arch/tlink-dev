@@ -1,4 +1,4 @@
-import { buildBatchAnalysisPrompt, cleanCapturedOutput, commandFinished } from '../src/utils/runAll'
+import { buildBatchAnalysisPrompt, cleanCapturedOutput, commandFinished, outputAfterEcho } from '../src/utils/runAll'
 
 const WAIT = { idleMs: 2500, promptSettleMs: 400, maxMs: 30_000 }
 
@@ -24,6 +24,45 @@ describe('commandFinished', () => {
 
     it('gives up at the max wait', () => {
         expect(commandFinished({ output: '', msSinceLastData: 30_000, msSinceStart: 30_000 }, WAIT)).toBe(true)
+    })
+})
+
+describe('commandFinished — the echoed command line', () => {
+    const command = 'show route table inet.0 | no-more'
+
+    it('keeps waiting while only the echo has arrived, however long the device is quiet', () => {
+        const output = `${command}\r\n`
+        expect(commandFinished({ output, command, msSinceLastData: 8000, msSinceStart: 8000 }, WAIT)).toBe(false)
+    })
+
+    it('then finishes on idle once the command prints', () => {
+        const output = `${command}\r\ninet.0: 812 destinations, 812 routes (812 active)\r\n`
+        expect(commandFinished({ output, command, msSinceLastData: 2500, msSinceStart: 9000 }, WAIT)).toBe(true)
+    })
+
+    it('finishes at the next prompt for a command that prints nothing', () => {
+        const output = 'set cli screen-width 0\r\n\r\nadmin@r1> '
+        expect(commandFinished({ output, command: 'set cli screen-width 0', msSinceLastData: 450, msSinceStart: 600 }, WAIT)).toBe(true)
+    })
+
+    it('counts everything when the device did not echo the command', () => {
+        expect(commandFinished({ output: 'Password:', command, msSinceLastData: 2500, msSinceStart: 3000 }, WAIT)).toBe(true)
+    })
+
+    it('still gives up at the max wait', () => {
+        expect(commandFinished({ output: `${command}\r\n`, command, msSinceLastData: 30_000, msSinceStart: 30_000 }, WAIT)).toBe(true)
+    })
+})
+
+describe('outputAfterEcho', () => {
+    it.each([
+        ['echo line not finished yet', 'show version', 'show vers', 'show vers'],
+        ['echo line not ended yet', 'show version', 'show version', ''],
+        ['output after the echo', 'show version', 'show version\r\nHostname: r1\n', 'Hostname: r1\n'],
+        ['echo after a prompt', 'show version', 'admin@r1> show version\nJunos: 23.4R2\n', 'Junos: 23.4R2\n'],
+        ['no echo', 'show version', 'Hostname: r1\n', 'Hostname: r1\n'],
+    ])('%s', (_name, command, output, expected) => {
+        expect(outputAfterEcho(output, command)).toBe(expected)
     })
 })
 

@@ -1,0 +1,260 @@
+/**
+ * Shell commands and output checks for managing a Tabby server on this
+ * computer (AI settings → Tabby): start / restart / stop / download, Docker
+ * Desktop, and what a failed run's output means. Pure string building, moved
+ * out of ProviderConfigComponent so it can be tested; the component runs them.
+ *
+ * `platform` is Node's process.platform ('darwin', 'win32', 'linux', …).
+ */
+
+/** Printed by the Homebrew-service lines when launchd runs Tabby; the component tells the user. */
+export const HOMEBREW_TABBY_SERVICE_MARKER = 'TLINK_TABBY_HOMEBREW_SERVICE';
+
+export type TabbyServiceAction = 'start' | 'restart' | 'stop';
+
+export interface TabbyServeOptions {
+    platform: string;
+    /** Apple silicon / arm64: Tabby uses the Metal backend on macOS. */
+    arm64: boolean;
+    completionModel: string;
+    chatModel: string;
+}
+
+export function quoteForPosixShell(raw: string): string {
+    return `'${String(raw).replace(/'/g, `'\\''`)}'`;
+}
+
+export function escapeForPowerShellSingleQuote(raw: string): string {
+    return String(raw).replace(/'/g, "''");
+}
+
+/**
+ * Shell lines that hand Tabby to launchd when Homebrew installed it as
+ * a service (`brew services start tabby`). That job has KeepAlive, so
+ * killing the process only makes launchd restart it, and a second Tabby
+ * started next to it crashes on the busy port ("Address already in
+ * use"). Stop uses `bootout`, which keeps the job registered to start
+ * at login (unlike `brew services stop`).
+ *
+ * The plist alone doesn't mean launchd runs Tabby (a failed
+ * `brew services start` leaves it while Tabby was started directly), so:
+ * Start/Restart use launchd only if the job is loaded (or loads) and
+ * kickstart succeeds, and otherwise fall through to the direct start;
+ * Stop boots the job out and still runs the pkill lines that follow.
+ */
+export function homebrewTabbyServiceLines(action: TabbyServiceAction): string[] {
+    const setup = [
+        'TABBY_PLIST="$HOME/Library/LaunchAgents/homebrew.mxcl.tabby.plist"',
+        'TABBY_JOB="gui/$(id -u)/homebrew.mxcl.tabby"',
+    ];
+    if (action === 'stop') {
+        return [
+            ...setup,
+            `if [ -f "$TABBY_PLIST" ] && launchctl print "$TABBY_JOB" >/dev/null 2>&1; then launchctl bootout "$TABBY_JOB" >/dev/null 2>&1; echo "${HOMEBREW_TABBY_SERVICE_MARKER}"; fi`,
+        ];
+    }
+    const loaded = '{ launchctl print "$TABBY_JOB" >/dev/null 2>&1 || launchctl bootstrap "gui/$(id -u)" "$TABBY_PLIST" >/dev/null 2>&1; }';
+    const kick = `launchctl kickstart ${action === 'restart' ? '-k ' : ''}"$TABBY_JOB" >/dev/null 2>&1`;
+    return [
+        ...setup,
+        `if [ -f "$TABBY_PLIST" ] && ${loaded} && ${kick}; then echo "${HOMEBREW_TABBY_SERVICE_MARKER}"; exit 0; fi`,
+    ];
+}
+
+export function tabbyStartCommand(options: TabbyServeOptions, action: 'start' | 'restart' = 'start'): string {
+    const { platform, completionModel, chatModel } = options;
+
+    if (platform === 'darwin') {
+        const deviceBackend = options.arm64 ? 'metal' : 'cpu';
+        const escapedCompletionModel = quoteForPosixShell(completionModel);
+        const escapedChatModel = quoteForPosixShell(chatModel);
+        return [
+            ...homebrewTabbyServiceLines(action),
+            'TABBY_BIN="$(command -v tabby || true)"',
+            'if [ -z "$TABBY_BIN" ] && [ -x "/opt/homebrew/bin/tabby" ]; then TABBY_BIN="/opt/homebrew/bin/tabby"; fi',
+            'if [ -z "$TABBY_BIN" ] && [ -x "/usr/local/bin/tabby" ]; then TABBY_BIN="/usr/local/bin/tabby"; fi',
+            'if [ -z "$TABBY_BIN" ]; then echo "tabby binary not found"; exit 1; fi',
+            'mkdir -p "$HOME/.tabby"',
+            'pkill -f "tabby serve" >/dev/null 2>&1 || true',
+            'pkill -f "llama-server -m $HOME/.tabby/models/TabbyML/" >/dev/null 2>&1 || true',
+            'sleep 1',
+            'if lsof -nP -iTCP:8080 -sTCP:LISTEN >/dev/null 2>&1; then echo "tabby already listening on 8080"; exit 0; fi',
+            `nohup "$TABBY_BIN" serve --model ${escapedCompletionModel} --chat-model ${escapedChatModel} --host 0.0.0.0 --port 8080 --device ${deviceBackend} --chat-device ${deviceBackend} > "$HOME/.tabby/tlink-tabby.log" 2>&1 < /dev/null &`,
+            'echo "Started Tabby: $TABBY_BIN"'
+        ].join('\n');
+    }
+
+    if (platform === 'win32') {
+        const escapedCompletionModel = escapeForPowerShellSingleQuote(completionModel);
+        const escapedChatModel = escapeForPowerShellSingleQuote(chatModel);
+        return `powershell -NoProfile -ExecutionPolicy Bypass -Command "$tabby=(Get-Command tabby -ErrorAction SilentlyContinue); if(-not $tabby){ throw 'tabby binary not found in PATH' }; $args='serve --model ${escapedCompletionModel} --chat-model ${escapedChatModel} --host 0.0.0.0 --port 8080 --device cpu --chat-device cpu'; Start-Process -FilePath $tabby.Source -ArgumentList $args -WindowStyle Hidden; Write-Output ('Started Tabby: ' + $tabby.Source)"`;
+    }
+
+    throw new Error('Auto-start Tabby is supported on macOS and Windows in Tlink. Start Tabby manually on this OS.');
+}
+
+export function tabbyRestartCommand(options: TabbyServeOptions): string {
+    const { platform } = options;
+
+    if (platform === 'darwin') {
+        return tabbyStartCommand(options, 'restart');
+    }
+
+    if (platform === 'win32') {
+        const completionModel = escapeForPowerShellSingleQuote(options.completionModel);
+        const chatModel = escapeForPowerShellSingleQuote(options.chatModel);
+        return `powershell -NoProfile -ExecutionPolicy Bypass -Command "Get-Process tabby -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue; Start-Sleep -Milliseconds 750; $tabby=(Get-Command tabby -ErrorAction SilentlyContinue); if(-not $tabby){ throw 'tabby binary not found in PATH' }; $args='serve --model ${completionModel} --chat-model ${chatModel} --host 0.0.0.0 --port 8080 --device cpu --chat-device cpu'; Start-Process -FilePath $tabby.Source -ArgumentList $args -WindowStyle Hidden; Write-Output ('Restarted Tabby: ' + $tabby.Source)"`;
+    }
+
+    throw new Error('Auto-restart Tabby is supported on macOS and Windows in Tlink. Restart Tabby manually on this OS.');
+}
+
+export function tabbyStopCommand(platform: string): string {
+    if (platform === 'darwin') {
+        return [
+            ...homebrewTabbyServiceLines('stop'),
+            'pkill -f "tabby serve" >/dev/null 2>&1 || true',
+            'pkill -f "llama-server -m $HOME/.tabby/models/TabbyML/" >/dev/null 2>&1 || true',
+            'sleep 1',
+            'echo "Stop command sent for Tabby."'
+        ].join('\n');
+    }
+
+    if (platform === 'win32') {
+        return `powershell -NoProfile -ExecutionPolicy Bypass -Command "Get-Process tabby -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue; Get-Process llama-server -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue; Start-Sleep -Milliseconds 750; Write-Output 'Stop command sent for Tabby.'"`;
+    }
+
+    throw new Error('Auto-stop Tabby is supported on macOS and Windows in Tlink. Stop Tabby manually on this OS.');
+}
+
+export function tabbyDownloadCommand(platform: string, modelId: string): string {
+    if (platform === 'win32') {
+        const escapedModel = escapeForPowerShellSingleQuote(modelId);
+        return `powershell -NoProfile -ExecutionPolicy Bypass -Command "$tabby=(Get-Command tabby -ErrorAction SilentlyContinue); if(-not $tabby){ throw 'tabby binary not found in PATH' }; & $tabby.Source download --model '${escapedModel}'; if($LASTEXITCODE -ne 0){ exit $LASTEXITCODE }"`;
+    }
+
+    const escapedModel = quoteForPosixShell(modelId);
+    return [
+        'TABBY_BIN="$(command -v tabby || true)"',
+        'if [ -z "$TABBY_BIN" ] && [ -x "/opt/homebrew/bin/tabby" ]; then TABBY_BIN="/opt/homebrew/bin/tabby"; fi',
+        'if [ -z "$TABBY_BIN" ] && [ -x "/usr/local/bin/tabby" ]; then TABBY_BIN="/usr/local/bin/tabby"; fi',
+        'if [ -z "$TABBY_BIN" ]; then echo "tabby binary not found"; exit 1; fi',
+        `"${'$'}TABBY_BIN" download --model ${escapedModel}`
+    ].join('\n');
+}
+
+/** `docker info`, finding the CLI inside Docker Desktop when it isn't on PATH. */
+export function dockerInfoProbeCommand(platform: string): string {
+    if (platform === 'win32') {
+        return `powershell -NoProfile -ExecutionPolicy Bypass -Command "$cmd=Get-Command docker -ErrorAction SilentlyContinue; if($cmd){ & docker info; exit $LASTEXITCODE }; $candidates=@('$Env:ProgramFiles\\\\Docker\\\\Docker\\\\resources\\\\bin\\\\docker.exe','$Env:LocalAppData\\\\Programs\\\\Docker\\\\Docker\\\\resources\\\\bin\\\\docker.exe'); $exe=$candidates | Where-Object { Test-Path $_ } | Select-Object -First 1; if($exe){ & $exe info; exit $LASTEXITCODE }; Write-Error 'docker CLI not found'; exit 1"`;
+    }
+
+    return 'if command -v docker >/dev/null 2>&1; then docker info; elif [ -x "/Applications/Docker.app/Contents/Resources/bin/docker" ]; then "/Applications/Docker.app/Contents/Resources/bin/docker" info; else echo "docker CLI not found" >&2; exit 1; fi';
+}
+
+export function dockerDesktopInstallCommand(platform: string): string | null {
+    if (platform === 'darwin') {
+        return 'brew install --cask docker';
+    }
+
+    if (platform === 'win32') {
+        return `powershell -NoProfile -ExecutionPolicy Bypass -Command "if(-not (Get-Command winget -ErrorAction SilentlyContinue)){ throw 'winget is not available' }; winget install -e --id Docker.DockerDesktop --accept-package-agreements --accept-source-agreements --silent"`;
+    }
+
+    return null;
+}
+
+export function dockerDesktopStartCommand(platform: string): string | null {
+    if (platform === 'darwin') {
+        return 'open -ga Docker';
+    }
+
+    if (platform === 'win32') {
+        return `powershell -NoProfile -ExecutionPolicy Bypass -Command "$candidates=@('$Env:ProgramFiles\\\\Docker\\\\Docker\\\\Docker Desktop.exe','$Env:LocalAppData\\\\Programs\\\\Docker\\\\Docker Desktop.exe'); $exe=$candidates | Where-Object { Test-Path $_ } | Select-Object -First 1; if(-not $exe){ throw 'Docker Desktop executable not found' }; Start-Process -FilePath $exe; Write-Output ('Started Docker Desktop: ' + $exe)"`;
+    }
+
+    return null;
+}
+
+export function isDockerCliMissing(output: string): boolean {
+    const text = String(output || '').toLowerCase();
+    return text.includes('docker: command not found') ||
+        text.includes('docker cli not found') ||
+        text.includes('docker is not recognized') ||
+        text.includes("'docker' is not recognized");
+}
+
+/** What a failed Docker run's output means, in a sentence the user can act on; null when it's not recognised. */
+export function dockerFailureHint(output: string): string | null {
+    const text = String(output || '').toLowerCase();
+    const dockerDesktopUrl = 'https://www.docker.com/products/docker-desktop/';
+
+    const missingCli =
+        text.includes('docker: command not found') ||
+        text.includes('docker is not recognized') ||
+        text.includes("'docker' is not recognized");
+
+    if (missingCli) {
+        return `Docker CLI is not installed. Install Docker Desktop, then retry.\n${dockerDesktopUrl}`;
+    }
+
+    const armManifestMismatch =
+        text.includes('no matching manifest') &&
+        text.includes('linux/arm64');
+
+    if (armManifestMismatch) {
+        return 'Docker image does not provide linux/arm64 on this registry. Retrying with --platform linux/amd64 is required. Please retry install.';
+    }
+
+    const cudaRuntimeMissing =
+        text.includes('libcuda.so.1') ||
+        (text.includes('cuda') && text.includes('cannot open shared object file'));
+
+    if (cudaRuntimeMissing) {
+        return 'Tabby Docker image requires NVIDIA CUDA runtime. This host cannot provide libcuda.so.1. Use native install (Homebrew on macOS / Windows package on Windows).';
+    }
+
+    const daemonUnavailable =
+        text.includes('failed to connect to the docker api') ||
+        text.includes('cannot connect to the docker daemon') ||
+        text.includes('is the docker daemon running') ||
+        text.includes('docker.sock: connect: no such file or directory') ||
+        (text.includes('docker.sock') && text.includes('connection refused'));
+
+    if (daemonUnavailable) {
+        return `Docker is installed but not running. Start Docker Desktop and wait until it shows as running, then retry.\n${dockerDesktopUrl}`;
+    }
+
+    const dockerPermission =
+        text.includes('permission denied') &&
+        (text.includes('docker.sock') || text.includes('/var/run/docker.sock'));
+
+    if (dockerPermission) {
+        return `Docker is running but access to docker.sock is denied for this user. Fix Docker permissions (or run with proper group rights), then retry.`;
+    }
+
+    return null;
+}
+
+/** A Homebrew-service start that failed in a way a direct `tabby serve` may get past. */
+export function isMacBrewServiceStartFailure(output: string): boolean {
+    const text = String(output || '').toLowerCase();
+    return (
+        text.includes('homebrew.mxcl.tabby.plist') ||
+        (text.includes('brew services') && text.includes('tabby')) ||
+        text.includes('launchctl') ||
+        text.includes('exited with 5')
+    );
+}
+
+/** The last `maxLines` non-empty lines of a command's output, at most 600 characters. */
+export function tailOutput(output: string, maxLines = 8): string {
+    if (!output?.trim()) {
+        return '';
+    }
+    const lines = output
+        .split(/\r?\n/)
+        .map(line => line.trim())
+        .filter(Boolean);
+    return lines.slice(-maxLines).join('\n').slice(0, 600);
+}

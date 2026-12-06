@@ -46,3 +46,24 @@ export function adaptCommandForPrompt (command: string, promptLine: string, vari
     }
     return unchanged
 }
+
+/**
+ * True when the terminal is showing a full-screen program: an editor (vim,
+ * nano), a pager (less, man), a monitor (top, htop), or tmux / screen, which
+ * draw the same way. They switch to the alternate screen, and anything typed
+ * then goes to that program as keystrokes, not to the shell: in vim's normal
+ * mode a command plus Enter is a run of editing commands on the open file.
+ *
+ * The terminal tab tracks the switch (`fullScreenProgramActive`) even when
+ * "Disable alternate screen" (the default) strips it before xterm sees it;
+ * xterm's own buffer type covers a tab without that property. A tab not
+ * drawn yet counts as not full-screen.
+ */
+export function showsFullScreenProgram (tab: unknown): boolean {
+    const terminal = tab as { fullScreenProgramActive?: boolean, frontend?: { xterm?: { buffer?: { active?: { type?: string } } } } } | null | undefined
+    return terminal?.fullScreenProgramActive === true
+        || terminal?.frontend?.xterm?.buffer?.active?.type === 'alternate'
+}
+
+/** What the agent is told when the user keeps a command out of a full-screen program. */
+export const FULL_SCREEN_NOT_SENT = 'Not sent: this terminal is showing a full-screen program (an editor, pager or monitor such as vim, less or top, or tmux/screen), and the user chose not to type into it. Ask the user to leave that program (for example :q in vim, q in less or top), then run the command again.'

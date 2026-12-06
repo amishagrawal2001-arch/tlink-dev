@@ -451,6 +451,58 @@
             button.ctrl-primary((click)='addSubscription()', [disabled]='!newSubPath.trim()')
                 i.fas.fa-plus.me-1
                 span Subscribe
+            //- Get reads the path once (read-only); Set isn't offered.
+            .get-controls
+                select.ctrl-input.get-type(
+                    [(ngModel)]='getDataType',
+                    title='Which data the Get returns'
+                )
+                    option(*ngFor='let t of getDataTypes', [value]='t') {{ t }}
+                button.ctrl-secondary(
+                    (click)='runGet()',
+                    [disabled]='!newSubPath.trim() || getLoading',
+                    title='Read this path once with a Get RPC. Nothing on the device changes.'
+                )
+                    i.fas.fa-download.me-1
+                    span Get
+
+        .ctrl-block.get-block(*ngIf='getLoading || getError || getResult')
+            .ctrl-label
+                span Get result
+                span.get-actions
+                    a.ctrl-refresh(
+                        *ngIf='getResult && !getLoading',
+                        href='javascript:void(0)',
+                        (click)='copyGetResult()',
+                        title='Copy as JSON'
+                    )
+                        i.fas.fa-copy
+                    a.ctrl-refresh(
+                        *ngIf='!getLoading',
+                        href='javascript:void(0)',
+                        (click)='clearGetResult()',
+                        title='Close'
+                    )
+                        i.fas.fa-times
+
+            .capabilities-loading(*ngIf='getLoading')
+                i.fas.fa-spinner.fa-spin.me-2
+                span Getting…
+
+            .capabilities-error(*ngIf='getError && !getLoading')
+                strong Get failed
+                .err-detail {{ getError }}
+
+            .get-result(*ngIf='getResult && !getLoading')
+                .get-summary
+                    span.get-summary-path {{ getResult.path }}
+                    span {{ getResult.dataType }} · {{ getResult.notifications.length }} {{ getResult.notifications.length === 1 ? 'value' : 'values' }}
+                .get-empty(*ngIf='!getResult.notifications.length') The device returned no data for this path.
+                .get-entry(*ngFor='let row of getResult.shown')
+                    .get-path {{ row.path }}
+                    pre.get-value {{ row.text }}
+                .get-more(*ngIf='getResult.notifications.length > getResult.shown.length')
+                    | Showing the first {{ getResult.shown.length }}. Copy as JSON for all {{ getResult.notifications.length }}.
 
         //- Catalog picker — toggled by the book icon in the "Add path"
         //- header. Categories collapsed by default; auto-expands the

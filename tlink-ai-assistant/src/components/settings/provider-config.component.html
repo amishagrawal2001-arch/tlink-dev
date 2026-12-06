@@ -1,6 +1,91 @@
 <div class="provider-config" [class.tabby-only]="tabbyOnly">
     <h3 *ngIf="!tabbyOnly">{{ t.providers.title }}</h3>
 
+    <!-- First-run empty-state banner. Shows ONLY when no provider is
+         enabled and none has been given an apiKey or custom baseURL.
+         Hidden the moment the user configures anything, or clicks
+         "Show all providers". Does not render in tabbyOnly view. -->
+    <div class="ai-empty-state-banner" *ngIf="shouldShowEmptyStateBanner()">
+        <div class="aesb-hero">
+            <div class="aesb-hero-icon"><i class="fa fa-wand-magic-sparkles" aria-hidden="true"></i></div>
+            <div class="aesb-hero-text">
+                <h4>Welcome — pick a provider to start chatting</h4>
+                <p>Connect one AI provider below and Tlink's assistant is ready. These three are the fastest ways in.</p>
+            </div>
+        </div>
+
+        <div class="aesb-quickstart-grid">
+            <!-- Groq — free tier, fastest -->
+            <div class="aesb-quickstart-card">
+                <div class="aesb-card-head">
+                    <span class="aesb-card-badge aesb-badge-free">Free tier</span>
+                    <span class="aesb-card-title">Groq</span>
+                    <span class="aesb-card-tagline">Fastest responses</span>
+                </div>
+                <p class="aesb-card-desc">Has a free tier.
+                    <a href="https://console.groq.com"
+                       (click)="openExternal('https://console.groq.com', $event)"
+                       rel="noopener">Sign up <i class="fa fa-external-link" aria-hidden="true"></i></a>
+                </p>
+                <button type="button" class="aesb-configure-btn"
+                        (click)="configureFromQuickstart('groq', $event)">
+                    <i class="fa fa-cog" aria-hidden="true"></i> Configure
+                </button>
+            </div>
+
+            <!-- Local Ollama — private, offline -->
+            <div class="aesb-quickstart-card">
+                <div class="aesb-card-head">
+                    <span class="aesb-card-badge aesb-badge-local">Private</span>
+                    <span class="aesb-card-title">Local Ollama</span>
+                    <span class="aesb-card-tagline">Runs offline</span>
+                </div>
+                <p class="aesb-card-desc">Runs on your machine.
+                    <a href="https://ollama.com/download"
+                       (click)="openExternal('https://ollama.com/download', $event)"
+                       rel="noopener">Install <i class="fa fa-external-link" aria-hidden="true"></i></a>
+                </p>
+                <button type="button" class="aesb-configure-btn"
+                        (click)="configureFromQuickstart('ollama', $event)">
+                    <i class="fa fa-cog" aria-hidden="true"></i> Configure
+                </button>
+            </div>
+
+            <!-- OpenAI / Anthropic — paid, best quality -->
+            <div class="aesb-quickstart-card">
+                <div class="aesb-card-head">
+                    <span class="aesb-card-badge aesb-badge-paid">Paid</span>
+                    <span class="aesb-card-title">OpenAI / Anthropic</span>
+                    <span class="aesb-card-tagline">Best quality</span>
+                </div>
+                <p class="aesb-card-desc">Pay as you go.
+                    <a href="https://platform.openai.com/signup"
+                       (click)="openExternal('https://platform.openai.com/signup', $event)"
+                       rel="noopener">OpenAI <i class="fa fa-external-link" aria-hidden="true"></i></a>
+                    ·
+                    <a href="https://console.anthropic.com"
+                       (click)="openExternal('https://console.anthropic.com', $event)"
+                       rel="noopener">Anthropic <i class="fa fa-external-link" aria-hidden="true"></i></a>
+                </p>
+                <div class="aesb-configure-pair">
+                    <button type="button" class="aesb-configure-btn"
+                            (click)="configureFromQuickstart('openai', $event)">
+                        <i class="fa fa-cog" aria-hidden="true"></i> OpenAI
+                    </button>
+                    <button type="button" class="aesb-configure-btn"
+                            (click)="configureFromQuickstart('anthropic', $event)">
+                        <i class="fa fa-cog" aria-hidden="true"></i> Anthropic
+                    </button>
+                </div>
+            </div>
+        </div>
+
+        <button type="button" class="aesb-dismiss-link"
+                (click)="dismissEmptyStateBanner($event)">
+            Show all providers
+        </button>
+    </div>
+
     <!-- Tabby server setup -->
     <div class="provider-section tabby-server-section" *ngIf="tabbyOnly">
         <div class="section-header">
@@ -328,6 +413,28 @@
         </div>
     </div>
 
+    <!-- Quick-start preset picker — one click prefills a full provider
+         config. Hidden while the first-run banner above is showing, so
+         a new user sees one way in rather than two. -->
+    <div class="quick-preset-bar" *ngIf="!tabbyOnly && !shouldShowEmptyStateBanner()">
+        <div class="quick-preset-head">
+            <i class="fa fa-bolt"></i>
+            <div class="quick-preset-text">
+                <h4>Quick start</h4>
+                <span>Pick a preset and we'll prefill the provider, model, base URL, and context window. Just paste your API key when it's done.</span>
+            </div>
+        </div>
+        <div class="quick-preset-select-wrap">
+            <select class="quick-preset-select"
+                    [ngModel]="selectedPreset"
+                    (change)="onPresetSelect($event)"
+                    aria-label="Quick-start preset">
+                <option value="">Choose a preset…</option>
+                <option *ngFor="let p of quickStartPresets" [value]="p.id">{{ p.label }} — {{ p.note }}</option>
+            </select>
+        </div>
+    </div>
+
     <!-- 云端提供商分组 -->
     <div class="provider-section" *ngIf="!tabbyOnly">
         <div class="section-header">
@@ -339,6 +446,7 @@
         <div class="providers-grid">
             <div *ngFor="let providerName of Object.keys(cloudProviderTemplates)"
                  class="provider-card"
+                 [id]="'ai-provider-card-' + providerName"
                  [class.configured]="hasConfig(providerName)"
                  [class.expanded]="expandedProvider === providerName">
 
@@ -385,7 +493,10 @@
                         <div class="form-row">
                             <div class="form-group">
                                 <label>{{ t.providers.displayName }}</label>
-                                <input type="text" class="form-control" [(ngModel)]="configs[providerName].displayName" *ngIf="configs[providerName]">
+                                <input type="text" class="form-control"
+                                    [(ngModel)]="configs[providerName].displayName"
+                                    (input)="onProfileNameInput(providerName)"
+                                    *ngIf="configs[providerName]">
                             </div>
                             <div class="form-group">
                                 <label>{{ t.providers.status }}</label>
@@ -529,7 +640,8 @@
                                 <select
                                     class="form-control"
                                     [class]="getInputValidationClass(providerName, field.key)"
-                                    [(ngModel)]="configs[providerName][field.key]">
+                                    [(ngModel)]="configs[providerName][field.key]"
+                                    (ngModelChange)="onProfileFieldChange(providerName, field.key)">
                                     <option *ngFor="let m of openAiModels" [value]="m">{{ m }}</option>
                                     <option *ngIf="configs[providerName][field.key] && !openAiModels.includes(configs[providerName][field.key])"
                                             [value]="configs[providerName][field.key]">
@@ -544,7 +656,8 @@
                                 <select
                                     class="form-control"
                                     [class]="getInputValidationClass(providerName, field.key)"
-                                    [(ngModel)]="configs[providerName][field.key]">
+                                    [(ngModel)]="configs[providerName][field.key]"
+                                    (ngModelChange)="onProfileFieldChange(providerName, field.key)">
                                     <option *ngFor="let m of groqModels" [value]="m.id">{{ m.ownedBy ? (m.ownedBy + ' • ' + m.id) : m.id }}</option>
                                     <option *ngIf="configs[providerName][field.key] && !isGroqModelKnown(configs[providerName][field.key])"
                                             [value]="configs[providerName][field.key]">
@@ -559,7 +672,8 @@
                                 <select
                                     class="form-control"
                                     [class]="getInputValidationClass(providerName, field.key)"
-                                    [(ngModel)]="configs[providerName][field.key]">
+                                    [(ngModel)]="configs[providerName][field.key]"
+                                    (ngModelChange)="onProfileFieldChange(providerName, field.key)">
                                     <option *ngFor="let m of deepseekModels" [value]="m.id">{{ m.ownedBy ? (m.ownedBy + ' • ' + m.id) : m.id }}</option>
                                     <option *ngIf="configs[providerName][field.key] && !isDeepseekModelKnown(configs[providerName][field.key])"
                                             [value]="configs[providerName][field.key]">
@@ -574,7 +688,8 @@
                                 <select
                                     class="form-control"
                                     [class]="getInputValidationClass(providerName, field.key)"
-                                    [(ngModel)]="configs[providerName][field.key]">
+                                    [(ngModel)]="configs[providerName][field.key]"
+                                    (ngModelChange)="onProfileFieldChange(providerName, field.key)">
                                     <option *ngFor="let m of tabbyModels" [value]="m.id">{{ m.ownedBy ? (m.ownedBy + ' • ' + m.id) : m.id }}</option>
                                     <option *ngIf="configs[providerName][field.key] && !isTabbyModelKnown(configs[providerName][field.key])"
                                             [value]="configs[providerName][field.key]">
@@ -590,6 +705,7 @@
                                     class="form-control"
                                     [class]="getInputValidationClass(providerName, field.key)"
                                     [(ngModel)]="configs[providerName][field.key]"
+                                    (ngModelChange)="onProfileFieldChange(providerName, field.key)"
                                     [disabled]="isProxyModelAuto()">
                                     <option *ngIf="isProxyModelAuto()" value="auto">Auto (proxy selects)</option>
                                     <option *ngFor="let m of proxyModels" [value]="m.id">
@@ -618,6 +734,7 @@
                                     [placeholder]="field.placeholder || ''"
                                     [attr.list]="(providerName === 'openai' && field.key === 'model') ? 'openai-models-list' : (providerName === 'groq' && field.key === 'model') ? 'groq-models-list' : (providerName === 'minimax' && field.key === 'model') ? 'deepseek-models-list' : (providerName === 'tabby' && field.key === 'model') ? 'tabby-models-list' : (isAgentic(providerName) && field.key === 'model') ? 'agentic-models-list' : null"
                                     [(ngModel)]="configs[providerName][field.key]"
+                                    (ngModelChange)="onProfileFieldChange(providerName, field.key)"
                                     (blur)="field.key === 'apiKey' && onApiKeyBlur(providerName)">
                                 <button *ngIf="isPasswordField(field)"
                                         type="button"
@@ -681,6 +798,44 @@
                                 <i class="fa fa-exclamation-circle"></i>
                                 Could not load models: {{ modelsLoadError[providerName] }}
                             </div>
+
+                            <!-- Inline cost preview — sits under the Model
+                                 field so users see the tradeoff at
+                                 configuration time, not after a month of
+                                 burning through tokens. Hidden when the
+                                 selected model has no pricing-table
+                                 backing. -->
+                            <ng-container *ngIf="field.key === 'model' && configs[providerName]"
+                                          [ngSwitch]="getCostPreviewKind(providerName, configs[providerName][field.key])">
+                                <div *ngSwitchCase="'priced'" class="cost-preview">
+                                    <ng-container *ngIf="getProviderPricingInfo(providerName, configs[providerName][field.key]) as price">
+                                        <div class="cost-preview-rates">
+                                            <div class="cost-preview-row">
+                                                <span class="cost-preview-label">Input</span>
+                                                <span class="cost-preview-value">{{ formatPerMillion(price.inputPricePerMillion) }} per 1M tokens</span>
+                                            </div>
+                                            <div class="cost-preview-row">
+                                                <span class="cost-preview-label">Output</span>
+                                                <span class="cost-preview-value">{{ formatPerMillion(price.outputPricePerMillion) }} per 1M tokens</span>
+                                            </div>
+                                        </div>
+                                        <div class="cost-preview-example">
+                                            Example: 50k tokens in, 5k out ≈ {{ getCostPreviewExample(price) }}
+                                        </div>
+                                        <a *ngIf="getProviderPricingUrl(providerName) as pricingUrl"
+                                           class="cost-preview-link"
+                                           href="#"
+                                           (click)="openExternal(pricingUrl, $event)"
+                                           rel="noopener">
+                                            Pricing <i class="fa fa-arrow-right" aria-hidden="true"></i>
+                                        </a>
+                                    </ng-container>
+                                </div>
+                                <div *ngSwitchCase="'agentic-auto'" class="cost-preview cost-preview--variable">
+                                    <i class="fa fa-random" aria-hidden="true"></i>
+                                    Variable · proxy selects cheapest matching model
+                                </div>
+                            </ng-container>
                         </div>
 
                         <div class="form-actions">
@@ -722,6 +877,7 @@
         <div class="providers-grid">
             <div *ngFor="let providerName of Object.keys(localProviderTemplates)"
                  class="provider-card"
+                 [id]="'ai-provider-card-' + providerName"
                  [class.configured]="hasConfig(providerName)"
                  [class.expanded]="expandedProvider === providerName">
 
@@ -774,7 +930,10 @@
                         <div class="form-row">
                             <div class="form-group">
                                 <label>{{ t.providers.displayName }}</label>
-                                <input type="text" class="form-control" [(ngModel)]="configs[providerName].displayName" *ngIf="configs[providerName]">
+                                <input type="text" class="form-control"
+                                    [(ngModel)]="configs[providerName].displayName"
+                                    (input)="onProfileNameInput(providerName)"
+                                    *ngIf="configs[providerName]">
                             </div>
                             <div class="form-group">
                                 <label>{{ t.providers.status }}</label>
@@ -814,7 +973,8 @@
                                     class="form-control"
                                     [class]="getInputValidationClass(providerName, field.key)"
                                     [placeholder]="field.placeholder || ''"
-                                    [(ngModel)]="configs[providerName][field.key]">
+                                    [(ngModel)]="configs[providerName][field.key]"
+                                    (ngModelChange)="onProfileFieldChange(providerName, field.key)">
                                 <button *ngIf="isPasswordField(field)"
                                         type="button"
                                         class="btn-toggle-visibility"
@@ -825,7 +985,8 @@
                             <div *ngIf="providerName === 'ollama' && field.key === 'model' && configs[providerName] && ollamaModels.length > 0">
                                 <select class="form-control"
                                         [class]="getInputValidationClass(providerName, field.key)"
-                                        [(ngModel)]="configs[providerName][field.key]">
+                                        [(ngModel)]="configs[providerName][field.key]"
+                                        (ngModelChange)="onProfileFieldChange(providerName, field.key)">
                                     <option *ngFor="let model of ollamaModels" [value]="model.name">
                                         {{ model.name }}
                                     </option>
@@ -872,6 +1033,18 @@
                                 <i class="fa fa-key"></i>
                                 <span>{{ tabbyAuthHint() }}</span>
                                 <button type="button" class="btn btn-sm btn-link" (click)="openTabbyServerUrl($event)">Open Tabby</button>
+                            </div>
+
+                            <!-- Self-hosted providers (ollama, vllm, tabby) run
+                                 on the user's own hardware, here or on a server
+                                 they run, so there is no per-token charge. Shown as a quiet green chip
+                                 under the Model field to match the cloud
+                                 providers' cost preview slot. -->
+                            <div *ngIf="field.key === 'model' && configs[providerName]
+                                        && getCostPreviewKind(providerName, configs[providerName][field.key]) === 'local'"
+                                 class="cost-preview cost-preview--local">
+                                <i class="fa fa-home" aria-hidden="true"></i>
+                                Free · self-hosted, no per-token charge
                             </div>
                         </div>
 

@@ -1,9 +1,11 @@
-import { ConversationStore, deferredSwitchAction, deviceConversationKey, GENERAL_DEVICE_KEY, SyncFs } from '../src/utils/conversationStore'
+import { ConversationStore, deferredSwitchAction, deviceConversationKey, GENERAL_DEVICE_KEY, mergeConversationMessages, messageIds, SyncFs } from '../src/utils/conversationStore'
 
-function memoryFs (): SyncFs & { files: Map<string, string> } {
+function memoryFs (): SyncFs & { files: Map<string, string>, dirs: Set<string> } {
     const files = new Map<string, string>()
+    const dirs = new Set<string>()
     return {
         files,
+        dirs,
         existsSync: p => files.has(p),
         readFileSync: p => {
             const value = files.get(p)
@@ -17,12 +19,21 @@ function memoryFs (): SyncFs & { files: Map<string, string> } {
             files.delete(from)
             files.set(to, value)
         },
-        mkdirSync: () => undefined,
+        mkdirSync: (p, options) => {
+            if (dirs.has(p) && !options.recursive) {
+                throw Object.assign(new Error(`EEXIST ${p}`), { code: 'EEXIST' })
+            }
+            dirs.add(p)
+        },
+        rmdirSync: p => {
+            if (!dirs.delete(p)) { throw Object.assign(new Error(`ENOENT ${p}`), { code: 'ENOENT' }) }
+        },
         unlinkSync: p => { files.delete(p) },
     }
 }
 
 const msg = (content: string) => ({ id: content, role: 'user', label: 'You', content })
+const reply = (content: string) => ({ id: content, role: 'assistant', label: 'Assistant', content })
 
 describe('deviceConversationKey', () => {
     it('keys by SSH host, case-insensitively', () => {
@@ -65,10 +76,12 @@ describe('ConversationStore', () => {
         const store = new ConversationStore('/cfg/ai-chat', fs)
         const meta = store.create('c1', { key: 'host:r1', label: 'r1' }, 1000)
         const saved = store.save({ ...meta, title: 'BGP check', updatedAt: 2000 }, [msg('a'), msg('b')])
-        expect(saved.messageCount).toBe(2)
+        expect(saved.meta.messageCount).toBe(2)
+        expect(saved.merged).toBe(false)
         expect(store.load('c1')).toEqual([msg('a'), msg('b')])
         expect([...fs.files.keys()].some(k => k.endsWith('.tmp'))).toBe(false)
-        expect(store.list()).toEqual([saved])
+        expect(store.list()).toEqual([saved.meta])
+        expect(fs.dirs.has('/cfg/ai-chat/index.lock')).toBe(false)
     })
 
     it('keeps conversations per device, newest first', () => {
@@ -123,5 +136,114 @@ describe('ConversationStore', () => {
         const store = new ConversationStore('/cfg/ai-chat', memoryFs())
         expect(() => store.load('../config')).toThrow(/Invalid conversation id/)
         expect(() => store.create('a/b', { key: 'general', label: 'General' }, 1)).toThrow(/Invalid conversation id/)
+    })
+
+    it('reads a conversation\'s index entry and messages together', () => {
+        const store = new ConversationStore('/cfg/ai-chat', memoryFs())
+        const meta = { ...store.create('c', { key: 'host:r1', label: 'r1' }, 1), updatedAt: 7 }
+        store.save(meta, [msg('1')])
+        expect(store.read('c')).toEqual({ meta: { ...meta, messageCount: 1 }, messages: [msg('1')] })
+        expect(store.read('unsaved')).toBeUndefined()
+    })
+
+    it('keeps the newest maxMessages', () => {
+        const store = new ConversationStore('/cfg/ai-chat', memoryFs())
+        const saved = store.save(store.create('c', { key: 'general', label: 'General' }, 1), [msg('1'), msg('2'), msg('3')], { maxMessages: 2 })
+        expect(saved.messages).toEqual([msg('2'), msg('3')])
+        expect(saved.meta.messageCount).toBe(2)
+    })
+
+    it('takes over a lock left by a window that crashed', () => {
+        const fs = memoryFs()
+        fs.dirs.add('/cfg/ai-chat/index.lock')
+        const store = new ConversationStore('/cfg/ai-chat', fs, { lockWaitMs: 5 })
+        store.save(store.create('c', { key: 'general', label: 'General' }, 1), [msg('1')])
+        expect(store.load('c')).toEqual([msg('1')])
+        expect(fs.dirs.has('/cfg/ai-chat/index.lock')).toBe(false)
+    })
+})
+
+describe('two windows on one conversation', () => {
+    const device = { key: 'host:r1', label: 'r1' }
+
+    function twoWindows () {
+        const fs = memoryFs()
+        const first = new ConversationStore('/cfg/ai-chat', fs)
+        first.save({ ...first.create('c', device, 1), updatedAt: 10 }, [msg('q1'), msg('a1')])
+        const windowA = new ConversationStore('/cfg/ai-chat', fs)
+        const windowB = new ConversationStore('/cfg/ai-chat', fs)
+        const readA = windowA.read('c')!
+        const readB = windowB.read('c')!
+        const snapshot = (read: typeof readA) => ({ updatedAt: read.meta.updatedAt, messageIds: messageIds(read.messages) })
+        return { windowA, windowB, readA, readB, baseA: snapshot(readA), baseB: snapshot(readB) }
+    }
+
+    it('keeps both windows\' turns instead of the last save winning', () => {
+        const { windowA, windowB, readA, readB, baseA, baseB } = twoWindows()
+        const savedB = windowB.save({ ...readB.meta, updatedAt: 20 }, [msg('q1'), msg('a1'), msg('q2'), msg('a2')], { base: baseB })
+        expect(savedB.merged).toBe(false)
+        const savedA = windowA.save({ ...readA.meta, updatedAt: 30 }, [msg('q1'), msg('a1'), msg('q3'), msg('a3')], { base: baseA })
+        expect(savedA.merged).toBe(true)
+        expect(savedA.messages).toEqual(['q1', 'a1', 'q2', 'a2', 'q3', 'a3'].map(msg))
+        expect(windowB.read('c')?.messages).toEqual(savedA.messages)
+        expect(windowB.read('c')?.meta.messageCount).toBe(6)
+    })
+
+    it('saves over its own last save without merging again', () => {
+        const { windowA, readA, baseA } = twoWindows()
+        const first = windowA.save({ ...readA.meta, updatedAt: 20 }, [msg('q1'), msg('a1'), msg('q2')], { base: baseA })
+        const again = windowA.save({ ...first.meta, updatedAt: 30 }, [msg('q1'), msg('a1'), msg('q2'), msg('a2')], {
+            base: { updatedAt: first.meta.updatedAt, messageIds: messageIds(first.messages) },
+        })
+        expect(again.merged).toBe(false)
+        expect(again.messages).toEqual(['q1', 'a1', 'q2', 'a2'].map(msg))
+    })
+
+    it('a Clear in one window doesn\'t bring back what it cleared, but keeps the other window\'s new turn', () => {
+        const { windowA, windowB, readA, readB, baseA, baseB } = twoWindows()
+        windowB.save({ ...readB.meta, updatedAt: 20 }, [msg('q1'), msg('a1'), msg('q2')], { base: baseB })
+        const cleared = windowA.save({ ...readA.meta, updatedAt: 30 }, [], { base: baseA })
+        expect(cleared.messages).toEqual([msg('q2')])
+    })
+})
+
+describe('mergeConversationMessages', () => {
+    const ids = (list: unknown[]) => messageIds(list)
+
+    it('puts the other window\'s new messages before this window\'s', () => {
+        expect(ids(mergeConversationMessages(['1'], ['1', 'mine'].map(msg), ['1', 'theirs'].map(msg)))).toEqual(['1', 'theirs', 'mine'])
+    })
+
+    it('keeps out what this window removed (Regenerate, Retry) even though the other still has it', () => {
+        expect(ids(mergeConversationMessages(['1', '2', '3'], ['1', 'new'].map(msg), ['1', '2', '3', '4'].map(msg)))).toEqual(['1', '4', 'new'])
+    })
+
+    it('keeps out what the other window removed', () => {
+        expect(ids(mergeConversationMessages(['1', '2'], ['1', '2', 'mine'].map(msg), [msg('1')]))).toEqual(['1', 'mine'])
+    })
+
+    it('takes this window\'s copy of a message both have', () => {
+        const merged = mergeConversationMessages(['a'], [{ id: 'a', content: 'final answer' }], [{ id: 'a', content: 'partial' }, msg('b')])
+        expect(merged).toEqual([{ id: 'a', content: 'final answer' }, msg('b')])
+    })
+
+    it('keeps a reply with its question when the other window added a turn in between', () => {
+        const merged = mergeConversationMessages(['q1', 'a1', 'q2'], [msg('q1'), reply('a1'), msg('q2'), reply('a2')], [msg('q1'), reply('a1'), msg('q2'), msg('q3'), reply('a3')])
+        expect(ids(merged)).toEqual(['q1', 'a1', 'q2', 'a2', 'q3', 'a3'])
+    })
+
+    it('puts a whole new turn from this window last', () => {
+        const merged = mergeConversationMessages(['q1'], [msg('q1'), msg('mine'), reply('my answer')], [msg('q1'), msg('theirs'), reply('their answer')])
+        expect(ids(merged)).toEqual(['q1', 'theirs', 'their answer', 'mine', 'my answer'])
+    })
+
+    it('returns this window\'s own objects for its messages', () => {
+        const mine = reply('a')
+        const merged = mergeConversationMessages(['a'], [mine], [reply('a'), msg('b')])
+        expect(merged[0]).toBe(mine)
+    })
+
+    it('keeps messages without an id', () => {
+        expect(mergeConversationMessages([], [{ content: 'mine' }], [{ content: 'theirs' }])).toEqual([{ content: 'theirs' }, { content: 'mine' }])
     })
 })

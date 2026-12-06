@@ -17,27 +17,28 @@
 // the ~140 individual sites belongs in a separate cleanup pass.
 import { Component, ElementRef, HostBinding, HostListener, Injector, ViewChild } from '@angular/core'
 import { DomSanitizer, SafeHtml } from '@angular/platform-browser'
-import { promises as fs } from 'fs'
+import { promises as fs, readFileSync } from 'fs'
 import * as path from 'path'
-import { AppService, BaseTabComponent, NotificationsService, PartialProfile, PlatformService, Profile, ProfilesService, SplitTabComponent } from 'tlink-core'
+import { AppService, BaseTabComponent, isEncryptedSecret, NotificationsService, openSecret, PartialProfile, PlatformService, Profile, ProfilesService, readableSecret, SplitTabComponent } from 'tlink-core'
 import { isSafeChatLinkHref, renderChatMarkdown } from '../utils/markdown.utils'
-import { canAutoRunCommand, checkCommandSafety as checkCommandSafetyForPrefixes, cleanModelCommand, CommandSafetyVerdict, matchesAllowedPrefix } from '../utils/commandSafety'
+import { canAutoRunCommand, checkCommandSafety as checkCommandSafetyForPrefixes, cleanModelCommand, CommandSafetyVerdict, matchesAllowedPrefix, RISK_ORDER } from '../utils/commandSafety'
 import { parseWholeReplyToolCall } from '../utils/inlineToolCall'
 import { interpretRawCompletion } from '../utils/rawCompletion'
-import { adaptCommandForPrompt, currentPromptLine } from '../utils/terminalMode'
+import { adaptCommandForPrompt, currentPromptLine, FULL_SCREEN_NOT_SENT, showsFullScreenProgram } from '../utils/terminalMode'
 import { matchTerminalTarget } from '../utils/terminalTargetMatch'
 import { extractSuggestedCommandLines } from '../utils/suggestedCommands'
 import { appendCapped } from '../utils/outputCapture'
 import { costOf, formatUsd, rateFor } from '../utils/pricing'
-import { BAD_DEVICE_LABEL, detectDeviceInfo } from '../utils/deviceDetect'
+import { BAD_DEVICE_LABEL, detectDeviceInfo, detectDeviceOs, DeviceOs, terminalDeviceOs } from '../utils/deviceDetect'
 import { stepPromptHistory } from '../utils/promptHistory'
 import { buildTerminalAskPrompt, extractLastCommand, readTerminalTail, TerminalAskKind } from '../utils/terminalAsk'
 import { McpServerStatus, McpService } from '../mcp/mcp.service'
 import { formatKeyValueLines, importMcpServersJson, parseKeyValueLines } from '../mcp/config'
 import { formatMcpResult, isMcpToolName } from '../mcp/tools'
 import { McpServerConfig, McpTool } from '../mcp/types'
-import { ConversationMeta, ConversationStore, deferredSwitchAction, deviceConversationKey, GENERAL_DEVICE_KEY } from '../utils/conversationStore'
+import { ConversationMeta, ConversationSnapshot, ConversationStore, deferredSwitchAction, deviceConversationKey, GENERAL_DEVICE_KEY, mergeConversationMessages, messageIds } from '../utils/conversationStore'
 import { BatchCommandResult, BatchCommandStatus, buildBatchAnalysisPrompt, cleanCapturedOutput, commandFinished } from '../utils/runAll'
+import { assistantConfigPaths, SharedProviderConfig, sharedProviderConfig } from '../utils/sharedProviderConfig'
 import { applyReasoningEffort, normalizeReasoningEffort, REASONING_EFFORT_LEVELS, supportsReasoningEffort } from '../providers/reasoning'
 import { addUsage, describeStreamEnd, readEventStream as readChatEventStream, StreamUsage, usageFromPayload } from '../providers/eventStream'
 import { createRequestTimers, describeTimeout } from '../providers/requestTimers'
@@ -89,6 +90,7 @@ import {
     ANTHROPIC_AGENT_MIN_MAX_TOKENS,
     anthropicStopNotice,
     anthropicToolResultsMessage,
+    appendAnthropicUserText,
     buildAnthropicAgentBody,
     OpenAiToolDefinition,
     parseAnthropicAgentReply,
@@ -116,6 +118,8 @@ import { createTabbyProvider, DEFAULT_TABBY_BASE_URL } from '../providers/tabby'
 import { buildNetworkSystemPrompt } from '../prompts/networkSystemPrompt'
 
 const DEFAULT_OPENAI_MODEL = 'gpt-4o-mini'
+/** Sent once when the model ends its turn with no text after tool results. */
+const AGENT_ANSWER_NUDGE = 'You ended your turn without a reply. Using the tool results above, give your final answer now.'
 const DEFAULT_GROQ_MODEL = 'llama-3.3-70b-versatile'
 const DEFAULT_ANTHROPIC_MODEL = 'claude-sonnet-5-5'
 const DEFAULT_GEMINI_MODEL = 'gemini-1.5-pro'
@@ -270,6 +274,8 @@ interface AgentWire {
     /** Reads a reply in the non-streamed shape; null when it isn't one. */
     parseRound: (reply: unknown) => AgentRound | null
     toolResultMessages: (results: AgentToolOutcome[]) => Record<string, any>[]
+    /** Add a user instruction to the conversation, in this API's shape. */
+    appendUserText: (messages: Record<string, any>[], text: string) => void
 }
 
 interface AgentRunProgress {
@@ -286,7 +292,7 @@ interface AgentToolExecutionResult {
 }
 
 type DeviceVendor = 'juniper' | 'cisco' | 'arista'
-type DeviceVariant = 'junos' | 'evo' | 'onie' | 'ios' | 'ios-xe' | 'ios-xr' | 'nx-os' | 'eos'
+type DeviceVariant = DeviceOs
 
 interface NetworkAssistantSettings {
     enabled: boolean
@@ -1108,6 +1114,11 @@ export class ChatTabComponent extends BaseTabComponent {
     envSystemPromptPlaceholder = 'Optional system prompt'
     apiKeyHint = 'API key is stored per profile.'
 
+    /** The saved key is still encrypted: it was saved on another computer, or the keychain refused access. */
+    get apiKeyUnreadable (): boolean {
+        return isEncryptedSecret(this.profileForm.apiKey)
+    }
+
     activeProfileName = ''
     activeProviderLabel = ''
     providerDefaultsModel = DEFAULT_OLLAMA_MODEL
@@ -1233,8 +1244,10 @@ export class ChatTabComponent extends BaseTabComponent {
     runAllTotal = 0
     private runAllStopRequested = false
     /** Output of the Run-all command currently executing. */
-    private runAllCapture: { output: string, lastDataAt: number, startedAt: number } | null = null
+    private runAllCapture: { output: string, lastDataAt: number, startedAt: number, command: string } | null = null
     private readonly deviceContextByTab = new WeakMap<BaseTerminalTabComponent<any>, { output: string, parsedSummary: string }>()
+    /** Terminals the user said may be typed into while full-screen (tmux, screen). */
+    private readonly fullScreenTypingAllowed = new WeakSet<BaseTerminalTabComponent<any>>()
     private autoDetectedDeviceLabel = false
     private autoDetectedOsVersion = false
     private terminalOutputReceivedAtLastReply = 0
@@ -1252,6 +1265,8 @@ export class ChatTabComponent extends BaseTabComponent {
     private conversationStore?: ConversationStore
     /** Conversation shown in the chat (may be new and not yet written). */
     currentConversation?: ConversationMeta
+    /** What this window last read or wrote of it, to tell another window's saves from its own. */
+    private conversationBase?: ConversationSnapshot
     /** Picker contents: this device's conversations, and General/earlier ones. */
     deviceConversations: ConversationMeta[] = []
     otherConversations: ConversationMeta[] = []
@@ -2826,7 +2841,13 @@ export class ChatTabComponent extends BaseTabComponent {
     private loadConversationMessages (): void {
         const store = this.getConversationStore()
         const meta = this.currentConversation
-        const raw = store && meta ? store.load(meta.id) : []
+        const stored = store && meta ? store.read(meta.id) : undefined
+        if (stored) {
+            this.currentConversation = stored.meta
+        }
+        const raw = stored?.messages ?? []
+        // Not saved yet (a new conversation): no other window can have saved it.
+        this.conversationBase = { updatedAt: stored?.meta.updatedAt ?? -1, messageIds: messageIds(raw) }
         this.messages = raw
             .map(entry => this.normalizeChatMessage(entry as Partial<ChatMessage>))
             .filter((entry): entry is ChatMessage => !!entry)
@@ -2871,8 +2892,10 @@ export class ChatTabComponent extends BaseTabComponent {
             return
         }
         if (this.conversationBusy) {
+            // The latest change decides: a terminal the user picked and the
+            // agent (or a closed tab) then moved away from isn't their pick.
             this.conversationSwitchPending = true
-            this.pendingSwitchPickedByUser ||= this.terminalPickInProgress
+            this.pendingSwitchPickedByUser = this.terminalPickInProgress
             return
         }
         this.conversationSwitchPending = false
@@ -3034,17 +3057,62 @@ export class ChatTabComponent extends BaseTabComponent {
             return
         }
         const firstUser = this.messages.find(message => message.role === 'user')
+        const base = this.conversationBase
         try {
-            this.currentConversation = store.save({
+            const saved = store.save({
                 ...meta,
                 title: firstUser ? conversationTitle(firstUser.content) : meta.title,
                 updatedAt: Date.now(),
-            }, stored)
+            }, stored, { base, maxMessages: CHAT_HISTORY_MAX_MESSAGES })
+            this.currentConversation = saved.meta
+            this.conversationBase = { updatedAt: saved.meta.updatedAt, messageIds: messageIds(saved.messages) }
+            if (saved.merged && base) {
+                this.showMergedMessages(saved.messages, base.messageIds)
+            }
         } catch (err) {
             console.error('[chat-tab] saving conversation failed', err)
             return
         }
         this.refreshConversationLists()
+    }
+
+    /**
+     * Another window had added to (or cleared) this conversation; the save
+     * merged both. Show the result the same way merged, keeping this
+     * window's own message objects and the ones it hasn't saved: a reply
+     * still streaming (empty so far) is updated by id.
+     */
+    private showMergedMessages (merged: unknown[], baseIds: string[]): void {
+        const own = new Set<unknown>(this.messages)
+        this.messages = mergeConversationMessages(baseIds, this.messages, merged)
+            .map(entry => own.has(entry) ? entry as ChatMessage : this.normalizeChatMessage(entry as Partial<ChatMessage>))
+            .filter((entry): entry is ChatMessage => !!entry)
+    }
+
+    /**
+     * Pick up what another window saved to the shown conversation: on window
+     * focus, and before sending (so the model sees it too). Not during a
+     * reply or Run all; their saves merge instead.
+     */
+    private syncConversationFromStore (): void {
+        const store = this.getConversationStore()
+        const meta = this.currentConversation
+        if (!store || !meta || this.conversationBusy) {
+            return
+        }
+        // This window's unsaved changes first (merged, if need be).
+        this.flushChatHistory()
+        const stored = store.read(meta.id)
+        if (stored && stored.meta.updatedAt !== this.conversationBase?.updatedAt) {
+            this.loadConversationMessages()
+            return
+        }
+        this.refreshConversationLists()
+    }
+
+    @HostListener('window:focus')
+    onWindowFocus (): void {
+        this.syncConversationFromStore()
     }
 
     private createProfileFromLegacy (store: Record<string, unknown>): ChatProfile {
@@ -3434,7 +3502,7 @@ export class ChatTabComponent extends BaseTabComponent {
         const definition = getProviderDefinition(provider)
         // listModels uses the effective settings, which include an API key
         // from the environment; the gate has to accept that key too.
-        const apiKey = (this.getEnvOverrides(provider).apiKey ?? this.profileForm.apiKey ?? '').trim()
+        const apiKey = (this.getEnvOverrides(provider).apiKey ?? readableSecret(this.profileForm.apiKey)).trim()
         if (definition.requiresApiKey && !apiKey && provider !== 'gemini') {
             this.remoteModelsError[provider] = 'Enter an API key to load models.'
             return
@@ -3525,32 +3593,27 @@ export class ChatTabComponent extends BaseTabComponent {
     }
 
     /**
-     * Read the matching provider config from tlink-ai-assistant's section
-     * (aiAssistant.providers.*) so a new chat-tab profile inherits whatever
-     * the user already configured in the sidebar — URL, API key, selected
-     * model. Prevents the "set it in one, broken in the other" bug class
-     * without a disruptive config migration.
-     *
-     * Returns empty strings when nothing is configured or the store isn't
-     * ready; callers fall back to the hard-coded per-provider default.
+     * What the user set for this provider in the AI settings tab (URL, API
+     * key, model), so a new profile starts from it; empty strings when
+     * nothing is saved there, and callers fall back to AI Chat's defaults.
+     * See sharedProviderConfig for where that is and why not the config.
      */
-    private getSharedProviderConfig (provider: ChatProvider): { apiKey: string; model: string; baseUrl: string } {
-        const empty = { apiKey: '', model: '', baseUrl: '' }
-        try {
-            const store = this.config.store as Record<string, any> | undefined
-            const providers = store?.aiAssistant?.providers
-            if (!providers || typeof providers !== 'object') { return empty }
-            const key = provider === 'openai-compatible' ? 'openaiCompatible' : provider
-            const cfg = providers[key]
-            if (!cfg || typeof cfg !== 'object') { return empty }
-            return {
-                apiKey: typeof cfg.apiKey === 'string' ? cfg.apiKey : '',
-                model: typeof cfg.model === 'string' ? cfg.model : '',
-                baseUrl: typeof cfg.baseURL === 'string' ? cfg.baseURL : (typeof cfg.baseUrl === 'string' ? cfg.baseUrl : ''),
+    private getSharedProviderConfig (provider: ChatProvider): SharedProviderConfig {
+        const configPath = this.platform.getConfigPath()
+        const env = { APPDATA: process.env.APPDATA, HOME: process.env.HOME }
+        const configDir = configPath ? path.dirname(configPath) : process.env.TLINK_CONFIG_DIRECTORY
+        const files = assistantConfigPaths({ configDir, env, cwd: process.cwd() }, (...parts) => path.join(...parts))
+        for (const file of files) {
+            try {
+                const shared = sharedProviderConfig(JSON.parse(readFileSync(file, 'utf8')), provider)
+                // AI settings stores its keys encrypted for this computer, like config.yaml.
+                const cipher = { encrypt: (plain: string) => this.platform.encryptSecretData(plain), decrypt: (data: string) => this.platform.decryptSecretData(data) }
+                return { ...shared, apiKey: readableSecret(openSecret(cipher, shared.apiKey)) }
+            } catch {
+                // No such file (nothing saved there), or not JSON: try the next.
             }
-        } catch {
-            return empty
         }
+        return sharedProviderConfig(null, provider)
     }
 
     private createProfileName (base: string): string {
@@ -3740,7 +3803,8 @@ export class ChatTabComponent extends BaseTabComponent {
         const providerDefinition = getProviderDefinition(provider)
         const envOverrides = this.getEnvOverrides(provider)
 
-        const apiKey = envOverrides.apiKey ?? activeProfile.apiKey
+        // A key still encrypted couldn't be read on this computer: treated as not set.
+        const apiKey = envOverrides.apiKey ?? readableSecret(activeProfile.apiKey)
         const model = envOverrides.model ?? activeProfile.model
         const baseUrl = normalizeBaseUrl(envOverrides.baseUrl ?? activeProfile.baseUrl, providerDefinition.defaultBaseUrl)
         const systemPrompt = envOverrides.systemPrompt ?? activeProfile.systemPrompt
@@ -4097,6 +4161,10 @@ export class ChatTabComponent extends BaseTabComponent {
         // effect each time. Track the last signature and break if we
         // see it twice in a row.
         let lastToolCallSignature = ''
+        // Tools have run this turn, and whether the model was already asked
+        // once for the answer it left out.
+        let toolsRan = false
+        let askedForAnswer = false
 
         for (let round = 1; round <= maxRounds; round++) {
             // Stop between rounds. Pressing Stop only cancels the
@@ -4169,6 +4237,18 @@ export class ChatTabComponent extends BaseTabComponent {
             }
 
             if (!toolCalls.length) {
+                // After tool results, a reply with no text (Claude can end
+                // its turn that way) isn't an answer: the text so far is an
+                // earlier round's ("Checking both routers."). Ask once.
+                if (toolsRan && !assistantText.length) {
+                    if (!askedForAnswer && round < maxRounds) {
+                        askedForAnswer = true
+                        wire.appendUserText(messages, AGENT_ANSWER_NUDGE)
+                        continue
+                    }
+                    const note = 'The model ended without a final answer; what the tools returned is in the steps above.'
+                    return latestAssistantText.length ? `${latestAssistantText}\n\n_${note}_` : note
+                }
                 if (latestAssistantText.length) {
                     return latestAssistantText
                 }
@@ -4201,6 +4281,7 @@ export class ChatTabComponent extends BaseTabComponent {
             messages.push(reply.assistantMessage(assistantText, toolCalls))
             const execution = await this.runAgentToolCalls(toolCalls, redactor, progress)
             messages.push(...wire.toolResultMessages(execution.outcomes))
+            toolsRan ||= execution.outcomes.length > 0
 
             if (isClosingPlanUpdate(toolNames, assistantText, progress.trail.plan)) {
                 return latestAssistantText
@@ -4340,6 +4421,9 @@ export class ChatTabComponent extends BaseTabComponent {
                 tool_call_id: result.id,
                 content: result.content,
             })),
+            appendUserText: (messages, text) => {
+                messages.push({ role: 'user', content: text })
+            },
         }
     }
 
@@ -4375,6 +4459,7 @@ export class ChatTabComponent extends BaseTabComponent {
                 }
             },
             toolResultMessages: results => results.length ? [anthropicToolResultsMessage(results)] : [],
+            appendUserText: appendAnthropicUserText,
         }
     }
 
@@ -4890,10 +4975,24 @@ export class ChatTabComponent extends BaseTabComponent {
      * queued.
      */
     private async agentRunCommand (command: string, targets: TerminalTarget[]): Promise<AgentToolExecutionResult> {
-        const safety = this.checkCommandSafety(command)
-        if (!safety.safe) {
-            return { ok: false, message: safety.reason || 'Command blocked by safety checks.', data: { command, risk: safety.risk } }
+        // Each terminal is checked against its own device type's allowlist.
+        const checked = targets.map(target => {
+            const variant = this.variantForTerminal(target.tab)
+            return { target, variant, safety: checkCommandSafetyForPrefixes(command, this.getAllowlistForVariant(variant)) }
+        })
+        const blocked = checked.filter(item => !item.safety.safe)
+        if (blocked.length) {
+            const [first] = blocked
+            const reason = first.safety.reason || 'Command blocked by safety checks.'
+            return {
+                ok: false,
+                message: targets.length > 1
+                    ? `Blocked on ${blocked.map(item => `${item.target.title} (${this.getVariantLabel(item.variant)})`).join(', ')}: ${reason}`
+                    : reason,
+                data: { command, risk: first.safety.risk },
+            }
         }
+        const safety = checked.reduce((worst, item) => RISK_ORDER[item.safety.risk] > RISK_ORDER[worst.risk] ? item.safety : worst, checked[0].safety)
         if (!this.networkForm.allowCommandRun) {
             return { ok: false, message: 'Not run: "Allow command run" is off in settings. Tell the user, or give them the command to run themselves.' }
         }
@@ -4902,7 +5001,14 @@ export class ChatTabComponent extends BaseTabComponent {
         if (!live.length) {
             return { ok: false, message: `Not run: ${offline.map(t => t.title).join(', ')} ${offline.length === 1 ? 'is' : 'are'} disconnected. Reconnect with open_connection or pick another terminal.` }
         }
-        const runs = live.map(target => ({ target, sent: this.prepareCommandFor(target.tab, command) }))
+        const variantOf = new Map(checked.map(item => [item.target, item.variant]))
+        for (const target of live) {
+            const variant = variantOf.get(target)!
+            if (variant !== this.networkForm.variant) {
+                this.addActivity('info', `${target.title}: its output shows ${this.getVariantLabel(variant)}`, `Its commands follow ${this.getVariantLabel(variant)} rules, not the ${this.getVariantLabel(this.networkForm.variant)} setting.`)
+            }
+        }
+        const runs = live.map(target => ({ target, sent: this.prepareCommandFor(target.tab, command, variantOf.get(target)) }))
         const where = live.map(target => target.title).join(', ')
 
         if (this.networkForm.dryRunCommandMode) {
@@ -4927,11 +5033,16 @@ export class ChatTabComponent extends BaseTabComponent {
 
         const captured = await Promise.all(runs.map(async run => {
             this.addActivity('command', `Agent run: ${run.sent}`, `Terminal: ${run.target.title}`)
-            return { terminal: run.target.title, sent: run.sent, ...await this.captureCommandOutput(run.target.tab, run.sent) }
+            return {
+                terminal: run.target.title,
+                deviceType: this.getVariantLabel(variantOf.get(run.target)!),
+                sent: run.sent,
+                ...await this.captureCommandOutput(run.target.tab, run.sent),
+            }
         }))
         const perTerminal = Math.floor((AGENT_TOOL_RESULT_MAX_CHARS - 1500) / Math.max(1, targets.length))
         const results = [
-            ...captured.map(item => ({ terminal: item.terminal, sent: item.sent, status: item.status, output: trimMiddle(item.output, perTerminal) })),
+            ...captured.map(item => ({ terminal: item.terminal, deviceType: item.deviceType, sent: item.sent, status: item.status, output: trimMiddle(item.output, perTerminal) })),
             ...offline.map(target => ({ terminal: target.title, sent: '', status: 'disconnected' as AgentRunStatus, output: '' })),
         ]
         const ran = captured.some(item => item.status === 'done' || item.status === 'timeout')
@@ -4966,13 +5077,24 @@ export class ChatTabComponent extends BaseTabComponent {
     }
 
     /** Pagination bypass, plus `cli -c` when that terminal sits at a Junos shell. */
-    private prepareCommandFor (tab: BaseTerminalTabComponent<any>, command: string): string {
+    private prepareCommandFor (tab: BaseTerminalTabComponent<any>, command: string, variant = this.variantForTerminal(tab)): string {
         const prompt = this.terminalPromptLine(tab)
-        const adapted = adaptCommandForPrompt(this.applyPaginationBypass(command), prompt, this.networkForm.variant)
+        const adapted = adaptCommandForPrompt(this.applyPaginationBypass(command, variant), prompt, variant)
         if (adapted.wrapped) {
             this.addActivity('info', 'Terminal is at a shell prompt — sent via Junos CLI', `${prompt} → ${adapted.command}`)
         }
         return adapted.command
+    }
+
+    /**
+     * The device type for commands the agent sends to this terminal: what its
+     * own output shows (login banner, `show version`, prompt), else the
+     * Device type setting. One run can span Junos, EVO and Cisco terminals.
+     */
+    private variantForTerminal (tab: BaseTerminalTabComponent<any>): DeviceVariant {
+        const text = readTerminalTail((tab as any).frontend, 2000)
+            || (tab === this.activeTerminal ? this.terminalOutput : this.deviceContextByTab.get(tab)?.output ?? '')
+        return terminalDeviceOs(detectDeviceOs(text), this.networkForm.variant)
     }
 
     /**
@@ -4991,10 +5113,44 @@ export class ChatTabComponent extends BaseTabComponent {
         return currentPromptLine(output)
     }
 
+    /**
+     * Whether `command` may be typed into `tab`. Asks first when the tab is
+     * showing a full-screen program (vim, less, top…), where the keystrokes
+     * would go to that program instead of the shell. tmux and screen look
+     * the same, so the user can allow a terminal for the rest of its life.
+     */
+    private async confirmTypingInto (tab: BaseTerminalTabComponent<any>, command: string): Promise<boolean> {
+        if (!showsFullScreenProgram(tab) || this.fullScreenTypingAllowed.has(tab)) {
+            return true
+        }
+        const title = tab.title || 'The terminal'
+        const response = await this.platform.showMessageBox({
+            type: 'warning',
+            message: `${title} is showing a full-screen program`,
+            detail: [
+                'An editor, pager or monitor (vim, less, top…) is open there, so the command would be typed into that program instead of the shell. In vim that can change the open file.',
+                'tmux and screen look the same. If the terminal is in tmux or screen at a shell prompt, sending is fine.',
+                '',
+                command,
+            ].join('\n'),
+            buttons: ['Cancel', 'Send', 'Send, and don\'t ask again for this terminal'],
+            defaultId: 0,
+            cancelId: 0,
+        })
+        if (response.response === 2) {
+            this.fullScreenTypingAllowed.add(tab)
+        }
+        if (response.response === 0) {
+            this.addActivity('info', `Not sent: ${title} is showing a full-screen program`, command)
+            return false
+        }
+        return true
+    }
+
     /** Send a command and collect what the terminal prints until it finishes. */
     private async captureCommandOutput (tab: BaseTerminalTabComponent<any>, command: string): Promise<{ output: string, status: AgentRunStatus }> {
         const startedAt = Date.now()
-        const capture = { output: '', lastDataAt: startedAt, startedAt }
+        const capture = { output: '', lastDataAt: startedAt, startedAt, command }
         const subscription = tab.output$.subscribe(data => {
             const cleaned = this.stripAnsi(data)
             if (cleaned) {
@@ -5003,6 +5159,9 @@ export class ChatTabComponent extends BaseTabComponent {
             }
         })
         try {
+            if (!await this.confirmTypingInto(tab, command)) {
+                return { output: FULL_SCREEN_NOT_SENT, status: 'failed' }
+            }
             try {
                 tab.sendInput(`${command}\r`)
             } catch (err) {
@@ -5015,14 +5174,14 @@ export class ChatTabComponent extends BaseTabComponent {
         }
     }
 
-    private async waitForCapture (capture: { output: string, lastDataAt: number, startedAt: number }): Promise<AgentRunStatus> {
+    private async waitForCapture (capture: { output: string, lastDataAt: number, startedAt: number, command: string }): Promise<AgentRunStatus> {
         for (;;) {
             await this.delay(150)
             if (this.isAgentRunCancelled()) {
                 return 'stopped'
             }
             const now = Date.now()
-            const state = { output: capture.output, msSinceLastData: now - capture.lastDataAt, msSinceStart: now - capture.startedAt }
+            const state = { output: capture.output, msSinceLastData: now - capture.lastDataAt, msSinceStart: now - capture.startedAt, command: capture.command }
             if (commandFinished(state, RUN_ALL_WAIT)) {
                 return state.msSinceStart < RUN_ALL_WAIT.maxMs ? 'done' : 'timeout'
             }
@@ -6075,7 +6234,8 @@ export class ChatTabComponent extends BaseTabComponent {
     }
 
     private getVariantLabel (variant: DeviceVariant): string {
-        const options = DEVICE_VARIANTS[this.networkForm.vendor] ?? []
+        // Any vendor's: a terminal's detected type can differ from the setting's vendor.
+        const options = Object.values(DEVICE_VARIANTS).flat()
         return options.find(option => option.id === variant)?.label ?? variant
     }
 
@@ -6275,6 +6435,10 @@ export class ChatTabComponent extends BaseTabComponent {
                     this.notifications.error('Command contains placeholders, edit before running')
                     continue
                 }
+                if (!await this.confirmTypingInto(terminal, command)) {
+                    this.notifications.notice('Runbook stopped: the terminal is showing a full-screen program.')
+                    break
+                }
                 terminal.sendInput(`${command}\r`)
                 this.addActivity('command', `Runbook command: ${command}`, pack.label)
             }
@@ -6383,9 +6547,16 @@ export class ChatTabComponent extends BaseTabComponent {
                     continue
                 }
                 const command = prepare(card)
+                // A command earlier in the run can open one (less, top…), too.
+                if (!await this.confirmTypingInto(terminal, command)) {
+                    card.status = 'skipped'
+                    results.push({ command, output: '', status: 'skipped' })
+                    this.runAllStopRequested = true
+                    continue
+                }
                 card.status = 'running'
                 const startedAt = Date.now()
-                this.runAllCapture = { output: '', lastDataAt: startedAt, startedAt }
+                this.runAllCapture = { output: '', lastDataAt: startedAt, startedAt, command }
                 try {
                     terminal.sendInput(`${command}\r`)
                 } catch (err) {
@@ -6437,7 +6608,7 @@ export class ChatTabComponent extends BaseTabComponent {
                 return false
             }
             const now = Date.now()
-            const state = { output: capture.output, msSinceLastData: now - capture.lastDataAt, msSinceStart: now - capture.startedAt }
+            const state = { output: capture.output, msSinceLastData: now - capture.lastDataAt, msSinceStart: now - capture.startedAt, command: capture.command }
             if (commandFinished(state, RUN_ALL_WAIT)) {
                 return state.msSinceStart < RUN_ALL_WAIT.maxMs
             }
@@ -6879,6 +7050,8 @@ export class ChatTabComponent extends BaseTabComponent {
 
     private async sendPrompt (prompt: string): Promise<void> {
         this.clearPendingCommandAnalysis()
+        // Include what another window added to this conversation.
+        this.syncConversationFromStore()
 
         // Deterministic hallucination guard. If the user said just
         // "yea"/"yes"/"go" AND the last assistant message asked them
@@ -8850,6 +9023,10 @@ export class ChatTabComponent extends BaseTabComponent {
                 return false
             }
         }
+        if (!await this.confirmTypingInto(terminal, prepared)) {
+            this.notifications.notice('Not sent: the terminal is showing a full-screen program.')
+            return false
+        }
         try {
             terminal.sendInput(`${prepared}\r`)
             this.addActivity('command', label, `Terminal: ${terminal.title || 'Terminal'}`)
@@ -8863,8 +9040,7 @@ export class ChatTabComponent extends BaseTabComponent {
         }
     }
 
-    private applyPaginationBypass (command: string): string {
-        const { variant } = this.networkForm
+    private applyPaginationBypass (command: string, variant = this.networkForm.variant): string {
         if ((variant === 'junos' || variant === 'evo') && /^\s*show\b/i.test(command) && !/\|\s*no-?more\b/i.test(command)) {
             return `${command} | no-more`
         }

@@ -6,7 +6,7 @@ import { AppService, BaseTabComponent, TelemetrySample } from 'tlink-core'
 import { Dashboard, DashboardTile, DASHBOARD_GRID_COLS } from '../api'
 import { TileAlertState, TileData, TileDelta } from './tileData'
 import { Sample } from '../util/paths'
-import { normalizeDashboard, orderTiles } from '../util/layout'
+import { MAX_TILE_ROWS, normalizeDashboard, orderTiles, packTiles, resizeTile } from '../util/layout'
 import { DashboardsTelemetryBroker } from '../services/telemetryBroker.service'
 import { DashboardsEditorService } from '../services/dashboardsEditor.service'
 import { DashboardAlertService, evaluateThreshold } from '../services/alertService.service'
@@ -44,6 +44,25 @@ interface TileRuntime {
  * them so a live tab and a dashboard tile on the same (profile,
  * path) really share one underlying process.
  */
+function coerceNumber (v: unknown): number | null {
+    if (typeof v === 'number' && Number.isFinite(v)) { return v }
+    if (typeof v === 'string') {
+        const n = Number(v)
+        return Number.isFinite(n) ? n : null
+    }
+    return null
+}
+
+function formatAge (ms: number): string {
+    if (ms < 2000) { return '·' }
+    const sec = Math.round(ms / 1000)
+    if (sec < 60) { return `${sec}s` }
+    const min = Math.round(sec / 60)
+    if (min < 60) { return `${min}m` }
+    const hr = Math.round(min / 60)
+    return `${hr}h`
+}
+
 @Component({
     selector: 'dashboard-tab',
     templateUrl: './dashboardTab.component.pug',
@@ -65,6 +84,7 @@ export class DashboardTabComponent extends BaseTabComponent implements OnInit, O
     private readonly destroy$ = new Subject<void>()
     private ageTicker: ReturnType<typeof setInterval> | null = null
 
+    // eslint-disable-next-line @typescript-eslint/max-params -- Angular dependency injection
     constructor (
         injector: Injector,
         private readonly broker: DashboardsTelemetryBroker,
@@ -139,12 +159,9 @@ export class DashboardTabComponent extends BaseTabComponent implements OnInit, O
         if (!this.dashboard || event.previousIndex === event.currentIndex) { return }
         const ordered = this.orderedTiles()
         moveItemInArray(ordered, event.previousIndex, event.currentIndex)
-        // Rewrite positions on all tiles in the new render order so
-        // layout stays stable. w/h preserved.
-        ordered.forEach((t, i) => {
-            t.col = i % DASHBOARD_GRID_COLS
-            t.row = Math.floor(i / DASHBOARD_GRID_COLS)
-        })
+        // Lay the tiles out again in the new order, each where its size
+        // fits (a wide or tall tile takes several cells). w/h preserved.
+        packTiles(ordered)
         // Persist via config.save() — the underlying array is the same
         // reference that lives in config.store.dashboards[].tiles, so
         // mutations have already landed; config.save() flushes to disk.
@@ -164,10 +181,25 @@ export class DashboardTabComponent extends BaseTabComponent implements OnInit, O
         return `${row} / span ${h}`
     }
 
+    /** Change a tile's width or height by one cell (Rearrange mode); tiles in the way move. */
+    resizeTileInline (tile: DashboardTile, dw: number, dh: number): void {
+        if (!this.dashboard) { return }
+        if (resizeTile(this.dashboard.tiles, tile.id, { w: (tile.w ?? 1) + dw, h: (tile.h ?? 1) + dh })) {
+            this.persistDashboard()
+            this.cdr.markForCheck()
+        }
+    }
+
+    canResize (tile: DashboardTile, dw: number, dh: number): boolean {
+        const w = (tile.w ?? 1) + dw
+        const h = (tile.h ?? 1) + dh
+        return w >= 1 && w <= DASHBOARD_GRID_COLS && h >= 1 && h <= MAX_TILE_ROWS
+    }
+
     deleteTileInline (tile: DashboardTile): void {
         if (!this.dashboard) { return }
         // eslint-disable-next-line no-alert
-        if (!confirm(`Delete tile ${tile.title || tile.path}?`)) { return }
+        if (!confirm(`Delete tile ${tile.title ? tile.title : tile.path}?`)) { return }
         this.dashboard.tiles = this.dashboard.tiles.filter(t => t.id !== tile.id)
         const r = this.runtime.get(tile.id)
         r?.sub?.unsubscribe()
@@ -329,7 +361,7 @@ export class DashboardTabComponent extends BaseTabComponent implements OnInit, O
         if (nowActive !== r.alertActive) {
             r.alertActive = nowActive
             if (nowActive && this.dashboard) {
-                const dashboard = this.dashboard
+                const { dashboard } = this
                 this.alerts.fire(dashboard, tile, numericValue, () => this.app.selectTab(this))
             }
         }
@@ -344,23 +376,4 @@ export class DashboardTabComponent extends BaseTabComponent implements OnInit, O
         if (d < 0) { return { kind: 'down', label: `▼ ${d.toFixed(2)}` } }
         return { kind: 'same', label: '·' }
     }
-}
-
-function coerceNumber (v: unknown): number | null {
-    if (typeof v === 'number' && Number.isFinite(v)) { return v }
-    if (typeof v === 'string') {
-        const n = Number(v)
-        return Number.isFinite(n) ? n : null
-    }
-    return null
-}
-
-function formatAge (ms: number): string {
-    if (ms < 2000) { return '·' }
-    const sec = Math.round(ms / 1000)
-    if (sec < 60) { return `${sec}s` }
-    const min = Math.round(sec / 60)
-    if (min < 60) { return `${min}m` }
-    const hr = Math.round(min / 60)
-    return `${hr}h`
 }

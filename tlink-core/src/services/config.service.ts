@@ -10,6 +10,7 @@ import { PlatformService } from '../api/platform'
 import { HostAppService } from '../api/hostApp'
 import { Vault, VaultService } from './vault.service'
 import { serializeFunction } from '../utils'
+import { mapSecretPaths, openSecret, sealSecret, SecretCipher } from '../secrets'
 import { PartialProfileGroup, ProfileGroup } from '../api/profileProvider'
 const deepmerge = require('deepmerge')
 
@@ -149,6 +150,9 @@ export class ConfigService {
     private changed = new Subject<void>()
     private _store: any
     private defaults: any
+    /** From every plugin's `ConfigProvider.secretPaths`. */
+    private secretPaths: string[]
+    private secretCipher: SecretCipher
     private servicesCache: Record<string, Function[]>|null = null // eslint-disable-line @typescript-eslint/ban-types
 
     get changed$ (): Observable<void> { return this.changed }
@@ -163,6 +167,11 @@ export class ConfigService {
         @Inject(ConfigProvider) private configProviders: ConfigProvider[],
     ) {
         this.defaults = this.mergeDefaults()
+        this.secretPaths = [...new Set(configProviders.flatMap(provider => provider.secretPaths))]
+        this.secretCipher = {
+            encrypt: plain => this.platform.encryptSecretData(plain),
+            decrypt: data => this.platform.decryptSecretData(data),
+        }
         setTimeout(() => this.init())
         vault.contentChanged$.subscribe(() => {
             this.store.vault = vault.store
@@ -213,6 +222,8 @@ export class ConfigService {
             this._store = { version: LATEST_VERSION }
         }
         this._store = await this.maybeDecryptConfig(this._store)
+        // API keys and tokens: encrypted in the file, plain in memory.
+        mapSecretPaths(this._store, this.secretPaths, value => openSecret(this.secretCipher, value))
         this.migrate(this._store)
         this.store = new ConfigProxy(this._store, this.defaults)
         this.vault.setStore(this.store.vault)
@@ -224,7 +235,7 @@ export class ConfigService {
             throw new Error('Cannot save an empty store')
         }
         // Scrub undefined values
-        let cleanStore = JSON.parse(JSON.stringify(this._store))
+        let cleanStore = this.sealSecrets(JSON.parse(JSON.stringify(this._store)))
         cleanStore = await this.maybeEncryptConfig(cleanStore)
         await this.platform.saveConfig(yaml.dump(cleanStore))
         this.emitChange()
@@ -234,9 +245,19 @@ export class ConfigService {
      * Reads config YAML as string
      */
     readRaw (): string {
-        // Scrub undefined values
-        const cleanStore = JSON.parse(JSON.stringify(this._store))
+        // Scrub undefined values. Secrets as stored: encrypted for this computer.
+        const cleanStore = this.sealSecrets(JSON.parse(JSON.stringify(this._store)))
         return yaml.dump(cleanStore)
+    }
+
+    /**
+     * Encrypts, in place, the secrets (`ConfigProvider.secretPaths`) in a
+     * plain copy of the config, as save() writes them. For anything else that
+     * writes the config out, such as a backup. Returns the same object.
+     */
+    sealSecrets<T> (copy: T): T {
+        mapSecretPaths(copy, this.secretPaths, value => sealSecret(this.secretCipher, value))
+        return copy
     }
 
     /**

@@ -26,6 +26,7 @@ import {
     hasStoppedContainer,
     isGpuFailure,
     isRemoteTabbyRunning,
+    isStaleTabbyForward,
     parseExecOutput,
     parseRemoteCheck,
     recommendTabbyPlan,
@@ -33,6 +34,7 @@ import {
     REMOTE_COMPLETION_MODELS,
     RemoteTabbyCheck,
     RemoteTabbyPlan,
+    TABBY_FORWARD_DESCRIPTION,
     toolkitInstallCommand,
     withExitMarker,
 } from '../../utils/remote-tabby-install.utils';
@@ -541,6 +543,12 @@ export class RemoteTabbyInstallComponent implements OnInit, OnDestroy {
             throw new Error('The SSH session is closed. Reconnect it, then Refresh.');
         }
         const matches = (fw: any) => String(fw.type) === 'Local' && Number(fw.port) === this.localPort && Number(fw.targetPort) === this.remotePort;
+        // An earlier Tabby forward on the same local port, or to a server
+        // port Tabby has left, would keep the new one from listening.
+        const stale = (session.forwardedPorts ?? []).filter((fw: any) => isStaleTabbyForward(fw, this.localPort, this.remotePort));
+        for (const fw of stale) {
+            await session.removePortForward(fw);
+        }
         if (!(session.forwardedPorts ?? []).some(matches)) {
             const { ForwardedPort } = (window as any).nodeRequire('tlink-ssh');
             const forward = Object.assign(new ForwardedPort(), {
@@ -549,7 +557,7 @@ export class RemoteTabbyInstallComponent implements OnInit, OnDestroy {
                 port: this.localPort,
                 targetAddress: '127.0.0.1',
                 targetPort: this.remotePort,
-                description: 'Tabby (remote)',
+                description: TABBY_FORWARD_DESCRIPTION,
             });
             try {
                 await session.addPortForward(forward);
@@ -570,16 +578,18 @@ export class RemoteTabbyInstallComponent implements OnInit, OnDestroy {
             return false;
         }
         const options: any = stored.options ?? {};
-        const forwards: any[] = Array.isArray(options.forwardedPorts) ? options.forwardedPorts : [];
+        const saved: any[] = Array.isArray(options.forwardedPorts) ? options.forwardedPorts : [];
+        // Replaced like the live one, or it comes back on the next connect.
+        const forwards = saved.filter(fw => !isStaleTabbyForward(fw, this.localPort, this.remotePort));
         const exists = forwards.some(fw => String(fw.type) === 'Local' && Number(fw.port) === this.localPort && Number(fw.targetPort) === this.remotePort);
-        if (!exists) {
-            options.forwardedPorts = [...forwards, {
+        if (!exists || forwards.length !== saved.length) {
+            options.forwardedPorts = exists ? forwards : [...forwards, {
                 type: 'Local',
                 host: '127.0.0.1',
                 port: this.localPort,
                 targetAddress: '127.0.0.1',
                 targetPort: this.remotePort,
-                description: 'Tabby (remote)',
+                description: TABBY_FORWARD_DESCRIPTION,
             }];
             stored.options = options;
             await this.profiles.writeProfile(stored);
@@ -620,11 +630,38 @@ export class RemoteTabbyInstallComponent implements OnInit, OnDestroy {
         }
     }
 
-    /** Type a command into the SSH tab (no Enter) for the user to review and run. */
-    sendToTerminal(command: string): void {
-        const tab = this.target?.tab;
-        if (!tab) {
+    /**
+     * Type a command into the SSH tab (no Enter) for the user to review and
+     * run. When the tab shows a full-screen program (vim, less, top…: the
+     * alternate screen), the keystrokes would go to that program instead of
+     * the shell, and in vim's normal mode they are editing commands, so ask
+     * first. tmux and screen look the same, hence a question, not a refusal.
+     */
+    async sendToTerminal(command: string): Promise<void> {
+        const target = this.target;
+        const tab = target?.tab;
+        if (!target || !tab) {
             return;
+        }
+        // fullScreenProgramActive: tracked by the tab even when "Disable alternate screen" strips the switch.
+        if ((tab as any).fullScreenProgramActive === true || (tab as any).frontend?.xterm?.buffer?.active?.type === 'alternate') {
+            const result = await this.platform.showMessageBox({
+                type: 'warning',
+                message: `${target.title} is showing a full-screen program`,
+                detail: [
+                    'An editor, pager or monitor (vim, less, top…) is open in that SSH tab, so the command would be typed into that program instead of the shell. In vim that can change the open file.',
+                    'Leave the program first, or use Copy. If the tab is in tmux or screen at a shell prompt, typing it is fine.',
+                    '',
+                    command,
+                ].join('\n'),
+                buttons: ['Cancel', 'Type it anyway'],
+                defaultId: 0,
+                cancelId: 0,
+            });
+            // The dialog is async: never type into a tab that is no longer the selected server's.
+            if (result.response !== 1 || !this.isSelected(target)) {
+                return;
+            }
         }
         const parent = this.app.getParentTab(tab) ?? tab;
         this.app.selectTab(parent);

@@ -14,7 +14,7 @@ export interface CollectorProfile extends ConnectableProfile {
 }
 
 /** Which data source this profile reads from. */
-export type CollectorSourceKind = 'mock' | 'prometheus'
+export type CollectorSourceKind = 'mock' | 'prometheus' | 'influx' | 'snmp'
 
 export interface CollectorProfileOptions {
     /** Data source. Extend the union as new adapters land (Influx, Kafka, …). */
@@ -37,6 +37,36 @@ export interface CollectorProfileOptions {
     insecureTls?: boolean
     /** Optional Prometheus-style relabel filter — glob on metric name. */
     metricFilter?: string
+
+    // ─── InfluxDB line protocol (push listener) ────────────────────
+    /** Address the listener binds. Default 127.0.0.1 (this machine only). */
+    listenHost?: string
+    /** Port the listener binds. Default 8186. */
+    listenPort?: number
+    /**
+     * Optional token writers must send (`Authorization: Token …`, or as
+     * the basic-auth password). Unset = any writer that can reach the
+     * port is accepted.
+     */
+    listenToken?: string | null
+
+    // ─── SNMP v2c (poll) ───────────────────────────────────────────
+    /** Agent address (IP or hostname). */
+    snmpHost?: string
+    /** Agent UDP port. Default 161. */
+    snmpPort?: number
+    /** v2c community. Default "public". */
+    snmpCommunity?: string | null
+    /**
+     * What to walk each poll: subtree names (system, ifTable, ifXTable,
+     * hrStorageTable, …) or numeric OIDs, one per line or comma-separated.
+     * Empty = system, ifTable, ifXTable.
+     */
+    snmpSubtrees?: string
+    /** GetBulk max-repetitions. Default 25; halved when the agent says tooBig. */
+    snmpMaxRepetitions?: number
+    /** Per-request timeout (one retry follows). Default 3000 ms. */
+    snmpTimeoutMs?: number
 
     // ─── Mock ──────────────────────────────────────────────────────
     /**

@@ -10,12 +10,16 @@ ul.nav-tabs(ngbNav, #nav='ngbNav')
                 )
                     option(value='mock') Mock (built-in generator)
                     option(value='prometheus') Prometheus / Telegraf (HTTP scrape)
+                    option(value='influx') InfluxDB line protocol (Telegraf push)
+                    option(value='snmp') SNMP v2c (poll an agent)
                 small.form-text.text-muted(translate)
-                    | Mock generates synthetic host metrics for demo / testing.
-                    | Prometheus HTTP scraper arrives in M3.2 — configurable now,
-                    | but the real scraper isn't wired up yet.
+                    | Mock generates synthetic host metrics for demos and testing.
+                    | Prometheus / Telegraf scrapes a /metrics URL on an interval.
+                    | InfluxDB line protocol listens for writes that Telegraf (or
+                    | anything that writes to InfluxDB) pushes here.
+                    | SNMP walks an agent's tables (interfaces, storage, …) on an interval.
 
-            .mb-3
+            .mb-3(*ngIf='profile.options.source !== "influx"')
                 label(translate) Scrape interval (s)
                 input.form-control(
                     type='number',
@@ -59,7 +63,7 @@ ul.nav-tabs(ngbNav, #nav='ngbNav')
                 )
                 small.form-text.text-muted(translate)
                     | Point at a Prometheus /metrics endpoint or Telegraf's
-                    | prometheus_client output. Real HTTP scraping arrives in M3.2.
+                    | prometheus_client output.
 
             .mb-3
                 label(translate) Username
@@ -86,10 +90,10 @@ ul.nav-tabs(ngbNav, #nav='ngbNav')
                 small.form-text.text-muted(translate) Sent as Authorization: Bearer …
 
             .mb-3
-                label(translate) Metric name filter (glob)
+                label(translate) Metric name filter (regex)
                 input.form-control(
                     type='text',
-                    placeholder='http_*  — leave empty for all',
+                    placeholder='^(node_cpu|node_memory)  — leave empty for all',
                     [(ngModel)]='profile.options.metricFilter'
                 )
 
@@ -100,6 +104,135 @@ ul.nav-tabs(ngbNav, #nav='ngbNav')
                     [(ngModel)]='profile.options.insecureTls'
                 )
                 label.form-check-label(for='cx-insecure-tls', translate) Skip TLS certificate verification
+
+    li(ngbNavItem, *ngIf='profile.options.source === "influx"')
+        a(ngbNavLink, translate) InfluxDB
+        ng-template(ngbNavContent)
+            .mb-3
+                label(translate) Listen address
+                input.form-control(
+                    type='text',
+                    placeholder='127.0.0.1',
+                    [(ngModel)]='profile.options.listenHost'
+                )
+                small.form-text.text-muted(translate)
+                    | 127.0.0.1 takes writes from this computer only. 0.0.0.0 takes them
+                    | from your network too; set a token then.
+
+            .mb-3
+                label(translate) Port
+                input.form-control(
+                    type='number',
+                    min='1',
+                    max='65535',
+                    placeholder='8186',
+                    [(ngModel)]='profile.options.listenPort'
+                )
+
+            .mb-3
+                label(translate) Token
+                input.form-control(
+                    type='password',
+                    autocomplete='new-password',
+                    placeholder='optional',
+                    [(ngModel)]='profile.options.listenToken'
+                )
+                small.form-text.text-muted(translate)
+                    | When set, writers must send it: Telegraf's outputs.influxdb_v2 token,
+                    | or outputs.influxdb password.
+                .alert.alert-warning.mt-2.mb-0.py-2(*ngIf='listensBeyondThisComputer && !profile.options.listenToken', translate)
+                    | Without a token, anyone who can reach this port can write metrics here.
+
+            .mb-3
+                label(translate) Metric filter (regex)
+                input.form-control(
+                    type='text',
+                    placeholder='^(cpu|mem)  — leave empty for all',
+                    [(ngModel)]='profile.options.metricFilter'
+                )
+                small.form-text.text-muted(translate)
+                    | Matched against the measurement and against measurement_field.
+
+            .mb-3
+                label(translate) Telegraf output
+                pre.telegraf-snippet {{ telegrafSnippet }}
+                small.form-text.text-muted(translate)
+                    | Add this to telegraf.conf. Writes to /write (v1) and /api/v2/write (v2)
+                    | are both accepted; gzip is fine.
+
+    li(ngbNavItem, *ngIf='profile.options.source === "snmp"')
+        a(ngbNavLink, translate) SNMP
+        ng-template(ngbNavContent)
+            .row
+                .col-8.mb-3
+                    label(translate) Agent address
+                    input.form-control(
+                        type='text',
+                        placeholder='192.0.2.1 or switch.example.com',
+                        [(ngModel)]='profile.options.snmpHost'
+                    )
+                .col-4.mb-3
+                    label(translate) Port
+                    input.form-control(
+                        type='number',
+                        min='1',
+                        max='65535',
+                        placeholder='161',
+                        [(ngModel)]='profile.options.snmpPort'
+                    )
+
+            .mb-3
+                label(translate) Community
+                input.form-control(
+                    type='password',
+                    autocomplete='new-password',
+                    placeholder='public',
+                    [(ngModel)]='profile.options.snmpCommunity'
+                )
+                small.form-text.text-muted(translate)
+                    | SNMP v2c (read-only queries). A wrong community looks like no answer at all.
+
+            .mb-3
+                label(translate) What to walk
+                textarea.form-control(
+                    rows='4',
+                    placeholder='system\nifTable\nifXTable',
+                    [(ngModel)]='profile.options.snmpSubtrees'
+                )
+                small.form-text.text-muted
+                    | One per line: a numeric OID (1.3.6.1.4.1.2021.11) or one of
+                    | {{ subtreeNames }}. Empty walks system, ifTable and ifXTable.
+
+            .mb-3
+                label(translate) Metric filter (regex)
+                input.form-control(
+                    type='text',
+                    placeholder='^(ifHC|sysUpTime)  — leave empty for all',
+                    [(ngModel)]='profile.options.metricFilter'
+                )
+                small.form-text.text-muted(translate)
+                    | Matched against the name after /snmp/, e.g. ifHCInOctets[ifIndex=3].
+
+            .row
+                .col-6.mb-3
+                    label(translate) Max repetitions
+                    input.form-control(
+                        type='number',
+                        min='1',
+                        max='100',
+                        placeholder='25',
+                        [(ngModel)]='profile.options.snmpMaxRepetitions'
+                    )
+                    small.form-text.text-muted(translate) Values per GetBulk; halved when the agent says tooBig.
+                .col-6.mb-3
+                    label(translate) Timeout (ms)
+                    input.form-control(
+                        type='number',
+                        min='200',
+                        placeholder='3000',
+                        [(ngModel)]='profile.options.snmpTimeoutMs'
+                    )
+                    small.form-text.text-muted(translate) Per request; one retry follows.
 
     //- ─────── Retention tab ───────
     //- Shared across all source types. Mirrors the gNMI profile

@@ -2,6 +2,7 @@ import { Component, Input, Output, EventEmitter, NgZone, OnInit, OnDestroy, View
 import { Subject } from 'rxjs';
 import { takeUntil } from 'rxjs/operators';
 import { NgbModal } from '@ng-bootstrap/ng-bootstrap';
+import { isEncryptedSecret } from 'tlink-core';
 import { ConfigProviderService } from '../../services/core/config-provider.service';
 import { LoggerService } from '../../services/core/logger.service';
 import { ToastService } from '../../services/core/toast.service';
@@ -10,21 +11,41 @@ import { AiAssistantService } from '../../services/core/ai-assistant.service';
 import { AiProviderManagerService } from '../../services/core/ai-provider-manager.service';
 import { ChatHistoryService } from '../../services/chat/chat-history.service';
 import { UsageAggregatorService, UsageAggregate } from '../../services/core/usage-aggregator.service';
-import { formatCost } from '../../utils/cost.utils';
+import { formatCost, getProviderPricing, ModelPricing, calculateCost } from '../../utils/cost.utils';
 import { OllamaModelService, OllamaModel, ModelPullProgress } from '../../services/ollama/ollama-model.service';
 import { CircuitBreakerSnapshot } from '../../services/providers/circuit-breaker';
 import { DocViewerComponent } from '../doc-viewer/doc-viewer.component';
-import { describeTabbyHealth, isTabbyUp, probeTabbyHealth, TabbyHealth, tabbyRootUrl } from '../../utils/tabby-health.utils';
+import { describeTabbyHealth, identifyTabby, isTabbyUp, probeTabbyHealth, TabbyHealth, tabbyRootUrl } from '../../utils/tabby-health.utils';
 import { TabbyStatus, TabbyStatusService } from '../../services/core/tabby-status.service';
 // Bundled vLLM setup guide — webpack `asset/source` rule imports it as a
 // raw string. Shipping the text inside the plugin bundle means the in-app
 // viewer works in both dev and packaged installs with no filesystem lookup.
 import vllmGuideMarkdown from '../../../README-vllm.md';
-
-type TabbyModelKind = 'completion' | 'chat' | 'embedding';
-
-/** Echoed by the start/restart script when launchd (Homebrew) runs Tabby. */
-const HOMEBREW_TABBY_SERVICE_MARKER = 'TLINK_TABBY_HOMEBREW_SERVICE';
+import {
+    dockerDesktopInstallCommand,
+    dockerDesktopStartCommand,
+    dockerFailureHint,
+    dockerInfoProbeCommand,
+    HOMEBREW_TABBY_SERVICE_MARKER,
+    isDockerCliMissing,
+    isMacBrewServiceStartFailure,
+    quoteForPosixShell,
+    tabbyDownloadCommand,
+    tabbyRestartCommand,
+    TabbyServeOptions,
+    tabbyStartCommand,
+    tabbyStopCommand,
+    tailOutput,
+} from '../../utils/tabby-commands.utils';
+import {
+    isValidTabbyModelId,
+    parseTabbyModelConfigToml,
+    removeTabbyModelSections,
+    renderTabbyModelSections,
+    TabbyModelConfigSelection,
+    TabbyModelKind,
+    tabbyModelKind,
+} from '../../utils/tabby-model-config.utils';
 
 interface TabbyCatalogModel {
     id: string;
@@ -36,12 +57,6 @@ interface TabbyInstalledModel {
     vendor: string;
     path: string;
     hasGgml: boolean;
-}
-
-interface TabbyModelConfigSelection {
-    completion: string;
-    chat: string;
-    embedding: string;
 }
 
 @Component({
@@ -78,6 +93,13 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
     tabbyUrlDraft = '';
     private checkedAgoTimer?: ReturnType<typeof setInterval>;
     passwordVisibility: { [key: string]: { [fieldKey: string]: boolean } } = {};
+
+    // First-run empty-state banner. Kept in-session only — if the
+    // user dismisses it, clearing every provider later in the same
+    // session won't resurrect it, but the banner reappears on a
+    // fresh settings mount (Angular re-creates the component),
+    // which is the behaviour the design brief asked for.
+    bannerDismissed = false;
 
     // Ollama model management
     ollamaModels: OllamaModel[] = [];
@@ -209,6 +231,30 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
     private readonly tabbyServerCommandTimeoutMs = 45_000;
     private readonly tabbyReachabilityRequestTimeoutMs = 3_000;
 
+    /**
+     * Clean provider-brand labels used in the auto-generated profile name
+     * (`<Provider> · <model>`). Deliberately shorter than the full cloud/
+     * local template name — the template name says "Ollama (Local)" because
+     * it has to disambiguate from "Ollama Cloud" in the provider picker,
+     * but once you're inside a profile pointing at one Ollama instance,
+     * "Ollama · llama3.1:8b" reads better than "Ollama (Local) · llama3.1:8b".
+     */
+    private readonly PROVIDER_PRETTY_NAMES: { [key: string]: string } = {
+        'openai': 'OpenAI',
+        'anthropic': 'Anthropic',
+        'minimax': 'Deepseek',
+        'glm': 'GLM',
+        'openai-compatible': 'OpenAI Compatible',
+        'groq': 'Groq',
+        'ollama': 'Ollama',
+        'ollama-cloud': 'Ollama Cloud',
+        'vllm': 'vLLM',
+        'tabby': 'Tabby',
+        'tlink-agentic': 'Tlink Agentic',
+        'tlink-agent': 'Tlink Agentic',
+        'tlink-proxy': 'Tlink Agentic',
+    };
+
     // API Key 格式校验规则
     private apiKeyPatterns: { [key: string]: RegExp } = {
         // OpenAI keys include formats like sk-xxxxx, sk-proj-xxxxx; allow hyphens and varying lengths
@@ -247,9 +293,9 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             description: 'OpenAI GPT Models',
             icon: 'fa-robot',
             fields: [
-                { key: 'apiKey', label: 'API Key', type: 'password', required: true },
-                { key: 'baseURL', label: 'Base URL', type: 'text', default: 'https://api.openai.com/v1', required: false },
-                { key: 'model', label: 'Model', type: 'text', default: 'gpt-4', required: false, placeholder: 'e.g. gpt-4, gpt-4-turbo, gpt-3.5-turbo' },
+                { key: 'apiKey', label: 'API Key', type: 'password', required: true, placeholder: 'sk-proj-... or sk-...' },
+                { key: 'baseURL', label: 'Base URL', type: 'text', default: 'https://api.openai.com/v1', required: false, placeholder: 'https://api.openai.com/v1' },
+                { key: 'model', label: 'Model', type: 'text', default: 'gpt-4', required: false, placeholder: 'gpt-4o, gpt-4o-mini' },
                 { key: 'contextWindow', label: 'Context Window', type: 'number', default: 128000, required: false, placeholder: 'GPT-4: 128000, GPT-3.5: 16385' }
             ]
         },
@@ -258,10 +304,10 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             description: 'Anthropic Claude Models',
             icon: 'fa-comments',
             fields: [
-                { key: 'apiKey', label: 'API Key', type: 'password', required: true },
-                { key: 'baseURL', label: 'Base URL', type: 'text', default: 'https://api.anthropic.com', required: false },
-                { key: 'model', label: 'Model', type: 'text', default: 'claude-3-sonnet-20240229', required: false, placeholder: 'e.g. claude-3-opus, claude-3-sonnet' },
-                { key: 'contextWindow', label: 'Context Window', type: 'number', default: 200000, required: false, placeholder: 'Claude 3: 200000' }
+                { key: 'apiKey', label: 'API Key', type: 'password', required: true, placeholder: 'sk-ant-api03-...' },
+                { key: 'baseURL', label: 'Base URL', type: 'text', default: 'https://api.anthropic.com', required: false, placeholder: 'https://api.anthropic.com' },
+                { key: 'model', label: 'Model', type: 'text', default: 'claude-opus-5-5', required: false, placeholder: 'claude-opus-5-5, claude-sonnet-5-5, claude-haiku-5-5' },
+                { key: 'contextWindow', label: 'Context Window', type: 'number', default: 200000, required: false, placeholder: '200000 (current Claude models take up to 1000000)' }
             ]
         },
         'minimax': {
@@ -269,9 +315,9 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             description: 'Deepseek AI Models',
             icon: 'fa-brain',
             fields: [
-                { key: 'apiKey', label: 'API Key', type: 'password', required: true },
-                { key: 'baseURL', label: 'Base URL', type: 'text', default: 'https://api.deepseek.com', required: false },
-                { key: 'model', label: 'Model', type: 'text', default: 'deepseek-chat', required: false, placeholder: 'e.g. deepseek-chat, deepseek-coder' },
+                { key: 'apiKey', label: 'API Key', type: 'password', required: true, placeholder: 'sk-...' },
+                { key: 'baseURL', label: 'Base URL', type: 'text', default: 'https://api.deepseek.com', required: false, placeholder: 'https://api.deepseek.com' },
+                { key: 'model', label: 'Model', type: 'text', default: 'deepseek-chat', required: false, placeholder: 'deepseek-chat, deepseek-coder' },
                 { key: 'contextWindow', label: 'Context Window', type: 'number', default: 128000, required: false, placeholder: 'Deepseek: 128000' }
             ]
         },
@@ -280,9 +326,9 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             description: 'Zhipu AI ChatGLM Models',
             icon: 'fa-network-wired',
             fields: [
-                { key: 'apiKey', label: 'API Key', type: 'password', required: true },
-                { key: 'baseURL', label: 'Base URL', type: 'text', default: 'https://open.bigmodel.cn/api/paas/v4', required: false },
-                { key: 'model', label: 'Model', type: 'text', default: 'glm-4', required: false, placeholder: 'e.g. glm-4, glm-4-air, glm-4-flash' },
+                { key: 'apiKey', label: 'API Key', type: 'password', required: true, placeholder: '<id>.<secret>' },
+                { key: 'baseURL', label: 'Base URL', type: 'text', default: 'https://open.bigmodel.cn/api/paas/v4', required: false, placeholder: 'https://open.bigmodel.cn/api/paas/v4' },
+                { key: 'model', label: 'Model', type: 'text', default: 'glm-4', required: false, placeholder: 'glm-4, glm-4-air, glm-4-flash' },
                 { key: 'contextWindow', label: 'Context Window', type: 'number', default: 128000, required: false, placeholder: 'GLM-4: 128000' }
             ]
         },
@@ -291,9 +337,9 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             description: 'Third-party services supporting OpenAI API format (e.g., DeepSeek, OneAPI, etc.)',
             icon: 'fa-plug',
             fields: [
-                { key: 'apiKey', label: 'API Key', type: 'password', required: true },
-                { key: 'baseURL', label: 'Base URL', type: 'text', default: '', required: true, placeholder: 'e.g. https://api.deepseek.com/v1' },
-                { key: 'model', label: 'Model', type: 'text', default: '', required: true, placeholder: 'e.g. deepseek-chat, gpt-3.5-turbo' },
+                { key: 'apiKey', label: 'API Key', type: 'password', required: true, placeholder: 'sk-... or custom' },
+                { key: 'baseURL', label: 'Base URL', type: 'text', default: '', required: true, placeholder: 'https://api.example.com/v1' },
+                { key: 'model', label: 'Model', type: 'text', default: '', required: true, placeholder: 'provider-specific model id' },
                 { key: 'disableStreaming', label: 'Disable Streaming', type: 'checkbox', default: false, required: false, placeholder: 'Check this if the service does not support streaming responses' },
                 { key: 'contextWindow', label: 'Context Window', type: 'number', default: 128000, required: false, placeholder: 'Set according to model' }
             ]
@@ -303,7 +349,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             description: 'Groq API (OpenAI-compatible endpoints)',
             icon: 'fa-microchip',
             fields: [
-                { key: 'apiKey', label: 'API Key', type: 'password', required: true, placeholder: 'gsk_xxx' },
+                { key: 'apiKey', label: 'API Key', type: 'password', required: true, placeholder: 'gsk_...' },
                 { key: 'baseURL', label: 'Base URL', type: 'text', default: 'https://api.groq.com/openai/v1', required: false, placeholder: 'https://api.groq.com/openai/v1' },
                 { key: 'model', label: 'Model', type: 'text', default: 'llama-3.1-8b-instant', required: true, placeholder: 'e.g. llama-3.1-8b-instant, llama-3.3-70b-versatile' },
                 { key: 'contextWindow', label: 'Context Window', type: 'number', default: 8192, required: false, placeholder: 'Set according to model' }
@@ -314,9 +360,9 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             description: 'Ollama Cloud API (hosted models)',
             icon: 'fa-cloud',
             fields: [
-                { key: 'apiKey', label: 'API Key', type: 'password', required: true },
+                { key: 'apiKey', label: 'API Key', type: 'password', required: true, placeholder: '<key from ollama.com/settings/keys>' },
                 { key: 'baseURL', label: 'Base URL', type: 'text', default: 'https://ollama.com/api', required: true, placeholder: 'https://ollama.com/api' },
-                { key: 'model', label: 'Model', type: 'text', default: 'gpt-oss:120b', required: true, placeholder: 'e.g., gpt-oss:120b, gpt-oss:20b' },
+                { key: 'model', label: 'Model', type: 'text', default: 'gpt-oss:120b', required: true, placeholder: 'e.g. gpt-oss:120b, gpt-oss:20b' },
                 { key: 'disableStreaming', label: 'Disable Streaming', type: 'checkbox', default: true, required: false, placeholder: 'Recommended for Ollama Cloud' },
                 { key: 'contextWindow', label: 'Context Window', type: 'number', default: 128000, required: false, placeholder: 'Set according to model' }
             ]
@@ -326,9 +372,9 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             description: 'Tlink Agentic gateway (no API key required, supports proxy tokens)',
             icon: 'fa-cloud',
             fields: [
-                { key: 'apiKey', label: 'API Key (Not needed)', type: 'password', required: false },
-                { key: 'baseURL', label: 'Base URL', type: 'text', default: 'http://localhost:3052/v1', required: true, placeholder: 'e.g. http://localhost:3052/v1' },
-                { key: 'model', label: 'Model', type: 'text', default: 'auto', required: false, placeholder: 'auto (proxy selects best model)' },
+                { key: 'apiKey', label: 'API Key (Not needed)', type: 'password', required: false, placeholder: 'Only if your gateway asks for a proxy token' },
+                { key: 'baseURL', label: 'Base URL', type: 'text', default: 'http://localhost:3052/v1', required: true, placeholder: 'http://localhost:3052/v1' },
+                { key: 'model', label: 'Model', type: 'text', default: 'auto', required: false, placeholder: 'auto' },
                 { key: 'contextWindow', label: 'Context Window', type: 'number', default: 128000, required: false, placeholder: 'Default: 128000' }
             ]
         },
@@ -342,7 +388,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             icon: 'fa-code',
             defaultURL: 'http://localhost:8080',
             fields: [
-                { key: 'baseURL', label: 'Base URL', type: 'text', default: 'http://localhost:8080', required: true, placeholder: 'e.g. http://localhost:8080' },
+                { key: 'baseURL', label: 'Base URL', type: 'text', default: 'http://localhost:8080', required: true, placeholder: 'http://localhost:8080' },
                 { key: 'apiKey', label: 'API Token', type: 'password', required: false, placeholder: 'From the Tabby web page (home page, after signing in)' },
                 { key: 'model', label: 'Model', type: 'text', default: 'default', required: false, placeholder: 'default (or specific model name, e.g. Qwen2-1.5B-Instruct)' },
                 { key: 'contextWindow', label: 'Context Window', type: 'number', default: 16384, required: false, placeholder: 'Default: 16384' }
@@ -354,7 +400,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             icon: 'fa-server',
             defaultURL: 'http://localhost:11434/v1',
             fields: [
-                { key: 'baseURL', label: 'Base URL', type: 'text', default: 'http://localhost:11434/v1', required: true, placeholder: 'e.g. http://localhost:11434/v1' },
+                { key: 'baseURL', label: 'Base URL', type: 'text', default: 'http://localhost:11434/v1', required: true, placeholder: 'http://localhost:11434/v1' },
                 { key: 'model', label: 'Model', type: 'text', default: 'qwen2.5-coder:3b', required: false, placeholder: 'e.g. qwen2.5-coder:3b, llama3.1:8b, mistral:7b' },
                 { key: 'contextWindow', label: 'Context Window', type: 'number', default: 8192, required: false, placeholder: 'Qwen2.5-coder: 8192' }
             ]
@@ -365,13 +411,48 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             icon: 'fa-database',
             defaultURL: 'http://localhost:8000/v1',
             fields: [
-                { key: 'baseURL', label: 'Base URL', type: 'text', default: 'http://localhost:8000/v1', required: true, placeholder: 'e.g. http://localhost:8000/v1' },
-                { key: 'apiKey', label: 'API Key (Optional)', type: 'password', required: false },
+                { key: 'baseURL', label: 'Base URL', type: 'text', default: 'http://localhost:8000/v1', required: true, placeholder: 'http://localhost:8000/v1' },
+                { key: 'apiKey', label: 'API Key (Optional)', type: 'password', required: false, placeholder: '<optional auth token>' },
                 { key: 'model', label: 'Model', type: 'text', default: 'meta-llama/Llama-3.1-8B', required: false, placeholder: 'HuggingFace model path' },
                 { key: 'contextWindow', label: 'Context Window', type: 'number', default: 8192, required: false, placeholder: 'Set according to actual model configuration' }
             ]
         }
     };
+
+    // One-click presets that prefill a full provider config. The flat
+    // list keeps the picker readable; the ordering mirrors the common
+    // on-ramp (free → paid → local). `baseURL: undefined` means "use
+    // whatever the provider template defaults to", so changes to the
+    // template flow through without a preset edit. Claude presets use
+    // 200000 for the context window like the Anthropic template: the
+    // models take more, but every extra token of history is billed.
+    readonly quickStartPresets: ReadonlyArray<{
+        id: string;
+        label: string;
+        provider: string;
+        model: string;
+        baseURL?: string;
+        contextWindow?: number;
+        note: string;
+        needsApiKey: boolean;
+    }> = [
+        { id: 'groq-70b',        label: 'Groq — Llama 3.3 70B',               provider: 'groq',      model: 'llama-3.3-70b-versatile', contextWindow: 8192,   note: 'free tier',               needsApiKey: true  },
+        { id: 'groq-8b',         label: 'Groq — Llama 3.1 8B',                provider: 'groq',      model: 'llama-3.1-8b-instant',    contextWindow: 8192,   note: 'free tier, fastest',      needsApiKey: true  },
+        { id: 'claude-opus',     label: 'Anthropic Claude Opus 5.5',          provider: 'anthropic', model: 'claude-opus-5-5',         contextWindow: 200000, note: 'most capable Claude',     needsApiKey: true  },
+        { id: 'claude-sonnet',   label: 'Anthropic Claude Sonnet 5.5',        provider: 'anthropic', model: 'claude-sonnet-5-5',       contextWindow: 200000, note: 'half the price of Opus',  needsApiKey: true  },
+        { id: 'claude-haiku',    label: 'Anthropic Claude Haiku 5.5',         provider: 'anthropic', model: 'claude-haiku-5-5',        contextWindow: 200000, note: 'cheapest Claude',         needsApiKey: true  },
+        { id: 'openai-4o',       label: 'OpenAI GPT-4o',                      provider: 'openai',    model: 'gpt-4o',                  contextWindow: 128000, note: 'general purpose',         needsApiKey: true  },
+        { id: 'openai-4o-mini',  label: 'OpenAI GPT-4o mini',                 provider: 'openai',    model: 'gpt-4o-mini',             contextWindow: 128000, note: 'cheapest OpenAI chat',    needsApiKey: true  },
+        { id: 'deepseek-chat',   label: 'Deepseek Chat',                      provider: 'minimax',   model: 'deepseek-chat',           contextWindow: 128000, note: 'low cost',                needsApiKey: true  },
+        { id: 'ollama-coder-3b', label: 'Local Ollama (qwen2.5-coder:3b)',    provider: 'ollama',    model: 'qwen2.5-coder:3b',        contextWindow: 32768,  note: 'free, runs on this computer', needsApiKey: false },
+        { id: 'ollama-llama-8b', label: 'Local Ollama (llama3.1:8b)',         provider: 'ollama',    model: 'llama3.1:8b',             contextWindow: 32768,  note: 'free, stronger reasoning',    needsApiKey: false },
+        { id: 'vllm-local',      label: 'Local vLLM',                         provider: 'vllm',      model: '',                        note: 'self-hosted (fill in the model)',                   needsApiKey: false },
+    ];
+
+    // Bound to the preset dropdown in the template. We clear it right
+    // after applyPreset() so the dropdown falls back to the placeholder
+    // option, and re-picking the same preset still fires (change).
+    selectedPreset: string = '';
 
     constructor(
         private config: ConfigProviderService,
@@ -471,6 +552,76 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
         const snap = this.getBreakerSnapshot(providerName);
         if (!snap || snap.state !== 'open') {return 0;}
         return Math.max(0, Math.ceil(snap.remainingCooldownMs / 1000));
+    }
+
+    /**
+     * Cost preview under the Model field. One of:
+     *   - 'priced'       — the selected model has a real DEFAULT_PRICING entry
+     *                      (rates + example + pricing link)
+     *   - 'local'        — self-hosted provider; chat is free
+     *   - 'agentic-auto' — tlink-agentic in auto mode; the gateway picks
+     *   - 'none'         — unknown model / nothing worth showing
+     *
+     * The template renders each kind differently; caller passes the
+     * currently-typed model so the kind updates live as the user edits.
+     */
+    getCostPreviewKind(providerName: string, modelId: string | undefined): 'priced' | 'local' | 'agentic-auto' | 'none' {
+        if (!providerName) {return 'none';}
+        if (this.isSelfHostedProvider(providerName)) {return 'local';}
+        if (this.isAgentic(providerName)) {
+            const model = String(modelId || '').trim().toLowerCase();
+            if (!model || model === 'auto') {return 'agentic-auto';}
+            return 'none';
+        }
+        if (!modelId) {return 'none';}
+        return getProviderPricing(providerName, modelId) ? 'priced' : 'none';
+    }
+
+    getProviderPricingInfo(providerName: string, modelId: string | undefined): ModelPricing | null {
+        if (!providerName || !modelId) {return null;}
+        return getProviderPricing(providerName, modelId);
+    }
+
+    /**
+     * The example line reads "Example: 50k tokens in, 5k out ≈ $0.30".
+     * 50k in / 5k out approximates a terminal-heavy turn with a short
+     * reply — the kind of thing a user burns through often enough that
+     * the math matters at configuration time. Whole cents above a cent;
+     * two significant digits below (Haiku's example is $0.0075).
+     */
+    readonly costPreviewExampleInputTokens = 50_000;
+    readonly costPreviewExampleOutputTokens = 5_000;
+
+    getCostPreviewExample(pricing: ModelPricing): string {
+        const { totalCost } = calculateCost(pricing.provider, pricing.model, {
+            inputTokens: this.costPreviewExampleInputTokens,
+            outputTokens: this.costPreviewExampleOutputTokens
+        });
+        return totalCost >= 0.01 ? `$${totalCost.toFixed(2)}` : `$${totalCost.toPrecision(2)}`;
+    }
+
+    formatPerMillion(rate: number): string {
+        // Rates are already in dollars-per-million, so just a direct
+        // 2-decimal format — no routing through formatCost, which scales
+        // tiny numbers up. "$0.59 per 1M tokens" reads cleanly.
+        return `$${rate.toFixed(2)}`;
+    }
+
+    private readonly providerPricingUrls: Record<string, string> = {
+        'openai': 'https://openai.com/api/pricing/',
+        'anthropic': 'https://www.anthropic.com/pricing',
+        'groq': 'https://groq.com/pricing/',
+        'minimax': 'https://api-docs.deepseek.com/quick_start/pricing',
+        'glm': 'https://open.bigmodel.cn/pricing',
+        'ollama-cloud': 'https://ollama.com/pricing'
+    };
+
+    getProviderPricingUrl(providerName: string): string | null {
+        return this.providerPricingUrls[providerName] || null;
+    }
+
+    private isSelfHostedProvider(providerName: string): boolean {
+        return providerName === 'ollama' || providerName === 'vllm' || providerName === 'tabby';
     }
 
     /** Manual reset hook — for the "Retry now" button next to the badge. */
@@ -845,8 +996,16 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
         }
         if (alreadyRunning) {
             this.tabbyStartInProgress = false;
+            const root = tabbyRootUrl(this.getTabbyServiceBaseUrl());
+            // Something answers there; Tabby could only start on a free port.
+            if (await identifyTabby(root, 3000) === 'other') {
+                if (!silent) {
+                    this.toast.error(`Another service, not Tabby, is answering at ${root}, so Tabby can't start on that port. Stop it, or change the Tabby URL and port.`, 9000);
+                }
+                return false;
+            }
             if (!silent) {
-                this.toast.info(`Tabby is already running at ${tabbyRootUrl(this.getTabbyServiceBaseUrl())}. Use Restart to relaunch it.`);
+                this.toast.info(`Tabby is already running at ${root}. Use Restart to relaunch it.`);
             }
             return true;
         }
@@ -861,7 +1020,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             const command = this.getTabbyStartCommandForCurrentPlatform();
             const result = await this.executeShellCommand(command, undefined, this.tabbyServerCommandTimeoutMs);
             if (result.code !== 0) {
-                const shortOutput = this.getTailOutput(result.output);
+                const shortOutput = tailOutput(result.output);
                 const detail = shortOutput ? `\n\n${this.makeToastSafe(shortOutput)}` : '';
                 if (!silent) {
                     this.toast.error(`Failed to start Tabby server.${detail}`, 9000);
@@ -937,7 +1096,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             const command = this.getTabbyRestartCommandForCurrentPlatform();
             const result = await this.executeShellCommand(command, undefined, this.tabbyServerCommandTimeoutMs);
             if (result.code !== 0) {
-                const shortOutput = this.getTailOutput(result.output);
+                const shortOutput = tailOutput(result.output);
                 const detail = shortOutput ? `\n\n${this.makeToastSafe(shortOutput)}` : '';
                 this.toast.error(`Failed to restart Tabby server.${detail}`, 9000);
                 this.logger.error('Tabby restart command failed', {
@@ -1003,7 +1162,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             const command = this.getTabbyStopCommandForCurrentPlatform();
             const result = await this.executeShellCommand(command, undefined, this.tabbyServerCommandTimeoutMs);
             if (result.code !== 0) {
-                const shortOutput = this.getTailOutput(result.output);
+                const shortOutput = tailOutput(result.output);
                 const detail = shortOutput ? `\n\n${this.makeToastSafe(shortOutput)}` : '';
                 this.toast.error(`Failed to stop Tabby server.${detail}`, 9000);
                 this.logger.error('Tabby stop command failed', {
@@ -1090,12 +1249,12 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             if (effectiveMethod === 'docker') {
                 const dockerReady = await this.ensureDockerReady();
                 if (!dockerReady.ready) {
-                    const dockerHint = dockerReady.message || this.getDockerFailureHint(dockerReady.output || '');
+                    const dockerHint = dockerReady.message || dockerFailureHint(dockerReady.output || '');
                     const fallback = 'Docker is not ready. Start Docker Desktop and retry.';
                     this.toast.error(dockerHint || fallback, 9000);
                     this.logger.warn('Docker not ready for Tabby installer', {
                         method: effectiveMethod,
-                        output: this.getTailOutput(dockerReady.output || '')
+                        output: tailOutput(dockerReady.output || '')
                     });
                     return;
                 }
@@ -1128,7 +1287,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
                 if (
                     effectiveMethod === 'native' &&
                     this.isMacPlatform() &&
-                    this.isMacBrewServiceStartFailure(result.output)
+                    isMacBrewServiceStartFailure(result.output)
                 ) {
                     const recovered = await this.tryStartTabbyDirectlyOnMac();
                     if (recovered) {
@@ -1136,9 +1295,9 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
                     }
                 }
 
-                const shortOutput = this.getTailOutput(result.output);
+                const shortOutput = tailOutput(result.output);
                 const dockerHint = effectiveMethod === 'docker'
-                    ? this.getDockerFailureHint(result.output)
+                    ? dockerFailureHint(result.output)
                     : null;
                 const toastMessage = dockerHint || (
                     `Tabby install failed via ${methodLabel}.` +
@@ -1205,39 +1364,6 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
         }
 
         throw new Error('Direct native install is supported on macOS and Windows. Use Docker on this platform.');
-    }
-
-    /**
-     * Shell lines that hand Tabby to launchd when Homebrew installed it as
-     * a service (`brew services start tabby`). That job has KeepAlive, so
-     * killing the process only makes launchd restart it, and a second Tabby
-     * started next to it crashes on the busy port ("Address already in
-     * use"). Stop uses `bootout`, which keeps the job registered to start
-     * at login (unlike `brew services stop`).
-     *
-     * The plist alone doesn't mean launchd runs Tabby (a failed
-     * `brew services start` leaves it while Tabby was started directly), so:
-     * Start/Restart use launchd only if the job is loaded (or loads) and
-     * kickstart succeeds, and otherwise fall through to the direct start;
-     * Stop boots the job out and still runs the pkill lines that follow.
-     */
-    private homebrewTabbyServiceLines(action: 'start' | 'restart' | 'stop'): string[] {
-        const setup = [
-            'TABBY_PLIST="$HOME/Library/LaunchAgents/homebrew.mxcl.tabby.plist"',
-            'TABBY_JOB="gui/$(id -u)/homebrew.mxcl.tabby"',
-        ];
-        if (action === 'stop') {
-            return [
-                ...setup,
-                `if [ -f "$TABBY_PLIST" ] && launchctl print "$TABBY_JOB" >/dev/null 2>&1; then launchctl bootout "$TABBY_JOB" >/dev/null 2>&1; echo "${HOMEBREW_TABBY_SERVICE_MARKER}"; fi`,
-            ];
-        }
-        const loaded = '{ launchctl print "$TABBY_JOB" >/dev/null 2>&1 || launchctl bootstrap "gui/$(id -u)" "$TABBY_PLIST" >/dev/null 2>&1; }';
-        const kick = `launchctl kickstart ${action === 'restart' ? '-k ' : ''}"$TABBY_JOB" >/dev/null 2>&1`;
-        return [
-            ...setup,
-            `if [ -f "$TABBY_PLIST" ] && ${loaded} && ${kick}; then echo "${HOMEBREW_TABBY_SERVICE_MARKER}"; exit 0; fi`,
-        ];
     }
 
     /**
@@ -1371,100 +1497,30 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
         }
     }
 
+    /** What Tabby serves on this computer: the platform and the models picked here. */
+    private tabbyServeOptions(): TabbyServeOptions {
+        return {
+            platform: this.getPlatform(),
+            arm64: this.isArm64Arch(),
+            completionModel: this.getPreferredTabbyCompletionModel(),
+            chatModel: this.getPreferredTabbyChatModel(),
+        };
+    }
+
     private getTabbyStartCommandForCurrentPlatform(action: 'start' | 'restart' = 'start'): string {
-        const platform = this.getPlatform();
-        const completionModel = this.getPreferredTabbyCompletionModel();
-        const chatModel = this.getPreferredTabbyChatModel();
-
-        if (platform === 'darwin') {
-            const deviceBackend = this.isArm64Arch() ? 'metal' : 'cpu';
-            const escapedCompletionModel = this.quoteForPosixShell(completionModel);
-            const escapedChatModel = this.quoteForPosixShell(chatModel);
-            return [
-                ...this.homebrewTabbyServiceLines(action),
-                'TABBY_BIN="$(command -v tabby || true)"',
-                'if [ -z "$TABBY_BIN" ] && [ -x "/opt/homebrew/bin/tabby" ]; then TABBY_BIN="/opt/homebrew/bin/tabby"; fi',
-                'if [ -z "$TABBY_BIN" ] && [ -x "/usr/local/bin/tabby" ]; then TABBY_BIN="/usr/local/bin/tabby"; fi',
-                'if [ -z "$TABBY_BIN" ]; then echo "tabby binary not found"; exit 1; fi',
-                'mkdir -p "$HOME/.tabby"',
-                'pkill -f "tabby serve" >/dev/null 2>&1 || true',
-                'pkill -f "llama-server -m $HOME/.tabby/models/TabbyML/" >/dev/null 2>&1 || true',
-                'sleep 1',
-                'if lsof -nP -iTCP:8080 -sTCP:LISTEN >/dev/null 2>&1; then echo "tabby already listening on 8080"; exit 0; fi',
-                `nohup "$TABBY_BIN" serve --model ${escapedCompletionModel} --chat-model ${escapedChatModel} --host 0.0.0.0 --port 8080 --device ${deviceBackend} --chat-device ${deviceBackend} > "$HOME/.tabby/tlink-tabby.log" 2>&1 < /dev/null &`,
-                'echo "Started Tabby: $TABBY_BIN"'
-            ].join('\n');
-        }
-
-        if (platform === 'win32') {
-            const escapedCompletionModel = this.escapeForPowerShellSingleQuote(completionModel);
-            const escapedChatModel = this.escapeForPowerShellSingleQuote(chatModel);
-            return `powershell -NoProfile -ExecutionPolicy Bypass -Command "$tabby=(Get-Command tabby -ErrorAction SilentlyContinue); if(-not $tabby){ throw 'tabby binary not found in PATH' }; $args='serve --model ${escapedCompletionModel} --chat-model ${escapedChatModel} --host 0.0.0.0 --port 8080 --device cpu --chat-device cpu'; Start-Process -FilePath $tabby.Source -ArgumentList $args -WindowStyle Hidden; Write-Output ('Started Tabby: ' + $tabby.Source)"`;
-        }
-
-        throw new Error('Auto-start Tabby is supported on macOS and Windows in Tlink. Start Tabby manually on this OS.');
+        return tabbyStartCommand(this.tabbyServeOptions(), action);
     }
 
     private getTabbyRestartCommandForCurrentPlatform(): string {
-        const platform = this.getPlatform();
-
-        if (platform === 'darwin') {
-            return this.getTabbyStartCommandForCurrentPlatform('restart');
-        }
-
-        if (platform === 'win32') {
-            const completionModel = this.escapeForPowerShellSingleQuote(this.getPreferredTabbyCompletionModel());
-            const chatModel = this.escapeForPowerShellSingleQuote(this.getPreferredTabbyChatModel());
-            return `powershell -NoProfile -ExecutionPolicy Bypass -Command "Get-Process tabby -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue; Start-Sleep -Milliseconds 750; $tabby=(Get-Command tabby -ErrorAction SilentlyContinue); if(-not $tabby){ throw 'tabby binary not found in PATH' }; $args='serve --model ${completionModel} --chat-model ${chatModel} --host 0.0.0.0 --port 8080 --device cpu --chat-device cpu'; Start-Process -FilePath $tabby.Source -ArgumentList $args -WindowStyle Hidden; Write-Output ('Restarted Tabby: ' + $tabby.Source)"`;
-        }
-
-        throw new Error('Auto-restart Tabby is supported on macOS and Windows in Tlink. Restart Tabby manually on this OS.');
+        return tabbyRestartCommand(this.tabbyServeOptions());
     }
 
     private getTabbyStopCommandForCurrentPlatform(): string {
-        const platform = this.getPlatform();
-
-        if (platform === 'darwin') {
-            return [
-                ...this.homebrewTabbyServiceLines('stop'),
-                'pkill -f "tabby serve" >/dev/null 2>&1 || true',
-                'pkill -f "llama-server -m $HOME/.tabby/models/TabbyML/" >/dev/null 2>&1 || true',
-                'sleep 1',
-                'echo "Stop command sent for Tabby."'
-            ].join('\n');
-        }
-
-        if (platform === 'win32') {
-            return `powershell -NoProfile -ExecutionPolicy Bypass -Command "Get-Process tabby -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue; Get-Process llama-server -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue; Start-Sleep -Milliseconds 750; Write-Output 'Stop command sent for Tabby.'"`;
-        }
-
-        throw new Error('Auto-stop Tabby is supported on macOS and Windows in Tlink. Stop Tabby manually on this OS.');
+        return tabbyStopCommand(this.getPlatform());
     }
 
     private getTabbyDownloadCommandForCurrentPlatform(modelId: string): string {
-        const platform = this.getPlatform();
-
-        if (platform === 'win32') {
-            const escapedModel = this.escapeForPowerShellSingleQuote(modelId);
-            return `powershell -NoProfile -ExecutionPolicy Bypass -Command "$tabby=(Get-Command tabby -ErrorAction SilentlyContinue); if(-not $tabby){ throw 'tabby binary not found in PATH' }; & $tabby.Source download --model '${escapedModel}'; if($LASTEXITCODE -ne 0){ exit $LASTEXITCODE }"`;
-        }
-
-        const escapedModel = this.quoteForPosixShell(modelId);
-        return [
-            'TABBY_BIN="$(command -v tabby || true)"',
-            'if [ -z "$TABBY_BIN" ] && [ -x "/opt/homebrew/bin/tabby" ]; then TABBY_BIN="/opt/homebrew/bin/tabby"; fi',
-            'if [ -z "$TABBY_BIN" ] && [ -x "/usr/local/bin/tabby" ]; then TABBY_BIN="/usr/local/bin/tabby"; fi',
-            'if [ -z "$TABBY_BIN" ]; then echo "tabby binary not found"; exit 1; fi',
-            `"${'$'}TABBY_BIN" download --model ${escapedModel}`
-        ].join('\n');
-    }
-
-    private quoteForPosixShell(raw: string): string {
-        return `'${String(raw).replace(/'/g, `'\\''`)}'`;
-    }
-
-    private escapeForPowerShellSingleQuote(raw: string): string {
-        return String(raw).replace(/'/g, "''");
+        return tabbyDownloadCommand(this.getPlatform(), modelId);
     }
 
     getDockerCommandForCurrentPlatform(): string {
@@ -1573,17 +1629,6 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
         ]);
     }
 
-    private getTailOutput(output: string, maxLines = 8): string {
-        if (!output?.trim()) {
-            return '';
-        }
-        const lines = output
-            .split(/\r?\n/)
-            .map(line => line.trim())
-            .filter(Boolean);
-        return lines.slice(-maxLines).join('\n').slice(0, 600);
-    }
-
     private async ensureDockerReady(): Promise<{ ready: boolean; output?: string; message?: string; autoStarted?: boolean; autoInstalled?: boolean }> {
         const probe = async () => this.executeShellCommand(this.getDockerInfoProbeCommand());
 
@@ -1595,7 +1640,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
         let combinedOutput = firstProbe.output || '';
         let autoInstalled = false;
 
-        if (this.isDockerCliMissing(firstProbe.output)) {
+        if (isDockerCliMissing(firstProbe.output)) {
             const installCommand = this.getDockerDesktopInstallCommand();
             if (!installCommand) {
                 return {
@@ -1674,7 +1719,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
                 return { ready: true, output: combined, autoStarted: true };
             }
             lastOutput = nextProbe.output || lastOutput;
-            if (this.isDockerCliMissing(lastOutput)) {
+            if (isDockerCliMissing(lastOutput)) {
                 return {
                     ready: false,
                     output: lastOutput,
@@ -1691,45 +1736,15 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
     }
 
     private getDockerInfoProbeCommand(): string {
-        if (this.isWindowsPlatform()) {
-            return `powershell -NoProfile -ExecutionPolicy Bypass -Command "$cmd=Get-Command docker -ErrorAction SilentlyContinue; if($cmd){ & docker info; exit $LASTEXITCODE }; $candidates=@('$Env:ProgramFiles\\\\Docker\\\\Docker\\\\resources\\\\bin\\\\docker.exe','$Env:LocalAppData\\\\Programs\\\\Docker\\\\Docker\\\\resources\\\\bin\\\\docker.exe'); $exe=$candidates | Where-Object { Test-Path $_ } | Select-Object -First 1; if($exe){ & $exe info; exit $LASTEXITCODE }; Write-Error 'docker CLI not found'; exit 1"`;
-        }
-
-        return 'if command -v docker >/dev/null 2>&1; then docker info; elif [ -x "/Applications/Docker.app/Contents/Resources/bin/docker" ]; then "/Applications/Docker.app/Contents/Resources/bin/docker" info; else echo "docker CLI not found" >&2; exit 1; fi';
+        return dockerInfoProbeCommand(this.getPlatform());
     }
 
     private getDockerDesktopInstallCommand(): string | null {
-        const platform = this.getPlatform();
-        if (platform === 'darwin') {
-            return 'brew install --cask docker';
-        }
-
-        if (platform === 'win32') {
-            return `powershell -NoProfile -ExecutionPolicy Bypass -Command "if(-not (Get-Command winget -ErrorAction SilentlyContinue)){ throw 'winget is not available' }; winget install -e --id Docker.DockerDesktop --accept-package-agreements --accept-source-agreements --silent"`;
-        }
-
-        return null;
-    }
-
-    private isDockerCliMissing(output: string): boolean {
-        const text = String(output || '').toLowerCase();
-        return text.includes('docker: command not found') ||
-            text.includes('docker cli not found') ||
-            text.includes('docker is not recognized') ||
-            text.includes("'docker' is not recognized");
+        return dockerDesktopInstallCommand(this.getPlatform());
     }
 
     private getDockerDesktopStartCommand(): string | null {
-        const platform = this.getPlatform();
-        if (platform === 'darwin') {
-            return 'open -ga Docker';
-        }
-
-        if (platform === 'win32') {
-            return `powershell -NoProfile -ExecutionPolicy Bypass -Command "$candidates=@('$Env:ProgramFiles\\\\Docker\\\\Docker\\\\Docker Desktop.exe','$Env:LocalAppData\\\\Programs\\\\Docker\\\\Docker Desktop.exe'); $exe=$candidates | Where-Object { Test-Path $_ } | Select-Object -First 1; if(-not $exe){ throw 'Docker Desktop executable not found' }; Start-Process -FilePath $exe; Write-Output ('Started Docker Desktop: ' + $exe)"`;
-        }
-
-        return null;
+        return dockerDesktopStartCommand(this.getPlatform());
     }
 
     private makeToastSafe(text: string): string {
@@ -1739,71 +1754,10 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             .replace(/>/g, '&gt;');
     }
 
-    private getDockerFailureHint(output: string): string | null {
-        const text = String(output || '').toLowerCase();
-        const dockerDesktopUrl = 'https://www.docker.com/products/docker-desktop/';
-
-        const missingCli =
-            text.includes('docker: command not found') ||
-            text.includes('docker is not recognized') ||
-            text.includes("'docker' is not recognized");
-
-        if (missingCli) {
-            return `Docker CLI is not installed. Install Docker Desktop, then retry.\n${dockerDesktopUrl}`;
-        }
-
-        const armManifestMismatch =
-            text.includes('no matching manifest') &&
-            text.includes('linux/arm64');
-
-        if (armManifestMismatch) {
-            return 'Docker image does not provide linux/arm64 on this registry. Retrying with --platform linux/amd64 is required. Please retry install.';
-        }
-
-        const cudaRuntimeMissing =
-            text.includes('libcuda.so.1') ||
-            text.includes('cuda') && text.includes('cannot open shared object file');
-
-        if (cudaRuntimeMissing) {
-            return 'Tabby Docker image requires NVIDIA CUDA runtime. This host cannot provide libcuda.so.1. Use native install (Homebrew on macOS / Windows package on Windows).';
-        }
-
-        const daemonUnavailable =
-            text.includes('failed to connect to the docker api') ||
-            text.includes('cannot connect to the docker daemon') ||
-            text.includes('is the docker daemon running') ||
-            text.includes('docker.sock: connect: no such file or directory') ||
-            text.includes('docker.sock') && text.includes('connection refused');
-
-        if (daemonUnavailable) {
-            return `Docker is installed but not running. Start Docker Desktop and wait until it shows as running, then retry.\n${dockerDesktopUrl}`;
-        }
-
-        const dockerPermission =
-            text.includes('permission denied') &&
-            (text.includes('docker.sock') || text.includes('/var/run/docker.sock'));
-
-        if (dockerPermission) {
-            return `Docker is running but access to docker.sock is denied for this user. Fix Docker permissions (or run with proper group rights), then retry.`;
-        }
-
-        return null;
-    }
-
-    private isMacBrewServiceStartFailure(output: string): boolean {
-        const text = String(output || '').toLowerCase();
-        return (
-            text.includes('homebrew.mxcl.tabby.plist') ||
-            text.includes('brew services') && text.includes('tabby') ||
-            text.includes('launchctl') ||
-            text.includes('exited with 5')
-        );
-    }
-
     private async tryStartTabbyDirectlyOnMac(): Promise<boolean> {
         this.toast.warning('Homebrew service start failed. Trying direct Tabby launch...', 6000);
-        const completionModel = this.quoteForPosixShell(this.getPreferredTabbyCompletionModel());
-        const chatModel = this.quoteForPosixShell(this.getPreferredTabbyChatModel());
+        const completionModel = quoteForPosixShell(this.getPreferredTabbyCompletionModel());
+        const chatModel = quoteForPosixShell(this.getPreferredTabbyChatModel());
 
         const command = [
             'TABBY_BIN="$(command -v tabby || true)"',
@@ -1817,7 +1771,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
 
         const result = await this.executeShellCommand(command);
         if (result.code !== 0) {
-            const tail = this.getTailOutput(result.output);
+            const tail = tailOutput(result.output);
             this.logger.error('Failed to start Tabby directly on macOS after brew services failure', { output: tail });
             return false;
         }
@@ -1855,7 +1809,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             }
 
             const logs = await this.executeShellCommand('docker logs --tail 80 tabby');
-            const tail = this.getTailOutput(logs.output, 12);
+            const tail = tailOutput(logs.output, 12);
             const lower = String(logs.output || '').toLowerCase();
 
             if (lower.includes('libcuda.so.1') || lower.includes('no such file or directory') && lower.includes('cuda')) {
@@ -2271,6 +2225,121 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
     }
 
     /**
+     * Preset dropdown (change) handler. Pulls the id off the native
+     * event, applies it, then puts the dropdown back on "Choose a
+     * preset…" so re-picking the same preset still triggers (change).
+     * The reset has to go through the element: `selectedPreset` is
+     * already '' so the [ngModel] binding sees no change to write.
+     */
+    onPresetSelect(event: Event): void {
+        const select = event.target as HTMLSelectElement | null;
+        const presetId = select?.value || '';
+        this.selectedPreset = '';
+        if (select) {
+            select.value = '';
+        }
+        if (!presetId) {
+            return;
+        }
+        this.applyPreset(presetId);
+    }
+
+    /**
+     * Apply a quick-start preset: prefill the matching provider's
+     * non-secret fields (model, baseURL, contextWindow), preserve any
+     * API key the user already set, enable + switch to that provider,
+     * expand its card and toast the user.
+     *
+     * If the current config already matches the preset's model and
+     * baseURL we just select/enable it instead of overwriting — that
+     * way flipping back to a previously-loaded preset keeps its key.
+     */
+    applyPreset(presetId: string): void {
+        const preset = this.quickStartPresets.find(p => p.id === presetId);
+        if (!preset) {
+            return;
+        }
+
+        const providerName = preset.provider;
+        const template = this.getProviderTemplate(providerName);
+        if (!template) {
+            this.toast.error(`Preset ${preset.label}: provider ${providerName} not found`);
+            return;
+        }
+
+        // Resolve defaults from the provider template so we don't
+        // hard-code base URLs the template might change later.
+        const templateDefaults = this.createDefaultConfig(template.fields);
+        const resolvedBaseURL = preset.baseURL ?? templateDefaults.baseURL ?? '';
+        const resolvedContextWindow = preset.contextWindow ?? templateDefaults.contextWindow;
+
+        const existing = this.configs[providerName];
+        const existingApiKey = existing?.apiKey ?? '';
+        const alreadyMatches = !!existing
+            && (existing.model ?? '') === preset.model
+            && (existing.baseURL ?? '') === resolvedBaseURL;
+
+        if (alreadyMatches) {
+            // "Profile already exists for that provider+model" path.
+            // Flip it on and switch to it; don't touch the key.
+            this.configs[providerName] = { ...existing, enabled: true };
+        } else {
+            // Create/overwrite the config with preset values. Keep
+            // the existing API key so users don't lose it when they
+            // swap between presets of the same provider.
+            this.configs[providerName] = {
+                ...(existing || {}),
+                ...templateDefaults,
+                name: providerName,
+                model: preset.model,
+                baseURL: resolvedBaseURL,
+                contextWindow: resolvedContextWindow,
+                apiKey: existingApiKey,
+                enabled: true,
+            };
+            // Same naming rule as changing the model by hand: a name the
+            // user typed stays, anything else becomes "<Provider> · <model>".
+            if (existing?.nameManuallyEdited) {
+                this.configs[providerName].displayName = existing.displayName;
+                this.configs[providerName].nameManuallyEdited = true;
+            } else {
+                this.configs[providerName].displayName = this.computeAutoDisplayName(providerName);
+            }
+        }
+
+        this.saveConfig(providerName);
+        this.config.setDefaultProvider(providerName);
+        this.switchProvider.emit(providerName);
+
+        // Expand the card and scroll it into view so the user
+        // sees exactly what was prefilled (and the empty API Key
+        // field they still need to fill in, when applicable).
+        this.expandedProvider = providerName;
+        setTimeout(() => {
+            const el = document.getElementById(`ai-provider-card-${providerName}`);
+            el?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }, 0);
+
+        // Toast tuned to whether the user still has work to do.
+        if (!preset.needsApiKey && providerName === 'ollama') {
+            this.toast.success('Ready — Ollama is local');
+        } else if (!preset.needsApiKey && providerName === 'vllm') {
+            this.toast.info('Preset loaded — enter your vLLM model name below');
+        } else if (alreadyMatches && existingApiKey) {
+            this.toast.success(`${template.name} is active`);
+        } else {
+            this.toast.success('Preset loaded — paste your API key below to finish');
+        }
+
+        this.logger.info('Quick-start preset applied', {
+            presetId: preset.id,
+            provider: providerName,
+            model: preset.model,
+            reused: alreadyMatches,
+        });
+    }
+
+    /**
      * 检查是否是本地提供商
      */
     isLocalProvider(providerName: string): boolean {
@@ -2449,6 +2518,60 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             'gpt-4' // keep legacy base for safety
         ];
         return allowed.includes(model);
+    }
+
+    /**
+     * Clean provider-brand label for the auto-generated profile name.
+     * Falls back to a capitalized form of the raw provider id when the
+     * provider is not in the map (unknown / plugin providers).
+     */
+    getProviderPrettyName(providerName: string): string {
+        const mapped = this.PROVIDER_PRETTY_NAMES[providerName];
+        if (mapped) {return mapped;}
+        if (!providerName) {return providerName;}
+        return providerName.charAt(0).toUpperCase() + providerName.slice(1);
+    }
+
+    /**
+     * Fires from the Profile Name field's `(input)` event. Flips the
+     * `nameManuallyEdited` flag so subsequent provider/model changes stop
+     * overwriting the value. The flag persists with the rest of the profile
+     * through `setProviderConfig`.
+     */
+    onProfileNameInput(providerName: string): void {
+        const cfg = this.configs[providerName];
+        if (!cfg) {return;}
+        cfg.nameManuallyEdited = true;
+    }
+
+    /**
+     * Hook for any field's `(ngModelChange)`. Auto-regenerates the profile
+     * name when the user swaps model (the one knob the settings pane
+     * currently exposes) — but only if they haven't typed their own name.
+     * Field changes other than `model` pass through untouched.
+     */
+    onProfileFieldChange(providerName: string, fieldKey: string): void {
+        if (fieldKey === 'model') {
+            this.autoUpdateDisplayName(providerName);
+        }
+    }
+
+    /**
+     * No-op when the user has customized the Profile Name; otherwise sets
+     * displayName to `<Provider> · <model>` (or just `<Provider>` when the
+     * model field is empty). Centralized here so future auto-renamers
+     * (provider dropdown, cloning) can call the same code path.
+     */
+    private autoUpdateDisplayName(providerName: string): void {
+        const cfg = this.configs[providerName];
+        if (!cfg || cfg.nameManuallyEdited) {return;}
+        cfg.displayName = this.computeAutoDisplayName(providerName);
+    }
+
+    private computeAutoDisplayName(providerName: string): string {
+        const pretty = this.getProviderPrettyName(providerName);
+        const model = String(this.configs[providerName]?.model || '').trim();
+        return model ? `${pretty} · ${model}` : pretty;
     }
 
     /**
@@ -3102,7 +3225,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             let parsed: Partial<TabbyModelConfigSelection> = {};
             if (fs.existsSync(configPath)) {
                 const content = String(fs.readFileSync(configPath, 'utf8') || '');
-                parsed = this.parseTabbyModelConfigToml(content);
+                parsed = parseTabbyModelConfigToml(content);
             }
 
             this.tabbyActiveModels.completion = String(parsed.completion || '').trim() || this.getDefaultTabbyModelForKind('completion');
@@ -3174,8 +3297,8 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
                 ? String(fs.readFileSync(configPath, 'utf8') || '')
                 : '';
 
-            const preservedContent = this.removeTabbyModelSections(existingContent).trim();
-            const modelBlock = this.renderTabbyModelSections({
+            const preservedContent = removeTabbyModelSections(existingContent).trim();
+            const modelBlock = renderTabbyModelSections({
                 completion,
                 chat,
                 embedding
@@ -3207,82 +3330,6 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
         }
     }
 
-    private parseTabbyModelConfigToml(content: string): Partial<TabbyModelConfigSelection> {
-        const parsed: Partial<TabbyModelConfigSelection> = {};
-        if (!content) {
-            return parsed;
-        }
-
-        let currentSection = '';
-        const lines = content.split(/\r?\n/);
-        lines.forEach(line => {
-            const sectionMatch = line.match(/^\s*\[([^\]]+)\]\s*$/);
-            if (sectionMatch) {
-                currentSection = sectionMatch[1].trim();
-                return;
-            }
-
-            const modelIdMatch = line.match(/^\s*model_id\s*=\s*"([^"]+)"\s*$/);
-            if (!modelIdMatch) {
-                return;
-            }
-
-            const modelId = modelIdMatch[1].trim();
-            if (!modelId) {
-                return;
-            }
-
-            if (currentSection === 'model.completion.local') {
-                parsed.completion = modelId;
-            } else if (currentSection === 'model.chat.local') {
-                parsed.chat = modelId;
-            } else if (currentSection === 'model.embedding.local') {
-                parsed.embedding = modelId;
-            }
-        });
-
-        return parsed;
-    }
-
-    private removeTabbyModelSections(content: string): string {
-        let output = String(content || '');
-        const sections = [
-            'model.completion.local',
-            'model.chat.local',
-            'model.embedding.local'
-        ];
-
-        sections.forEach(section => {
-            const escaped = section.replace(/\./g, '\\.');
-            const blockRegex = new RegExp(`\\[${escaped}\\][\\s\\S]*?(?=\\r?\\n\\[[^\\]]+\\]|$)`, 'g');
-            output = output.replace(blockRegex, '');
-        });
-
-        return output
-            .replace(/\n{3,}/g, '\n\n')
-            .replace(/[ \t]+\n/g, '\n')
-            .trim();
-    }
-
-    private renderTabbyModelSections(models: TabbyModelConfigSelection): string {
-        return [
-            '[model.completion.local]',
-            `model_id = "${this.escapeTomlString(models.completion)}"`,
-            '',
-            '[model.chat.local]',
-            `model_id = "${this.escapeTomlString(models.chat)}"`,
-            '',
-            '[model.embedding.local]',
-            `model_id = "${this.escapeTomlString(models.embedding)}"`
-        ].join('\n');
-    }
-
-    private escapeTomlString(raw: string): string {
-        return String(raw || '')
-            .replace(/\\/g, '\\\\')
-            .replace(/"/g, '\\"');
-    }
-
     private getDefaultTabbyModelForKind(kind: TabbyModelKind): string {
         if (kind === 'completion') {
             const installedCompletion = this.tabbyInstalledModels.find(m => this.getTabbyModelKind(m.id) === 'completion')?.id;
@@ -3312,27 +3359,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
     }
 
     private getTabbyModelKind(modelId: string): TabbyModelKind {
-        const value = String(modelId || '').trim();
-        const normalized = value.toLowerCase();
-        const fromCatalog = this.tabbyCatalogModels.find(m => m.id.toLowerCase() === normalized);
-        if (fromCatalog) {
-            return fromCatalog.kind;
-        }
-
-        if (
-            normalized.includes('embed') ||
-            normalized.includes('embedding') ||
-            normalized.includes('nomic') ||
-            normalized.includes('jina')
-        ) {
-            return 'embedding';
-        }
-
-        if (normalized.includes('chat') || normalized.includes('instruct')) {
-            return 'chat';
-        }
-
-        return 'completion';
+        return tabbyModelKind(modelId, this.tabbyCatalogModels);
     }
 
     /**
@@ -3440,7 +3467,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             this.toast.error('Select a model (or enter custom model id) first.');
             return;
         }
-        if (!this.isValidTabbyModelId(modelId)) {
+        if (!isValidTabbyModelId(modelId)) {
             this.toast.error('Invalid model id format. Use letters, numbers, dot, underscore, slash, or hyphen.');
             return;
         }
@@ -3471,7 +3498,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             this.toast.error(`Select a ${kind} model first.`);
             return;
         }
-        if (!this.isValidTabbyModelId(modelId)) {
+        if (!isValidTabbyModelId(modelId)) {
             this.toast.error('Invalid model id format. Use letters, numbers, dot, underscore, slash, or hyphen.');
             return;
         }
@@ -3483,10 +3510,6 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
         await this.installTabbyModelById(modelId, false);
     }
 
-    private isValidTabbyModelId(modelId: string): boolean {
-        return /^[A-Za-z0-9._/-]+$/.test(String(modelId || '').trim());
-    }
-
     private async installTabbyModelById(modelId: string, showPostInstallHint: boolean): Promise<boolean> {
         this.tabbyModelInstallInProgress = true;
         this.toast.info(`Installing Tabby model: ${modelId} ...`, 5000);
@@ -3495,7 +3518,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             const command = this.getTabbyDownloadCommandForCurrentPlatform(modelId);
             const result = await this.executeShellCommand(command);
             if (result.code !== 0) {
-                const shortOutput = this.getTailOutput(result.output, 12);
+                const shortOutput = tailOutput(result.output, 12);
                 const detail = shortOutput ? `\n\n${this.makeToastSafe(shortOutput)}` : '';
                 this.toast.error(`Tabby model install failed for ${modelId}.${detail}`, 10000);
                 this.logger.error('Tabby model download command failed', {
@@ -3985,6 +4008,79 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
     }
 
     /**
+     * True when the first-run empty-state banner should render.
+     * Hidden in the Tabby-only view, once the user dismisses it,
+     * and the moment any provider has been enabled or had an
+     * apiKey / non-default baseURL filled in.
+     */
+    shouldShowEmptyStateBanner(): boolean {
+        if (this.tabbyOnly) { return false; }
+        if (this.bannerDismissed) { return false; }
+        return !this.hasAnyProviderConfigured();
+    }
+
+    /**
+     * Does any provider have user-entered configuration?
+     * `loadConfigs` seeds every provider with `enabled: false` plus
+     * the template's default baseURL, so the signal is: (a) something
+     * flipped enabled, (b) a non-empty apiKey landed somewhere, or
+     * (c) the baseURL differs from the template default.
+     */
+    private hasAnyProviderConfigured(): boolean {
+        for (const [name, cfg] of Object.entries(this.configs)) {
+            if (!cfg) { continue; }
+            if (cfg.enabled === true) { return true; }
+            const apiKey = typeof cfg.apiKey === 'string' ? cfg.apiKey.trim() : '';
+            if (apiKey.length > 0) { return true; }
+            const base = typeof cfg.baseURL === 'string' ? cfg.baseURL.trim() : '';
+            const defaultBase = this.getTemplateDefaultBaseURL(name);
+            if (base && base !== defaultBase) { return true; }
+        }
+        return false;
+    }
+
+    private getTemplateDefaultBaseURL(providerName: string): string {
+        const findDefault = (fields: any[] | undefined): string | undefined => {
+            if (!fields) { return undefined; }
+            const field = fields.find((f: any) => f?.key === 'baseURL');
+            return field?.default !== undefined ? String(field.default) : undefined;
+        };
+        const cloud = (this.cloudProviderTemplates as any)[providerName];
+        const local = (this.localProviderTemplates as any)[providerName];
+        return findDefault(cloud?.fields) ?? findDefault(local?.fields) ?? '';
+    }
+
+    /**
+     * Quickstart "Configure" button: expand the matching provider
+     * card and scroll it into view. Dismisses the banner so the
+     * expanded card isn't pushed off-screen by the hero.
+     */
+    configureFromQuickstart(providerName: string, event?: Event): void {
+        if (event) {
+            event.preventDefault();
+            event.stopPropagation();
+        }
+        this.bannerDismissed = true;
+        this.expandedProvider = providerName;
+        // Scroll on the next frame — Angular needs a tick to render
+        // the expanded card-body before scrollIntoView lines it up.
+        setTimeout(() => {
+            const el = document.getElementById(`ai-provider-card-${providerName}`);
+            if (el && typeof el.scrollIntoView === 'function') {
+                el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            }
+        }, 60);
+    }
+
+    dismissEmptyStateBanner(event?: Event): void {
+        if (event) {
+            event.preventDefault();
+            event.stopPropagation();
+        }
+        this.bannerDismissed = true;
+    }
+
+    /**
      * 获取配置值
      */
     getConfigValue(providerName: string, key: string, defaultValue: any = ''): any {
@@ -4024,6 +4120,9 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
     validateApiKeyFormat(providerName: string, apiKey: string): { valid: boolean; message: string } {
         if (!apiKey || apiKey.trim().length === 0) {
             return { valid: false, message: this.t?.providers?.apiKeyRequired || 'API Key cannot be empty' };
+        }
+        if (isEncryptedSecret(apiKey)) {
+            return { valid: false, message: "The saved key can't be read on this computer (it was saved on another one, or the keychain refused access). Enter it again." };
         }
 
         const pattern = this.apiKeyPatterns[providerName];
