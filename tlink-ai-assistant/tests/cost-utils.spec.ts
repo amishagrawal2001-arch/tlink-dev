@@ -153,7 +153,7 @@ describe('getProviderPricing (settings cost preview)', () => {
         expect(getProviderPricing('anthropic', 'claude-opus-4-6')).toBeNull()
         expect(getProviderPricing('anthropic', 'claude-sonnet-4-6')).toBeNull()
         expect(getProviderPricing('openai', 'o1-pro')).toBeNull()
-        expect(getProviderPricing('openai', 'gpt-4.1')).toBeNull()
+        expect(getProviderPricing('openai', 'gpt-4.5-preview')).toBeNull()
         expect(getProviderPricing('glm', 'glm-4-flash')).toBeNull()
     })
 
@@ -161,5 +161,26 @@ describe('getProviderPricing (settings cost preview)', () => {
         expect(getProviderPricing('ollama', 'default')).toBeNull()
         expect(getProviderPricing('tlink-agentic', 'auto')).toBeNull()
         expect(getProviderPricing('anthropic', '')).toBeNull()
+    })
+})
+
+describe('one price table with AI Chat (tlink-core aiPricing)', () => {
+    test('rows AI Chat had are priced here too', () => {
+        expect(getProviderPricing('openai', 'gpt-4.1')).toMatchObject({ inputPricePerMillion: 2, outputPricePerMillion: 8 })
+        expect(getModelPricing('openai', 'o3-mini')).toMatchObject({ inputPricePerMillion: 1.1, outputPricePerMillion: 4.4 })
+    })
+
+    test('usage totals no longer price a later version as an earlier one', () => {
+        // Was claude-opus-4's $15 / $75 (prefix match); now the Anthropic provider default.
+        expect(getModelPricing('anthropic', 'claude-opus-4-6')).toMatchObject({ model: 'default', inputPricePerMillion: 3, outputPricePerMillion: 15 })
+        expect(getModelPricing('openai', 'gpt-3.5-turbo-0125')?.model).toBe('gpt-3.5-turbo')
+    })
+
+    test('Claude Haiku 5.5 bills a prompt over 100K tokens at its higher rates', () => {
+        const short = calculateCost('anthropic', 'claude-haiku-5-5', { inputTokens: 100_000, outputTokens: 1_000 })
+        expect(short.totalCost).toBeCloseTo(0.0105, 6)
+        const long = calculateCost('anthropic', 'claude-haiku-5-5', { inputTokens: 200_000, outputTokens: 1_000 })
+        expect(long.inputPricePerMillion).toBe(0.5)
+        expect(long.totalCost).toBeCloseTo(0.1025, 6)
     })
 })

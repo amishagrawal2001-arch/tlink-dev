@@ -20,6 +20,7 @@ export { FileProvider } from './fileProvider'
 export { ProfileProvider, ConnectableProfileProvider, QuickConnectProfileProvider, Profile, ConnectableProfile, PartialProfile, ProfileSettingsComponent, ProfileGroup, PartialProfileGroup } from './profileProvider'
 export { PromptModalComponent } from '../components/promptModal.component'
 export * from './commands'
+export * from '../aiPricing'
 
 export { AppService } from '../services/app.service'
 export { ConfigService, configMerge, ConfigProxy } from '../services/config.service'
