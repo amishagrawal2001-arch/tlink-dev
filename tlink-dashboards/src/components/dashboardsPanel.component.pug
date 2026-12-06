@@ -1,4 +1,4 @@
-.panel-root(click)='closeMenu()'
+.panel-root((click)='closeMenu()')
     .panel-header
         .panel-title {{ 'Dashboards' | translate }}
         .panel-header-actions
@@ -16,6 +16,21 @@
             )
                 i.fas.fa-plus
                 span.btn-label {{ 'Add' | translate }}
+
+    //- Collapsible help: open while there are no dashboards, closed after,
+    //- and the user's own open/closed choice is remembered.
+    .panel-help
+        button.panel-help-toggle(
+            type='button',
+            (click)='toggleHelp()',
+            [attr.aria-expanded]='helpExpanded',
+        )
+            i.fas.fa-fw([class.fa-chevron-down]='helpExpanded', [class.fa-chevron-right]='!helpExpanded')
+            span {{ 'How dashboards work' | translate }}
+        .panel-help-body(*ngIf='helpExpanded')
+            p {{ 'A dashboard shows live telemetry from your devices as tiles: current values, sparklines and charts.' | translate }}
+            p {{ 'Each tile reads one metric path from a gNMI or Collector connection. Give it a threshold and it lights up, and can notify you, when the latest value crosses it.' | translate }}
+            p {{ 'Set up a gNMI or Collector connection first, then click Add. Import opens a dashboard saved with Export in the dashboard editor (… → Edit).' | translate }}
 
     .panel-empty(*ngIf='!dashboards.length')
         .empty-head {{ 'No dashboards yet' | translate }}

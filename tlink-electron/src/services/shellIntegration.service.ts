@@ -4,6 +4,7 @@ import { exec } from 'mz/child_process'
 import { Injectable } from '@angular/core'
 import { HostAppService, Platform } from 'tlink-core'
 import { ElectronService } from '../services/electron.service'
+import { pointWorkflowAt, shellQuote } from './automatorWorkflow'
 
 /* eslint-disable block-scoped-var */
 
@@ -62,8 +63,18 @@ export class ShellIntegrationService {
     async install (): Promise<void> {
         const exe: string = process.env.PORTABLE_EXECUTABLE_FILE ?? this.electron.app.getPath('exe')
         if (this.hostApp.platform === Platform.macOS) {
+            await fs.mkdir(this.automatorWorkflowsDestination, { recursive: true })
             for (const wf of this.automatorWorkflows) {
-                await exec(`cp -r "${this.automatorWorkflowsLocation}/${wf}" "${this.automatorWorkflowsDestination}"`)
+                const target = path.join(this.automatorWorkflowsDestination, wf)
+                // A fresh copy, not merged into an older install.
+                await exec(`rm -rf ${shellQuote(target)} && cp -R ${shellQuote(path.join(this.automatorWorkflowsLocation, wf))} ${shellQuote(this.automatorWorkflowsDestination)}`)
+                // Run this app, wherever it's installed.
+                const document = path.join(target, 'Contents', 'document.wflow')
+                await fs.writeFile(document, pointWorkflowAt(await fs.readFile(document, 'utf8'), exe))
+                // The edit voids the bundled signature; a stale signature (and
+                // a quarantine flag copied from a downloaded app) would make
+                // macOS refuse the Quick Action.
+                await exec(`rm -rf ${shellQuote(path.join(target, 'Contents', '_CodeSignature'))} && xattr -dr com.apple.quarantine ${shellQuote(target)} 2>/dev/null || true`)
             }
         } else if (this.hostApp.platform === Platform.Windows) {
             for (const registryKey of this.registryKeys) {
@@ -86,7 +97,7 @@ export class ShellIntegrationService {
     async remove (): Promise<void> {
         if (this.hostApp.platform === Platform.macOS) {
             for (const wf of this.automatorWorkflows) {
-                await exec(`rm -rf "${this.automatorWorkflowsDestination}/${wf}"`)
+                await exec(`rm -rf ${shellQuote(path.join(this.automatorWorkflowsDestination, wf))}`)
             }
         } else if (this.hostApp.platform === Platform.Windows) {
             for (const registryKey of this.registryKeys) {

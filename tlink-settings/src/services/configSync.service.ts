@@ -193,6 +193,9 @@ export class ConfigSyncService {
     }
 
     private async request (method: 'GET'|'POST'|'PATCH'|'DELETE', url: string, params = {}) {
+        if (!this.config.store.configSync.host) {
+            throw new Error('Config sync has no sync host set')
+        }
         if (this.config.store.configSync.host.endsWith('/')) {
             this.config.store.configSync.host = this.config.store.configSync.host.slice(0, -1)
         }

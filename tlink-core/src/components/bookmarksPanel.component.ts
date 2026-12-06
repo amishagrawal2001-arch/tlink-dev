@@ -5,6 +5,7 @@ import { AppService } from '../services/app.service'
 import { NotificationsService } from '../services/notifications.service'
 import { BookmarkEditModalComponent } from './bookmarkEditModal.component'
 import { SplitTabComponent, BaseTabComponent } from '../api'
+import { readHelpOpen, writeHelpOpen } from '../panelHelp'
 
 @Component({
     selector: 'bookmarks-panel',
@@ -14,7 +15,20 @@ import { SplitTabComponent, BaseTabComponent } from '../api'
 export class BookmarksPanelComponent {
     bookmarks: Bookmark[] = []
     searchQuery = ''
+    /** The user's open/closed choice for the help; null until they make one. */
+    private helpOpen: boolean|null = readHelpOpen('bookmarks')
 
+    /** Help is open while there are no bookmarks, unless the user chose otherwise. */
+    get helpExpanded (): boolean {
+        return this.helpOpen ?? this.bookmarks.length === 0
+    }
+
+    toggleHelp (): void {
+        this.helpOpen = !this.helpExpanded
+        writeHelpOpen('bookmarks', this.helpOpen)
+    }
+
+    // eslint-disable-next-line @typescript-eslint/max-params -- Angular dependency injection
     constructor (
         private bookmarksService: BookmarksService,
         private app: AppService,
@@ -58,7 +72,7 @@ export class BookmarksPanelComponent {
             this.notifications.error('No active terminal to execute command')
             return
         }
-        const session = (terminal as any).session
+        const { session } = terminal as any
         if (session?.write) {
             session.write(bookmark.command + '\n')
         }

@@ -5,6 +5,7 @@ import { BaseComponent as CoreBaseComponent, ConfigService, PromptModalComponent
 import { Config, ConfigSyncService } from '../services/configSync.service'
 
 // Fallback base class to avoid runtime crashes if the core export is undefined
+// eslint-disable-next-line @typescript-eslint/no-unnecessary-condition, @typescript-eslint/no-extraneous-class -- the types say the export exists; this guards the runtime case they can't see
 const BaseComponent: any = CoreBaseComponent ?? class {}
 
 /** @hidden */
@@ -19,6 +20,7 @@ export class ConfigSyncSettingsTabComponent extends BaseComponent {
 
     @HostBinding('class.content-box') true
 
+    // eslint-disable-next-line @typescript-eslint/max-params -- Angular dependency injection
     constructor (
         public config: ConfigService,
         public platform: PlatformService,
@@ -53,6 +55,12 @@ export class ConfigSyncSettingsTabComponent extends BaseComponent {
     }
 
     async loadConfigs () {
+        // Opening this page called it with no sync host set (this app's
+        // default), which threw "Cannot read properties of null".
+        if (!this.config.store.configSync.host || !this.config.store.configSync.token) {
+            this.configs = null
+            return
+        }
         this.configs = await this.configSync.getConfigs()
     }
 
