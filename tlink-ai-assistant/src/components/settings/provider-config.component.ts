@@ -11,7 +11,7 @@ import { AiAssistantService } from '../../services/core/ai-assistant.service';
 import { AiProviderManagerService } from '../../services/core/ai-provider-manager.service';
 import { ChatHistoryService } from '../../services/chat/chat-history.service';
 import { UsageAggregatorService, UsageAggregate } from '../../services/core/usage-aggregator.service';
-import { formatCost } from '../../utils/cost.utils';
+import { formatCost, getProviderPricing, ModelPricing, calculateCost } from '../../utils/cost.utils';
 import { OllamaModelService, OllamaModel, ModelPullProgress } from '../../services/ollama/ollama-model.service';
 import { CircuitBreakerSnapshot } from '../../services/providers/circuit-breaker';
 import { DocViewerComponent } from '../doc-viewer/doc-viewer.component';
@@ -79,6 +79,13 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
     tabbyUrlDraft = '';
     private checkedAgoTimer?: ReturnType<typeof setInterval>;
     passwordVisibility: { [key: string]: { [fieldKey: string]: boolean } } = {};
+
+    // First-run empty-state banner. Kept in-session only — if the
+    // user dismisses it, clearing every provider later in the same
+    // session won't resurrect it, but the banner reappears on a
+    // fresh settings mount (Angular re-creates the component),
+    // which is the behaviour the design brief asked for.
+    bannerDismissed = false;
 
     // Ollama model management
     ollamaModels: OllamaModel[] = [];
@@ -210,6 +217,30 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
     private readonly tabbyServerCommandTimeoutMs = 45_000;
     private readonly tabbyReachabilityRequestTimeoutMs = 3_000;
 
+    /**
+     * Clean provider-brand labels used in the auto-generated profile name
+     * (`<Provider> · <model>`). Deliberately shorter than the full cloud/
+     * local template name — the template name says "Ollama (Local)" because
+     * it has to disambiguate from "Ollama Cloud" in the provider picker,
+     * but once you're inside a profile pointing at one Ollama instance,
+     * "Ollama · llama3.1:8b" reads better than "Ollama (Local) · llama3.1:8b".
+     */
+    private readonly PROVIDER_PRETTY_NAMES: { [key: string]: string } = {
+        'openai': 'OpenAI',
+        'anthropic': 'Anthropic',
+        'minimax': 'Deepseek',
+        'glm': 'GLM',
+        'openai-compatible': 'OpenAI Compatible',
+        'groq': 'Groq',
+        'ollama': 'Ollama',
+        'ollama-cloud': 'Ollama Cloud',
+        'vllm': 'vLLM',
+        'tabby': 'Tabby',
+        'tlink-agentic': 'Tlink Agentic',
+        'tlink-agent': 'Tlink Agentic',
+        'tlink-proxy': 'Tlink Agentic',
+    };
+
     // API Key 格式校验规则
     private apiKeyPatterns: { [key: string]: RegExp } = {
         // OpenAI keys include formats like sk-xxxxx, sk-proj-xxxxx; allow hyphens and varying lengths
@@ -248,9 +279,9 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             description: 'OpenAI GPT Models',
             icon: 'fa-robot',
             fields: [
-                { key: 'apiKey', label: 'API Key', type: 'password', required: true },
-                { key: 'baseURL', label: 'Base URL', type: 'text', default: 'https://api.openai.com/v1', required: false },
-                { key: 'model', label: 'Model', type: 'text', default: 'gpt-4', required: false, placeholder: 'e.g. gpt-4, gpt-4-turbo, gpt-3.5-turbo' },
+                { key: 'apiKey', label: 'API Key', type: 'password', required: true, placeholder: 'sk-proj-... or sk-...' },
+                { key: 'baseURL', label: 'Base URL', type: 'text', default: 'https://api.openai.com/v1', required: false, placeholder: 'https://api.openai.com/v1' },
+                { key: 'model', label: 'Model', type: 'text', default: 'gpt-4', required: false, placeholder: 'gpt-4o, gpt-4o-mini' },
                 { key: 'contextWindow', label: 'Context Window', type: 'number', default: 128000, required: false, placeholder: 'GPT-4: 128000, GPT-3.5: 16385' }
             ]
         },
@@ -259,10 +290,10 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             description: 'Anthropic Claude Models',
             icon: 'fa-comments',
             fields: [
-                { key: 'apiKey', label: 'API Key', type: 'password', required: true },
-                { key: 'baseURL', label: 'Base URL', type: 'text', default: 'https://api.anthropic.com', required: false },
-                { key: 'model', label: 'Model', type: 'text', default: 'claude-3-sonnet-20240229', required: false, placeholder: 'e.g. claude-3-opus, claude-3-sonnet' },
-                { key: 'contextWindow', label: 'Context Window', type: 'number', default: 200000, required: false, placeholder: 'Claude 3: 200000' }
+                { key: 'apiKey', label: 'API Key', type: 'password', required: true, placeholder: 'sk-ant-api03-...' },
+                { key: 'baseURL', label: 'Base URL', type: 'text', default: 'https://api.anthropic.com', required: false, placeholder: 'https://api.anthropic.com' },
+                { key: 'model', label: 'Model', type: 'text', default: 'claude-opus-5-5', required: false, placeholder: 'claude-opus-5-5, claude-sonnet-5-5, claude-haiku-5-5' },
+                { key: 'contextWindow', label: 'Context Window', type: 'number', default: 200000, required: false, placeholder: '200000 (current Claude models take up to 1000000)' }
             ]
         },
         'minimax': {
@@ -270,9 +301,9 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             description: 'Deepseek AI Models',
             icon: 'fa-brain',
             fields: [
-                { key: 'apiKey', label: 'API Key', type: 'password', required: true },
-                { key: 'baseURL', label: 'Base URL', type: 'text', default: 'https://api.deepseek.com', required: false },
-                { key: 'model', label: 'Model', type: 'text', default: 'deepseek-chat', required: false, placeholder: 'e.g. deepseek-chat, deepseek-coder' },
+                { key: 'apiKey', label: 'API Key', type: 'password', required: true, placeholder: 'sk-...' },
+                { key: 'baseURL', label: 'Base URL', type: 'text', default: 'https://api.deepseek.com', required: false, placeholder: 'https://api.deepseek.com' },
+                { key: 'model', label: 'Model', type: 'text', default: 'deepseek-chat', required: false, placeholder: 'deepseek-chat, deepseek-coder' },
                 { key: 'contextWindow', label: 'Context Window', type: 'number', default: 128000, required: false, placeholder: 'Deepseek: 128000' }
             ]
         },
@@ -281,9 +312,9 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             description: 'Zhipu AI ChatGLM Models',
             icon: 'fa-network-wired',
             fields: [
-                { key: 'apiKey', label: 'API Key', type: 'password', required: true },
-                { key: 'baseURL', label: 'Base URL', type: 'text', default: 'https://open.bigmodel.cn/api/paas/v4', required: false },
-                { key: 'model', label: 'Model', type: 'text', default: 'glm-4', required: false, placeholder: 'e.g. glm-4, glm-4-air, glm-4-flash' },
+                { key: 'apiKey', label: 'API Key', type: 'password', required: true, placeholder: '<id>.<secret>' },
+                { key: 'baseURL', label: 'Base URL', type: 'text', default: 'https://open.bigmodel.cn/api/paas/v4', required: false, placeholder: 'https://open.bigmodel.cn/api/paas/v4' },
+                { key: 'model', label: 'Model', type: 'text', default: 'glm-4', required: false, placeholder: 'glm-4, glm-4-air, glm-4-flash' },
                 { key: 'contextWindow', label: 'Context Window', type: 'number', default: 128000, required: false, placeholder: 'GLM-4: 128000' }
             ]
         },
@@ -292,9 +323,9 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             description: 'Third-party services supporting OpenAI API format (e.g., DeepSeek, OneAPI, etc.)',
             icon: 'fa-plug',
             fields: [
-                { key: 'apiKey', label: 'API Key', type: 'password', required: true },
-                { key: 'baseURL', label: 'Base URL', type: 'text', default: '', required: true, placeholder: 'e.g. https://api.deepseek.com/v1' },
-                { key: 'model', label: 'Model', type: 'text', default: '', required: true, placeholder: 'e.g. deepseek-chat, gpt-3.5-turbo' },
+                { key: 'apiKey', label: 'API Key', type: 'password', required: true, placeholder: 'sk-... or custom' },
+                { key: 'baseURL', label: 'Base URL', type: 'text', default: '', required: true, placeholder: 'https://api.example.com/v1' },
+                { key: 'model', label: 'Model', type: 'text', default: '', required: true, placeholder: 'provider-specific model id' },
                 { key: 'disableStreaming', label: 'Disable Streaming', type: 'checkbox', default: false, required: false, placeholder: 'Check this if the service does not support streaming responses' },
                 { key: 'contextWindow', label: 'Context Window', type: 'number', default: 128000, required: false, placeholder: 'Set according to model' }
             ]
@@ -304,7 +335,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             description: 'Groq API (OpenAI-compatible endpoints)',
             icon: 'fa-microchip',
             fields: [
-                { key: 'apiKey', label: 'API Key', type: 'password', required: true, placeholder: 'gsk_xxx' },
+                { key: 'apiKey', label: 'API Key', type: 'password', required: true, placeholder: 'gsk_...' },
                 { key: 'baseURL', label: 'Base URL', type: 'text', default: 'https://api.groq.com/openai/v1', required: false, placeholder: 'https://api.groq.com/openai/v1' },
                 { key: 'model', label: 'Model', type: 'text', default: 'llama-3.1-8b-instant', required: true, placeholder: 'e.g. llama-3.1-8b-instant, llama-3.3-70b-versatile' },
                 { key: 'contextWindow', label: 'Context Window', type: 'number', default: 8192, required: false, placeholder: 'Set according to model' }
@@ -315,9 +346,9 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             description: 'Ollama Cloud API (hosted models)',
             icon: 'fa-cloud',
             fields: [
-                { key: 'apiKey', label: 'API Key', type: 'password', required: true },
+                { key: 'apiKey', label: 'API Key', type: 'password', required: true, placeholder: '<key from ollama.com/settings/keys>' },
                 { key: 'baseURL', label: 'Base URL', type: 'text', default: 'https://ollama.com/api', required: true, placeholder: 'https://ollama.com/api' },
-                { key: 'model', label: 'Model', type: 'text', default: 'gpt-oss:120b', required: true, placeholder: 'e.g., gpt-oss:120b, gpt-oss:20b' },
+                { key: 'model', label: 'Model', type: 'text', default: 'gpt-oss:120b', required: true, placeholder: 'e.g. gpt-oss:120b, gpt-oss:20b' },
                 { key: 'disableStreaming', label: 'Disable Streaming', type: 'checkbox', default: true, required: false, placeholder: 'Recommended for Ollama Cloud' },
                 { key: 'contextWindow', label: 'Context Window', type: 'number', default: 128000, required: false, placeholder: 'Set according to model' }
             ]
@@ -327,9 +358,9 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             description: 'Tlink Agentic gateway (no API key required, supports proxy tokens)',
             icon: 'fa-cloud',
             fields: [
-                { key: 'apiKey', label: 'API Key (Not needed)', type: 'password', required: false },
-                { key: 'baseURL', label: 'Base URL', type: 'text', default: 'http://localhost:3052/v1', required: true, placeholder: 'e.g. http://localhost:3052/v1' },
-                { key: 'model', label: 'Model', type: 'text', default: 'auto', required: false, placeholder: 'auto (proxy selects best model)' },
+                { key: 'apiKey', label: 'API Key (Not needed)', type: 'password', required: false, placeholder: 'Only if your gateway asks for a proxy token' },
+                { key: 'baseURL', label: 'Base URL', type: 'text', default: 'http://localhost:3052/v1', required: true, placeholder: 'http://localhost:3052/v1' },
+                { key: 'model', label: 'Model', type: 'text', default: 'auto', required: false, placeholder: 'auto' },
                 { key: 'contextWindow', label: 'Context Window', type: 'number', default: 128000, required: false, placeholder: 'Default: 128000' }
             ]
         },
@@ -343,7 +374,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             icon: 'fa-code',
             defaultURL: 'http://localhost:8080',
             fields: [
-                { key: 'baseURL', label: 'Base URL', type: 'text', default: 'http://localhost:8080', required: true, placeholder: 'e.g. http://localhost:8080' },
+                { key: 'baseURL', label: 'Base URL', type: 'text', default: 'http://localhost:8080', required: true, placeholder: 'http://localhost:8080' },
                 { key: 'apiKey', label: 'API Token', type: 'password', required: false, placeholder: 'From the Tabby web page (home page, after signing in)' },
                 { key: 'model', label: 'Model', type: 'text', default: 'default', required: false, placeholder: 'default (or specific model name, e.g. Qwen2-1.5B-Instruct)' },
                 { key: 'contextWindow', label: 'Context Window', type: 'number', default: 16384, required: false, placeholder: 'Default: 16384' }
@@ -355,7 +386,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             icon: 'fa-server',
             defaultURL: 'http://localhost:11434/v1',
             fields: [
-                { key: 'baseURL', label: 'Base URL', type: 'text', default: 'http://localhost:11434/v1', required: true, placeholder: 'e.g. http://localhost:11434/v1' },
+                { key: 'baseURL', label: 'Base URL', type: 'text', default: 'http://localhost:11434/v1', required: true, placeholder: 'http://localhost:11434/v1' },
                 { key: 'model', label: 'Model', type: 'text', default: 'qwen2.5-coder:3b', required: false, placeholder: 'e.g. qwen2.5-coder:3b, llama3.1:8b, mistral:7b' },
                 { key: 'contextWindow', label: 'Context Window', type: 'number', default: 8192, required: false, placeholder: 'Qwen2.5-coder: 8192' }
             ]
@@ -366,13 +397,48 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             icon: 'fa-database',
             defaultURL: 'http://localhost:8000/v1',
             fields: [
-                { key: 'baseURL', label: 'Base URL', type: 'text', default: 'http://localhost:8000/v1', required: true, placeholder: 'e.g. http://localhost:8000/v1' },
-                { key: 'apiKey', label: 'API Key (Optional)', type: 'password', required: false },
+                { key: 'baseURL', label: 'Base URL', type: 'text', default: 'http://localhost:8000/v1', required: true, placeholder: 'http://localhost:8000/v1' },
+                { key: 'apiKey', label: 'API Key (Optional)', type: 'password', required: false, placeholder: '<optional auth token>' },
                 { key: 'model', label: 'Model', type: 'text', default: 'meta-llama/Llama-3.1-8B', required: false, placeholder: 'HuggingFace model path' },
                 { key: 'contextWindow', label: 'Context Window', type: 'number', default: 8192, required: false, placeholder: 'Set according to actual model configuration' }
             ]
         }
     };
+
+    // One-click presets that prefill a full provider config. The flat
+    // list keeps the picker readable; the ordering mirrors the common
+    // on-ramp (free → paid → local). `baseURL: undefined` means "use
+    // whatever the provider template defaults to", so changes to the
+    // template flow through without a preset edit. Claude presets use
+    // 200000 for the context window like the Anthropic template: the
+    // models take more, but every extra token of history is billed.
+    readonly quickStartPresets: ReadonlyArray<{
+        id: string;
+        label: string;
+        provider: string;
+        model: string;
+        baseURL?: string;
+        contextWindow?: number;
+        note: string;
+        needsApiKey: boolean;
+    }> = [
+        { id: 'groq-70b',        label: 'Groq — Llama 3.3 70B',               provider: 'groq',      model: 'llama-3.3-70b-versatile', contextWindow: 8192,   note: 'free tier',               needsApiKey: true  },
+        { id: 'groq-8b',         label: 'Groq — Llama 3.1 8B',                provider: 'groq',      model: 'llama-3.1-8b-instant',    contextWindow: 8192,   note: 'free tier, fastest',      needsApiKey: true  },
+        { id: 'claude-opus',     label: 'Anthropic Claude Opus 5.5',          provider: 'anthropic', model: 'claude-opus-5-5',         contextWindow: 200000, note: 'most capable Claude',     needsApiKey: true  },
+        { id: 'claude-sonnet',   label: 'Anthropic Claude Sonnet 5.5',        provider: 'anthropic', model: 'claude-sonnet-5-5',       contextWindow: 200000, note: 'half the price of Opus',  needsApiKey: true  },
+        { id: 'claude-haiku',    label: 'Anthropic Claude Haiku 5.5',         provider: 'anthropic', model: 'claude-haiku-5-5',        contextWindow: 200000, note: 'cheapest Claude',         needsApiKey: true  },
+        { id: 'openai-4o',       label: 'OpenAI GPT-4o',                      provider: 'openai',    model: 'gpt-4o',                  contextWindow: 128000, note: 'general purpose',         needsApiKey: true  },
+        { id: 'openai-4o-mini',  label: 'OpenAI GPT-4o mini',                 provider: 'openai',    model: 'gpt-4o-mini',             contextWindow: 128000, note: 'cheapest OpenAI chat',    needsApiKey: true  },
+        { id: 'deepseek-chat',   label: 'Deepseek Chat',                      provider: 'minimax',   model: 'deepseek-chat',           contextWindow: 128000, note: 'low cost',                needsApiKey: true  },
+        { id: 'ollama-coder-3b', label: 'Local Ollama (qwen2.5-coder:3b)',    provider: 'ollama',    model: 'qwen2.5-coder:3b',        contextWindow: 32768,  note: 'free, runs on this computer', needsApiKey: false },
+        { id: 'ollama-llama-8b', label: 'Local Ollama (llama3.1:8b)',         provider: 'ollama',    model: 'llama3.1:8b',             contextWindow: 32768,  note: 'free, stronger reasoning',    needsApiKey: false },
+        { id: 'vllm-local',      label: 'Local vLLM',                         provider: 'vllm',      model: '',                        note: 'self-hosted (fill in the model)',                   needsApiKey: false },
+    ];
+
+    // Bound to the preset dropdown in the template. We clear it right
+    // after applyPreset() so the dropdown falls back to the placeholder
+    // option, and re-picking the same preset still fires (change).
+    selectedPreset: string = '';
 
     constructor(
         private config: ConfigProviderService,
@@ -472,6 +538,76 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
         const snap = this.getBreakerSnapshot(providerName);
         if (!snap || snap.state !== 'open') {return 0;}
         return Math.max(0, Math.ceil(snap.remainingCooldownMs / 1000));
+    }
+
+    /**
+     * Cost preview under the Model field. One of:
+     *   - 'priced'       — the selected model has a real DEFAULT_PRICING entry
+     *                      (rates + example + pricing link)
+     *   - 'local'        — self-hosted provider; chat is free
+     *   - 'agentic-auto' — tlink-agentic in auto mode; the gateway picks
+     *   - 'none'         — unknown model / nothing worth showing
+     *
+     * The template renders each kind differently; caller passes the
+     * currently-typed model so the kind updates live as the user edits.
+     */
+    getCostPreviewKind(providerName: string, modelId: string | undefined): 'priced' | 'local' | 'agentic-auto' | 'none' {
+        if (!providerName) {return 'none';}
+        if (this.isSelfHostedProvider(providerName)) {return 'local';}
+        if (this.isAgentic(providerName)) {
+            const model = String(modelId || '').trim().toLowerCase();
+            if (!model || model === 'auto') {return 'agentic-auto';}
+            return 'none';
+        }
+        if (!modelId) {return 'none';}
+        return getProviderPricing(providerName, modelId) ? 'priced' : 'none';
+    }
+
+    getProviderPricingInfo(providerName: string, modelId: string | undefined): ModelPricing | null {
+        if (!providerName || !modelId) {return null;}
+        return getProviderPricing(providerName, modelId);
+    }
+
+    /**
+     * The example line reads "Example: 50k tokens in, 5k out ≈ $0.30".
+     * 50k in / 5k out approximates a terminal-heavy turn with a short
+     * reply — the kind of thing a user burns through often enough that
+     * the math matters at configuration time. Whole cents above a cent;
+     * two significant digits below (Haiku's example is $0.0075).
+     */
+    readonly costPreviewExampleInputTokens = 50_000;
+    readonly costPreviewExampleOutputTokens = 5_000;
+
+    getCostPreviewExample(pricing: ModelPricing): string {
+        const { totalCost } = calculateCost(pricing.provider, pricing.model, {
+            inputTokens: this.costPreviewExampleInputTokens,
+            outputTokens: this.costPreviewExampleOutputTokens
+        });
+        return totalCost >= 0.01 ? `$${totalCost.toFixed(2)}` : `$${totalCost.toPrecision(2)}`;
+    }
+
+    formatPerMillion(rate: number): string {
+        // Rates are already in dollars-per-million, so just a direct
+        // 2-decimal format — no routing through formatCost, which scales
+        // tiny numbers up. "$0.59 per 1M tokens" reads cleanly.
+        return `$${rate.toFixed(2)}`;
+    }
+
+    private readonly providerPricingUrls: Record<string, string> = {
+        'openai': 'https://openai.com/api/pricing/',
+        'anthropic': 'https://www.anthropic.com/pricing',
+        'groq': 'https://groq.com/pricing/',
+        'minimax': 'https://api-docs.deepseek.com/quick_start/pricing',
+        'glm': 'https://open.bigmodel.cn/pricing',
+        'ollama-cloud': 'https://ollama.com/pricing'
+    };
+
+    getProviderPricingUrl(providerName: string): string | null {
+        return this.providerPricingUrls[providerName] || null;
+    }
+
+    private isSelfHostedProvider(providerName: string): boolean {
+        return providerName === 'ollama' || providerName === 'vllm' || providerName === 'tabby';
     }
 
     /** Manual reset hook — for the "Retry now" button next to the badge. */
@@ -2280,6 +2416,121 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
     }
 
     /**
+     * Preset dropdown (change) handler. Pulls the id off the native
+     * event, applies it, then puts the dropdown back on "Choose a
+     * preset…" so re-picking the same preset still triggers (change).
+     * The reset has to go through the element: `selectedPreset` is
+     * already '' so the [ngModel] binding sees no change to write.
+     */
+    onPresetSelect(event: Event): void {
+        const select = event.target as HTMLSelectElement | null;
+        const presetId = select?.value || '';
+        this.selectedPreset = '';
+        if (select) {
+            select.value = '';
+        }
+        if (!presetId) {
+            return;
+        }
+        this.applyPreset(presetId);
+    }
+
+    /**
+     * Apply a quick-start preset: prefill the matching provider's
+     * non-secret fields (model, baseURL, contextWindow), preserve any
+     * API key the user already set, enable + switch to that provider,
+     * expand its card and toast the user.
+     *
+     * If the current config already matches the preset's model and
+     * baseURL we just select/enable it instead of overwriting — that
+     * way flipping back to a previously-loaded preset keeps its key.
+     */
+    applyPreset(presetId: string): void {
+        const preset = this.quickStartPresets.find(p => p.id === presetId);
+        if (!preset) {
+            return;
+        }
+
+        const providerName = preset.provider;
+        const template = this.getProviderTemplate(providerName);
+        if (!template) {
+            this.toast.error(`Preset ${preset.label}: provider ${providerName} not found`);
+            return;
+        }
+
+        // Resolve defaults from the provider template so we don't
+        // hard-code base URLs the template might change later.
+        const templateDefaults = this.createDefaultConfig(template.fields);
+        const resolvedBaseURL = preset.baseURL ?? templateDefaults.baseURL ?? '';
+        const resolvedContextWindow = preset.contextWindow ?? templateDefaults.contextWindow;
+
+        const existing = this.configs[providerName];
+        const existingApiKey = existing?.apiKey ?? '';
+        const alreadyMatches = !!existing
+            && (existing.model ?? '') === preset.model
+            && (existing.baseURL ?? '') === resolvedBaseURL;
+
+        if (alreadyMatches) {
+            // "Profile already exists for that provider+model" path.
+            // Flip it on and switch to it; don't touch the key.
+            this.configs[providerName] = { ...existing, enabled: true };
+        } else {
+            // Create/overwrite the config with preset values. Keep
+            // the existing API key so users don't lose it when they
+            // swap between presets of the same provider.
+            this.configs[providerName] = {
+                ...(existing || {}),
+                ...templateDefaults,
+                name: providerName,
+                model: preset.model,
+                baseURL: resolvedBaseURL,
+                contextWindow: resolvedContextWindow,
+                apiKey: existingApiKey,
+                enabled: true,
+            };
+            // Same naming rule as changing the model by hand: a name the
+            // user typed stays, anything else becomes "<Provider> · <model>".
+            if (existing?.nameManuallyEdited) {
+                this.configs[providerName].displayName = existing.displayName;
+                this.configs[providerName].nameManuallyEdited = true;
+            } else {
+                this.configs[providerName].displayName = this.computeAutoDisplayName(providerName);
+            }
+        }
+
+        this.saveConfig(providerName);
+        this.config.setDefaultProvider(providerName);
+        this.switchProvider.emit(providerName);
+
+        // Expand the card and scroll it into view so the user
+        // sees exactly what was prefilled (and the empty API Key
+        // field they still need to fill in, when applicable).
+        this.expandedProvider = providerName;
+        setTimeout(() => {
+            const el = document.getElementById(`ai-provider-card-${providerName}`);
+            el?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }, 0);
+
+        // Toast tuned to whether the user still has work to do.
+        if (!preset.needsApiKey && providerName === 'ollama') {
+            this.toast.success('Ready — Ollama is local');
+        } else if (!preset.needsApiKey && providerName === 'vllm') {
+            this.toast.info('Preset loaded — enter your vLLM model name below');
+        } else if (alreadyMatches && existingApiKey) {
+            this.toast.success(`${template.name} is active`);
+        } else {
+            this.toast.success('Preset loaded — paste your API key below to finish');
+        }
+
+        this.logger.info('Quick-start preset applied', {
+            presetId: preset.id,
+            provider: providerName,
+            model: preset.model,
+            reused: alreadyMatches,
+        });
+    }
+
+    /**
      * 检查是否是本地提供商
      */
     isLocalProvider(providerName: string): boolean {
@@ -2458,6 +2709,60 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             'gpt-4' // keep legacy base for safety
         ];
         return allowed.includes(model);
+    }
+
+    /**
+     * Clean provider-brand label for the auto-generated profile name.
+     * Falls back to a capitalized form of the raw provider id when the
+     * provider is not in the map (unknown / plugin providers).
+     */
+    getProviderPrettyName(providerName: string): string {
+        const mapped = this.PROVIDER_PRETTY_NAMES[providerName];
+        if (mapped) {return mapped;}
+        if (!providerName) {return providerName;}
+        return providerName.charAt(0).toUpperCase() + providerName.slice(1);
+    }
+
+    /**
+     * Fires from the Profile Name field's `(input)` event. Flips the
+     * `nameManuallyEdited` flag so subsequent provider/model changes stop
+     * overwriting the value. The flag persists with the rest of the profile
+     * through `setProviderConfig`.
+     */
+    onProfileNameInput(providerName: string): void {
+        const cfg = this.configs[providerName];
+        if (!cfg) {return;}
+        cfg.nameManuallyEdited = true;
+    }
+
+    /**
+     * Hook for any field's `(ngModelChange)`. Auto-regenerates the profile
+     * name when the user swaps model (the one knob the settings pane
+     * currently exposes) — but only if they haven't typed their own name.
+     * Field changes other than `model` pass through untouched.
+     */
+    onProfileFieldChange(providerName: string, fieldKey: string): void {
+        if (fieldKey === 'model') {
+            this.autoUpdateDisplayName(providerName);
+        }
+    }
+
+    /**
+     * No-op when the user has customized the Profile Name; otherwise sets
+     * displayName to `<Provider> · <model>` (or just `<Provider>` when the
+     * model field is empty). Centralized here so future auto-renamers
+     * (provider dropdown, cloning) can call the same code path.
+     */
+    private autoUpdateDisplayName(providerName: string): void {
+        const cfg = this.configs[providerName];
+        if (!cfg || cfg.nameManuallyEdited) {return;}
+        cfg.displayName = this.computeAutoDisplayName(providerName);
+    }
+
+    private computeAutoDisplayName(providerName: string): string {
+        const pretty = this.getProviderPrettyName(providerName);
+        const model = String(this.configs[providerName]?.model || '').trim();
+        return model ? `${pretty} · ${model}` : pretty;
     }
 
     /**
@@ -3991,6 +4296,79 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
      */
     hasConfig(providerName: string): boolean {
         return !!this.configs[providerName];
+    }
+
+    /**
+     * True when the first-run empty-state banner should render.
+     * Hidden in the Tabby-only view, once the user dismisses it,
+     * and the moment any provider has been enabled or had an
+     * apiKey / non-default baseURL filled in.
+     */
+    shouldShowEmptyStateBanner(): boolean {
+        if (this.tabbyOnly) { return false; }
+        if (this.bannerDismissed) { return false; }
+        return !this.hasAnyProviderConfigured();
+    }
+
+    /**
+     * Does any provider have user-entered configuration?
+     * `loadConfigs` seeds every provider with `enabled: false` plus
+     * the template's default baseURL, so the signal is: (a) something
+     * flipped enabled, (b) a non-empty apiKey landed somewhere, or
+     * (c) the baseURL differs from the template default.
+     */
+    private hasAnyProviderConfigured(): boolean {
+        for (const [name, cfg] of Object.entries(this.configs)) {
+            if (!cfg) { continue; }
+            if (cfg.enabled === true) { return true; }
+            const apiKey = typeof cfg.apiKey === 'string' ? cfg.apiKey.trim() : '';
+            if (apiKey.length > 0) { return true; }
+            const base = typeof cfg.baseURL === 'string' ? cfg.baseURL.trim() : '';
+            const defaultBase = this.getTemplateDefaultBaseURL(name);
+            if (base && base !== defaultBase) { return true; }
+        }
+        return false;
+    }
+
+    private getTemplateDefaultBaseURL(providerName: string): string {
+        const findDefault = (fields: any[] | undefined): string | undefined => {
+            if (!fields) { return undefined; }
+            const field = fields.find((f: any) => f?.key === 'baseURL');
+            return field?.default !== undefined ? String(field.default) : undefined;
+        };
+        const cloud = (this.cloudProviderTemplates as any)[providerName];
+        const local = (this.localProviderTemplates as any)[providerName];
+        return findDefault(cloud?.fields) ?? findDefault(local?.fields) ?? '';
+    }
+
+    /**
+     * Quickstart "Configure" button: expand the matching provider
+     * card and scroll it into view. Dismisses the banner so the
+     * expanded card isn't pushed off-screen by the hero.
+     */
+    configureFromQuickstart(providerName: string, event?: Event): void {
+        if (event) {
+            event.preventDefault();
+            event.stopPropagation();
+        }
+        this.bannerDismissed = true;
+        this.expandedProvider = providerName;
+        // Scroll on the next frame — Angular needs a tick to render
+        // the expanded card-body before scrollIntoView lines it up.
+        setTimeout(() => {
+            const el = document.getElementById(`ai-provider-card-${providerName}`);
+            if (el && typeof el.scrollIntoView === 'function') {
+                el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            }
+        }, 60);
+    }
+
+    dismissEmptyStateBanner(event?: Event): void {
+        if (event) {
+            event.preventDefault();
+            event.stopPropagation();
+        }
+        this.bannerDismissed = true;
     }
 
     /**

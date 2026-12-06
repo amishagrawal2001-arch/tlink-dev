@@ -3,6 +3,7 @@ import {
     calculateCost,
     formatCost,
     setCustomPricing,
+    getProviderPricing,
 } from '../src/utils/cost.utils'
 
 describe('getModelPricing', () => {
@@ -128,5 +129,58 @@ describe('formatCost', () => {
         // Verify it doesn't crash at large numbers.
         const out = formatCost(12.345)
         expect(out).toMatch(/^\$\d+\.\d+/)
+    })
+})
+
+describe('getProviderPricing (settings cost preview)', () => {
+    test('current Claude models have their own prices', () => {
+        expect(getProviderPricing('anthropic', 'claude-opus-5-5')).toMatchObject({ inputPricePerMillion: 4, outputPricePerMillion: 20 })
+        expect(getProviderPricing('anthropic', 'claude-sonnet-5-5')).toMatchObject({ inputPricePerMillion: 2, outputPricePerMillion: 10 })
+        expect(getProviderPricing('anthropic', 'claude-haiku-5-5')).toMatchObject({ inputPricePerMillion: 0.1, outputPricePerMillion: 0.5 })
+        // "claude-opus-5" is a prefix of "claude-opus-5-5"; the exact entry wins.
+        expect(getProviderPricing('anthropic', 'claude-opus-5')?.inputPricePerMillion).toBe(5)
+    })
+
+    test('a dated or Groq-tagged id uses its base entry', () => {
+        expect(getProviderPricing('anthropic', 'claude-3-5-sonnet-20241022')?.model).toBe('claude-3-5-sonnet')
+        expect(getProviderPricing('openai', 'gpt-4o-2024-08-06')?.model).toBe('gpt-4o')
+        expect(getProviderPricing('groq', 'llama-3.3-70b-versatile')?.model).toBe('llama-3.3-70b')
+        expect(getProviderPricing('groq', 'llama-3.1-8b-instant')?.model).toBe('llama-3.1-8b')
+    })
+
+    test('a different model that shares a prefix gets no price, not its neighbour\'s', () => {
+        // claude-opus-4 is $15/$75; a later 4.x Opus must not be quoted at that.
+        expect(getProviderPricing('anthropic', 'claude-opus-4-6')).toBeNull()
+        expect(getProviderPricing('anthropic', 'claude-sonnet-4-6')).toBeNull()
+        expect(getProviderPricing('openai', 'o1-pro')).toBeNull()
+        expect(getProviderPricing('openai', 'gpt-4.5-preview')).toBeNull()
+        expect(getProviderPricing('glm', 'glm-4-flash')).toBeNull()
+    })
+
+    test('self-hosted zero-rate entries and unknown providers show nothing', () => {
+        expect(getProviderPricing('ollama', 'default')).toBeNull()
+        expect(getProviderPricing('tlink-agentic', 'auto')).toBeNull()
+        expect(getProviderPricing('anthropic', '')).toBeNull()
+    })
+})
+
+describe('one price table with AI Chat (tlink-core aiPricing)', () => {
+    test('rows AI Chat had are priced here too', () => {
+        expect(getProviderPricing('openai', 'gpt-4.1')).toMatchObject({ inputPricePerMillion: 2, outputPricePerMillion: 8 })
+        expect(getModelPricing('openai', 'o3-mini')).toMatchObject({ inputPricePerMillion: 1.1, outputPricePerMillion: 4.4 })
+    })
+
+    test('usage totals no longer price a later version as an earlier one', () => {
+        // Was claude-opus-4's $15 / $75 (prefix match); now the Anthropic provider default.
+        expect(getModelPricing('anthropic', 'claude-opus-4-6')).toMatchObject({ model: 'default', inputPricePerMillion: 3, outputPricePerMillion: 15 })
+        expect(getModelPricing('openai', 'gpt-3.5-turbo-0125')?.model).toBe('gpt-3.5-turbo')
+    })
+
+    test('Claude Haiku 5.5 bills a prompt over 100K tokens at its higher rates', () => {
+        const short = calculateCost('anthropic', 'claude-haiku-5-5', { inputTokens: 100_000, outputTokens: 1_000 })
+        expect(short.totalCost).toBeCloseTo(0.0105, 6)
+        const long = calculateCost('anthropic', 'claude-haiku-5-5', { inputTokens: 200_000, outputTokens: 1_000 })
+        expect(long.inputPricePerMillion).toBe(0.5)
+        expect(long.totalCost).toBeCloseTo(0.1025, 6)
     })
 })

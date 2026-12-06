@@ -2,15 +2,16 @@
  * API成本计算工具类
  * 提供各AI提供商的API调用成本估算功能
  */
+import { AiModelPrice, aiUsageCost, findAiModelPrice } from 'tlink-core';
 
 /**
  * AI提供商类型
  *
  * Provider list mirrors the registered providers in
- * src/services/providers/ — adding a new provider here without
- * adding it to DEFAULT_PRICING below means the cost calculator
- * silently returns 0 for that provider's calls. Acceptable; we
- * prefer "no cost shown" over "made-up cost".
+ * src/services/providers/ — a provider without rows in the shared price
+ * table (tlink-core aiPricing.ts) falls back to its provider default
+ * below, or to no cost at all. We prefer "no cost shown" over "made-up
+ * cost".
  */
 export type AIProvider =
     | 'openai'
@@ -33,6 +34,8 @@ export interface ModelPricing {
     model: string;
     inputPricePerMillion: number;  // 每百万输入token的价格（美元）
     outputPricePerMillion: number; // 每百万输出token的价格（美元）
+    /** Higher rates once one request's prompt is over `above` tokens (Claude Haiku 5.5). */
+    longPrompt?: { above: number; input: number; output: number };
 }
 
 /**
@@ -55,57 +58,19 @@ export interface CostResult {
 }
 
 /**
- * Default per-million-token pricing in USD. Numbers track public list
- * prices from each provider's docs. Prefix matching is allowed (see
- * `getModelPricing`) so "gpt-4o-2024-08-06" gracefully resolves to the
- * "gpt-4o" entry below — provider model SKUs change versions often
- * and we'd rather show approximate cost than $0.
+ * A row of the shared price table (tlink-core aiPricing.ts, also used by
+ * AI Chat) in this plugin's shape. Self-hosted providers (vllm, ollama,
+ * tabby) have no rows; their provider default below is free.
  */
-const DEFAULT_PRICING: ModelPricing[] = [
-    // OpenAI — pricing as of late 2024.
-    { provider: 'openai', model: 'gpt-4o', inputPricePerMillion: 2.5, outputPricePerMillion: 10 },
-    { provider: 'openai', model: 'gpt-4o-mini', inputPricePerMillion: 0.15, outputPricePerMillion: 0.6 },
-    { provider: 'openai', model: 'gpt-4-turbo', inputPricePerMillion: 10, outputPricePerMillion: 30 },
-    { provider: 'openai', model: 'gpt-4', inputPricePerMillion: 30, outputPricePerMillion: 60 },
-    { provider: 'openai', model: 'gpt-3.5-turbo', inputPricePerMillion: 0.5, outputPricePerMillion: 1.5 },
-    { provider: 'openai', model: 'o1', inputPricePerMillion: 15, outputPricePerMillion: 60 },
-    { provider: 'openai', model: 'o1-mini', inputPricePerMillion: 3, outputPricePerMillion: 12 },
-
-    // Anthropic — pricing as of late 2024 / early 2025.
-    { provider: 'anthropic', model: 'claude-3-5-sonnet', inputPricePerMillion: 3, outputPricePerMillion: 15 },
-    { provider: 'anthropic', model: 'claude-3-5-haiku', inputPricePerMillion: 0.8, outputPricePerMillion: 4 },
-    { provider: 'anthropic', model: 'claude-3-opus', inputPricePerMillion: 15, outputPricePerMillion: 75 },
-    { provider: 'anthropic', model: 'claude-3-sonnet', inputPricePerMillion: 3, outputPricePerMillion: 15 },
-    { provider: 'anthropic', model: 'claude-3-haiku', inputPricePerMillion: 0.25, outputPricePerMillion: 1.25 },
-    { provider: 'anthropic', model: 'claude-sonnet-4', inputPricePerMillion: 3, outputPricePerMillion: 15 },
-    { provider: 'anthropic', model: 'claude-opus-4', inputPricePerMillion: 15, outputPricePerMillion: 75 },
-
-    // Groq — published list prices, mostly llama variants.
-    { provider: 'groq', model: 'llama-3.3-70b', inputPricePerMillion: 0.59, outputPricePerMillion: 0.79 },
-    { provider: 'groq', model: 'llama-3.1-70b', inputPricePerMillion: 0.59, outputPricePerMillion: 0.79 },
-    { provider: 'groq', model: 'llama-3.1-8b', inputPricePerMillion: 0.05, outputPricePerMillion: 0.08 },
-    { provider: 'groq', model: 'mixtral-8x7b', inputPricePerMillion: 0.24, outputPricePerMillion: 0.24 },
-
-    // Minimax
-    { provider: 'minimax', model: 'abab6.5s-chat', inputPricePerMillion: 0.3, outputPricePerMillion: 0.3 },
-    { provider: 'minimax', model: 'abab6.5-chat', inputPricePerMillion: 0.5, outputPricePerMillion: 0.5 },
-    { provider: 'minimax', model: 'abab5.5-chat', inputPricePerMillion: 1, outputPricePerMillion: 1 },
-    { provider: 'minimax', model: 'MiniMax-M2', inputPricePerMillion: 0.2, outputPricePerMillion: 0.2 },
-
-    // GLM (智谱)
-    { provider: 'glm', model: 'glm-4.6', inputPricePerMillion: 0.6, outputPricePerMillion: 2 },
-    { provider: 'glm', model: 'glm-4', inputPricePerMillion: 0.5, outputPricePerMillion: 1.5 },
-    { provider: 'glm', model: 'glm-4v', inputPricePerMillion: 0.5, outputPricePerMillion: 1.5 },
-    { provider: 'glm', model: 'glm-3-turbo', inputPricePerMillion: 0.1, outputPricePerMillion: 0.1 },
-
-    // Self-hosted / local providers — zero cost (you're paying for the
-    // hardware/electricity, not per-token). Listed explicitly so the
-    // fallback in getDefaultPricingForProvider doesn't accidentally
-    // report a non-zero number for these.
-    { provider: 'vllm', model: 'default', inputPricePerMillion: 0, outputPricePerMillion: 0 },
-    { provider: 'ollama', model: 'default', inputPricePerMillion: 0, outputPricePerMillion: 0 },
-    { provider: 'tabby', model: 'default', inputPricePerMillion: 0, outputPricePerMillion: 0 },
-];
+function toModelPricing(row: AiModelPrice): ModelPricing {
+    return {
+        provider: row.provider as AIProvider,
+        model: row.model,
+        inputPricePerMillion: row.input,
+        outputPricePerMillion: row.output,
+        ...(row.longPrompt ? { longPrompt: row.longPrompt } : {}),
+    };
+}
 
 // 自定义定价表（可扩展）
 let customPricing: ModelPricing[] = [];
@@ -122,26 +87,18 @@ export function setCustomPricing(pricing: ModelPricing[]): void {
  *
  * Lookup order:
  *   1. Exact match on customPricing
- *   2. Exact match on DEFAULT_PRICING
- *   3. Prefix match on DEFAULT_PRICING (handles SKU drift like
- *      "claude-3-5-sonnet-20241022" → "claude-3-5-sonnet" entry)
- *   4. Provider-level default
- *   5. undefined (caller surfaces $0)
+ *   2. The provider's row in the shared table, "loose" match (handles SKU
+ *      drift like "claude-3-5-sonnet-20241022" → "claude-3-5-sonnet",
+ *      but not a later version: "claude-opus-4-6" is not "claude-opus-4")
+ *   3. Provider-level default
+ *   4. undefined (caller surfaces $0)
  */
 export function getModelPricing(provider: AIProvider, model: string): ModelPricing | undefined {
     const custom = customPricing.find(p => p.provider === provider && p.model === model);
     if (custom) {return custom;}
 
-    const exact = DEFAULT_PRICING.find(p => p.provider === provider && p.model === model);
-    if (exact) {return exact;}
-
-    // Prefix match — sorted by descending model-name length so the
-    // longest match wins ("claude-3-5-sonnet" beats "claude-3" for a
-    // SKU like "claude-3-5-sonnet-20241022").
-    const candidates = DEFAULT_PRICING
-        .filter(p => p.provider === provider && model.toLowerCase().startsWith(p.model.toLowerCase()))
-        .sort((a, b) => b.model.length - a.model.length);
-    if (candidates.length > 0) {return candidates[0];}
+    const row = findAiModelPrice(model, { provider, match: 'loose' });
+    if (row) {return toModelPricing(row);}
 
     return getDefaultPricingForProvider(provider);
 }
@@ -208,15 +165,19 @@ export function calculateCost(
         };
     }
 
-    const inputCost = (usage.inputTokens / 1000000) * pricing.inputPricePerMillion;
-    const outputCost = (usage.outputTokens / 1000000) * pricing.outputPricePerMillion;
+    // A long prompt (Claude Haiku 5.5: over 100K tokens) bills both at the long-prompt rates.
+    const long = pricing.longPrompt && usage.inputTokens > pricing.longPrompt.above ? pricing.longPrompt : null;
+    const inputPricePerMillion = long ? long.input : pricing.inputPricePerMillion;
+    const outputPricePerMillion = long ? long.output : pricing.outputPricePerMillion;
+    const inputCost = aiUsageCost({ input: inputPricePerMillion, output: 0 }, { input: usage.inputTokens });
+    const outputCost = aiUsageCost({ input: 0, output: outputPricePerMillion }, { output: usage.outputTokens });
 
     return {
         inputCost: Math.round(inputCost * 1000000) / 1000000, // 保留6位小数
         outputCost: Math.round(outputCost * 1000000) / 1000000,
         totalCost: Math.round((inputCost + outputCost) * 1000000) / 1000000,
-        inputPricePerMillion: pricing.inputPricePerMillion,
-        outputPricePerMillion: pricing.outputPricePerMillion
+        inputPricePerMillion,
+        outputPricePerMillion
     };
 }
 
@@ -291,6 +252,24 @@ export function estimateTokenCount(text: string): number {
     const englishCharCount = text.length - chineseCharCount;
 
     return Math.ceil(chineseCharCount / 1.5 + englishCharCount / 4);
+}
+
+/**
+ * Settings-pane cost preview lookup: the provider's row in the shared
+ * price table with a "strict" match (the id, a dated copy, -latest, or
+ * Groq's -versatile / -instant name), or null. Unlike `getModelPricing`
+ * there is no provider-default fallback: the preview only quotes prices
+ * the table really has. "claude-opus-4-6" is not "claude-opus-4", "o1-pro"
+ * is not "o1", "glm-4-flash" is not "glm-4".
+ *
+ * Accepts loose string types because the settings component works with
+ * provider IDs that aren't all in the `AIProvider` union (e.g.
+ * `ollama-cloud`, `tlink-agentic`); unknown IDs simply miss the table.
+ */
+export function getProviderPricing(providerId: string, modelId: string): ModelPricing | null {
+    if (!providerId || !modelId) {return null;}
+    const row = findAiModelPrice(String(modelId), { provider: providerId, match: 'strict' });
+    return row && (row.input > 0 || row.output > 0) ? toModelPricing(row) : null;
 }
 
 /**
