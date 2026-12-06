@@ -17,6 +17,7 @@ import { getTerminalBackgroundColor } from '../helpers'
 import { applyOutputHighlighting, compileOutputHighlightRules, OutputHighlightRule } from '../outputHighlighting'
 
 // Fallback base class to avoid runtime crashes if the core export is undefined
+// eslint-disable-next-line @typescript-eslint/no-unnecessary-type-assertion, @typescript-eslint/no-unnecessary-condition -- the typings say defined; the fallback is for when the runtime export isn't
 const BaseTabComponentRuntime: typeof CoreBaseTabComponent = (CoreBaseTabComponent ?? class extends (Object as any) {}) as typeof CoreBaseTabComponent
 
 
@@ -149,6 +150,19 @@ export class BaseTerminalTabComponent<P extends BaseTerminalProfile> extends Bas
 
     alternateScreenActive = false
 
+    /**
+     * True while a program in this tab is on the alternate screen: an editor
+     * (vim, nano), a pager (less, man), a monitor (top), or tmux / screen.
+     * With "Disable alternate screen" on (the default) those switches are
+     * stripped before xterm sees them, so `alternateScreenActive` stays false
+     * and the program draws over the normal screen; this remembers the last
+     * switch either way. Code that types into the tab checks it first:
+     * keystrokes there go to the program, not to the shell.
+     */
+    get fullScreenProgramActive (): boolean {
+        return this.alternateScreenActive || this.strippedAlternateScreen
+    }
+
     @ViewChild(SearchPanelComponent, { 'static': false }) searchPanel?: SearchPanelComponent
 
     // Deps start
@@ -178,6 +192,8 @@ export class BaseTerminalTabComponent<P extends BaseTerminalProfile> extends Bas
     private termContainerSubscriptions = new SubscriptionContainer()
     private sessionHandlers = new SubscriptionContainer()
     private altScreenSequenceBuffer = ''
+    /** The last alternate-screen switch that was stripped: on (…h) or off (…l). */
+    private strippedAlternateScreen = false
     private spinner = new Spinner({
         stream: {
             write: x => {
@@ -504,6 +520,7 @@ export class BaseTerminalTabComponent<P extends BaseTerminalProfile> extends Bas
         this.visibility$
             .pipe(debounce(visibility => interval(visibility ? 0 : INACTIVE_TAB_UNLOAD_DELAY)))
             .subscribe(visibility => {
+                // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- xterm is typed non-null but may not exist yet while the frontend starts
                 if (this.frontendIsReady && this.frontend instanceof XTermFrontend && this.frontend?.xterm) {
                     if (visibility) {
                         // this.frontend.resizeHandler()
@@ -840,6 +857,7 @@ export class BaseTerminalTabComponent<P extends BaseTerminalProfile> extends Bas
                 let wheelDeltaY = 0
 
                 if ('wheelDeltaY' in event) {
+                    // eslint-disable-next-line @typescript-eslint/prefer-destructuring -- wheelDeltaY is non-standard and missing from WheelEvent's typings
                     wheelDeltaY = (event as unknown as WheelEvent)['wheelDeltaY']
                 } else {
                     wheelDeltaY = (event as unknown as WheelEvent).deltaY
@@ -925,6 +943,9 @@ export class BaseTerminalTabComponent<P extends BaseTerminalProfile> extends Bas
         if (!this.session) {
             throw new Error('Session not set')
         }
+        // A new session starts at its shell, whatever the last one was showing.
+        this.strippedAlternateScreen = false
+        this.altScreenSequenceBuffer = ''
 
         // this.session.output$.bufferTime(10).subscribe((datas) => {
         this.attachSessionHandler(this.session.output$, data => {
@@ -968,10 +989,12 @@ export class BaseTerminalTabComponent<P extends BaseTerminalProfile> extends Bas
     }
 
     private shouldSkipFrontendFocus (): boolean {
+        // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- defensive: called from focus handlers that can run during teardown
         const root = this.element?.nativeElement as HTMLElement | undefined
         if (!root) {
             return false
         }
+        // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- defensive, like the line above
         const active = root.ownerDocument?.activeElement as HTMLElement | null
         if (!active) {
             return false
@@ -1013,6 +1036,9 @@ export class BaseTerminalTabComponent<P extends BaseTerminalProfile> extends Bas
     private stripAlternateScreenSequences (data: string): string {
         const combined = this.altScreenSequenceBuffer + data
         this.altScreenSequenceBuffer = ''
+        for (const sequence of combined.match(ALT_SCREEN_SEQUENCE_REGEX) ?? []) {
+            this.strippedAlternateScreen = sequence.endsWith('h')
+        }
         let stripped = combined.replace(ALT_SCREEN_SEQUENCE_REGEX, '')
         const maxSuffixLength = Math.min(ALT_SCREEN_SEQUENCE_MAX_LENGTH - 1, stripped.length)
         for (let i = maxSuffixLength; i > 0; i--) {
