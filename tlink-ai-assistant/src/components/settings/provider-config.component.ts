@@ -247,9 +247,9 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             description: 'OpenAI GPT Models',
             icon: 'fa-robot',
             fields: [
-                { key: 'apiKey', label: 'API Key', type: 'password', required: true },
-                { key: 'baseURL', label: 'Base URL', type: 'text', default: 'https://api.openai.com/v1', required: false },
-                { key: 'model', label: 'Model', type: 'text', default: 'gpt-4', required: false, placeholder: 'e.g. gpt-4, gpt-4-turbo, gpt-3.5-turbo' },
+                { key: 'apiKey', label: 'API Key', type: 'password', required: true, placeholder: 'sk-proj-... or sk-...' },
+                { key: 'baseURL', label: 'Base URL', type: 'text', default: 'https://api.openai.com/v1', required: false, placeholder: 'https://api.openai.com/v1' },
+                { key: 'model', label: 'Model', type: 'text', default: 'gpt-4', required: false, placeholder: 'gpt-4o, gpt-4o-mini' },
                 { key: 'contextWindow', label: 'Context Window', type: 'number', default: 128000, required: false, placeholder: 'GPT-4: 128000, GPT-3.5: 16385' }
             ]
         },
@@ -258,10 +258,10 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             description: 'Anthropic Claude Models',
             icon: 'fa-comments',
             fields: [
-                { key: 'apiKey', label: 'API Key', type: 'password', required: true },
-                { key: 'baseURL', label: 'Base URL', type: 'text', default: 'https://api.anthropic.com', required: false },
-                { key: 'model', label: 'Model', type: 'text', default: 'claude-3-sonnet-20240229', required: false, placeholder: 'e.g. claude-3-opus, claude-3-sonnet' },
-                { key: 'contextWindow', label: 'Context Window', type: 'number', default: 200000, required: false, placeholder: 'Claude 3: 200000' }
+                { key: 'apiKey', label: 'API Key', type: 'password', required: true, placeholder: 'sk-ant-api03-...' },
+                { key: 'baseURL', label: 'Base URL', type: 'text', default: 'https://api.anthropic.com', required: false, placeholder: 'https://api.anthropic.com' },
+                { key: 'model', label: 'Model', type: 'text', default: 'claude-opus-5-5', required: false, placeholder: 'claude-opus-5-5, claude-sonnet-5-5, claude-haiku-5-5' },
+                { key: 'contextWindow', label: 'Context Window', type: 'number', default: 200000, required: false, placeholder: '200000 (current Claude models take up to 1000000)' }
             ]
         },
         'minimax': {
@@ -269,9 +269,9 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             description: 'Deepseek AI Models',
             icon: 'fa-brain',
             fields: [
-                { key: 'apiKey', label: 'API Key', type: 'password', required: true },
-                { key: 'baseURL', label: 'Base URL', type: 'text', default: 'https://api.deepseek.com', required: false },
-                { key: 'model', label: 'Model', type: 'text', default: 'deepseek-chat', required: false, placeholder: 'e.g. deepseek-chat, deepseek-coder' },
+                { key: 'apiKey', label: 'API Key', type: 'password', required: true, placeholder: 'sk-...' },
+                { key: 'baseURL', label: 'Base URL', type: 'text', default: 'https://api.deepseek.com', required: false, placeholder: 'https://api.deepseek.com' },
+                { key: 'model', label: 'Model', type: 'text', default: 'deepseek-chat', required: false, placeholder: 'deepseek-chat, deepseek-coder' },
                 { key: 'contextWindow', label: 'Context Window', type: 'number', default: 128000, required: false, placeholder: 'Deepseek: 128000' }
             ]
         },
@@ -280,9 +280,9 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             description: 'Zhipu AI ChatGLM Models',
             icon: 'fa-network-wired',
             fields: [
-                { key: 'apiKey', label: 'API Key', type: 'password', required: true },
-                { key: 'baseURL', label: 'Base URL', type: 'text', default: 'https://open.bigmodel.cn/api/paas/v4', required: false },
-                { key: 'model', label: 'Model', type: 'text', default: 'glm-4', required: false, placeholder: 'e.g. glm-4, glm-4-air, glm-4-flash' },
+                { key: 'apiKey', label: 'API Key', type: 'password', required: true, placeholder: '<id>.<secret>' },
+                { key: 'baseURL', label: 'Base URL', type: 'text', default: 'https://open.bigmodel.cn/api/paas/v4', required: false, placeholder: 'https://open.bigmodel.cn/api/paas/v4' },
+                { key: 'model', label: 'Model', type: 'text', default: 'glm-4', required: false, placeholder: 'glm-4, glm-4-air, glm-4-flash' },
                 { key: 'contextWindow', label: 'Context Window', type: 'number', default: 128000, required: false, placeholder: 'GLM-4: 128000' }
             ]
         },
@@ -291,9 +291,9 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             description: 'Third-party services supporting OpenAI API format (e.g., DeepSeek, OneAPI, etc.)',
             icon: 'fa-plug',
             fields: [
-                { key: 'apiKey', label: 'API Key', type: 'password', required: true },
-                { key: 'baseURL', label: 'Base URL', type: 'text', default: '', required: true, placeholder: 'e.g. https://api.deepseek.com/v1' },
-                { key: 'model', label: 'Model', type: 'text', default: '', required: true, placeholder: 'e.g. deepseek-chat, gpt-3.5-turbo' },
+                { key: 'apiKey', label: 'API Key', type: 'password', required: true, placeholder: 'sk-... or custom' },
+                { key: 'baseURL', label: 'Base URL', type: 'text', default: '', required: true, placeholder: 'https://api.example.com/v1' },
+                { key: 'model', label: 'Model', type: 'text', default: '', required: true, placeholder: 'provider-specific model id' },
                 { key: 'disableStreaming', label: 'Disable Streaming', type: 'checkbox', default: false, required: false, placeholder: 'Check this if the service does not support streaming responses' },
                 { key: 'contextWindow', label: 'Context Window', type: 'number', default: 128000, required: false, placeholder: 'Set according to model' }
             ]
@@ -303,7 +303,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             description: 'Groq API (OpenAI-compatible endpoints)',
             icon: 'fa-microchip',
             fields: [
-                { key: 'apiKey', label: 'API Key', type: 'password', required: true, placeholder: 'gsk_xxx' },
+                { key: 'apiKey', label: 'API Key', type: 'password', required: true, placeholder: 'gsk_...' },
                 { key: 'baseURL', label: 'Base URL', type: 'text', default: 'https://api.groq.com/openai/v1', required: false, placeholder: 'https://api.groq.com/openai/v1' },
                 { key: 'model', label: 'Model', type: 'text', default: 'llama-3.1-8b-instant', required: true, placeholder: 'e.g. llama-3.1-8b-instant, llama-3.3-70b-versatile' },
                 { key: 'contextWindow', label: 'Context Window', type: 'number', default: 8192, required: false, placeholder: 'Set according to model' }
@@ -314,9 +314,9 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             description: 'Ollama Cloud API (hosted models)',
             icon: 'fa-cloud',
             fields: [
-                { key: 'apiKey', label: 'API Key', type: 'password', required: true },
+                { key: 'apiKey', label: 'API Key', type: 'password', required: true, placeholder: '<key from ollama.com/settings/keys>' },
                 { key: 'baseURL', label: 'Base URL', type: 'text', default: 'https://ollama.com/api', required: true, placeholder: 'https://ollama.com/api' },
-                { key: 'model', label: 'Model', type: 'text', default: 'gpt-oss:120b', required: true, placeholder: 'e.g., gpt-oss:120b, gpt-oss:20b' },
+                { key: 'model', label: 'Model', type: 'text', default: 'gpt-oss:120b', required: true, placeholder: 'e.g. gpt-oss:120b, gpt-oss:20b' },
                 { key: 'disableStreaming', label: 'Disable Streaming', type: 'checkbox', default: true, required: false, placeholder: 'Recommended for Ollama Cloud' },
                 { key: 'contextWindow', label: 'Context Window', type: 'number', default: 128000, required: false, placeholder: 'Set according to model' }
             ]
@@ -326,9 +326,9 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             description: 'Tlink Agentic gateway (no API key required, supports proxy tokens)',
             icon: 'fa-cloud',
             fields: [
-                { key: 'apiKey', label: 'API Key (Not needed)', type: 'password', required: false },
-                { key: 'baseURL', label: 'Base URL', type: 'text', default: 'http://localhost:3052/v1', required: true, placeholder: 'e.g. http://localhost:3052/v1' },
-                { key: 'model', label: 'Model', type: 'text', default: 'auto', required: false, placeholder: 'auto (proxy selects best model)' },
+                { key: 'apiKey', label: 'API Key (Not needed)', type: 'password', required: false, placeholder: 'Only if your gateway asks for a proxy token' },
+                { key: 'baseURL', label: 'Base URL', type: 'text', default: 'http://localhost:3052/v1', required: true, placeholder: 'http://localhost:3052/v1' },
+                { key: 'model', label: 'Model', type: 'text', default: 'auto', required: false, placeholder: 'auto' },
                 { key: 'contextWindow', label: 'Context Window', type: 'number', default: 128000, required: false, placeholder: 'Default: 128000' }
             ]
         },
@@ -342,7 +342,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             icon: 'fa-code',
             defaultURL: 'http://localhost:8080',
             fields: [
-                { key: 'baseURL', label: 'Base URL', type: 'text', default: 'http://localhost:8080', required: true, placeholder: 'e.g. http://localhost:8080' },
+                { key: 'baseURL', label: 'Base URL', type: 'text', default: 'http://localhost:8080', required: true, placeholder: 'http://localhost:8080' },
                 { key: 'apiKey', label: 'API Token', type: 'password', required: false, placeholder: 'From the Tabby web page (home page, after signing in)' },
                 { key: 'model', label: 'Model', type: 'text', default: 'default', required: false, placeholder: 'default (or specific model name, e.g. Qwen2-1.5B-Instruct)' },
                 { key: 'contextWindow', label: 'Context Window', type: 'number', default: 16384, required: false, placeholder: 'Default: 16384' }
@@ -354,7 +354,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             icon: 'fa-server',
             defaultURL: 'http://localhost:11434/v1',
             fields: [
-                { key: 'baseURL', label: 'Base URL', type: 'text', default: 'http://localhost:11434/v1', required: true, placeholder: 'e.g. http://localhost:11434/v1' },
+                { key: 'baseURL', label: 'Base URL', type: 'text', default: 'http://localhost:11434/v1', required: true, placeholder: 'http://localhost:11434/v1' },
                 { key: 'model', label: 'Model', type: 'text', default: 'qwen2.5-coder:3b', required: false, placeholder: 'e.g. qwen2.5-coder:3b, llama3.1:8b, mistral:7b' },
                 { key: 'contextWindow', label: 'Context Window', type: 'number', default: 8192, required: false, placeholder: 'Qwen2.5-coder: 8192' }
             ]
@@ -365,8 +365,8 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             icon: 'fa-database',
             defaultURL: 'http://localhost:8000/v1',
             fields: [
-                { key: 'baseURL', label: 'Base URL', type: 'text', default: 'http://localhost:8000/v1', required: true, placeholder: 'e.g. http://localhost:8000/v1' },
-                { key: 'apiKey', label: 'API Key (Optional)', type: 'password', required: false },
+                { key: 'baseURL', label: 'Base URL', type: 'text', default: 'http://localhost:8000/v1', required: true, placeholder: 'http://localhost:8000/v1' },
+                { key: 'apiKey', label: 'API Key (Optional)', type: 'password', required: false, placeholder: '<optional auth token>' },
                 { key: 'model', label: 'Model', type: 'text', default: 'meta-llama/Llama-3.1-8B', required: false, placeholder: 'HuggingFace model path' },
                 { key: 'contextWindow', label: 'Context Window', type: 'number', default: 8192, required: false, placeholder: 'Set according to actual model configuration' }
             ]
