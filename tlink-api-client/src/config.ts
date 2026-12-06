@@ -1,4 +1,5 @@
 import { ConfigProvider } from 'tlink-core'
+import { API_CLIENT_SECRET_PATHS } from './secretFields'
 
 export class APIClientConfigProvider extends ConfigProvider {
     defaults = {
@@ -13,4 +14,7 @@ export class APIClientConfigProvider extends ConfigProvider {
     }
 
     platformDefaults = {}
+
+    // Encrypted in the config file: request credentials, secret variables, cookies.
+    secretPaths = API_CLIENT_SECRET_PATHS
 }

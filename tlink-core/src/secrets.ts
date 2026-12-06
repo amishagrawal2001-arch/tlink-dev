@@ -48,22 +48,57 @@ export function openSecret (cipher: SecretCipher, value: string): string {
     return plain ?? value
 }
 
-function visit (node: unknown, keys: string[], fn: (value: string) => string): void {
+/** A wildcard that only takes some elements: `*[field]` or `*[field=a|b]`. */
+interface WildcardFilter {
+    field: string
+    /** null: `field` must be `true`. */
+    alternatives: string[] | null
+}
+
+function parseFilter (key: string): WildcardFilter | null {
+    if (!key.startsWith('*[') || !key.endsWith(']')) {
+        return null
+    }
+    const inner = key.slice(2, -1)
+    const equals = inner.indexOf('=')
+    return equals < 0
+        ? { field: inner, alternatives: null }
+        : { field: inner.slice(0, equals), alternatives: inner.slice(equals + 1).toLowerCase().split('|') }
+}
+
+function passesFilter (child: unknown, filter: WildcardFilter): boolean {
+    const value = child && typeof child === 'object' ? (child as Record<string, unknown>)[filter.field] : undefined
+    if (!filter.alternatives) {
+        return value === true
+    }
+    return typeof value === 'string' && filter.alternatives.includes(value.trim().toLowerCase())
+}
+
+interface Visit {
+    fn: (value: string) => string
+    ignoreFilters: boolean
+}
+
+function visit (node: unknown, keys: string[], how: Visit): void {
     if (!node || typeof node !== 'object' || !keys.length) {
         return
     }
     const [key, ...rest] = keys
     const container = node as Record<string, unknown>
-    const names = key === '*' ? Object.keys(container) : [key]
+    const filter = parseFilter(key)
+    const names = key === '*' || filter ? Object.keys(container) : [key]
     for (const name of names) {
         if (!Object.prototype.hasOwnProperty.call(container, name)) {
             continue
         }
         const child = container[name]
+        if (filter && !how.ignoreFilters && !passesFilter(child, filter)) {
+            continue
+        }
         if (rest.length) {
-            visit(child, rest, fn)
+            visit(child, rest, how)
         } else if (typeof child === 'string') {
-            container[name] = fn(child)
+            container[name] = how.fn(child)
         }
     }
 }
@@ -73,10 +108,25 @@ function visit (node: unknown, keys: string[], fn: (value: string) => string): v
  * A path is dot-separated keys; `*` stands for every element of an array or
  * every key of an object: `chatgpt.profiles.*.apiKey`,
  * `chatgpt.mcp.servers.*.headers.*`. Missing parts and non-strings are skipped.
+ *
+ * A wildcard can take only some elements: `*[secret]` those whose `secret`
+ * is `true`, `*[key=authorization|cookie]` those whose `key` is one of the
+ * names (ignoring case and surrounding spaces; names can't contain dots).
  */
 export function mapSecretPaths (root: unknown, paths: readonly string[], fn: (value: string) => string): void {
     for (const path of paths) {
-        visit(root, path.split('.'), fn)
+        visit(root, path.split('.'), { fn, ignoreFilters: false })
+    }
+}
+
+/**
+ * `mapSecretPaths` with every filtered wildcard taken as a plain `*`. For
+ * opening secrets: a value stays readable after its element stops matching
+ * (a variable no longer marked secret, a renamed header).
+ */
+export function mapSecretPathsUnfiltered (root: unknown, paths: readonly string[], fn: (value: string) => string): void {
+    for (const path of paths) {
+        visit(root, path.split('.'), { fn, ignoreFilters: true })
     }
 }
 

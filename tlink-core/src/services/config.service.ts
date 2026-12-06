@@ -10,7 +10,7 @@ import { PlatformService } from '../api/platform'
 import { HostAppService } from '../api/hostApp'
 import { Vault, VaultService } from './vault.service'
 import { serializeFunction } from '../utils'
-import { mapSecretPaths, openSecret, profileSecretOptionKeys, sealSecret, SecretCipher, stripProfileSecrets } from '../secrets'
+import { mapSecretPaths, mapSecretPathsUnfiltered, openSecret, profileSecretOptionKeys, sealSecret, SecretCipher, stripProfileSecrets } from '../secrets'
 import { PartialProfileGroup, ProfileGroup } from '../api/profileProvider'
 const deepmerge = require('deepmerge')
 
@@ -225,7 +225,7 @@ export class ConfigService {
         }
         this._store = await this.maybeDecryptConfig(this._store)
         // API keys and tokens: encrypted in the file, plain in memory.
-        mapSecretPaths(this._store, this.secretPaths, value => openSecret(this.secretCipher, value))
+        mapSecretPathsUnfiltered(this._store, this.secretPaths, value => openSecret(this.secretCipher, value))
         const versionBefore = this._store.version ?? 0
         this.migrate(this._store)
         // A migration that removes data from the file has to reach it: save once.

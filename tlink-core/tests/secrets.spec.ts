@@ -1,4 +1,4 @@
-import { ENCRYPTED_SECRET_PREFIX, isEncryptedSecret, mapSecretPaths, openSecret, profileSecretOptionKeys, readableSecret, restoreProfileSecrets, sealSecret, SecretCipher, stripProfileSecrets } from '../src/secrets'
+import { ENCRYPTED_SECRET_PREFIX, isEncryptedSecret, mapSecretPaths, mapSecretPathsUnfiltered, openSecret, profileSecretOptionKeys, readableSecret, restoreProfileSecrets, sealSecret, SecretCipher, stripProfileSecrets } from '../src/secrets'
 
 /** Reversible stand-in for safeStorage: base64 of the reversed text. */
 const cipher: SecretCipher = {
@@ -79,6 +79,34 @@ describe('mapSecretPaths', () => {
     test('tolerates missing or odd shapes', () => {
         expect(() => mapSecretPaths(null, paths, v => v)).not.toThrow()
         expect(() => mapSecretPaths({ chatgpt: { profiles: 'x' } }, paths, v => v)).not.toThrow()
+    })
+
+    describe('filtered wildcards', () => {
+        const store = () => ({
+            variables: [{ key: 'token', value: 't1', secret: true }, { key: 'baseUrl', value: 'u1', secret: false }, { key: 'x', value: 'x1' }],
+            headers: [{ key: ' Authorization ', value: 'Bearer h' }, { key: 'COOKIE', value: 'sid=1' }, { key: 'Accept', value: 'json' }, { value: 'no key' }],
+            profiles: [{ type: 'api-client', options: { token: 'p1' } }, { type: 'ssh', options: { token: 'p2' } }],
+        })
+        const filtered = ['variables.*[secret].value', 'headers.*[key=authorization|Cookie].value', 'profiles.*[type=api-client].options.token']
+
+        test('take only the elements that match', () => {
+            const s = store()
+            mapSecretPaths(s, filtered, v => `<${v}>`)
+            expect(s.variables.map(v => v.value)).toEqual(['<t1>', 'u1', 'x1'])
+            expect(s.headers.map(h => h.value)).toEqual(['<Bearer h>', '<sid=1>', 'json', 'no key'])
+            expect(s.profiles.map(p => p.options.token)).toEqual(['<p1>', 'p2'])
+        })
+
+        test('the unfiltered form takes every element (opening still works after an element stops matching)', () => {
+            const s = store()
+            mapSecretPaths(s, filtered, v => sealSecret(cipher, v))
+            s.variables[0].secret = false
+            s.headers[0].key = 'X-Renamed'
+            mapSecretPathsUnfiltered(s, filtered, v => openSecret(cipher, v))
+            expect(s.variables[0].value).toBe('t1')
+            expect(s.headers[0].value).toBe('Bearer h')
+            expect(JSON.stringify(s)).not.toContain(ENCRYPTED_SECRET_PREFIX)
+        })
     })
 })
 

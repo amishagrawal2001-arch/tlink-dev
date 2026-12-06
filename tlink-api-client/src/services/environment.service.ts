@@ -1,6 +1,6 @@
 import { Injectable } from '@angular/core'
 import { BehaviorSubject, Observable } from 'rxjs'
-import { ConfigService } from 'tlink-core'
+import { ConfigService, isEncryptedSecret } from 'tlink-core'
 import { APIEnvironment, EnvironmentVariable } from '../api/interfaces'
 
 /**
@@ -167,7 +167,8 @@ export class EnvironmentService {
                 return
             }
             for (const v of env.variables) {
-                if (v.enabled && v.key) {
+                // A secret encrypted on another computer stays an unresolved {{name}}.
+                if (v.enabled && v.key && !isEncryptedSecret(v.value)) {
                     m.set(v.key, v.value)
                 }
             }
