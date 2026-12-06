@@ -43,7 +43,7 @@ const DMESG_WRITE_FLAGS = new Set(['-c', '-C', '--clear', '-D', '--console-off',
 const FILE_READERS = new Set(['cat', 'less', 'more', 'head', 'tail', 'strings', 'xxd', 'od', 'grep', 'ls'])
 const SENSITIVE_PATH = /\/etc\/(shadow|gshadow|sudoers)\b|\.ssh\/|\bid_(rsa|dsa|ecdsa|ed25519)\b|\.(pem|key)\b/
 
-const RISK_ORDER: Record<CommandRisk, number> = { low: 0, medium: 1, high: 2 }
+export const RISK_ORDER: Record<CommandRisk, number> = { low: 0, medium: 1, high: 2 }
 
 const high = (reason: string): CommandSafetyVerdict => ({ safe: false, risk: 'high', reason })
 const medium = (reason: string): CommandSafetyVerdict => ({ safe: false, risk: 'medium', reason })

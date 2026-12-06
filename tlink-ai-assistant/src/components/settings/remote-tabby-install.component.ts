@@ -26,6 +26,7 @@ import {
     hasStoppedContainer,
     isGpuFailure,
     isRemoteTabbyRunning,
+    isStaleTabbyForward,
     parseExecOutput,
     parseRemoteCheck,
     recommendTabbyPlan,
@@ -33,6 +34,7 @@ import {
     REMOTE_COMPLETION_MODELS,
     RemoteTabbyCheck,
     RemoteTabbyPlan,
+    TABBY_FORWARD_DESCRIPTION,
     toolkitInstallCommand,
     withExitMarker,
 } from '../../utils/remote-tabby-install.utils';
@@ -541,6 +543,12 @@ export class RemoteTabbyInstallComponent implements OnInit, OnDestroy {
             throw new Error('The SSH session is closed. Reconnect it, then Refresh.');
         }
         const matches = (fw: any) => String(fw.type) === 'Local' && Number(fw.port) === this.localPort && Number(fw.targetPort) === this.remotePort;
+        // An earlier Tabby forward on the same local port, or to a server
+        // port Tabby has left, would keep the new one from listening.
+        const stale = (session.forwardedPorts ?? []).filter((fw: any) => isStaleTabbyForward(fw, this.localPort, this.remotePort));
+        for (const fw of stale) {
+            await session.removePortForward(fw);
+        }
         if (!(session.forwardedPorts ?? []).some(matches)) {
             const { ForwardedPort } = (window as any).nodeRequire('tlink-ssh');
             const forward = Object.assign(new ForwardedPort(), {
@@ -549,7 +557,7 @@ export class RemoteTabbyInstallComponent implements OnInit, OnDestroy {
                 port: this.localPort,
                 targetAddress: '127.0.0.1',
                 targetPort: this.remotePort,
-                description: 'Tabby (remote)',
+                description: TABBY_FORWARD_DESCRIPTION,
             });
             try {
                 await session.addPortForward(forward);
@@ -570,16 +578,18 @@ export class RemoteTabbyInstallComponent implements OnInit, OnDestroy {
             return false;
         }
         const options: any = stored.options ?? {};
-        const forwards: any[] = Array.isArray(options.forwardedPorts) ? options.forwardedPorts : [];
+        const saved: any[] = Array.isArray(options.forwardedPorts) ? options.forwardedPorts : [];
+        // Replaced like the live one, or it comes back on the next connect.
+        const forwards = saved.filter(fw => !isStaleTabbyForward(fw, this.localPort, this.remotePort));
         const exists = forwards.some(fw => String(fw.type) === 'Local' && Number(fw.port) === this.localPort && Number(fw.targetPort) === this.remotePort);
-        if (!exists) {
-            options.forwardedPorts = [...forwards, {
+        if (!exists || forwards.length !== saved.length) {
+            options.forwardedPorts = exists ? forwards : [...forwards, {
                 type: 'Local',
                 host: '127.0.0.1',
                 port: this.localPort,
                 targetAddress: '127.0.0.1',
                 targetPort: this.remotePort,
-                description: 'Tabby (remote)',
+                description: TABBY_FORWARD_DESCRIPTION,
             }];
             stored.options = options;
             await this.profiles.writeProfile(stored);

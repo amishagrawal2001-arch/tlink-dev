@@ -27,6 +27,7 @@ export class ElectronPlatformService extends PlatformService {
     supportsWindowControls = true
     private configPath: string
 
+    // eslint-disable-next-line @typescript-eslint/max-params -- Angular dependency injection
     constructor (
         private hostApp: ElectronHostAppService,
         private hostWindow: ElectronHostWindow,
@@ -104,6 +105,15 @@ export class ElectronPlatformService extends PlatformService {
         await execFile(app, argv)
     }
 
+    /** Electron safeStorage in the main process (app/lib/safeStorage.ts). */
+    encryptSecretData (plain: string): string|null {
+        return this.electron.ipcRenderer.sendSync('app:safe-storage', 'encrypt', plain) ?? null
+    }
+
+    decryptSecretData (data: string): string|null {
+        return this.electron.ipcRenderer.sendSync('app:safe-storage', 'decrypt', data) ?? null
+    }
+
     isShellIntegrationSupported (): boolean {
         return this.hostApp.platform !== Platform.Linux
     }
@@ -164,7 +174,7 @@ export class ElectronPlatformService extends PlatformService {
         }
         // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
         if (this.hostApp.platform === Platform.Linux) {
-            const stdout = (await execFile('fc-list', [':spacing=mono']))[0]
+            const [stdout] = await execFile('fc-list', [':spacing=mono'])
             const fonts = stdout.toString()
                 .split('\n')
                 .filter(x => !!x)
@@ -267,6 +277,7 @@ export class ElectronPlatformService extends PlatformService {
         return root
     }
 
+    // eslint-disable-next-line @typescript-eslint/max-params -- PlatformService API
     async startDownload (name: string, mode: number, size: number, silent = false, filePath?: string): Promise<FileDownload|null> {
         // silent comes before filePath so the positional aligns with
         // the abstract base. filePath is an Electron-only extension
@@ -281,6 +292,7 @@ export class ElectronPlatformService extends PlatformService {
             if (!result.filePath) {
                 return null
             }
+            // eslint-disable-next-line @typescript-eslint/prefer-destructuring -- reassigns the parameter
             filePath = result.filePath
         }
         const transfer = new ElectronFileDownload(filePath, mode, size, this.electron)
@@ -398,6 +410,7 @@ class ElectronFileDownload extends FileDownload {
     private file: fs.FileHandle
     private powerSaveBlocker = 0
 
+    // eslint-disable-next-line @typescript-eslint/max-params -- existing constructor signature
     constructor (
         private filePath: string,
         private mode: number,
@@ -440,6 +453,7 @@ class ElectronFileDownload extends FileDownload {
             } catch (e: any) {
                 // Race: cancel() landed between the loop entry and the
                 // actual write. Same idempotent drop as the pre-loop guard.
+                // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- close() can run while the write above is pending
                 if (this.isCancelled() || this.closed || /file closed|EBADF/i.test(e?.message ?? '')) {
                     return
                 }
@@ -472,6 +486,7 @@ class ElectronFileDownload extends FileDownload {
 class ElectronDirectoryDownload extends DirectoryDownload {
     private powerSaveBlocker = 0
 
+    // eslint-disable-next-line @typescript-eslint/max-params -- existing constructor signature
     constructor (
         private basePath: string,
         private name: string,

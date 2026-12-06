@@ -109,3 +109,62 @@ export function migrateLegacyDataFiles(
 export function isPlainDataFileName(key: string): boolean {
     return /^[A-Za-z0-9_-][A-Za-z0-9._-]*$/.test(key) && !key.includes('..');
 }
+
+export interface CopyFs {
+    existsSync: (path: string) => boolean;
+    readdirSync: (path: string) => string[];
+    statSync: (path: string) => { isFile: () => boolean };
+    copyFileSync: (from: string, to: string) => void;
+    writeFileSync: (path: string, data: string, encoding: 'utf-8') => void;
+}
+
+/** In the per-app data folder: the shared folder was already copied in (once). */
+export const SHARED_COPY_MARKER = '.copied-from-shared-folder';
+
+/**
+ * The AI Assistant's data used to live in one folder for every copy of the
+ * app (~/tlink/plugins/tlink-ai-assistant/data), so a development build read
+ * and wrote the installed app's settings and history. Each app now keeps its
+ * own folder next to its config; this copies the shared folder's files into
+ * it the first time. Copied, not moved: the other app (dev or installed)
+ * still finds them there for its own first run. Files the per-app folder
+ * already has are kept. Runs once: a marker file records it, so files the
+ * user deletes later don't come back.
+ */
+export function copySharedDataFiles(
+    sharedDir: string,
+    dataDir: string,
+    fs: CopyFs,
+    join: (...parts: string[]) => string,
+): MigrationResult & { done: boolean } {
+    const result = { moved: [] as string[], skipped: [] as { file: string; reason: string }[], done: false };
+    const marker = join(dataDir, SHARED_COPY_MARKER);
+    if (!sharedDir || sharedDir === dataDir || fs.existsSync(marker)) {
+        return result;
+    }
+    if (fs.existsSync(sharedDir)) {
+        for (const file of fs.readdirSync(sharedDir)) {
+            const from = join(sharedDir, file);
+            const to = join(dataDir, file);
+            try {
+                if (file.startsWith('.') || !fs.statSync(from).isFile()) {
+                    continue;
+                }
+                if (fs.existsSync(to)) {
+                    result.skipped.push({ file, reason: 'this app already has this file' });
+                    continue;
+                }
+                fs.copyFileSync(from, to);
+                result.moved.push(file);
+            } catch (error) {
+                result.skipped.push({ file, reason: `could not be copied (${error instanceof Error ? error.message : String(error)})` });
+            }
+        }
+    }
+    // A file that failed to copy is tried again next start.
+    if (!result.skipped.some(entry => entry.reason.startsWith('could not'))) {
+        fs.writeFileSync(marker, `Copied from ${sharedDir} on ${new Date().toISOString()}\n`, 'utf-8');
+        result.done = true;
+    }
+    return result;
+}

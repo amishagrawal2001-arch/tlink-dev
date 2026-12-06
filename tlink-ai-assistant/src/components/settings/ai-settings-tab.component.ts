@@ -80,9 +80,6 @@ export class AiSettingsTabComponent implements OnInit, OnDestroy {
         this.tabs = [
             { id: 'general', labelKey: 'settings.generalTab', icon: 'fa fa-cog' },
             { id: 'providers', labelKey: 'settings.providersTab', icon: 'fa fa-cloud' },
-            { id: 'context', labelKey: 'settings.contextTab', icon: 'fa fa-database' },
-            { id: 'security', labelKey: 'settings.securityTab', icon: 'fa fa-shield' },
-            { id: 'chat', labelKey: 'settings.chatTab', icon: 'fa fa-comments' },
             { id: 'data', labelKey: 'settings.dataTab', icon: 'fa fa-folder-open' },
             { id: 'advanced', labelKey: 'settings.advancedTab', icon: 'fa fa-sliders' }
         ];

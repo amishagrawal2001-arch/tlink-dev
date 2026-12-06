@@ -19,7 +19,89 @@ export interface SyncFs {
     writeFileSync: (path: string, data: string, encoding: 'utf8') => void
     renameSync: (from: string, to: string) => void
     mkdirSync: (path: string, options: { recursive: boolean }) => unknown
+    rmdirSync: (path: string) => void
     unlinkSync: (path: string) => void
+}
+
+/** What a window last read or wrote of a conversation. */
+export interface ConversationSnapshot {
+    /** The index's updatedAt then: a different one means another window has saved since. */
+    updatedAt: number
+    messageIds: string[]
+}
+
+export interface StoredConversation {
+    meta: ConversationMeta
+    messages: unknown[]
+}
+
+export interface SavedConversation extends StoredConversation {
+    /** Another window had saved since `base`; `messages` holds both windows' changes. */
+    merged: boolean
+}
+
+/** A stored message's id, if it has one. */
+export function storedMessageId (message: unknown): string | undefined {
+    const id = (message as { id?: unknown } | null)?.id
+    return typeof id === 'string' && id ? id : undefined
+}
+
+/** The ids of stored messages, for a ConversationSnapshot. */
+export function messageIds (messages: readonly unknown[]): string[] {
+    return messages.map(storedMessageId).filter((id): id is string => !!id)
+}
+
+/**
+ * A conversation saved from two windows: `base` is what this window last
+ * read or wrote, `theirs` what another window has saved since, `ours` what
+ * this window has now. Keeps both windows' new messages, keeps out what
+ * either window removed (Clear, Regenerate, Retry), and takes this window's
+ * copy of a message both have (the same object).
+ *
+ * The other window's messages stay where they are. This window's new
+ * question goes last; a reply (or error) goes right after the message
+ * before it here, so it stays with its question even when the other window
+ * added a turn in between.
+ */
+export function mergeConversationMessages (baseIds: readonly string[], ours: readonly unknown[], theirs: readonly unknown[]): unknown[] {
+    const base = new Set(baseIds)
+    const oursById = new Map<string, unknown>()
+    for (const message of ours) {
+        const id = storedMessageId(message)
+        if (id) {
+            oursById.set(id, message)
+        }
+    }
+    const result = theirs
+        .filter(message => {
+            const id = storedMessageId(message)
+            return !id || !base.has(id) || oursById.has(id)
+        })
+        .map(message => oursById.get(storedMessageId(message) ?? '') ?? message)
+    const placed = new Set(result)
+    // The last of this window's messages placed so far.
+    let previous: unknown = null
+    for (const message of ours) {
+        if (placed.has(message)) {
+            previous = message
+            continue
+        }
+        const id = storedMessageId(message)
+        if (id && base.has(id)) {
+            // The other window removed it.
+            continue
+        }
+        const isQuestion = (message as { role?: unknown } | null)?.role === 'user'
+        const after = !isQuestion && previous !== null ? result.indexOf(previous) : -1
+        if (after >= 0) {
+            result.splice(after + 1, 0, message)
+        } else {
+            result.push(message)
+        }
+        placed.add(message)
+        previous = message
+    }
+    return result
 }
 
 export const GENERAL_DEVICE_KEY = 'general'
@@ -61,22 +143,32 @@ export function deferredSwitchAction (pickedByUser: boolean, conversationKey: st
 
 const SAFE_ID = /^[A-Za-z0-9_-]{1,64}$/
 
+/** Saves take milliseconds; a lock held longer was left by a window that crashed. */
+const DEFAULT_LOCK_WAIT_MS = 250
+
 /**
  * Chat history as one JSON file per conversation plus an index, under the
  * app's config directory. Replaces `chatHistoryByProfile` in config.yaml,
  * which rewrote the whole config on every message and let two chat tabs
  * overwrite each other's history.
  *
- * Everything is synchronous and the index is re-read on each call: all chat
- * tabs share one renderer thread, so a read-modify-write can't interleave.
+ * Each window is its own renderer process, and two can show the same
+ * conversation. So the index is re-read on each call, saves and reads that
+ * span the index and a conversation file hold a lock (a directory, created
+ * atomically), and a save given the window's `base` merges in what another
+ * window saved since instead of overwriting it.
  */
 export class ConversationStore {
     private readonly conversationsDir: string
     private readonly indexPath: string
+    private readonly lockPath: string
+    private readonly lockWaitMs: number
 
-    constructor (rootDir: string, private readonly fs: SyncFs = nodeFs as unknown as SyncFs) {
+    constructor (private readonly rootDir: string, private readonly fs: SyncFs = nodeFs as unknown as SyncFs, options: { lockWaitMs?: number } = {}) {
         this.conversationsDir = nodePath.join(rootDir, 'conversations')
         this.indexPath = nodePath.join(rootDir, 'index.json')
+        this.lockPath = nodePath.join(rootDir, 'index.lock')
+        this.lockWaitMs = options.lockWaitMs ?? DEFAULT_LOCK_WAIT_MS
     }
 
     list (): ConversationMeta[] {
@@ -121,28 +213,93 @@ export class ConversationStore {
         }
     }
 
-    save (meta: ConversationMeta, messages: unknown[]): ConversationMeta {
+    /** A saved conversation's index entry and messages, read together; undefined if it isn't saved. */
+    read (id: string): StoredConversation | undefined {
+        this.assertId(id)
+        return this.locked(() => {
+            const meta = this.list().find(entry => entry.id === id)
+            return meta ? { meta, messages: this.load(id) } : undefined
+        })
+    }
+
+    /**
+     * Write a conversation. With `base` (what this window last read or
+     * wrote), messages another window saved since are merged in rather than
+     * overwritten. `maxMessages` keeps the newest that many.
+     */
+    save (meta: ConversationMeta, messages: unknown[], options: { base?: ConversationSnapshot, maxMessages?: number } = {}): SavedConversation {
         this.assertId(meta.id)
-        this.fs.mkdirSync(this.conversationsDir, { recursive: true })
-        this.writeAtomic(this.conversationPath(meta.id), JSON.stringify(messages))
-        const saved = { ...meta, messageCount: messages.length }
-        const index = this.list().filter(entry => entry.id !== meta.id)
-        index.push(saved)
-        this.writeAtomic(this.indexPath, JSON.stringify(index, null, 1))
-        return saved
+        return this.locked(() => {
+            const { base, maxMessages } = options
+            const stored = this.list().find(entry => entry.id === meta.id)
+            const changedSince = base && stored && stored.updatedAt !== base.updatedAt ? base : undefined
+            const merged = !!changedSince
+            let result = changedSince ? mergeConversationMessages(changedSince.messageIds, messages, this.load(meta.id)) : messages
+            if (maxMessages !== undefined && result.length > maxMessages) {
+                result = result.slice(-maxMessages)
+            }
+            this.fs.mkdirSync(this.conversationsDir, { recursive: true })
+            this.writeAtomic(this.conversationPath(meta.id), JSON.stringify(result))
+            const saved = { ...meta, messageCount: result.length }
+            const index = this.list().filter(entry => entry.id !== meta.id)
+            index.push(saved)
+            this.writeAtomic(this.indexPath, JSON.stringify(index, null, 1))
+            return { meta: saved, messages: result, merged }
+        })
     }
 
     remove (id: string): void {
         this.assertId(id)
-        const file = this.conversationPath(id)
-        if (this.fs.existsSync(file)) {
-            this.fs.unlinkSync(file)
-        }
-        this.writeAtomic(this.indexPath, JSON.stringify(this.list().filter(entry => entry.id !== id), null, 1))
+        this.locked(() => {
+            const file = this.conversationPath(id)
+            if (this.fs.existsSync(file)) {
+                this.fs.unlinkSync(file)
+            }
+            this.writeAtomic(this.indexPath, JSON.stringify(this.list().filter(entry => entry.id !== id), null, 1))
+        })
     }
 
     private conversationPath (id: string): string {
         return nodePath.join(this.conversationsDir, `${id}.json`)
+    }
+
+    /**
+     * Run `fn` holding the store's lock, so another window's save can't land
+     * between its read and its write. Synchronous, like the store: the wait
+     * is a few milliseconds at most, and a lock older than lockWaitMs is
+     * taken over.
+     */
+    private locked<T> (fn: () => T): T {
+        this.fs.mkdirSync(this.rootDir, { recursive: true })
+        let deadline = Date.now() + this.lockWaitMs
+        for (;;) {
+            try {
+                this.fs.mkdirSync(this.lockPath, { recursive: false })
+                break
+            } catch (err) {
+                if ((err as { code?: string } | null)?.code !== 'EEXIST') {
+                    // Can't lock here (e.g. a read-only folder): still read or save.
+                    return fn()
+                }
+                if (Date.now() >= deadline) {
+                    this.releaseLock()
+                    deadline = Date.now() + this.lockWaitMs
+                }
+            }
+        }
+        try {
+            return fn()
+        } finally {
+            this.releaseLock()
+        }
+    }
+
+    private releaseLock (): void {
+        try {
+            this.fs.rmdirSync(this.lockPath)
+        } catch {
+            // Already gone.
+        }
     }
 
     private writeAtomic (file: string, data: string): void {

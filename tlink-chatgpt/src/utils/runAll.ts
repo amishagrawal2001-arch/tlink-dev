@@ -6,6 +6,8 @@ export interface CommandCaptureState {
     output: string
     msSinceLastData: number
     msSinceStart: number
+    /** The command line sent: its echo doesn't count as the command's output. */
+    command?: string
 }
 
 export interface CommandWaitOptions {
@@ -27,18 +29,36 @@ function lastNonEmptyLine (text: string): string {
     return ''
 }
 
+/**
+ * What the terminal printed after echoing `command`'s line: empty until the
+ * command's own output (or the next prompt) starts. Output with no echo of
+ * the command (a device that doesn't echo, a redrawn line) counts in full.
+ */
+export function outputAfterEcho (output: string, command: string): string {
+    const echoed = command.trim()
+    const at = echoed ? output.indexOf(echoed) : -1
+    if (at < 0) {
+        return output
+    }
+    const lineEnd = output.indexOf('\n', at + echoed.length)
+    return lineEnd < 0 ? '' : output.slice(lineEnd + 1)
+}
+
 /** Whether a command sent to the terminal has finished producing output. */
 export function commandFinished (state: CommandCaptureState, options: CommandWaitOptions): boolean {
     if (state.msSinceStart >= options.maxMs) {
         return true
     }
-    if (!state.output.trim()) {
+    // The device echoes the command at once; a slow command can then print
+    // nothing for longer than idleMs, so only what follows the echo counts.
+    const output = state.command ? outputAfterEcho(state.output, state.command) : state.output
+    if (!output.trim()) {
         return false
     }
     if (state.msSinceLastData >= options.idleMs) {
         return true
     }
-    return state.msSinceLastData >= options.promptSettleMs && isPromptLine(lastNonEmptyLine(state.output))
+    return state.msSinceLastData >= options.promptSettleMs && isPromptLine(lastNonEmptyLine(output))
 }
 
 /** Drop the echoed command line and the trailing prompt from captured output. */

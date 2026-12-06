@@ -41,6 +41,86 @@ export function detectDeviceInfo (output: string): DetectedDeviceInfo {
     return found
 }
 
+/** The device types the chat knows (its Device type setting). */
+export type DeviceOs = 'junos' | 'evo' | 'onie' | 'ios' | 'ios-xe' | 'ios-xr' | 'nx-os' | 'eos'
+
+const DEVICE_OS_VENDOR: Record<DeviceOs, 'juniper' | 'cisco' | 'arista'> = {
+    junos: 'juniper',
+    evo: 'juniper',
+    onie: 'juniper',
+    ios: 'cisco',
+    'ios-xe': 'cisco',
+    'ios-xr': 'cisco',
+    'nx-os': 'cisco',
+    eos: 'arista',
+}
+
+// Lines a device prints about itself: its login banner, `show version`, its
+// prompt. Matched from the start of the line, so the indented neighbour
+// descriptions in LLDP/CDP output don't count.
+const ONIE_PROMPT = /^ONIE:\S*\s*#/
+const IOS_XR_LINE = /^Cisco IOS XR Software\b/i
+const IOS_XE_LINE = /^Cisco IOS XE Software\b/i
+const IOS_LINE = /^Cisco IOS Software\b/i
+const IOS_XE_IMAGE = /IOS[-_ ]?XE|X86_64_LINUX_IOSD/i
+const NX_OS_LINE = /^Cisco Nexus Operating System \(NX-OS\) Software|^\s*NXOS: version\b/i
+const EOS_LINE = /^Arista (?:DCS|CCS|vEOS|cEOS)\b|^Software image version:\s*\d/i
+
+/**
+ * The device type a terminal's own output shows, from the most recent line
+ * that identifies one; null when nothing does (no banner or `show version`
+ * in its scrollback).
+ */
+export function detectDeviceOs (output: string): DeviceOs | null {
+    const lines = output.split(/\r?\n/).map(line => line.trimEnd())
+    for (let i = lines.length - 1; i >= 0; i--) {
+        const line = lines[i]
+        if (ONIE_PROMPT.test(line)) {
+            return 'onie'
+        }
+        const junos = JUNOS_VERSION_LINE.exec(line)
+        if (junos) {
+            // The match ends with the version, e.g. 25.2X100-D20.6-EVO.
+            return /EVO/i.test(junos[0]) ? 'evo' : 'junos'
+        }
+        if (IOS_XR_LINE.test(line)) {
+            return 'ios-xr'
+        }
+        if (IOS_XE_LINE.test(line)) {
+            return 'ios-xe'
+        }
+        if (IOS_LINE.test(line)) {
+            // IOS XE's `show version` prints "Cisco IOS XE Software" and then
+            // a "Cisco IOS Software [Amsterdam] … IOSXE" line.
+            const above = lines.slice(Math.max(0, i - 2), i)
+            return IOS_XE_IMAGE.test(line) || above.some(prev => IOS_XE_LINE.test(prev)) ? 'ios-xe' : 'ios'
+        }
+        if (NX_OS_LINE.test(line)) {
+            return 'nx-os'
+        }
+        if (EOS_LINE.test(line)) {
+            return 'eos'
+        }
+    }
+    return null
+}
+
+/**
+ * The device type to use for one terminal: the chat's setting, unless the
+ * terminal's own output shows another vendor, or (Juniper) shows Junos, EVO
+ * or ONIE, which its banner and prompt tell apart reliably. Within Cisco the
+ * setting wins: CDP neighbour details print "Cisco IOS Software" lines too.
+ */
+export function terminalDeviceOs (detected: DeviceOs | null, chosen: DeviceOs): DeviceOs {
+    if (!detected || detected === chosen) {
+        return chosen
+    }
+    if (DEVICE_OS_VENDOR[detected] !== DEVICE_OS_VENDOR[chosen] || DEVICE_OS_VENDOR[detected] === 'juniper') {
+        return detected
+    }
+    return chosen
+}
+
 /** True for a shell/CLI prompt line such as `root@host:~#`, `admin@r1>` or `router1#`. */
 export function isPromptLine (line: string): boolean {
     const trimmed = line.trim()

@@ -31,10 +31,6 @@ export const zhCN: TranslationKeys = {
         title: '设置',
         generalTab: '基本设置',
         providersTab: 'AI提供商',
-        contextTab: '上下文设置',
-        securityTab: '安全设置',
-        chatTab: '聊天设置',
-        mcpTab: 'MCP服务器',
         dataTab: '数据管理',
         advancedTab: '高级设置'
     },
@@ -177,13 +173,6 @@ export const zhCN: TranslationKeys = {
         providerBadge: '提供商'
     },
 
-    riskLevel: {
-        low: '低风险',
-        medium: '中等风险',
-        high: '高风险',
-        unknown: '未知'
-    },
-
     advancedSettings: {
         title: '高级设置',
         configManagement: '配置管理',
@@ -201,66 +190,6 @@ export const zhCN: TranslationKeys = {
         pluginVersion: '插件版本',
         supportedProviders: '支持的提供商',
         currentProvider: '当前提供商'
-    },
-
-    contextSettings: {
-        title: '上下文管理',
-        autoCompact: '自动压缩',
-        enableAutoCompact: '启用自动压缩',
-        autoCompactDesc: '当上下文超过阈值时自动压缩历史消息',
-        autoCompactEnabled: '自动压缩已启用',
-        autoCompactDisabled: '自动压缩已禁用',
-        tokenConfig: 'Token 配置',
-        currentProviderLimit: '当前供应商上下文限制',
-        maxContextTokens: '最大上下文 Token 数',
-        maxContextTokensDesc: '不能超过当前供应商的上下文限制',
-        reservedOutputTokens: '输出预留 Token 数',
-        reservedOutputTokensDesc: '为 AI 回复预留的 Token 数量',
-        thresholdConfig: '压缩阈值',
-        pruneThreshold: '裁剪阈值',
-        pruneThresholdDesc: '使用率超过此阈值时裁剪冗余内容（默认：70%）',
-        compactThreshold: '压缩阈值',
-        compactThresholdDesc: '使用率超过此阈值时生成摘要压缩（默认：85%）',
-        messagesToKeep: '保留消息数',
-        messagesToKeepDesc: '压缩时始终保留的最近消息数量（默认：3）',
-        configSaved: '上下文配置已保存'
-    },
-
-    mcpSettings: {
-        title: 'MCP 服务器配置',
-        description: '配置 Model Context Protocol 服务器以扩展 AI 助手功能',
-        noServers: '暂无配置的 MCP 服务器',
-        addServerHint: '点击下方按钮添加新的 MCP 服务器',
-        addServer: '添加服务器',
-        editServer: '编辑服务器',
-        serverName: '服务器名称',
-        serverNamePlaceholder: '输入服务器名称',
-        transportType: '传输类型',
-        transportStdio: '标准输入/输出 (Stdio)',
-        transportSSE: '服务器发送事件 (SSE)',
-        transportHTTP: 'HTTP 流式传输',
-        command: '命令',
-        commandPlaceholder: '例如: python server.py',
-        args: '参数',
-        argsPlaceholder: '例如: -p 3000',
-        argsHint: '每行一个参数',
-        workingDir: '工作目录',
-        workingDirPlaceholder: '服务器工作目录',
-        envVars: '环境变量',
-        envVarsPlaceholder: 'KEY=value',
-        serverURL: '服务器 URL',
-        urlPlaceholder: 'http://localhost:3000',
-        headers: '请求头',
-        headersPlaceholder: 'Authorization: Bearer xxx',
-        autoConnect: '自动连接',
-        toolsAvailable: '可用工具: {count} 个',
-        deleteConfirm: '确定要删除该服务器配置吗？',
-        validationError: '请填写所有必填字段',
-        moreServers: '更多服务器',
-        connect: '连接',
-        disconnect: '断开',
-        connecting: '连接中...',
-        retry: '重试'
     },
 
     dataSettings: {

@@ -7,7 +7,11 @@
     "strict": false,
     "skipLibCheck": true,
     "types": ["jest", "node"],
-    "typeRoots": ["./node_modules/@types"]
+    "typeRoots": ["./node_modules/@types"],
+    "baseUrl": ".",
+    "paths": {
+      "tlink-core": ["tests/stubs/tlink-core"]
+    }
   },
   "include": ["tests/**/*.ts", "src/**/*.ts"]
 }

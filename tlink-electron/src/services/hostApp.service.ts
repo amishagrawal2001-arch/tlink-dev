@@ -39,12 +39,6 @@ export class ElectronHostAppService extends HostAppService {
         electron.ipcRenderer.on('host:workspace-load', () => this.zone.run(() => this.workspaceLoadRequest.next()))
         electron.ipcRenderer.on('host:workspace-export', () => this.zone.run(() => this.workspaceExportRequest.next()))
         electron.ipcRenderer.on('host:workspace-import', () => this.zone.run(() => this.workspaceImportRequest.next()))
-        electron.ipcRenderer.on('host:open-ai-assistant', (_$event, fullWindowMode?: boolean) => this.zone.run(() => {
-            // Store the full window mode flag
-            ;(window as any).__aiAssistantFullWindowMode = !!fullWindowMode
-            ;(this as any)._aiAssistantFullWindowMode = fullWindowMode
-            this.aiAssistantRequest.next()
-        }))
         electron.ipcRenderer.on('host:open-code-editor', (_$event, fullWindowMode?: boolean) => this.zone.run(() => {
             ;(window as any).__codeEditorFullWindowMode = !!fullWindowMode
             this.openCodeEditorRequest.next()
@@ -54,11 +48,12 @@ export class ElectronHostAppService extends HostAppService {
         electron.ipcRenderer.on('host:toggle-recording', () => this.zone.run(() => this.toggleRecordingRequest.next()))
         electron.ipcRenderer.on('host:open-recording', () => this.zone.run(() => this.openRecordingRequest.next()))
 
+        // eslint-disable-next-line @typescript-eslint/max-params -- the IPC listener's signature
         electron.ipcRenderer.on('cli', (_$event, argv: any, cwd: string, secondInstance: boolean) => this.zone.run(async () => {
             await this.dispatchCLIEvent(injector, { argv, cwd, secondInstance }, 'CLI arguments received')
         }))
 
-        electron.ipcRenderer.on('host:open-shared-session-url', (_$event, url: string) => this.zone.run(async () => {
+        electron.ipcRenderer.on('host:open-shared-session-url', (_$event, url: string | undefined) => this.zone.run(async () => {
             const link = String(url ?? '').trim()
             if (!link) {
                 return
