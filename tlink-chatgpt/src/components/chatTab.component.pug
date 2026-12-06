@@ -17,15 +17,19 @@
         span.dot([ngClass]='getProviderDotClass()')
         span {{ getProviderStatusText() }}
 
-    // Agent mode pill: only shown when on. Click to toggle off. The
-    // inline switch dot makes the on/off state legible at a glance,
-    // instead of looking like another status badge next to "Online".
+    // Agent mode pill: shown on AND off whenever the provider can run the
+    // agent, so the state is always visible and one click flips it. (It
+    // used to show only when on, so one click hid it with no way back
+    // from the header.) The inline switch makes the state legible at a
+    // glance, instead of looking like another status badge.
     button.agent-pill(type='button',
-        *ngIf='agentModeActive',
-        (click)='agentForm.enabled = !agentForm.enabled; onAgentSettingsChange(); refreshEffectiveSettings()',
-        [title]='"Agent mode on — click to turn off"')
+        *ngIf='agentModeSupported',
+        [class.is-off]='!agentForm.enabled',
+        [attr.aria-pressed]='agentForm.enabled',
+        (click)='toggleAgentMode()',
+        [title]='agentPillTitle')
         span.agent-switch
-        | Agent
+        | {{ agentForm.enabled ? 'Agent' : 'Agent off' }}
 
     // Compact inline warnings — only present when they matter.
     span.header-warning(*ngIf='missingApiKey', title='This provider needs an API key — open settings to add one.')
