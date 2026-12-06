@@ -64,6 +64,18 @@ jobs:
     - name: AI-assistant plugin tests
       run: yarn --cwd tlink-ai-assistant run test
 
+    # Same for the other plugins with unit tests: AI Chat (agent loop,
+    # providers, conversations), core (left-dock groups) and SSH (port
+    # forwards, snippets). Pure logic only, a few seconds each.
+    - name: AI Chat plugin tests
+      run: yarn --cwd tlink-chatgpt run test
+
+    - name: Core tests
+      run: yarn --cwd tlink-core run test
+
+    - name: SSH plugin tests
+      run: yarn --cwd tlink-ssh run test
+
   macOS-Build:
     # macos-15 runners are billed at 10× the Linux rate. Tightened to
     # tag pushes ONLY — main-branch pushes no longer trigger macOS
