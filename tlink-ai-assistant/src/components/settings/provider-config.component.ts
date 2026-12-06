@@ -79,6 +79,13 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
     private checkedAgoTimer?: ReturnType<typeof setInterval>;
     passwordVisibility: { [key: string]: { [fieldKey: string]: boolean } } = {};
 
+    // First-run empty-state banner. Kept in-session only — if the
+    // user dismisses it, clearing every provider later in the same
+    // session won't resurrect it, but the banner reappears on a
+    // fresh settings mount (Angular re-creates the component),
+    // which is the behaviour the design brief asked for.
+    bannerDismissed = false;
+
     // Ollama model management
     ollamaModels: OllamaModel[] = [];
     ollamaModelLoading = false;
@@ -396,6 +403,41 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             ]
         }
     };
+
+    // One-click presets that prefill a full provider config. The flat
+    // list keeps the picker readable; the ordering mirrors the common
+    // on-ramp (free → paid → local). `baseURL: undefined` means "use
+    // whatever the provider template defaults to", so changes to the
+    // template flow through without a preset edit. Claude presets use
+    // 200000 for the context window like the Anthropic template: the
+    // models take more, but every extra token of history is billed.
+    readonly quickStartPresets: ReadonlyArray<{
+        id: string;
+        label: string;
+        provider: string;
+        model: string;
+        baseURL?: string;
+        contextWindow?: number;
+        note: string;
+        needsApiKey: boolean;
+    }> = [
+        { id: 'groq-70b',        label: 'Groq — Llama 3.3 70B',               provider: 'groq',      model: 'llama-3.3-70b-versatile', contextWindow: 8192,   note: 'free tier',               needsApiKey: true  },
+        { id: 'groq-8b',         label: 'Groq — Llama 3.1 8B',                provider: 'groq',      model: 'llama-3.1-8b-instant',    contextWindow: 8192,   note: 'free tier, fastest',      needsApiKey: true  },
+        { id: 'claude-opus',     label: 'Anthropic Claude Opus 5.5',          provider: 'anthropic', model: 'claude-opus-5-5',         contextWindow: 200000, note: 'most capable Claude',     needsApiKey: true  },
+        { id: 'claude-sonnet',   label: 'Anthropic Claude Sonnet 5.5',        provider: 'anthropic', model: 'claude-sonnet-5-5',       contextWindow: 200000, note: 'half the price of Opus',  needsApiKey: true  },
+        { id: 'claude-haiku',    label: 'Anthropic Claude Haiku 5.5',         provider: 'anthropic', model: 'claude-haiku-5-5',        contextWindow: 200000, note: 'cheapest Claude',         needsApiKey: true  },
+        { id: 'openai-4o',       label: 'OpenAI GPT-4o',                      provider: 'openai',    model: 'gpt-4o',                  contextWindow: 128000, note: 'general purpose',         needsApiKey: true  },
+        { id: 'openai-4o-mini',  label: 'OpenAI GPT-4o mini',                 provider: 'openai',    model: 'gpt-4o-mini',             contextWindow: 128000, note: 'cheapest OpenAI chat',    needsApiKey: true  },
+        { id: 'deepseek-chat',   label: 'Deepseek Chat',                      provider: 'minimax',   model: 'deepseek-chat',           contextWindow: 128000, note: 'low cost',                needsApiKey: true  },
+        { id: 'ollama-coder-3b', label: 'Local Ollama (qwen2.5-coder:3b)',    provider: 'ollama',    model: 'qwen2.5-coder:3b',        contextWindow: 32768,  note: 'free, runs on this computer', needsApiKey: false },
+        { id: 'ollama-llama-8b', label: 'Local Ollama (llama3.1:8b)',         provider: 'ollama',    model: 'llama3.1:8b',             contextWindow: 32768,  note: 'free, stronger reasoning',    needsApiKey: false },
+        { id: 'vllm-local',      label: 'Local vLLM',                         provider: 'vllm',      model: '',                        note: 'self-hosted (fill in the model)',                   needsApiKey: false },
+    ];
+
+    // Bound to the preset dropdown in the template. We clear it right
+    // after applyPreset() so the dropdown falls back to the placeholder
+    // option, and re-picking the same preset still fires (change).
+    selectedPreset: string = '';
 
     constructor(
         private config: ConfigProviderService,
@@ -2295,6 +2337,116 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
     }
 
     /**
+     * Preset dropdown (change) handler. Pulls the id off the native
+     * event (ngModel's two-way binding fires after our handler, so we
+     * can't rely on `this.selectedPreset`), applies, then resets the
+     * dropdown so re-picking the same preset still triggers (change).
+     */
+    onPresetSelect(event: Event): void {
+        const presetId = (event.target as HTMLSelectElement)?.value || '';
+        this.selectedPreset = '';
+        if (!presetId) {
+            return;
+        }
+        this.applyPreset(presetId);
+    }
+
+    /**
+     * Apply a quick-start preset: prefill the matching provider's
+     * non-secret fields (model, baseURL, contextWindow), preserve any
+     * API key the user already set, enable + switch to that provider,
+     * expand its card and toast the user.
+     *
+     * If the current config already matches the preset's model and
+     * baseURL we just select/enable it instead of overwriting — that
+     * way flipping back to a previously-loaded preset keeps its key.
+     */
+    applyPreset(presetId: string): void {
+        const preset = this.quickStartPresets.find(p => p.id === presetId);
+        if (!preset) {
+            return;
+        }
+
+        const providerName = preset.provider;
+        const template = this.getProviderTemplate(providerName);
+        if (!template) {
+            this.toast.error(`Preset ${preset.label}: provider ${providerName} not found`);
+            return;
+        }
+
+        // Resolve defaults from the provider template so we don't
+        // hard-code base URLs the template might change later.
+        const templateDefaults = this.createDefaultConfig(template.fields);
+        const resolvedBaseURL = preset.baseURL ?? templateDefaults.baseURL ?? '';
+        const resolvedContextWindow = preset.contextWindow ?? templateDefaults.contextWindow;
+
+        const existing = this.configs[providerName];
+        const existingApiKey = existing?.apiKey ?? '';
+        const alreadyMatches = !!existing
+            && (existing.model ?? '') === preset.model
+            && (existing.baseURL ?? '') === resolvedBaseURL;
+
+        if (alreadyMatches) {
+            // "Profile already exists for that provider+model" path.
+            // Flip it on and switch to it; don't touch the key.
+            this.configs[providerName] = { ...existing, enabled: true };
+        } else {
+            // Create/overwrite the config with preset values. Keep
+            // the existing API key so users don't lose it when they
+            // swap between presets of the same provider.
+            this.configs[providerName] = {
+                ...(existing || {}),
+                ...templateDefaults,
+                name: providerName,
+                model: preset.model,
+                baseURL: resolvedBaseURL,
+                contextWindow: resolvedContextWindow,
+                apiKey: existingApiKey,
+                enabled: true,
+            };
+            // Same naming rule as changing the model by hand: a name the
+            // user typed stays, anything else becomes "<Provider> · <model>".
+            if (existing?.nameManuallyEdited) {
+                this.configs[providerName].displayName = existing.displayName;
+                this.configs[providerName].nameManuallyEdited = true;
+            } else {
+                this.configs[providerName].displayName = this.computeAutoDisplayName(providerName);
+            }
+        }
+
+        this.saveConfig(providerName);
+        this.config.setDefaultProvider(providerName);
+        this.switchProvider.emit(providerName);
+
+        // Expand the card and scroll it into view so the user
+        // sees exactly what was prefilled (and the empty API Key
+        // field they still need to fill in, when applicable).
+        this.expandedProvider = providerName;
+        setTimeout(() => {
+            const el = document.getElementById(`ai-provider-card-${providerName}`);
+            el?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }, 0);
+
+        // Toast tuned to whether the user still has work to do.
+        if (!preset.needsApiKey && providerName === 'ollama') {
+            this.toast.success('Ready — Ollama is local');
+        } else if (!preset.needsApiKey && providerName === 'vllm') {
+            this.toast.info('Preset loaded — enter your vLLM model name below');
+        } else if (alreadyMatches && existingApiKey) {
+            this.toast.success(`${template.name} is active`);
+        } else {
+            this.toast.success('Preset loaded — paste your API key below to finish');
+        }
+
+        this.logger.info('Quick-start preset applied', {
+            presetId: preset.id,
+            provider: providerName,
+            model: preset.model,
+            reused: alreadyMatches,
+        });
+    }
+
+    /**
      * 检查是否是本地提供商
      */
     isLocalProvider(providerName: string): boolean {
@@ -4060,6 +4212,79 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
      */
     hasConfig(providerName: string): boolean {
         return !!this.configs[providerName];
+    }
+
+    /**
+     * True when the first-run empty-state banner should render.
+     * Hidden in the Tabby-only view, once the user dismisses it,
+     * and the moment any provider has been enabled or had an
+     * apiKey / non-default baseURL filled in.
+     */
+    shouldShowEmptyStateBanner(): boolean {
+        if (this.tabbyOnly) { return false; }
+        if (this.bannerDismissed) { return false; }
+        return !this.hasAnyProviderConfigured();
+    }
+
+    /**
+     * Does any provider have user-entered configuration?
+     * `loadConfigs` seeds every provider with `enabled: false` plus
+     * the template's default baseURL, so the signal is: (a) something
+     * flipped enabled, (b) a non-empty apiKey landed somewhere, or
+     * (c) the baseURL differs from the template default.
+     */
+    private hasAnyProviderConfigured(): boolean {
+        for (const [name, cfg] of Object.entries(this.configs)) {
+            if (!cfg) { continue; }
+            if (cfg.enabled === true) { return true; }
+            const apiKey = typeof cfg.apiKey === 'string' ? cfg.apiKey.trim() : '';
+            if (apiKey.length > 0) { return true; }
+            const base = typeof cfg.baseURL === 'string' ? cfg.baseURL.trim() : '';
+            const defaultBase = this.getTemplateDefaultBaseURL(name);
+            if (base && base !== defaultBase) { return true; }
+        }
+        return false;
+    }
+
+    private getTemplateDefaultBaseURL(providerName: string): string {
+        const findDefault = (fields: any[] | undefined): string | undefined => {
+            if (!fields) { return undefined; }
+            const field = fields.find((f: any) => f?.key === 'baseURL');
+            return field?.default !== undefined ? String(field.default) : undefined;
+        };
+        const cloud = (this.cloudProviderTemplates as any)[providerName];
+        const local = (this.localProviderTemplates as any)[providerName];
+        return findDefault(cloud?.fields) ?? findDefault(local?.fields) ?? '';
+    }
+
+    /**
+     * Quickstart "Configure" button: expand the matching provider
+     * card and scroll it into view. Dismisses the banner so the
+     * expanded card isn't pushed off-screen by the hero.
+     */
+    configureFromQuickstart(providerName: string, event?: Event): void {
+        if (event) {
+            event.preventDefault();
+            event.stopPropagation();
+        }
+        this.bannerDismissed = true;
+        this.expandedProvider = providerName;
+        // Scroll on the next frame — Angular needs a tick to render
+        // the expanded card-body before scrollIntoView lines it up.
+        setTimeout(() => {
+            const el = document.getElementById(`ai-provider-card-${providerName}`);
+            if (el && typeof el.scrollIntoView === 'function') {
+                el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            }
+        }, 60);
+    }
+
+    dismissEmptyStateBanner(event?: Event): void {
+        if (event) {
+            event.preventDefault();
+            event.stopPropagation();
+        }
+        this.bannerDismissed = true;
     }
 
     /**
