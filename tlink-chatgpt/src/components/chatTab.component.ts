@@ -19,7 +19,7 @@ import { Component, ElementRef, HostBinding, HostListener, Injector, ViewChild }
 import { DomSanitizer, SafeHtml } from '@angular/platform-browser'
 import { promises as fs, readFileSync } from 'fs'
 import * as path from 'path'
-import { AppService, BaseTabComponent, NotificationsService, PartialProfile, PlatformService, Profile, ProfilesService, SplitTabComponent } from 'tlink-core'
+import { AppService, BaseTabComponent, isEncryptedSecret, NotificationsService, openSecret, PartialProfile, PlatformService, Profile, ProfilesService, readableSecret, SplitTabComponent } from 'tlink-core'
 import { isSafeChatLinkHref, renderChatMarkdown } from '../utils/markdown.utils'
 import { canAutoRunCommand, checkCommandSafety as checkCommandSafetyForPrefixes, cleanModelCommand, CommandSafetyVerdict, matchesAllowedPrefix } from '../utils/commandSafety'
 import { parseWholeReplyToolCall } from '../utils/inlineToolCall'
@@ -1153,6 +1153,11 @@ export class ChatTabComponent extends BaseTabComponent {
     envApiKeyPlaceholder = ''
     envSystemPromptPlaceholder = 'Optional system prompt'
     apiKeyHint = 'API key is stored per profile.'
+
+    /** The saved key is still encrypted: it was saved on another computer, or the keychain refused access. */
+    get apiKeyUnreadable (): boolean {
+        return isEncryptedSecret(this.profileForm.apiKey)
+    }
 
     activeProfileName = ''
     activeProviderLabel = ''
@@ -3467,7 +3472,7 @@ export class ChatTabComponent extends BaseTabComponent {
         const definition = getProviderDefinition(provider)
         // listModels uses the effective settings, which include an API key
         // from the environment; the gate has to accept that key too.
-        const apiKey = (this.getEnvOverrides(provider).apiKey ?? this.profileForm.apiKey ?? '').trim()
+        const apiKey = (this.getEnvOverrides(provider).apiKey ?? readableSecret(this.profileForm.apiKey)).trim()
         if (definition.requiresApiKey && !apiKey && provider !== 'gemini') {
             this.remoteModelsError[provider] = 'Enter an API key to load models.'
             return
@@ -3570,7 +3575,10 @@ export class ChatTabComponent extends BaseTabComponent {
         const files = assistantConfigPaths({ configDir, env, cwd: process.cwd() }, (...parts) => path.join(...parts))
         for (const file of files) {
             try {
-                return sharedProviderConfig(JSON.parse(readFileSync(file, 'utf8')), provider)
+                const shared = sharedProviderConfig(JSON.parse(readFileSync(file, 'utf8')), provider)
+                // AI settings stores its keys encrypted for this computer, like config.yaml.
+                const cipher = { encrypt: (plain: string) => this.platform.encryptSecretData(plain), decrypt: (data: string) => this.platform.decryptSecretData(data) }
+                return { ...shared, apiKey: readableSecret(openSecret(cipher, shared.apiKey)) }
             } catch {
                 // No such file (nothing saved there), or not JSON: try the next.
             }
@@ -3765,7 +3773,8 @@ export class ChatTabComponent extends BaseTabComponent {
         const providerDefinition = getProviderDefinition(provider)
         const envOverrides = this.getEnvOverrides(provider)
 
-        const apiKey = envOverrides.apiKey ?? activeProfile.apiKey
+        // A key still encrypted couldn't be read on this computer: treated as not set.
+        const apiKey = envOverrides.apiKey ?? readableSecret(activeProfile.apiKey)
         const model = envOverrides.model ?? activeProfile.model
         const baseUrl = normalizeBaseUrl(envOverrides.baseUrl ?? activeProfile.baseUrl, providerDefinition.defaultBaseUrl)
         const systemPrompt = envOverrides.systemPrompt ?? activeProfile.systemPrompt

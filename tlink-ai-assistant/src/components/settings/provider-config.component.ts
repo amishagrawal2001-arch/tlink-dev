@@ -2,6 +2,7 @@ import { Component, Input, Output, EventEmitter, NgZone, OnInit, OnDestroy, View
 import { Subject } from 'rxjs';
 import { takeUntil } from 'rxjs/operators';
 import { NgbModal } from '@ng-bootstrap/ng-bootstrap';
+import { isEncryptedSecret } from 'tlink-core';
 import { ConfigProviderService } from '../../services/core/config-provider.service';
 import { LoggerService } from '../../services/core/logger.service';
 import { ToastService } from '../../services/core/toast.service';
@@ -4024,6 +4025,9 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
     validateApiKeyFormat(providerName: string, apiKey: string): { valid: boolean; message: string } {
         if (!apiKey || apiKey.trim().length === 0) {
             return { valid: false, message: this.t?.providers?.apiKeyRequired || 'API Key cannot be empty' };
+        }
+        if (isEncryptedSecret(apiKey)) {
+            return { valid: false, message: "The saved key can't be read on this computer (it was saved on another one, or the keychain refused access). Enter it again." };
         }
 
         const pattern = this.apiKeyPatterns[providerName];
