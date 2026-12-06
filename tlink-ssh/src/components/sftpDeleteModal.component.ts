@@ -1,6 +1,6 @@
 import { Component } from '@angular/core'
 import { NgbActiveModal } from '@ng-bootstrap/ng-bootstrap'
-import { BaseComponent } from 'tlink-core'
+import { BaseComponent, NotificationsService } from 'tlink-core'
 import { SFTPFile, SFTPSession } from '../session/sftp'
 
 /** @hidden */
@@ -15,14 +15,21 @@ export class SFTPDeleteModalComponent extends BaseComponent {
 
     constructor (
         private modalInstance: NgbActiveModal,
+        private notifications: NotificationsService,
     ) {
         super()
     }
 
     async ngOnInit (): Promise<void> {
         this.destroyed$.subscribe(() => this.cancel())
-        await this.run(this.item)
-        this.modalInstance.close()
+        try {
+            await this.run(this.item)
+        } catch (error) {
+            // Stop at the first failure and say where: the modal must not stay stuck
+            this.notifications.error(`Could not delete ${this.progressMessage}: ${error?.message ?? error}`)
+        } finally {
+            this.modalInstance.close()
+        }
     }
 
     cancel (): void {
@@ -35,14 +42,19 @@ export class SFTPDeleteModalComponent extends BaseComponent {
 
         if (file.isDirectory) {
             for (const child of await this.sftp.readdir(file.fullPath)) {
-                await this.run(child)
                 if (this.cancelled) {
-                    break
+                    return
                 }
+                await this.run(child)
             }
+            // A cancelled run leaves the folder partly emptied: don't try to remove it
+            if (this.cancelled) {
+                return
+            }
+            this.progressMessage = file.fullPath
             await this.sftp.rmdir(file.fullPath)
         } else {
-            this.sftp.unlink(file.fullPath)
+            await this.sftp.unlink(file.fullPath)
         }
     }
 }

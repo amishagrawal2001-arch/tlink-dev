@@ -15,6 +15,7 @@ import { SearchPanelComponent } from '../components/searchPanel.component'
 import { MultifocusService } from '../services/multifocus.service'
 import { getTerminalBackgroundColor } from '../helpers'
 import { applyOutputHighlighting, compileOutputHighlightRules, OutputHighlightRule } from '../outputHighlighting'
+import { clipboardPreview, wrapBracketedPaste } from '../clipboardSafety'
 
 // Fallback base class to avoid runtime crashes if the core export is undefined
 // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-assertion, @typescript-eslint/no-unnecessary-condition -- the typings say defined; the fallback is for when the runtime export isn't
@@ -223,6 +224,10 @@ export class BaseTerminalTabComponent<P extends BaseTerminalProfile> extends Bas
     private outputHighlightingKey: string|null = null
     private outputHighlightingRules: OutputHighlightRule[] = []
     private isDestroyed = false
+    /** "Allow for this tab" answer for server clipboard writes (OSC 52). Never saved. */
+    private serverClipboardAllowed = false
+    /** A clipboard question is on screen: drop further requests instead of stacking dialogs. */
+    private serverClipboardQuestionOpen = false
 
     get input$ (): Observable<Buffer> {
         if (!this.frontend) {
@@ -669,13 +674,14 @@ export class BaseTerminalTabComponent<P extends BaseTerminalProfile> extends Bas
                     this.translate.instant('Paste'),
                     this.translate.instant('Cancel'),
                 ]
+                // Enter on this dialog must not run the lines: Cancel is the default
                 const result = (await this.platform.showMessageBox(
                     {
                         type: 'warning',
                         detail: data.slice(0, 1000),
                         message: this.translate.instant('Paste multiple lines?'),
                         buttons,
-                        defaultId: 0,
+                        defaultId: 1,
                         cancelId: 1,
                     },
                 )).response
@@ -690,6 +696,11 @@ export class BaseTerminalTabComponent<P extends BaseTerminalProfile> extends Bas
                     }
                 }
             }
+        }
+
+        // Only when the running program asked for it (mode 2004); otherwise the markers would be typed as text
+        if (this.config.store.terminal.bracketedPaste && this.frontend?.supportsBracketedPaste()) {
+            data = wrapBracketedPaste(data)
         }
 
         this.frontend?.clearSelection()
@@ -983,9 +994,42 @@ export class BaseTerminalTabComponent<P extends BaseTerminalProfile> extends Bas
         })
 
         this.attachSessionHandler(this.session.oscProcessor.copyRequested$, content => {
-            this.platform.setClipboard({ text: content })
-            this.notifications.notice(this.translate.instant('Copied'))
+            this.handleServerClipboardWrite(content)
         })
+    }
+
+    /** OSC 52: the remote side wants to set the clipboard. Ask, since the next paste would run it. */
+    private async handleServerClipboardWrite (content: string): Promise<void> {
+        if (!this.serverClipboardAllowed) {
+            if (this.serverClipboardQuestionOpen) {
+                return
+            }
+            this.serverClipboardQuestionOpen = true
+            try {
+                const { response } = await this.platform.showMessageBox({
+                    type: 'warning',
+                    message: this.translate.instant('Let the server set your clipboard?'),
+                    detail: clipboardPreview(content),
+                    buttons: [
+                        this.translate.instant('Don\'t allow'),
+                        this.translate.instant('Allow'),
+                        this.translate.instant('Allow for this tab'),
+                    ],
+                    defaultId: 0,
+                    cancelId: 0,
+                })
+                if (response === 0) {
+                    return
+                }
+                if (response === 2) {
+                    this.serverClipboardAllowed = true
+                }
+            } finally {
+                this.serverClipboardQuestionOpen = false
+            }
+        }
+        this.platform.setClipboard({ text: content })
+        this.notifications.notice(this.translate.instant('Copied'))
     }
 
     private shouldSkipFrontendFocus (): boolean {

@@ -21,6 +21,11 @@ export class SSHKnownHostsService {
         return this.config.store.ssh.knownHosts.find(x => x.host === selector.host && x.port === selector.port && x.type === selector.type) ?? null
     }
 
+    /** Every remembered key for host:port, whatever its type. */
+    getAllFor (selector: Pick<KnownHostSelector, 'host'|'port'>): KnownHost[] {
+        return this.config.store.ssh.knownHosts.filter(x => x.host === selector.host && x.port === selector.port)
+    }
+
     async store (selector: KnownHostSelector, digest: string): Promise<void> {
         const existing = this.getFor(selector)
         if (existing) {

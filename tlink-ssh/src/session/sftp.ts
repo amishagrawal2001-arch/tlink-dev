@@ -110,11 +110,31 @@ export class SFTPSession {
         await this.sftp.chmod(p, mode)
     }
 
+    /** A file's mode as its folder's listing reports it, or 0. */
+    private async listedMode (path: string): Promise<number> {
+        const entries = await this.readdir(posixPath.dirname(path)).catch((): SFTPFile[] => [])
+        return entries.find(entry => entry.name === posixPath.basename(path))?.mode ?? 0
+    }
+
     async upload (path: string, transfer: FileUpload): Promise<void> {
         this.logger.info('Uploading into', path)
         const tempPath = path + '.tlink-upload'
+        // The file being replaced, if any: its permissions carry over (a 0600 file must not become 0644)
+        const existing = await this.stat(path).catch(() => null)
         try {
-            const handle = await this.open(tempPath, russh.OPEN_WRITE | russh.OPEN_CREATE)
+            // Clear a leftover temp file first (or a symlink planted under its name), then truncate
+            // anyway so no bytes of an older, longer upload survive
+            await this.unlink(tempPath).catch(() => null)
+            const handle = await this.open(tempPath, russh.OPEN_WRITE | russh.OPEN_CREATE | russh.OPEN_TRUNCATE)
+            // 0 means the server didn't report permissions. russh's stat() never
+            // does (seen live: a 0600 file came back 0644), but a listing of the folder does.
+            const keptMode = existing && !existing.isDirectory ? (existing.mode || await this.listedMode(path)) & 0o7777 : 0
+            if (keptMode) {
+                // Before any data is written, so the content is never readable with the default mode
+                await this.chmod(tempPath, keptMode).catch(error => {
+                    this.logger.warn('Could not keep the permissions of', path, error)
+                })
+            }
             while (true) {
                 const chunk = await transfer.read()
                 if (!chunk.length) {

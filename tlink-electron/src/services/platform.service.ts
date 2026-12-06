@@ -63,12 +63,18 @@ export class ElectronPlatformService extends PlatformService {
     }
 
     async getAllFiles (dir: string, root: DirectoryUpload): Promise<DirectoryUpload> {
-        const items = await fs.readdir(dir, { withFileTypes: true })
-        for (const item of items) {
-            if (item.isDirectory()) {
-                root.pushChildren(await this.getAllFiles(path.join(dir, item.name), new DirectoryUpload(item.name)))
+        const names = await fs.readdir(dir)
+        for (const name of names) {
+            const itemPath = path.join(dir, name)
+            // lstat, not stat: a symlink in the folder (say, to ~/.ssh) must not pull in files from
+            // outside it, and FIFOs, sockets and devices would block or never end
+            const stat = await fs.lstat(itemPath)
+            if (stat.isDirectory()) {
+                root.pushChildren(await this.getAllFiles(itemPath, new DirectoryUpload(name)))
+            } else if (!stat.isFile()) {
+                console.warn('Upload: skipping a symlink or special file', itemPath)
             } else {
-                const file = new ElectronFileUpload(path.join(dir, item.name), this.electron)
+                const file = new ElectronFileUpload(itemPath, this.electron)
                 root.pushChildren(file)
                 await wrapPromise(this.zone, file.open())
                 this.fileTransferStarted.next(file)
