@@ -58,6 +58,7 @@ export class BackupService {
         return this.backupsChanged$.asObservable()
     }
 
+    // eslint-disable-next-line @typescript-eslint/max-params -- Angular dependency injection
     constructor (
         private config: ConfigService,
         private workspace: WorkspaceService,
@@ -69,7 +70,7 @@ export class BackupService {
         this.logger = log.create('backup')
         this.deviceId = this.getOrCreateDeviceId()
         this.backupDirectory = this.getBackupDirectory()
-        
+
         // Defer all initialization until config is ready
         this.config.ready$.toPromise().then(async () => {
             try {
@@ -77,6 +78,7 @@ export class BackupService {
                 await this.ensureBackupDirectory()
                 await this.loadBackupIndex()
                 // Start automatic backups if enabled
+                // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- can run before the backup settings are loaded
                 if (this.backupConfig?.enabled) {
                     this.startAutomaticBackups()
                 }
@@ -152,7 +154,7 @@ export class BackupService {
         try {
             if (typeof window !== 'undefined' && (window as any).require) {
                 const electron = (window as any).require('electron')
-                if (electron && electron.ipcRenderer) {
+                if (electron?.ipcRenderer) {
                     return electron.ipcRenderer
                 }
             }
@@ -203,12 +205,14 @@ export class BackupService {
             // We must set properties on the nested proxy instead
             // Set properties directly on the nested proxy, similar to config.store.configSync.configID = value
             // Accessing config.store.backup will return the nested proxy, which has setters for its properties
+            /* eslint-disable @typescript-eslint/no-unnecessary-condition -- fields can be missing from an older or hand-edited config */
             this.config.store.backup.enabled = this.backupConfig.enabled ?? false
             this.config.store.backup.interval = this.backupConfig.interval ?? 60
             this.config.store.backup.retention = this.backupConfig.retention ?? 30
             this.config.store.backup.includeWorkspaces = this.backupConfig.includeWorkspaces ?? true
             this.config.store.backup.includeConfig = this.backupConfig.includeConfig ?? true
             this.config.store.backup.includeProfiles = this.backupConfig.includeProfiles ?? true
+            /* eslint-enable @typescript-eslint/no-unnecessary-condition */
             await this.config.save()
         } catch (error: any) {
             this.logger.error('Failed to save backup config:', error)
@@ -240,7 +244,7 @@ export class BackupService {
     /**
      * Save backup index
      */
-    private async saveBackupIndex (emitChange: boolean = true): Promise<void> {
+    private async saveBackupIndex (emitChange = true): Promise<void> {
         try {
             const ipcRenderer = this.getIpcRenderer()
             if (ipcRenderer) {
@@ -279,7 +283,8 @@ export class BackupService {
             if (!this.config.store) {
                 this.logger.warn('Config store not ready, skipping config in backup')
             } else {
-                data.config = JSON.parse(JSON.stringify(this.config.store))
+                // API keys and tokens stay encrypted for this computer, as in config.yaml.
+                data.config = this.config.sealSecrets(JSON.parse(JSON.stringify(this.config.store)))
             }
         }
 
@@ -301,9 +306,15 @@ export class BackupService {
 
         // Track what items are included
         const items: string[] = []
-        if (data.config) items.push('config')
-        if (data.workspaces && data.workspaces.length > 0) items.push(`workspaces(${data.workspaces.length})`)
-        if (data.profiles && data.profiles.length > 0) items.push(`profiles(${data.profiles.length})`)
+        if (data.config) {
+            items.push('config')
+        }
+        if (data.workspaces && data.workspaces.length > 0) {
+            items.push(`workspaces(${data.workspaces.length})`)
+        }
+        if (data.profiles && data.profiles.length > 0) {
+            items.push(`profiles(${data.profiles.length})`)
+        }
 
         return data
     }
@@ -311,7 +322,7 @@ export class BackupService {
     /**
      * Create a backup
      */
-    async createBackup (manual: boolean = false, silent: boolean = false): Promise<Backup> {
+    async createBackup (manual = false, silent = false): Promise<Backup> {
         this.logger.info(`Creating ${manual ? 'manual' : 'automatic'} backup...`)
 
         const backup: Backup = {
@@ -453,7 +464,7 @@ export class BackupService {
                 const existingProfiles = this.config.store.profiles || []
                 const existingIds = new Set(existingProfiles.map((p: any) => p.id))
                 const newProfiles = backupData.profiles.filter((p: any) => !existingIds.has(p.id))
-                
+
                 // Add new profiles using ProfilesService
                 if (newProfiles.length > 0) {
                     for (const profile of newProfiles) {
@@ -540,6 +551,7 @@ export class BackupService {
                         ...(backupData.workspaces && backupData.workspaces.length > 0 ? [`workspaces(${backupData.workspaces.length})`] : []),
                         ...(backupData.profiles && backupData.profiles.length > 0 ? [`profiles(${backupData.profiles.length})`] : []),
                     ],
+                    // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- a backup file from an older version may have no metadata
                     appVersion: backupData.metadata?.appVersion,
                 },
             }
@@ -591,8 +603,8 @@ export class BackupService {
      * Get all backups (sorted by timestamp, newest first)
      */
     getBackups (): Backup[] {
-        return [...this.backups].sort((a, b) => 
-            b.timestamp.getTime() - a.timestamp.getTime()
+        return [...this.backups].sort((a, b) =>
+            b.timestamp.getTime() - a.timestamp.getTime(),
         )
     }
 
@@ -600,7 +612,7 @@ export class BackupService {
      * Get a specific backup by ID
      */
     getBackup (backupId: string): Backup | null {
-        return this.backups.find(b => b.id === backupId) || null
+        return this.backups.find(b => b.id === backupId) ?? null
     }
 
     /**
@@ -624,7 +636,7 @@ export class BackupService {
     /**
      * Start automatic backup schedule
      */
-    startAutomaticBackups (skipInitial: boolean = false): void {
+    startAutomaticBackups (skipInitial = false): void {
         this.stopAutomaticBackups()  // Clear any existing interval
 
         if (!this.backupConfig.enabled) {
@@ -671,7 +683,7 @@ export class BackupService {
         cutoffDate.setDate(cutoffDate.getDate() - this.backupConfig.retention)
 
         const oldBackups = this.backups.filter(b => b.timestamp < cutoffDate)
-        
+
         if (oldBackups.length === 0) {
             return
         }

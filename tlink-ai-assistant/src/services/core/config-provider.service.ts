@@ -1,5 +1,6 @@
 import { Injectable } from '@angular/core';
 import { Subject, Observable } from 'rxjs';
+import { mapSecretPaths, openSecret, PlatformService, sealSecret, SecretCipher } from 'tlink-core';
 import { LoggerService } from './logger.service';
 import { FileStorageService } from './file-storage.service';
 import { SecurityConfig } from '../../types/security.types';
@@ -96,9 +97,16 @@ const DEFAULT_CONFIG: AiAssistantConfig = {
     agentWorkingDir: ''
 };
 
+/**
+ * Stored encrypted for this computer in config.json, plain in memory (see
+ * tlink-core secrets.ts). A key that can't be decrypted here stays as stored.
+ */
+const SECRET_PATHS = ['providers.*.apiKey', 'providers.*.authConfig.credentials.*'];
+
 @Injectable({ providedIn: 'root' })
 export class ConfigProviderService {
     private config: AiAssistantConfig = { ...DEFAULT_CONFIG };
+    private cipher: SecretCipher;
     private configChange$ = new Subject<{ key: string; value: any }>();
 
     /** 文件存储键名 */
@@ -106,8 +114,13 @@ export class ConfigProviderService {
 
     constructor(
         private logger: LoggerService,
-        private fileStorage: FileStorageService
+        private fileStorage: FileStorageService,
+        platform: PlatformService
     ) {
+        this.cipher = {
+            encrypt: plain => platform.encryptSecretData(plain),
+            decrypt: data => platform.decryptSecretData(data),
+        };
         this.loadConfig();
     }
 
@@ -143,6 +156,7 @@ export class ConfigProviderService {
 
             if (Object.keys(data).length > 0) {
                 this.logger.info('Configuration loaded from file storage');
+                mapSecretPaths(data, SECRET_PATHS, value => openSecret(this.cipher, value));
                 return { ...DEFAULT_CONFIG, ...data };
             }
             this.logger.info('No stored configuration found, using defaults');
@@ -157,7 +171,9 @@ export class ConfigProviderService {
      * 保存配置
      */
     private saveConfig(): void {
-        this.fileStorage.save(this.STORAGE_FILENAME, this.config);
+        const stored = JSON.parse(JSON.stringify(this.config));
+        mapSecretPaths(stored, SECRET_PATHS, value => sealSecret(this.cipher, value));
+        this.fileStorage.save(this.STORAGE_FILENAME, stored);
         this.logger.debug('Configuration saved to file storage');
     }
 
@@ -501,8 +517,10 @@ export class ConfigProviderService {
      * 导出配置
      */
     exportConfig(): string {
-        // 排除敏感信息（如API密钥）
-        const exportData = { ...this.config };
+        // 排除敏感信息（如API密钥）. A deep copy: masking a shallow one wrote
+        // '***MASKED***' into the live provider configs, and the next save
+        // put it on disk in place of the keys.
+        const exportData = JSON.parse(JSON.stringify(this.config));
         if (exportData.providers) {
             Object.keys(exportData.providers).forEach(name => {
                 if (exportData.providers[name].apiKey) {

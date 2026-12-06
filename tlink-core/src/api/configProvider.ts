@@ -34,4 +34,15 @@ export abstract class ConfigProvider {
      * ```
      */
     platformDefaults: Record<string, any> = {}
+
+    /**
+     * Config paths holding API keys, tokens and the like, stored encrypted
+     * for this computer in config.yaml and plain in memory. Dot-separated,
+     * with `*` for every array element or object key, e.g.
+     *
+     * ```ts
+     * secretPaths = ['myPlugin.apiKey', 'myPlugin.servers.*.headers.*']
+     * ```
+     */
+    secretPaths: string[] = []
 }

@@ -7,6 +7,12 @@
 /tlink-chatgpt/tests/
 /tlink-gnmi/tests/
 /tlink-gnmi/jest.config.js
+/tlink-dashboards/tests/
+/tlink-dashboards/jest.config.js
+/tlink-core/tests/
+/tlink-ssh/tests/
+/tlink-core/jest.config.js
+/tlink-ssh/jest.config.js
 
 # Staged plugin snapshot used by electron-builder; not linted as source.
 /build/builtin-plugins/

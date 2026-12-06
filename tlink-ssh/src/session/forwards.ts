@@ -1,7 +1,7 @@
 import socksv5 from '@luminati-io/socksv5'
 import { Server, Socket, createServer } from 'net'
 
-import { ForwardedPortConfig, PortForwardType } from '../api'
+import { ForwardedPortConfig, PortForwardType } from '../api/interfaces'
 
 export class ForwardedPort implements ForwardedPortConfig {
     type: PortForwardType

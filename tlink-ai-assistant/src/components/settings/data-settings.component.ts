@@ -6,7 +6,6 @@ import { Memory } from '../../services/context/memory';
 import { ChatHistoryService } from '../../services/chat/chat-history.service';
 import { CheckpointManager } from '../../services/core/checkpoint.service';
 import { ConfigProviderService } from '../../services/core/config-provider.service';
-import { ConsentManagerService } from '../../services/security/consent-manager.service';
 import { LoggerService } from '../../services/core/logger.service';
 import { ToastService } from '../../services/core/toast.service';
 import { RequestLogService } from '../../services/core/request-log.service';
@@ -343,7 +342,6 @@ export class DataSettingsComponent implements OnInit, OnDestroy {
         private chatHistoryService: ChatHistoryService,
         private checkpointManager: CheckpointManager,
         private configProvider: ConfigProviderService,
-        private consentManager: ConsentManagerService,
         private logger: LoggerService,
         private toast: ToastService,
         private requestLog: RequestLogService,

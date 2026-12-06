@@ -9,6 +9,14 @@ const DEFAULT_TEMPERATURE = 0.2
 
 /** @hidden */
 export class ChatGPTConfigProvider extends ConfigProvider {
+    // Encrypted for this computer in config.yaml (tlink-core secrets.ts).
+    secretPaths = [
+        'chatgpt.apiKey',
+        'chatgpt.profiles.*.apiKey',
+        'chatgpt.mcp.servers.*.headers.*',
+        'chatgpt.mcp.servers.*.env.*',
+    ]
+
     defaults = {
         // Ids kept from the AI Assistant plugin (custom bindings carry over).
         // Its defaults collided: Ctrl-Shift-E is the profile selector and

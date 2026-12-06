@@ -47,6 +47,15 @@
                     .edit-chrome(*ngIf='isEditing')
                         .drag-handle(cdkDragHandle, [title]="'Drag to move' | translate")
                             i.fas.fa-grip-vertical
+                        .tile-size(role='group', [attr.aria-label]="'Tile size' | translate")
+                            button(type='button', (click)='resizeTileInline(tile, -1, 0)', [disabled]='!canResize(tile, -1, 0)', [title]="'Narrower' | translate")
+                                i.fas.fa-arrow-left
+                            button(type='button', (click)='resizeTileInline(tile, 1, 0)', [disabled]='!canResize(tile, 1, 0)', [title]="'Wider' | translate")
+                                i.fas.fa-arrow-right
+                            button(type='button', (click)='resizeTileInline(tile, 0, -1)', [disabled]='!canResize(tile, 0, -1)', [title]="'Shorter' | translate")
+                                i.fas.fa-arrow-up
+                            button(type='button', (click)='resizeTileInline(tile, 0, 1)', [disabled]='!canResize(tile, 0, 1)', [title]="'Taller' | translate")
+                                i.fas.fa-arrow-down
                         button.tile-delete(
                             type='button',
                             (click)='deleteTileInline(tile)',

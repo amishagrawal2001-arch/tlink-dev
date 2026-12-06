@@ -1,4 +1,4 @@
-import { isPlainDataFileName, migrateLegacyDataFiles, MigrationFs } from '../src/utils/data-dir-migration.utils';
+import { copySharedDataFiles, CopyFs, isPlainDataFileName, migrateLegacyDataFiles, MigrationFs, SHARED_COPY_MARKER } from '../src/utils/data-dir-migration.utils';
 
 const join = (...parts: string[]) => parts.join('/');
 
@@ -116,5 +116,74 @@ describe('isPlainDataFileName (import keys)', () => {
         for (const key of ['../../../../.claude', '..', 'a/b', 'a\\b', '.hidden', '', 'x..y', '/etc/passwd', 'C:\\x']) {
             expect(isPlainDataFileName(key)).toBe(false);
         }
+    });
+});
+
+describe('copySharedDataFiles (one data folder per app)', () => {
+    const SHARED = '/Users/me/tlink/plugins/tlink-ai-assistant/data';
+    const DEV = '/Users/me/Library/Application Support/NexTerm-dev/ai-assistant';
+    const PROD = '/Users/me/Library/Application Support/NexTerm/ai-assistant';
+
+    function folderFs(initial: Record<string, string>, opts: { failCopy?: string } = {}): CopyFs & { files: Map<string, string> } {
+        const files = new Map(Object.entries(initial));
+        const isDir = (p: string) => [...files.keys()].some(k => k.startsWith(`${p}/`));
+        return {
+            files,
+            existsSync: p => files.has(p) || isDir(p),
+            readdirSync: dir => [...new Set([...files.keys()]
+                .filter(k => k.startsWith(`${dir}/`))
+                .map(k => k.slice(dir.length + 1).split('/')[0]))],
+            statSync: p => ({ isFile: () => files.has(p) }),
+            copyFileSync: (from, to) => {
+                if (opts.failCopy && from.endsWith(opts.failCopy)) { throw new Error('EACCES'); }
+                files.set(to, files.get(from)!);
+            },
+            writeFileSync: (p, data) => { files.set(p, data); },
+        };
+    }
+
+    it('copies the shared files into this app\'s folder, leaving them for the other app', () => {
+        const fs = folderFs({ [`${SHARED}/config.json`]: '{"providers":{}}', [`${SHARED}/chat-sessions.json`]: '[]' });
+
+        const dev = copySharedDataFiles(SHARED, DEV, fs, join);
+        const prod = copySharedDataFiles(SHARED, PROD, fs, join);
+
+        expect(dev.moved.sort()).toEqual(['chat-sessions.json', 'config.json']);
+        expect(prod.moved.sort()).toEqual(['chat-sessions.json', 'config.json']);
+        expect(fs.files.get(`${DEV}/config.json`)).toBe('{"providers":{}}');
+        expect(fs.files.has(`${SHARED}/config.json`)).toBe(true);
+    });
+
+    it('keeps what this app already has, and runs only once', () => {
+        const fs = folderFs({ [`${SHARED}/config.json`]: 'shared', [`${DEV}/config.json`]: 'mine' });
+
+        const first = copySharedDataFiles(SHARED, DEV, fs, join);
+        expect(first.skipped).toEqual([{ file: 'config.json', reason: 'this app already has this file' }]);
+        expect(fs.files.get(`${DEV}/config.json`)).toBe('mine');
+        expect(fs.files.has(`${DEV}/${SHARED_COPY_MARKER}`)).toBe(true);
+
+        // Deleted by the user afterwards: not brought back.
+        fs.files.delete(`${DEV}/config.json`);
+        expect(copySharedDataFiles(SHARED, DEV, fs, join).moved).toEqual([]);
+        expect(fs.files.has(`${DEV}/config.json`)).toBe(false);
+    });
+
+    it('skips folders and hidden files', () => {
+        const fs = folderFs({ [`${SHARED}/logs/today.json`]: '[]', [`${SHARED}/.DS_Store`]: 'x', [`${SHARED}/memories.json`]: '{}' });
+        expect(copySharedDataFiles(SHARED, DEV, fs, join).moved).toEqual(['memories.json']);
+    });
+
+    it('tries again next start when a file could not be copied', () => {
+        const fs = folderFs({ [`${SHARED}/config.json`]: '{}', [`${SHARED}/memories.json`]: '{}' }, { failCopy: 'memories.json' });
+        const result = copySharedDataFiles(SHARED, DEV, fs, join);
+        expect(result.done).toBe(false);
+        expect(result.moved).toEqual(['config.json']);
+        expect(fs.files.has(`${DEV}/${SHARED_COPY_MARKER}`)).toBe(false);
+    });
+
+    it('does nothing without a shared folder (just marks it done), or when the folders are the same', () => {
+        const fs = folderFs({});
+        expect(copySharedDataFiles(SHARED, DEV, fs, join)).toEqual({ moved: [], skipped: [], done: true });
+        expect(copySharedDataFiles(SHARED, SHARED, folderFs({ [`${SHARED}/config.json`]: '{}' }), join).moved).toEqual([]);
     });
 });
