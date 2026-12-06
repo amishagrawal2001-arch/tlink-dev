@@ -8,6 +8,7 @@ import { DashboardTabComponent } from './dashboardTab.component'
 import { DashboardsEditorService } from '../services/dashboardsEditor.service'
 import { DashboardsImportExportService } from '../services/dashboardsImportExport.service'
 import { ImportDashboardModalComponent } from './importDashboardModal.component'
+import { readHelpOpen, writeHelpOpen } from '../util/panelHelp'
 
 /**
  * Side panel that lists every entry in `config.dashboards[]`. The row
@@ -35,9 +36,23 @@ import { ImportDashboardModalComponent } from './importDashboardModal.component'
 export class DashboardsPanelComponent implements OnInit, OnDestroy {
     dashboards: Dashboard[] = []
     menuOpenFor: string | null = null
+    /** The user's open/closed choice for the help; null until they make one. */
+    private helpOpen: boolean|null = readHelpOpen('dashboards')
+
+    /** Help is open while there are no dashboards, unless the user chose otherwise. */
+    get helpExpanded (): boolean {
+        return this.helpOpen ?? !this.dashboards.length
+    }
+
+    toggleHelp (): void {
+        this.helpOpen = !this.helpExpanded
+        writeHelpOpen('dashboards', this.helpOpen)
+        this.cdr.markForCheck()
+    }
 
     private readonly destroy$ = new Subject<void>()
 
+    // eslint-disable-next-line @typescript-eslint/max-params -- Angular dependency injection
     constructor (
         private readonly app: AppService,
         private readonly config: ConfigService,

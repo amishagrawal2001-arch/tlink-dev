@@ -4,6 +4,24 @@
         button.btn.btn-sm.btn-primary((click)='addBookmark()')
             i.fas.fa-plus
             span &nbsp;Add
+    //- Collapsible help: open while there are no bookmarks, closed after,
+    //- and the user's own open/closed choice is remembered.
+    .panel-help
+        button.panel-help-toggle(
+            type='button',
+            (click)='toggleHelp()',
+            [attr.aria-expanded]='helpExpanded',
+        )
+            i.fas.fa-fw([class.fa-chevron-down]='helpExpanded', [class.fa-chevron-right]='!helpExpanded')
+            span How bookmarks work
+        .panel-help-body(*ngIf='helpExpanded')
+            p Save commands you run often. Clicking a bookmark types its command into the active terminal and presses Enter, so it runs right away.
+            p
+                | Click
+                strong &nbsp;Add&nbsp;
+                | and give it a label, the command, and an optional category to group it under, for example
+                code &nbsp;show bgp summary&nbsp;
+                | under "Juniper".
 
     .panel-search(*ngIf='bookmarks.length > 0')
         input.form-control.form-control-sm(
@@ -15,7 +33,7 @@
     .panel-body
         .empty-state(*ngIf='filteredBookmarks.length === 0')
             i.fas.fa-bookmark
-            p(*ngIf='bookmarks.length === 0') No bookmarks yet. Click "Add" or right-click in a terminal.
+            p(*ngIf='bookmarks.length === 0') No bookmarks yet.
             p(*ngIf='bookmarks.length > 0 && filteredBookmarks.length === 0') No matching bookmarks.
 
         .bookmark-category(*ngFor='let cat of categories')
