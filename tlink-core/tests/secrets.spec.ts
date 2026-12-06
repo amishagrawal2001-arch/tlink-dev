@@ -110,22 +110,42 @@ describe('mapSecretPaths', () => {
     })
 })
 
+describe('login scripts', () => {
+    test('what a script sends is encrypted, what it waits for is not', () => {
+        const store = { profiles: [{ type: 'ssh', options: { scripts: [{ expect: 'Password:', send: 'enable-secret' }, { expect: '#', send: '' }] } }] }
+        mapSecretPaths(store, ['profiles.*.options.scripts.*.send'], v => sealSecret(cipher, v))
+        const [first, second] = store.profiles[0].options.scripts
+        expect(first.expect).toBe('Password:')
+        expect(isEncryptedSecret(first.send)).toBe(true)
+        expect(second.send).toBe('')
+        mapSecretPathsUnfiltered(store, ['profiles.*.options.scripts.*.send'], v => openSecret(cipher, v))
+        expect(first.send).toBe('enable-secret')
+    })
+})
+
 describe('profile secrets in saved tab state', () => {
     const keys = profileSecretOptionKeys([
         'profiles.*.options.password',
         'profiles.*.options.bearerToken',
+        'profiles.*.options.scripts.*.send',
         'profileDefaults.*.options.password',
+        'profileDefaults.*.options.scripts.*.send',
         'chatgpt.profiles.*.apiKey',
+        'profiles.*[type=api-client].options.auth.token',
     ])
 
-    test('only profile option paths count', () => {
-        expect(keys.sort()).toEqual(['bearerToken', 'password'])
+    test('only profile option paths count; a secret inside an option takes that option', () => {
+        expect(keys.sort()).toEqual(['bearerToken', 'password', 'scripts'])
+    })
+
+    test('paths that only take some profiles do not count', () => {
+        expect(profileSecretOptionKeys(['profiles.*[type=api-client].options.auth.token', 'profiles.*[type=api-client].options.headers.*[key=authorization].value'])).toEqual([])
     })
 
     const token = (): any => ({
         type: 'app:split-tab',
         children: [
-            { type: 'app:ssh-tab', profile: { id: 'ssh-1', type: 'ssh', name: 'r1', options: { host: 'r1', user: 'u', password: 'pw1' } } },
+            { type: 'app:ssh-tab', profile: { id: 'ssh-1', type: 'ssh', name: 'r1', options: { host: 'r1', user: 'u', password: 'pw1', scripts: [{ expect: 'Password:', send: 'pw4' }] } } },
             { type: 'app:split-tab', children: [
                 { type: 'app:gnmi-tab', profile: { id: 'g-1', type: 'gnmi', options: { host: 'g', password: 'pw2' } } },
                 { type: 'app:ssh-tab', profile: { type: 'ssh', options: { host: 'quick', password: 'pw3' } } },
@@ -137,7 +157,7 @@ describe('profile secrets in saved tab state', () => {
     test('strip removes secrets from profiles at any depth and nothing else', () => {
         const t = token()
         stripProfileSecrets(t, keys)
-        expect(JSON.stringify(t)).not.toMatch(/pw[123]/)
+        expect(JSON.stringify(t)).not.toMatch(/pw[1234]/)
         expect(t.children[0].profile.options).toEqual({ host: 'r1', user: 'u' })
         expect(t.savedState).toBe('terminal contents')
     })
@@ -145,9 +165,10 @@ describe('profile secrets in saved tab state', () => {
     test('restore puts them back from the stored profile with the same id', () => {
         const t = token()
         stripProfileSecrets(t, keys)
-        const stored: Record<string, Record<string, unknown>> = { 'ssh-1': { password: 'pw1-stored' }, 'g-1': { password: 'pw2-stored' } }
+        const stored: Record<string, Record<string, unknown>> = { 'ssh-1': { password: 'pw1-stored', scripts: [{ expect: 'Password:', send: 'pw4-stored' }] }, 'g-1': { password: 'pw2-stored' } }
         restoreProfileSecrets(t, keys, id => stored[id])
         expect(t.children[0].profile.options.password).toBe('pw1-stored')
+        expect(t.children[0].profile.options.scripts).toEqual([{ expect: 'Password:', send: 'pw4-stored' }])
         expect((t.children[1].children as any)[0].profile.options.password).toBe('pw2-stored')
         // No id: not stored, so it stays without (the connection asks).
         expect((t.children[1].children as any)[1].profile.options.password).toBeUndefined()

@@ -1,6 +1,7 @@
 /* eslint-disable @typescript-eslint/explicit-module-boundary-types */
 import { Component, Input, Output, EventEmitter } from '@angular/core'
 import { ForwardedPortConfig, PortForwardType } from '../api'
+import { isLoopbackAddress } from '../settingsChecks'
 
 /** @hidden */
 @Component({
@@ -42,5 +43,10 @@ export class SSHPortForwardingConfigComponent {
     remove (fw: ForwardedPortConfig) {
         this.forwardRemoved.emit(fw)
         this.newForward = fw
+    }
+
+    /** A local or SOCKS listener that other computers can reach (a remote one listens on the server). */
+    isReachableFromNetwork (fw: ForwardedPortConfig): boolean {
+        return fw.type !== PortForwardType.Remote && !isLoopbackAddress(fw.host)
     }
 }

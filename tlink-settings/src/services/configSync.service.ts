@@ -133,6 +133,12 @@ export class ConfigSyncService {
             const data = yaml.load(config.content) as any
 
             const localData = yaml.load(this.config.readRaw()) as any
+            // For the synced-code check below: plain values, not readRaw()'s.
+            // Secrets such as login-script sends come out of readRaw()
+            // encrypted with a new IV each time, so every synced script would
+            // look new and still never match the plain script checked when it
+            // runs: it would never ask.
+            const localPlain = this.config.readPlain()
             data.configSync = localData.configSync
 
             if (!data.encrypted) {
@@ -152,7 +158,7 @@ export class ConfigSyncService {
                 await this.config.keepLocalOnlySettings(localData)
             }
             // Commands and scripts this computer didn't have ask before they first run.
-            this.syncedCode.noteDownload(localData, yaml.load(this.config.readRaw()))
+            this.syncedCode.noteDownload(localPlain, this.config.readPlain())
             this.logger.debug('Config downloaded')
         } catch (error) {
             this.logger.error('Download failed:', error)

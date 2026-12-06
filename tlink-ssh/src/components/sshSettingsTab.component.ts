@@ -1,9 +1,11 @@
 import { Component, HostBinding, InjectFlags, Injector, OnDestroy } from '@angular/core'
 import { X11Socket } from '../session/x11'
-import { ConfigService, HostAppService, NotificationsService, Platform, ProfilesService, VaultService } from 'tlink-core'
+import { ConfigService, HostAppService, NotificationsService, Platform, PlatformService, ProfilesService, VaultService } from 'tlink-core'
 import { SSHProfileImporter } from '../api/importer'
 import { SSHProfile } from '../api'
 import { PasswordStorageService } from '../services/passwordStorage.service'
+import { KnownHost } from '../services/sshKnownHosts.service'
+import { knownHostFingerprint } from '../settingsChecks'
 
 interface SavedCredentialEntry {
     profile: SSHProfile
@@ -14,6 +16,11 @@ interface SavedCredentialEntry {
 interface DuplicateGroup {
     key: string
     profiles: SSHProfile[]
+}
+
+/** Stored profiles can lack options that a full profile always has. */
+function textOf (value: string | null | undefined): string {
+    return value ?? ''
 }
 
 /** @hidden */
@@ -44,6 +51,7 @@ export class SSHSettingsTabComponent implements OnDestroy {
     private importers: SSHProfileImporter[] = []
     private autoImportTimer: ReturnType<typeof setInterval> | null = null
 
+    // eslint-disable-next-line @typescript-eslint/max-params -- Angular dependency injection
     constructor (
         public config: ConfigService,
         public hostApp: HostAppService,
@@ -52,6 +60,7 @@ export class SSHSettingsTabComponent implements OnDestroy {
         private profilesService: ProfilesService,
         private passwordStorage: PasswordStorageService,
         private vault: VaultService,
+        private platform: PlatformService,
     ) {
         const spec = X11Socket.resolveDisplaySpec()
         if ('path' in spec) {
@@ -140,13 +149,50 @@ export class SSHSettingsTabComponent implements OnDestroy {
         }
     }
 
+    async onVerifyHostKeysChanged (enabled: boolean): Promise<void> {
+        if (!enabled) {
+            const { response } = await this.platform.showMessageBox({
+                type: 'warning',
+                message: 'Turn off host key verification?',
+                detail: 'Connections will no longer check that the server is the one you connected to before. Someone on the network could then intercept a connection, and the password sent over it, without any warning.',
+                buttons: ['Cancel', 'Turn off'],
+                defaultId: 0,
+                cancelId: 0,
+            })
+            if (response !== 1) {
+                this.config.store.ssh.verifyHostKeys = true
+                return
+            }
+        }
+        await this.config.save()
+    }
+
+    // --- Known hosts ---
+
+    get knownHosts (): KnownHost[] {
+        return this.config.store.ssh.knownHosts
+    }
+
+    fingerprint (host: KnownHost): string {
+        return knownHostFingerprint(host.digest)
+    }
+
+    async removeKnownHost (host: KnownHost): Promise<void> {
+        this.config.store.ssh.knownHosts = this.knownHosts.filter(x => x !== host)
+        await this.config.save()
+    }
+
     // --- Saved Credentials ---
 
     private updateStorageBackend (): void {
+        // Passwords live in config.yaml (ConfigProvider.secretPaths), not in
+        // the keychain: the keychain only holds the key that encrypts them.
+        const encrypted = this.platform.encryptSecretData('check') !== null
+        this.storageBackend = encrypted
+            ? 'Passwords are saved in config.yaml, encrypted with a key kept in the system keychain.'
+            : 'Passwords are saved in config.yaml as plain text: encryption isn\'t available on this computer.'
         if (this.vault.isEnabled()) {
-            this.storageBackend = 'Encrypted vault'
-        } else {
-            this.storageBackend = 'System keychain'
+            this.storageBackend += ' The vault keeps a copy too.'
         }
     }
 
@@ -162,7 +208,7 @@ export class SSHSettingsTabComponent implements OnDestroy {
                     if (pw) {
                         this.savedCredentials.push({
                             profile,
-                            name: `${profile.options.user ?? ''}@${profile.options.host}:${profile.options.port ?? 22}`,
+                            name: `${textOf(profile.options.user)}@${profile.options.host}:${profile.options.port ?? 22}`,
                             hasSavedPassword: true,
                         })
                     }
@@ -225,7 +271,7 @@ export class SSHSettingsTabComponent implements OnDestroy {
             const groups = new Map<string, SSHProfile[]>()
 
             for (const p of sshProfiles) {
-                const key = `${(p.options.user ?? '').trim().toLowerCase()}@${(p.options.host ?? '').trim().toLowerCase()}:${p.options.port ?? 22}`
+                const key = `${textOf(p.options.user).trim().toLowerCase()}@${textOf(p.options.host).trim().toLowerCase()}:${p.options.port ?? 22}`
                 if (!groups.has(key)) {
                     groups.set(key, [])
                 }
@@ -245,6 +291,17 @@ export class SSHSettingsTabComponent implements OnDestroy {
     }
 
     async removeDuplicate (group: DuplicateGroup, profile: SSHProfile): Promise<void> {
+        const { response } = await this.platform.showMessageBox({
+            type: 'warning',
+            message: `Delete the profile "${profile.name}"?`,
+            detail: 'Its saved password is deleted too. This can\'t be undone.',
+            buttons: ['Cancel', 'Delete'],
+            defaultId: 0,
+            cancelId: 0,
+        })
+        if (response !== 1) {
+            return
+        }
         await this.profilesService.deleteProfile(profile)
         group.profiles = group.profiles.filter(p => p !== profile)
         if (group.profiles.length <= 1) {

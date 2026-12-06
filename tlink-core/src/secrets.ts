@@ -132,12 +132,15 @@ export function mapSecretPathsUnfiltered (root: unknown, paths: readonly string[
 
 /**
  * The profile option names among `paths`: `profiles.*.options.password` →
- * `password`. These are what tab recovery leaves out of saved tab state.
+ * `password`. These are what tab recovery leaves out of saved tab state. A
+ * secret inside an option takes the whole option out:
+ * `profiles.*.options.scripts.*.send` → `scripts`. Paths that only take some
+ * profiles (`profiles.*[type=…]`) aren't profile secrets in this sense.
  */
 export function profileSecretOptionKeys (paths: readonly string[]): string[] {
     const keys = new Set<string>()
     for (const path of paths) {
-        const match = /^profiles\.\*\.options\.([^.*]+)$/.exec(path)
+        const match = /^profiles\.\*\.options\.([^.*[\]]+)(?:\.|$)/.exec(path)
         if (match) {
             keys.add(match[1])
         }

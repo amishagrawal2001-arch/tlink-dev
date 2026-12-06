@@ -1,5 +1,6 @@
+import colors from 'ansi-colors'
 import deepClone from 'clone-deep'
-import { Logger } from 'tlink-core'
+import { isEncryptedSecret, Logger } from 'tlink-core'
 import { SessionMiddleware } from '../api/middleware'
 
 export interface LoginScript {
@@ -13,8 +14,18 @@ export interface LoginScriptsOptions {
     scripts?: LoginScript[]
 }
 
+/**
+ * What a login script sends is stored encrypted for this computer (it's
+ * often a password). One encrypted on another computer (config sync, a
+ * restored backup) can't be read here: typing the ciphertext would send
+ * garbage, or worse, to the server. Such a script is skipped with a notice.
+ */
+const UNREADABLE_NOTICE = 'Login script skipped: it was saved on another computer and can\'t be read here. Type it yourself, or enter it again in the profile.'
+
 export class LoginScriptProcessor extends SessionMiddleware {
     private remainingScripts: LoginScript[] = []
+    /** Scripts whose `send` is still encrypted (see UNREADABLE_NOTICE). */
+    private unreadable = new Set<LoginScript>()
 
     private escapeSeqMap = {
         a: '\x07',
@@ -37,12 +48,17 @@ export class LoginScriptProcessor extends SessionMiddleware {
             if (!script.isRegex) {
                 script.expect = this.unescape(script.expect)
             }
-            script.send = this.unescape(script.send)
+            if (isEncryptedSecret(script.send)) {
+                this.unreadable.add(script)
+            } else {
+                script.send = this.unescape(script.send)
+            }
         }
     }
 
     feedFromSession (data: Buffer): void {
         const dataString = data.toString()
+        let skipped = false
 
         for (const script of this.remainingScripts) {
             if (!script.expect) {
@@ -57,9 +73,7 @@ export class LoginScriptProcessor extends SessionMiddleware {
             }
 
             if (match) {
-                this.logger.info('Executing script:', script)
-                this.outputToSession.next(Buffer.from(script.send + '\n'))
-                this.remainingScripts = this.remainingScripts.filter(x => x !== script)
+                skipped = this.run(script) || skipped
             } else {
                 if (script.optional) {
                     this.logger.debug('Skip optional script: ' + script.expect)
@@ -71,18 +85,41 @@ export class LoginScriptProcessor extends SessionMiddleware {
         }
 
         super.feedFromSession(data)
+        // After the output that triggered it, so the notice sits under the prompt.
+        if (skipped) {
+            this.showUnreadableNotice()
+        }
     }
 
     executeUnconditionalScripts (): void {
+        let skipped = false
         for (const script of this.remainingScripts) {
             if (!script.expect) {
-                this.logger.info('Executing script:', script.send)
-                this.outputToSession.next(Buffer.from(script.send + '\n'))
-                this.remainingScripts = this.remainingScripts.filter(x => x !== script)
+                skipped = this.run(script) || skipped
             } else {
                 break
             }
         }
+        if (skipped) {
+            this.showUnreadableNotice()
+        }
+    }
+
+    /** Sends `script` and removes it from the queue; true if it was skipped as unreadable. */
+    private run (script: LoginScript): boolean {
+        this.remainingScripts = this.remainingScripts.filter(x => x !== script)
+        if (this.unreadable.has(script)) {
+            this.logger.warn('Skipping login script encrypted on another computer, expecting:', script.expect)
+            return true
+        }
+        // Not what it sends: that's often a password.
+        this.logger.info('Executing login script', script.expect ? `expecting: ${script.expect}` : '(unconditional)')
+        this.outputToSession.next(Buffer.from(script.send + '\n'))
+        return false
+    }
+
+    private showUnreadableNotice (): void {
+        this.outputToTerminal.next(Buffer.from(`\r\n${colors.dim(UNREADABLE_NOTICE)}\r\n`))
     }
 
     unescape (line: string): string {
