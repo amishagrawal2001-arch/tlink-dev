@@ -105,7 +105,7 @@
                             .description(translate) Allows quickly opening a terminal in the selected folder
                         toggle([ngModel]='isShellIntegrationInstalled', (ngModelChange)='toggleShellIntegration()')
 
-                    .form-line(*ngIf='hostApp.platform !== Platform.Web')
+                    .form-line(*ngIf='hostApp.platform !== Platform.Web && homeBase.analyticsAvailable')
                         .header
                             .title(translate) Enable analytics
                             .description(translate) We're only tracking your Tlink and OS versions.
