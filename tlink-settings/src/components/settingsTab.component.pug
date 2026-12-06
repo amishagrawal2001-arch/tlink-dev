@@ -93,6 +93,12 @@
                                 *ngFor='let lang of allLanguages'
                             ) {{lang.name}}
 
+                    .form-line(*ngIf='hostApp.platform !== Platform.Web')
+                        .header
+                            .title(translate) Welcome tab
+                            .description(translate) Show the Welcome tab when the app starts
+                        toggle([(ngModel)]='config.store.enableWelcomeTab', (ngModelChange)='saveConfiguration()')
+
                     .form-line(*ngIf='platform.isShellIntegrationSupported()')
                         .header
                             .title(translate) Shell integration

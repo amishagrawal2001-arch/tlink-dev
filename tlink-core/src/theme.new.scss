@@ -439,8 +439,11 @@ ngx-colors-panel .opened {
 
 .form-switch .form-check-input {
     --bs-form-switch-bg: inherit;
-    border-color: var(--theme-bg-more);
-    background-color: var(--theme-bg-more-2);
+    // Off: a tint of the text colour, so the track shows on any surface.
+    // It was --theme-bg-more / --theme-bg-more-2, which in the light theme
+    // are white on a near-white page: an off switch showed only its knob.
+    border-color: color-mix(in srgb, var(--theme-fg) 40%, transparent);
+    background-color: color-mix(in srgb, var(--theme-fg) 15%, transparent);
 
     &:checked {
         border-color: var(--theme-primary-more);
