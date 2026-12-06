@@ -4,6 +4,7 @@ import { v4 as uuidv4 } from 'uuid'
 import { Injectable } from '@angular/core'
 import { ConfigService, NewTabParameters, PartialProfile, Profile, ProfileProvider } from './api'
 import { SplitTabComponent, SplitTabRecoveryProvider } from './components/splitTab.component'
+import { stripProfileSecrets } from './secrets'
 
 export interface SplitLayoutProfileOptions {
     recoveryToken: any
@@ -44,6 +45,8 @@ export class SplitLayoutProfilesService extends ProfileProvider<SplitLayoutProfi
 
     async createProfile (tab: SplitTabComponent, name: string): Promise<void> {
         const token = await tab.getRecoveryToken({ includeState: false })
+        // Connection secrets stay with each profile, not in the layout (see TabRecoveryService).
+        stripProfileSecrets(token, this.config.secretProfileOptionKeys)
         const profile: PartialProfile<SplitLayoutProfile> = {
             id: `${this.id}:custom:${slugify(name)}:${uuidv4()}`,
             type: this.id,

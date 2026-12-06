@@ -1,4 +1,5 @@
 import { Injectable } from '@angular/core'
+import { isEncryptedSecret } from 'tlink-core'
 import { CollectorProfile } from '../api'
 import { CollectorHandle } from './mock.service'
 import { compileFilter } from './metricFilter'
@@ -34,6 +35,9 @@ export class SnmpCollectorService {
         const port = Number(o.snmpPort ?? SNMP_DEFAULT_PORT)
         if (!Number.isInteger(port) || port < 1 || port > 65535) {
             throw new Error(`SNMP port must be 1-65535 — got ${o.snmpPort}`)
+        }
+        if (isEncryptedSecret(o.snmpCommunity)) {
+            throw new Error('The SNMP community can\'t be read on this computer (it was saved on another one, or the keychain refused access). Enter it again in the profile.')
         }
         return startSnmpPoller({
             host,

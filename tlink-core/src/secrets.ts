@@ -19,7 +19,9 @@ export interface SecretCipher {
     decrypt: (data: string) => string | null
 }
 
-export function isEncryptedSecret (value: unknown): value is string {
+// Not a type guard: a plain-text value is a string too, so `false` mustn't
+// narrow the value to "not a string".
+export function isEncryptedSecret (value: unknown): boolean {
     return typeof value === 'string' && value.startsWith(ENCRYPTED_SECRET_PREFIX)
 }
 
@@ -76,4 +78,87 @@ export function mapSecretPaths (root: unknown, paths: readonly string[], fn: (va
     for (const path of paths) {
         visit(root, path.split('.'), fn)
     }
+}
+
+/**
+ * The profile option names among `paths`: `profiles.*.options.password` →
+ * `password`. These are what tab recovery leaves out of saved tab state.
+ */
+export function profileSecretOptionKeys (paths: readonly string[]): string[] {
+    const keys = new Set<string>()
+    for (const path of paths) {
+        const match = /^profiles\.\*\.options\.([^.*]+)$/.exec(path)
+        if (match) {
+            keys.add(match[1])
+        }
+    }
+    return [...keys]
+}
+
+interface ProfileLike {
+    id?: unknown
+    type: string
+    options: Record<string, unknown>
+}
+
+function isProfileLike (value: unknown): value is ProfileLike {
+    const candidate = value as Partial<ProfileLike> | null
+    return !!candidate && typeof candidate === 'object' && typeof candidate.type === 'string'
+        && !!candidate.options && typeof candidate.options === 'object'
+}
+
+function eachProfile (value: unknown, fn: (profile: ProfileLike) => void, depth = 0): void {
+    if (!value || typeof value !== 'object' || depth > 64) {
+        return
+    }
+    if (isProfileLike(value)) {
+        fn(value)
+    }
+    for (const child of Object.values(value as Record<string, unknown>)) {
+        eachProfile(child, fn, depth + 1)
+    }
+}
+
+/**
+ * Removes, in place, the secret options (passwords, tokens) from every
+ * profile found anywhere inside `value` — a tab's saved state, a split
+ * layout, a workspace. Saved state is kept in places that aren't encrypted
+ * (localStorage, workspace exports and share links), so secrets stay with
+ * the profile and `restoreProfileSecrets` puts them back on restore.
+ */
+export function stripProfileSecrets (value: unknown, keys: readonly string[]): void {
+    if (!keys.length) {
+        return
+    }
+    eachProfile(value, profile => {
+        for (const key of keys) {
+            Reflect.deleteProperty(profile.options, key)
+        }
+    })
+}
+
+/**
+ * Puts secrets back, in place, into every profile inside `value` that has an
+ * `id`, from the stored profile with that id (`lookup`). A value the profile
+ * already has is kept; a profile that isn't stored (or has no id) stays
+ * without, and the connection asks the user as for any unsaved password.
+ */
+export function restoreProfileSecrets (value: unknown, keys: readonly string[], lookup: (id: string) => Record<string, unknown> | undefined): void {
+    if (!keys.length) {
+        return
+    }
+    eachProfile(value, profile => {
+        if (typeof profile.id !== 'string' || !profile.id) {
+            return
+        }
+        const stored = lookup(profile.id)
+        if (!stored) {
+            return
+        }
+        for (const key of keys) {
+            if (profile.options[key] === undefined && stored[key] !== undefined) {
+                profile.options[key] = stored[key]
+            }
+        }
+    })
 }

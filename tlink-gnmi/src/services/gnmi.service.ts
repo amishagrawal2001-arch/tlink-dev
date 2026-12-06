@@ -1,7 +1,7 @@
 import { Injectable } from '@angular/core'
 import { EventEmitter } from 'events'
 import * as childProcess from 'child_process'
-import { LogService, Logger } from 'tlink-core'
+import { isEncryptedSecret, LogService, Logger } from 'tlink-core'
 import {
     GnmiCapabilities,
     GnmiNotification,
@@ -81,6 +81,9 @@ export class GnmiService {
         const port = o.port ? `:${o.port}` : ''
         args.push('-a', `${o.host}${port}`)
         if (o.username) { args.push('-u', o.username) }
+        if (isEncryptedSecret(o.password)) {
+            throw new Error('The saved password can\'t be read on this computer (it was saved on another one, or the keychain refused access). Enter it again in the profile.')
+        }
         if (o.password) { args.push('-p', o.password) }
         if (includeEncoding) { args.push('-e', o.encoding ?? 'JSON_IETF') }
         args.push('--timeout', `${Math.max(1, Math.round((o.timeoutMs ?? 10_000) / 1000))}s`)

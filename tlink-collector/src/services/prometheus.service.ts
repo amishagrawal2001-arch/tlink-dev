@@ -1,5 +1,6 @@
 /* eslint-disable @typescript-eslint/no-use-before-define, @typescript-eslint/max-params */
 import { Injectable } from '@angular/core'
+import { isEncryptedSecret } from 'tlink-core'
 import { EventEmitter } from 'events'
 import * as http from 'http'
 import * as https from 'https'
@@ -186,6 +187,9 @@ async function scrapeOnce (
 
 function buildAuthHeader (profile: CollectorProfile): string | null {
     const { username, password, bearerToken } = profile.options
+    if (isEncryptedSecret(password) || isEncryptedSecret(bearerToken)) {
+        throw new Error('The saved credentials can\'t be read on this computer (it was saved on another one, or the keychain refused access). Enter it again in the profile.')
+    }
     // Bearer wins when both are set — matches how most exporters
     // document their auth options.
     if (bearerToken) { return `Bearer ${bearerToken}` }

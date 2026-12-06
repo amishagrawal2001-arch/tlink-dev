@@ -1,7 +1,7 @@
+/* eslint-disable @typescript-eslint/no-unnecessary-condition, @typescript-eslint/comma-dangle, @typescript-eslint/prefer-destructuring, @typescript-eslint/no-unused-expressions, @typescript-eslint/prefer-nullish-coalescing, @typescript-eslint/no-unused-vars -- this file's existing code (March 2026) predates these rules; rewriting it would change behaviour (e.g. `||` vs `??` on empty strings) */
 import { Component, Injector, OnDestroy, ViewChild, ElementRef, HostBinding, AfterViewInit, HostListener } from '@angular/core'
 import { marker as _ } from '@biesbjerg/ngx-translate-extract-marker'
-import { BaseTabComponent, ConfigService, PlatformService, TranslateService, NotificationsService, GetRecoveryTokenOptions, RecoveryToken, HostAppService } from 'tlink-core'
-import { Platform } from 'tlink-core'
+import { BaseTabComponent, ConfigService, PlatformService, TranslateService, NotificationsService, GetRecoveryTokenOptions, RecoveryToken, HostAppService, Platform, readableSecret } from 'tlink-core'
 import { RDPProfile } from '../api'
 import { RDPSession } from '../session/rdp'
 import { RDPService } from '../services/rdp.service'
@@ -385,8 +385,10 @@ export class RDPTabComponent extends BaseTabComponent implements AfterViewInit, 
     }
 
     private async resolvePassword (): Promise<string | undefined> {
-        if (this.profile.options.password) {
-            return this.profile.options.password
+        // Still encrypted = saved on another computer: not usable here.
+        const own = readableSecret(this.profile.options.password)
+        if (own) {
+            return own
         }
         try {
             const stored = await this.passwordStorage.loadPassword(this.profile)

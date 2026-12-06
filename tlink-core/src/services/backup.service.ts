@@ -300,7 +300,8 @@ export class BackupService {
             if (!this.config.store) {
                 this.logger.warn('Config store not ready, skipping profiles in backup')
             } else {
-                data.profiles = JSON.parse(JSON.stringify(this.config.store.profiles || []))
+                // Passwords and tokens stay encrypted for this computer, as in config.yaml.
+                data.profiles = this.config.sealSecrets({ profiles: JSON.parse(JSON.stringify(this.config.store.profiles || [])) }).profiles
             }
         }
 

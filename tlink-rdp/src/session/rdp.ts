@@ -1,6 +1,7 @@
+/* eslint-disable @typescript-eslint/method-signature-style, @typescript-eslint/unified-signatures, @typescript-eslint/no-unused-vars, @typescript-eslint/no-unnecessary-condition, @typescript-eslint/parameter-properties, @typescript-eslint/init-declarations, @typescript-eslint/prefer-destructuring, @typescript-eslint/max-params -- this file's existing code (March 2026) predates these rules; rewriting it would change behaviour (e.g. `||` vs `??` on empty strings) */
 import { Injector } from '@angular/core'
 import { Subject } from 'rxjs'
-import { Logger, LogService } from 'tlink-core'
+import { Logger, LogService, readableSecret } from 'tlink-core'
 import { RDPProfile } from '../api'
 
 // Type definitions for node-rdpjs (since it may not have TypeScript definitions)
@@ -84,7 +85,7 @@ export class RDPSession {
 
             const options: RDPClientOptions = {
                 userName: this.profile.options.user,
-                password: this.profile.options.password,
+                password: readableSecret(this.profile.options.password),
                 domain: this.profile.options.domain,
                 targetHost: this.profile.options.host,
                 enablePerf: true,
@@ -130,11 +131,11 @@ export class RDPSession {
             // Connect to RDP server
             const host = this.profile.options.host
             const port = this.profile.options.port ?? 3389
-            
+
             if (!host || host.trim() === '') {
                 throw new Error('RDP host is required')
             }
-            
+
             this.logger.info(`Connecting to RDP server ${host}:${port}`)
             this.client.connect(host, port)
 
