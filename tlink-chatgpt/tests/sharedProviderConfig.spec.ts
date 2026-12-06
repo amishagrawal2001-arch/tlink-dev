@@ -1,5 +1,5 @@
 import * as path from 'path'
-import { assistantConfigPath, sharedProviderConfig } from '../src/utils/sharedProviderConfig'
+import { assistantConfigPaths, sharedProviderConfig } from '../src/utils/sharedProviderConfig'
 
 // The shape the AI Assistant saves in its config.json (keys are fake).
 const saved = {
@@ -44,10 +44,17 @@ describe('sharedProviderConfig', () => {
     })
 })
 
-describe('assistantConfigPath', () => {
-    it('is the AI Assistant\'s data folder: %APPDATA% on Windows, else the home folder', () => {
-        expect(assistantConfigPath({ HOME: '/Users/me' }, '/cwd', path.posix.join)).toBe('/Users/me/tlink/plugins/tlink-ai-assistant/data/config.json')
-        expect(assistantConfigPath({ APPDATA: 'C:/Users/me/AppData/Roaming', HOME: 'C:/Users/me' }, '/cwd', path.posix.join))
-            .toBe('C:/Users/me/AppData/Roaming/tlink/plugins/tlink-ai-assistant/data/config.json')
+describe('assistantConfigPaths', () => {
+    it('is this app\'s own folder first, then the folder every copy used to share', () => {
+        expect(assistantConfigPaths({ configDir: '/Users/me/Library/Application Support/NexTerm-dev', env: { HOME: '/Users/me' }, cwd: '/cwd' }, path.posix.join)).toEqual([
+            '/Users/me/Library/Application Support/NexTerm-dev/ai-assistant/config.json',
+            '/Users/me/tlink/plugins/tlink-ai-assistant/data/config.json',
+        ])
+    })
+
+    it('the shared folder is under %APPDATA% on Windows, else the home folder', () => {
+        expect(assistantConfigPaths({ configDir: null, env: { HOME: '/Users/me' }, cwd: '/cwd' }, path.posix.join)).toEqual(['/Users/me/tlink/plugins/tlink-ai-assistant/data/config.json'])
+        expect(assistantConfigPaths({ env: { APPDATA: 'C:/Users/me/AppData/Roaming', HOME: 'C:/Users/me' }, cwd: '/cwd' }, path.posix.join))
+            .toEqual(['C:/Users/me/AppData/Roaming/tlink/plugins/tlink-ai-assistant/data/config.json'])
     })
 })

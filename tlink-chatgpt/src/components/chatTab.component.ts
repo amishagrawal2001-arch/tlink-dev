@@ -37,7 +37,7 @@ import { formatMcpResult, isMcpToolName } from '../mcp/tools'
 import { McpServerConfig, McpTool } from '../mcp/types'
 import { ConversationMeta, ConversationSnapshot, ConversationStore, deferredSwitchAction, deviceConversationKey, GENERAL_DEVICE_KEY, mergeConversationMessages, messageIds } from '../utils/conversationStore'
 import { BatchCommandResult, BatchCommandStatus, buildBatchAnalysisPrompt, cleanCapturedOutput, commandFinished } from '../utils/runAll'
-import { assistantConfigPath, SharedProviderConfig, sharedProviderConfig } from '../utils/sharedProviderConfig'
+import { assistantConfigPaths, SharedProviderConfig, sharedProviderConfig } from '../utils/sharedProviderConfig'
 import { applyReasoningEffort, normalizeReasoningEffort, REASONING_EFFORT_LEVELS, supportsReasoningEffort } from '../providers/reasoning'
 import { addUsage, describeStreamEnd, readEventStream as readChatEventStream, StreamUsage, usageFromPayload } from '../providers/eventStream'
 import { createRequestTimers, describeTimeout } from '../providers/requestTimers'
@@ -3619,14 +3619,18 @@ export class ChatTabComponent extends BaseTabComponent {
      * See sharedProviderConfig for where that is and why not the config.
      */
     private getSharedProviderConfig (provider: ChatProvider): SharedProviderConfig {
-        try {
-            const env = { APPDATA: process.env.APPDATA, HOME: process.env.HOME }
-            const file = assistantConfigPath(env, process.cwd(), (...parts) => path.join(...parts))
-            return sharedProviderConfig(JSON.parse(readFileSync(file, 'utf8')), provider)
-        } catch {
-            // No such file (nothing saved there), or not JSON.
-            return sharedProviderConfig(null, provider)
+        const configPath = this.platform.getConfigPath()
+        const env = { APPDATA: process.env.APPDATA, HOME: process.env.HOME }
+        const configDir = configPath ? path.dirname(configPath) : process.env.TLINK_CONFIG_DIRECTORY
+        const files = assistantConfigPaths({ configDir, env, cwd: process.cwd() }, (...parts) => path.join(...parts))
+        for (const file of files) {
+            try {
+                return sharedProviderConfig(JSON.parse(readFileSync(file, 'utf8')), provider)
+            } catch {
+                // No such file (nothing saved there), or not JSON: try the next.
+            }
         }
+        return sharedProviderConfig(null, provider)
     }
 
     private createProfileName (base: string): string {
