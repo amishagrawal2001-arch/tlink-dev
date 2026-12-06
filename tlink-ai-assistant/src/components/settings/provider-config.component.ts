@@ -21,11 +21,31 @@ import { TabbyStatus, TabbyStatusService } from '../../services/core/tabby-statu
 // raw string. Shipping the text inside the plugin bundle means the in-app
 // viewer works in both dev and packaged installs with no filesystem lookup.
 import vllmGuideMarkdown from '../../../README-vllm.md';
-
-type TabbyModelKind = 'completion' | 'chat' | 'embedding';
-
-/** Echoed by the start/restart script when launchd (Homebrew) runs Tabby. */
-const HOMEBREW_TABBY_SERVICE_MARKER = 'TLINK_TABBY_HOMEBREW_SERVICE';
+import {
+    dockerDesktopInstallCommand,
+    dockerDesktopStartCommand,
+    dockerFailureHint,
+    dockerInfoProbeCommand,
+    HOMEBREW_TABBY_SERVICE_MARKER,
+    isDockerCliMissing,
+    isMacBrewServiceStartFailure,
+    quoteForPosixShell,
+    tabbyDownloadCommand,
+    tabbyRestartCommand,
+    TabbyServeOptions,
+    tabbyStartCommand,
+    tabbyStopCommand,
+    tailOutput,
+} from '../../utils/tabby-commands.utils';
+import {
+    isValidTabbyModelId,
+    parseTabbyModelConfigToml,
+    removeTabbyModelSections,
+    renderTabbyModelSections,
+    TabbyModelConfigSelection,
+    TabbyModelKind,
+    tabbyModelKind,
+} from '../../utils/tabby-model-config.utils';
 
 interface TabbyCatalogModel {
     id: string;
@@ -37,12 +57,6 @@ interface TabbyInstalledModel {
     vendor: string;
     path: string;
     hasGgml: boolean;
-}
-
-interface TabbyModelConfigSelection {
-    completion: string;
-    chat: string;
-    embedding: string;
 }
 
 @Component({
@@ -1006,7 +1020,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             const command = this.getTabbyStartCommandForCurrentPlatform();
             const result = await this.executeShellCommand(command, undefined, this.tabbyServerCommandTimeoutMs);
             if (result.code !== 0) {
-                const shortOutput = this.getTailOutput(result.output);
+                const shortOutput = tailOutput(result.output);
                 const detail = shortOutput ? `\n\n${this.makeToastSafe(shortOutput)}` : '';
                 if (!silent) {
                     this.toast.error(`Failed to start Tabby server.${detail}`, 9000);
@@ -1082,7 +1096,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             const command = this.getTabbyRestartCommandForCurrentPlatform();
             const result = await this.executeShellCommand(command, undefined, this.tabbyServerCommandTimeoutMs);
             if (result.code !== 0) {
-                const shortOutput = this.getTailOutput(result.output);
+                const shortOutput = tailOutput(result.output);
                 const detail = shortOutput ? `\n\n${this.makeToastSafe(shortOutput)}` : '';
                 this.toast.error(`Failed to restart Tabby server.${detail}`, 9000);
                 this.logger.error('Tabby restart command failed', {
@@ -1148,7 +1162,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             const command = this.getTabbyStopCommandForCurrentPlatform();
             const result = await this.executeShellCommand(command, undefined, this.tabbyServerCommandTimeoutMs);
             if (result.code !== 0) {
-                const shortOutput = this.getTailOutput(result.output);
+                const shortOutput = tailOutput(result.output);
                 const detail = shortOutput ? `\n\n${this.makeToastSafe(shortOutput)}` : '';
                 this.toast.error(`Failed to stop Tabby server.${detail}`, 9000);
                 this.logger.error('Tabby stop command failed', {
@@ -1235,12 +1249,12 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             if (effectiveMethod === 'docker') {
                 const dockerReady = await this.ensureDockerReady();
                 if (!dockerReady.ready) {
-                    const dockerHint = dockerReady.message || this.getDockerFailureHint(dockerReady.output || '');
+                    const dockerHint = dockerReady.message || dockerFailureHint(dockerReady.output || '');
                     const fallback = 'Docker is not ready. Start Docker Desktop and retry.';
                     this.toast.error(dockerHint || fallback, 9000);
                     this.logger.warn('Docker not ready for Tabby installer', {
                         method: effectiveMethod,
-                        output: this.getTailOutput(dockerReady.output || '')
+                        output: tailOutput(dockerReady.output || '')
                     });
                     return;
                 }
@@ -1273,7 +1287,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
                 if (
                     effectiveMethod === 'native' &&
                     this.isMacPlatform() &&
-                    this.isMacBrewServiceStartFailure(result.output)
+                    isMacBrewServiceStartFailure(result.output)
                 ) {
                     const recovered = await this.tryStartTabbyDirectlyOnMac();
                     if (recovered) {
@@ -1281,9 +1295,9 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
                     }
                 }
 
-                const shortOutput = this.getTailOutput(result.output);
+                const shortOutput = tailOutput(result.output);
                 const dockerHint = effectiveMethod === 'docker'
-                    ? this.getDockerFailureHint(result.output)
+                    ? dockerFailureHint(result.output)
                     : null;
                 const toastMessage = dockerHint || (
                     `Tabby install failed via ${methodLabel}.` +
@@ -1350,39 +1364,6 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
         }
 
         throw new Error('Direct native install is supported on macOS and Windows. Use Docker on this platform.');
-    }
-
-    /**
-     * Shell lines that hand Tabby to launchd when Homebrew installed it as
-     * a service (`brew services start tabby`). That job has KeepAlive, so
-     * killing the process only makes launchd restart it, and a second Tabby
-     * started next to it crashes on the busy port ("Address already in
-     * use"). Stop uses `bootout`, which keeps the job registered to start
-     * at login (unlike `brew services stop`).
-     *
-     * The plist alone doesn't mean launchd runs Tabby (a failed
-     * `brew services start` leaves it while Tabby was started directly), so:
-     * Start/Restart use launchd only if the job is loaded (or loads) and
-     * kickstart succeeds, and otherwise fall through to the direct start;
-     * Stop boots the job out and still runs the pkill lines that follow.
-     */
-    private homebrewTabbyServiceLines(action: 'start' | 'restart' | 'stop'): string[] {
-        const setup = [
-            'TABBY_PLIST="$HOME/Library/LaunchAgents/homebrew.mxcl.tabby.plist"',
-            'TABBY_JOB="gui/$(id -u)/homebrew.mxcl.tabby"',
-        ];
-        if (action === 'stop') {
-            return [
-                ...setup,
-                `if [ -f "$TABBY_PLIST" ] && launchctl print "$TABBY_JOB" >/dev/null 2>&1; then launchctl bootout "$TABBY_JOB" >/dev/null 2>&1; echo "${HOMEBREW_TABBY_SERVICE_MARKER}"; fi`,
-            ];
-        }
-        const loaded = '{ launchctl print "$TABBY_JOB" >/dev/null 2>&1 || launchctl bootstrap "gui/$(id -u)" "$TABBY_PLIST" >/dev/null 2>&1; }';
-        const kick = `launchctl kickstart ${action === 'restart' ? '-k ' : ''}"$TABBY_JOB" >/dev/null 2>&1`;
-        return [
-            ...setup,
-            `if [ -f "$TABBY_PLIST" ] && ${loaded} && ${kick}; then echo "${HOMEBREW_TABBY_SERVICE_MARKER}"; exit 0; fi`,
-        ];
     }
 
     /**
@@ -1516,100 +1497,30 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
         }
     }
 
+    /** What Tabby serves on this computer: the platform and the models picked here. */
+    private tabbyServeOptions(): TabbyServeOptions {
+        return {
+            platform: this.getPlatform(),
+            arm64: this.isArm64Arch(),
+            completionModel: this.getPreferredTabbyCompletionModel(),
+            chatModel: this.getPreferredTabbyChatModel(),
+        };
+    }
+
     private getTabbyStartCommandForCurrentPlatform(action: 'start' | 'restart' = 'start'): string {
-        const platform = this.getPlatform();
-        const completionModel = this.getPreferredTabbyCompletionModel();
-        const chatModel = this.getPreferredTabbyChatModel();
-
-        if (platform === 'darwin') {
-            const deviceBackend = this.isArm64Arch() ? 'metal' : 'cpu';
-            const escapedCompletionModel = this.quoteForPosixShell(completionModel);
-            const escapedChatModel = this.quoteForPosixShell(chatModel);
-            return [
-                ...this.homebrewTabbyServiceLines(action),
-                'TABBY_BIN="$(command -v tabby || true)"',
-                'if [ -z "$TABBY_BIN" ] && [ -x "/opt/homebrew/bin/tabby" ]; then TABBY_BIN="/opt/homebrew/bin/tabby"; fi',
-                'if [ -z "$TABBY_BIN" ] && [ -x "/usr/local/bin/tabby" ]; then TABBY_BIN="/usr/local/bin/tabby"; fi',
-                'if [ -z "$TABBY_BIN" ]; then echo "tabby binary not found"; exit 1; fi',
-                'mkdir -p "$HOME/.tabby"',
-                'pkill -f "tabby serve" >/dev/null 2>&1 || true',
-                'pkill -f "llama-server -m $HOME/.tabby/models/TabbyML/" >/dev/null 2>&1 || true',
-                'sleep 1',
-                'if lsof -nP -iTCP:8080 -sTCP:LISTEN >/dev/null 2>&1; then echo "tabby already listening on 8080"; exit 0; fi',
-                `nohup "$TABBY_BIN" serve --model ${escapedCompletionModel} --chat-model ${escapedChatModel} --host 0.0.0.0 --port 8080 --device ${deviceBackend} --chat-device ${deviceBackend} > "$HOME/.tabby/tlink-tabby.log" 2>&1 < /dev/null &`,
-                'echo "Started Tabby: $TABBY_BIN"'
-            ].join('\n');
-        }
-
-        if (platform === 'win32') {
-            const escapedCompletionModel = this.escapeForPowerShellSingleQuote(completionModel);
-            const escapedChatModel = this.escapeForPowerShellSingleQuote(chatModel);
-            return `powershell -NoProfile -ExecutionPolicy Bypass -Command "$tabby=(Get-Command tabby -ErrorAction SilentlyContinue); if(-not $tabby){ throw 'tabby binary not found in PATH' }; $args='serve --model ${escapedCompletionModel} --chat-model ${escapedChatModel} --host 0.0.0.0 --port 8080 --device cpu --chat-device cpu'; Start-Process -FilePath $tabby.Source -ArgumentList $args -WindowStyle Hidden; Write-Output ('Started Tabby: ' + $tabby.Source)"`;
-        }
-
-        throw new Error('Auto-start Tabby is supported on macOS and Windows in Tlink. Start Tabby manually on this OS.');
+        return tabbyStartCommand(this.tabbyServeOptions(), action);
     }
 
     private getTabbyRestartCommandForCurrentPlatform(): string {
-        const platform = this.getPlatform();
-
-        if (platform === 'darwin') {
-            return this.getTabbyStartCommandForCurrentPlatform('restart');
-        }
-
-        if (platform === 'win32') {
-            const completionModel = this.escapeForPowerShellSingleQuote(this.getPreferredTabbyCompletionModel());
-            const chatModel = this.escapeForPowerShellSingleQuote(this.getPreferredTabbyChatModel());
-            return `powershell -NoProfile -ExecutionPolicy Bypass -Command "Get-Process tabby -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue; Start-Sleep -Milliseconds 750; $tabby=(Get-Command tabby -ErrorAction SilentlyContinue); if(-not $tabby){ throw 'tabby binary not found in PATH' }; $args='serve --model ${completionModel} --chat-model ${chatModel} --host 0.0.0.0 --port 8080 --device cpu --chat-device cpu'; Start-Process -FilePath $tabby.Source -ArgumentList $args -WindowStyle Hidden; Write-Output ('Restarted Tabby: ' + $tabby.Source)"`;
-        }
-
-        throw new Error('Auto-restart Tabby is supported on macOS and Windows in Tlink. Restart Tabby manually on this OS.');
+        return tabbyRestartCommand(this.tabbyServeOptions());
     }
 
     private getTabbyStopCommandForCurrentPlatform(): string {
-        const platform = this.getPlatform();
-
-        if (platform === 'darwin') {
-            return [
-                ...this.homebrewTabbyServiceLines('stop'),
-                'pkill -f "tabby serve" >/dev/null 2>&1 || true',
-                'pkill -f "llama-server -m $HOME/.tabby/models/TabbyML/" >/dev/null 2>&1 || true',
-                'sleep 1',
-                'echo "Stop command sent for Tabby."'
-            ].join('\n');
-        }
-
-        if (platform === 'win32') {
-            return `powershell -NoProfile -ExecutionPolicy Bypass -Command "Get-Process tabby -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue; Get-Process llama-server -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue; Start-Sleep -Milliseconds 750; Write-Output 'Stop command sent for Tabby.'"`;
-        }
-
-        throw new Error('Auto-stop Tabby is supported on macOS and Windows in Tlink. Stop Tabby manually on this OS.');
+        return tabbyStopCommand(this.getPlatform());
     }
 
     private getTabbyDownloadCommandForCurrentPlatform(modelId: string): string {
-        const platform = this.getPlatform();
-
-        if (platform === 'win32') {
-            const escapedModel = this.escapeForPowerShellSingleQuote(modelId);
-            return `powershell -NoProfile -ExecutionPolicy Bypass -Command "$tabby=(Get-Command tabby -ErrorAction SilentlyContinue); if(-not $tabby){ throw 'tabby binary not found in PATH' }; & $tabby.Source download --model '${escapedModel}'; if($LASTEXITCODE -ne 0){ exit $LASTEXITCODE }"`;
-        }
-
-        const escapedModel = this.quoteForPosixShell(modelId);
-        return [
-            'TABBY_BIN="$(command -v tabby || true)"',
-            'if [ -z "$TABBY_BIN" ] && [ -x "/opt/homebrew/bin/tabby" ]; then TABBY_BIN="/opt/homebrew/bin/tabby"; fi',
-            'if [ -z "$TABBY_BIN" ] && [ -x "/usr/local/bin/tabby" ]; then TABBY_BIN="/usr/local/bin/tabby"; fi',
-            'if [ -z "$TABBY_BIN" ]; then echo "tabby binary not found"; exit 1; fi',
-            `"${'$'}TABBY_BIN" download --model ${escapedModel}`
-        ].join('\n');
-    }
-
-    private quoteForPosixShell(raw: string): string {
-        return `'${String(raw).replace(/'/g, `'\\''`)}'`;
-    }
-
-    private escapeForPowerShellSingleQuote(raw: string): string {
-        return String(raw).replace(/'/g, "''");
+        return tabbyDownloadCommand(this.getPlatform(), modelId);
     }
 
     getDockerCommandForCurrentPlatform(): string {
@@ -1718,17 +1629,6 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
         ]);
     }
 
-    private getTailOutput(output: string, maxLines = 8): string {
-        if (!output?.trim()) {
-            return '';
-        }
-        const lines = output
-            .split(/\r?\n/)
-            .map(line => line.trim())
-            .filter(Boolean);
-        return lines.slice(-maxLines).join('\n').slice(0, 600);
-    }
-
     private async ensureDockerReady(): Promise<{ ready: boolean; output?: string; message?: string; autoStarted?: boolean; autoInstalled?: boolean }> {
         const probe = async () => this.executeShellCommand(this.getDockerInfoProbeCommand());
 
@@ -1740,7 +1640,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
         let combinedOutput = firstProbe.output || '';
         let autoInstalled = false;
 
-        if (this.isDockerCliMissing(firstProbe.output)) {
+        if (isDockerCliMissing(firstProbe.output)) {
             const installCommand = this.getDockerDesktopInstallCommand();
             if (!installCommand) {
                 return {
@@ -1819,7 +1719,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
                 return { ready: true, output: combined, autoStarted: true };
             }
             lastOutput = nextProbe.output || lastOutput;
-            if (this.isDockerCliMissing(lastOutput)) {
+            if (isDockerCliMissing(lastOutput)) {
                 return {
                     ready: false,
                     output: lastOutput,
@@ -1836,45 +1736,15 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
     }
 
     private getDockerInfoProbeCommand(): string {
-        if (this.isWindowsPlatform()) {
-            return `powershell -NoProfile -ExecutionPolicy Bypass -Command "$cmd=Get-Command docker -ErrorAction SilentlyContinue; if($cmd){ & docker info; exit $LASTEXITCODE }; $candidates=@('$Env:ProgramFiles\\\\Docker\\\\Docker\\\\resources\\\\bin\\\\docker.exe','$Env:LocalAppData\\\\Programs\\\\Docker\\\\Docker\\\\resources\\\\bin\\\\docker.exe'); $exe=$candidates | Where-Object { Test-Path $_ } | Select-Object -First 1; if($exe){ & $exe info; exit $LASTEXITCODE }; Write-Error 'docker CLI not found'; exit 1"`;
-        }
-
-        return 'if command -v docker >/dev/null 2>&1; then docker info; elif [ -x "/Applications/Docker.app/Contents/Resources/bin/docker" ]; then "/Applications/Docker.app/Contents/Resources/bin/docker" info; else echo "docker CLI not found" >&2; exit 1; fi';
+        return dockerInfoProbeCommand(this.getPlatform());
     }
 
     private getDockerDesktopInstallCommand(): string | null {
-        const platform = this.getPlatform();
-        if (platform === 'darwin') {
-            return 'brew install --cask docker';
-        }
-
-        if (platform === 'win32') {
-            return `powershell -NoProfile -ExecutionPolicy Bypass -Command "if(-not (Get-Command winget -ErrorAction SilentlyContinue)){ throw 'winget is not available' }; winget install -e --id Docker.DockerDesktop --accept-package-agreements --accept-source-agreements --silent"`;
-        }
-
-        return null;
-    }
-
-    private isDockerCliMissing(output: string): boolean {
-        const text = String(output || '').toLowerCase();
-        return text.includes('docker: command not found') ||
-            text.includes('docker cli not found') ||
-            text.includes('docker is not recognized') ||
-            text.includes("'docker' is not recognized");
+        return dockerDesktopInstallCommand(this.getPlatform());
     }
 
     private getDockerDesktopStartCommand(): string | null {
-        const platform = this.getPlatform();
-        if (platform === 'darwin') {
-            return 'open -ga Docker';
-        }
-
-        if (platform === 'win32') {
-            return `powershell -NoProfile -ExecutionPolicy Bypass -Command "$candidates=@('$Env:ProgramFiles\\\\Docker\\\\Docker\\\\Docker Desktop.exe','$Env:LocalAppData\\\\Programs\\\\Docker\\\\Docker Desktop.exe'); $exe=$candidates | Where-Object { Test-Path $_ } | Select-Object -First 1; if(-not $exe){ throw 'Docker Desktop executable not found' }; Start-Process -FilePath $exe; Write-Output ('Started Docker Desktop: ' + $exe)"`;
-        }
-
-        return null;
+        return dockerDesktopStartCommand(this.getPlatform());
     }
 
     private makeToastSafe(text: string): string {
@@ -1884,71 +1754,10 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             .replace(/>/g, '&gt;');
     }
 
-    private getDockerFailureHint(output: string): string | null {
-        const text = String(output || '').toLowerCase();
-        const dockerDesktopUrl = 'https://www.docker.com/products/docker-desktop/';
-
-        const missingCli =
-            text.includes('docker: command not found') ||
-            text.includes('docker is not recognized') ||
-            text.includes("'docker' is not recognized");
-
-        if (missingCli) {
-            return `Docker CLI is not installed. Install Docker Desktop, then retry.\n${dockerDesktopUrl}`;
-        }
-
-        const armManifestMismatch =
-            text.includes('no matching manifest') &&
-            text.includes('linux/arm64');
-
-        if (armManifestMismatch) {
-            return 'Docker image does not provide linux/arm64 on this registry. Retrying with --platform linux/amd64 is required. Please retry install.';
-        }
-
-        const cudaRuntimeMissing =
-            text.includes('libcuda.so.1') ||
-            text.includes('cuda') && text.includes('cannot open shared object file');
-
-        if (cudaRuntimeMissing) {
-            return 'Tabby Docker image requires NVIDIA CUDA runtime. This host cannot provide libcuda.so.1. Use native install (Homebrew on macOS / Windows package on Windows).';
-        }
-
-        const daemonUnavailable =
-            text.includes('failed to connect to the docker api') ||
-            text.includes('cannot connect to the docker daemon') ||
-            text.includes('is the docker daemon running') ||
-            text.includes('docker.sock: connect: no such file or directory') ||
-            text.includes('docker.sock') && text.includes('connection refused');
-
-        if (daemonUnavailable) {
-            return `Docker is installed but not running. Start Docker Desktop and wait until it shows as running, then retry.\n${dockerDesktopUrl}`;
-        }
-
-        const dockerPermission =
-            text.includes('permission denied') &&
-            (text.includes('docker.sock') || text.includes('/var/run/docker.sock'));
-
-        if (dockerPermission) {
-            return `Docker is running but access to docker.sock is denied for this user. Fix Docker permissions (or run with proper group rights), then retry.`;
-        }
-
-        return null;
-    }
-
-    private isMacBrewServiceStartFailure(output: string): boolean {
-        const text = String(output || '').toLowerCase();
-        return (
-            text.includes('homebrew.mxcl.tabby.plist') ||
-            text.includes('brew services') && text.includes('tabby') ||
-            text.includes('launchctl') ||
-            text.includes('exited with 5')
-        );
-    }
-
     private async tryStartTabbyDirectlyOnMac(): Promise<boolean> {
         this.toast.warning('Homebrew service start failed. Trying direct Tabby launch...', 6000);
-        const completionModel = this.quoteForPosixShell(this.getPreferredTabbyCompletionModel());
-        const chatModel = this.quoteForPosixShell(this.getPreferredTabbyChatModel());
+        const completionModel = quoteForPosixShell(this.getPreferredTabbyCompletionModel());
+        const chatModel = quoteForPosixShell(this.getPreferredTabbyChatModel());
 
         const command = [
             'TABBY_BIN="$(command -v tabby || true)"',
@@ -1962,7 +1771,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
 
         const result = await this.executeShellCommand(command);
         if (result.code !== 0) {
-            const tail = this.getTailOutput(result.output);
+            const tail = tailOutput(result.output);
             this.logger.error('Failed to start Tabby directly on macOS after brew services failure', { output: tail });
             return false;
         }
@@ -2000,7 +1809,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             }
 
             const logs = await this.executeShellCommand('docker logs --tail 80 tabby');
-            const tail = this.getTailOutput(logs.output, 12);
+            const tail = tailOutput(logs.output, 12);
             const lower = String(logs.output || '').toLowerCase();
 
             if (lower.includes('libcuda.so.1') || lower.includes('no such file or directory') && lower.includes('cuda')) {
@@ -3416,7 +3225,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             let parsed: Partial<TabbyModelConfigSelection> = {};
             if (fs.existsSync(configPath)) {
                 const content = String(fs.readFileSync(configPath, 'utf8') || '');
-                parsed = this.parseTabbyModelConfigToml(content);
+                parsed = parseTabbyModelConfigToml(content);
             }
 
             this.tabbyActiveModels.completion = String(parsed.completion || '').trim() || this.getDefaultTabbyModelForKind('completion');
@@ -3488,8 +3297,8 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
                 ? String(fs.readFileSync(configPath, 'utf8') || '')
                 : '';
 
-            const preservedContent = this.removeTabbyModelSections(existingContent).trim();
-            const modelBlock = this.renderTabbyModelSections({
+            const preservedContent = removeTabbyModelSections(existingContent).trim();
+            const modelBlock = renderTabbyModelSections({
                 completion,
                 chat,
                 embedding
@@ -3521,82 +3330,6 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
         }
     }
 
-    private parseTabbyModelConfigToml(content: string): Partial<TabbyModelConfigSelection> {
-        const parsed: Partial<TabbyModelConfigSelection> = {};
-        if (!content) {
-            return parsed;
-        }
-
-        let currentSection = '';
-        const lines = content.split(/\r?\n/);
-        lines.forEach(line => {
-            const sectionMatch = line.match(/^\s*\[([^\]]+)\]\s*$/);
-            if (sectionMatch) {
-                currentSection = sectionMatch[1].trim();
-                return;
-            }
-
-            const modelIdMatch = line.match(/^\s*model_id\s*=\s*"([^"]+)"\s*$/);
-            if (!modelIdMatch) {
-                return;
-            }
-
-            const modelId = modelIdMatch[1].trim();
-            if (!modelId) {
-                return;
-            }
-
-            if (currentSection === 'model.completion.local') {
-                parsed.completion = modelId;
-            } else if (currentSection === 'model.chat.local') {
-                parsed.chat = modelId;
-            } else if (currentSection === 'model.embedding.local') {
-                parsed.embedding = modelId;
-            }
-        });
-
-        return parsed;
-    }
-
-    private removeTabbyModelSections(content: string): string {
-        let output = String(content || '');
-        const sections = [
-            'model.completion.local',
-            'model.chat.local',
-            'model.embedding.local'
-        ];
-
-        sections.forEach(section => {
-            const escaped = section.replace(/\./g, '\\.');
-            const blockRegex = new RegExp(`\\[${escaped}\\][\\s\\S]*?(?=\\r?\\n\\[[^\\]]+\\]|$)`, 'g');
-            output = output.replace(blockRegex, '');
-        });
-
-        return output
-            .replace(/\n{3,}/g, '\n\n')
-            .replace(/[ \t]+\n/g, '\n')
-            .trim();
-    }
-
-    private renderTabbyModelSections(models: TabbyModelConfigSelection): string {
-        return [
-            '[model.completion.local]',
-            `model_id = "${this.escapeTomlString(models.completion)}"`,
-            '',
-            '[model.chat.local]',
-            `model_id = "${this.escapeTomlString(models.chat)}"`,
-            '',
-            '[model.embedding.local]',
-            `model_id = "${this.escapeTomlString(models.embedding)}"`
-        ].join('\n');
-    }
-
-    private escapeTomlString(raw: string): string {
-        return String(raw || '')
-            .replace(/\\/g, '\\\\')
-            .replace(/"/g, '\\"');
-    }
-
     private getDefaultTabbyModelForKind(kind: TabbyModelKind): string {
         if (kind === 'completion') {
             const installedCompletion = this.tabbyInstalledModels.find(m => this.getTabbyModelKind(m.id) === 'completion')?.id;
@@ -3626,27 +3359,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
     }
 
     private getTabbyModelKind(modelId: string): TabbyModelKind {
-        const value = String(modelId || '').trim();
-        const normalized = value.toLowerCase();
-        const fromCatalog = this.tabbyCatalogModels.find(m => m.id.toLowerCase() === normalized);
-        if (fromCatalog) {
-            return fromCatalog.kind;
-        }
-
-        if (
-            normalized.includes('embed') ||
-            normalized.includes('embedding') ||
-            normalized.includes('nomic') ||
-            normalized.includes('jina')
-        ) {
-            return 'embedding';
-        }
-
-        if (normalized.includes('chat') || normalized.includes('instruct')) {
-            return 'chat';
-        }
-
-        return 'completion';
+        return tabbyModelKind(modelId, this.tabbyCatalogModels);
     }
 
     /**
@@ -3754,7 +3467,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             this.toast.error('Select a model (or enter custom model id) first.');
             return;
         }
-        if (!this.isValidTabbyModelId(modelId)) {
+        if (!isValidTabbyModelId(modelId)) {
             this.toast.error('Invalid model id format. Use letters, numbers, dot, underscore, slash, or hyphen.');
             return;
         }
@@ -3785,7 +3498,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             this.toast.error(`Select a ${kind} model first.`);
             return;
         }
-        if (!this.isValidTabbyModelId(modelId)) {
+        if (!isValidTabbyModelId(modelId)) {
             this.toast.error('Invalid model id format. Use letters, numbers, dot, underscore, slash, or hyphen.');
             return;
         }
@@ -3797,10 +3510,6 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
         await this.installTabbyModelById(modelId, false);
     }
 
-    private isValidTabbyModelId(modelId: string): boolean {
-        return /^[A-Za-z0-9._/-]+$/.test(String(modelId || '').trim());
-    }
-
     private async installTabbyModelById(modelId: string, showPostInstallHint: boolean): Promise<boolean> {
         this.tabbyModelInstallInProgress = true;
         this.toast.info(`Installing Tabby model: ${modelId} ...`, 5000);
@@ -3809,7 +3518,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             const command = this.getTabbyDownloadCommandForCurrentPlatform(modelId);
             const result = await this.executeShellCommand(command);
             if (result.code !== 0) {
-                const shortOutput = this.getTailOutput(result.output, 12);
+                const shortOutput = tailOutput(result.output, 12);
                 const detail = shortOutput ? `\n\n${this.makeToastSafe(shortOutput)}` : '';
                 this.toast.error(`Tabby model install failed for ${modelId}.${detail}`, 10000);
                 this.logger.error('Tabby model download command failed', {
