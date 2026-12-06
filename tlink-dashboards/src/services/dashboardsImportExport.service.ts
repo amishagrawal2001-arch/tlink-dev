@@ -1,7 +1,16 @@
 import { Injectable } from '@angular/core'
-import { ConfigService, NotificationsService, PartialProfile, Profile, ProfilesService, TranslateService } from 'tlink-core'
-import { Dashboard, DashboardTile } from '../api'
-import { buildExport, slugifyDashboardName, validateDashboardExport, formatValidationError, migrate } from '../import'
+import { ConfigService, NotificationsService, ProfilesService, TranslateService } from 'tlink-core'
+import { Dashboard, DashboardSourceRef, DashboardTile } from '../api'
+import {
+    applyProfileMapping,
+    buildExport,
+    formatValidationError,
+    migrate,
+    MissingSource,
+    missingSources,
+    slugifyDashboardName,
+    validateDashboardExport,
+} from '../import'
 
 /**
  * Per-tile source resolution result. The preview modal shows one row
@@ -19,11 +28,22 @@ export interface SourceResolution {
     localProfileName?: string
 }
 
+export interface LocalProfileOption {
+    id: string
+    name: string
+}
+
 export interface ImportPreview {
     dashboard: Dashboard
     /** New id written on import when the source id collided locally. */
     rewrittenId?: string
     resolutions: SourceResolution[]
+    /** Profiles the dashboard uses that aren't on this machine. */
+    missing: MissingSource[]
+    /** Local profiles of each kind, to use instead of missing ones. */
+    localProfiles: Record<DashboardSourceRef['kind'], LocalProfileOption[]>
+    /** The user's choice per missing profile (`mappingKey` → local profile id); applied on import. */
+    mapping: Record<string, string>
 }
 
 /**
@@ -31,8 +51,15 @@ export interface ImportPreview {
  * go through `@electron/remote` (same pattern tlink-api-client uses);
  * validation / migration live in `../import`.
  */
+function profileOptions (byId: Map<string, string> | undefined): LocalProfileOption[] {
+    return [...(byId ?? new Map<string, string>()).entries()]
+        .map(([id, name]) => ({ id, name }))
+        .sort((a, b) => a.name.localeCompare(b.name))
+}
+
 @Injectable({ providedIn: 'root' })
 export class DashboardsImportExportService {
+    // eslint-disable-next-line @typescript-eslint/max-params -- Angular dependency injection
     constructor (
         private readonly config: ConfigService,
         private readonly profiles: ProfilesService,
@@ -100,7 +127,7 @@ export class DashboardsImportExportService {
             return null
         }
 
-        let raw: string
+        let raw = ''
         try {
             // eslint-disable-next-line @typescript-eslint/no-require-imports
             const fs = require('fs')
@@ -110,7 +137,7 @@ export class DashboardsImportExportService {
             return null
         }
 
-        let parsed: unknown
+        let parsed: unknown = null
         try {
             parsed = JSON.parse(raw)
         } catch {
@@ -142,7 +169,8 @@ export class DashboardsImportExportService {
         const store = this.config.store as { dashboards?: Dashboard[] }
         const list = store.dashboards ?? []
         const existingIds = new Set(list.map(d => d.id))
-        let dashboard = preview.dashboard
+        // Tiles re-pointed to local profiles in the preview.
+        let dashboard = applyProfileMapping(preview.dashboard, preview.mapping)
         if (existingIds.has(dashboard.id)) {
             const rewritten = this.uniqueId(dashboard.id, existingIds)
             dashboard = { ...dashboard, id: rewritten }
@@ -154,7 +182,7 @@ export class DashboardsImportExportService {
     }
 
     private async buildPreview (dashboard: Dashboard): Promise<ImportPreview> {
-        const profiles = await this.profiles.getProfiles({ includeBuiltin: false }) as PartialProfile<Profile>[]
+        const profiles = await this.profiles.getProfiles({ includeBuiltin: false })
         const byKind = new Map<string, Map<string, string>>()
         for (const p of profiles) {
             if (!p.id || !p.name || !p.type) { continue }
@@ -186,7 +214,15 @@ export class DashboardsImportExportService {
             ? this.uniqueId(dashboard.id, existingIds)
             : undefined
 
-        return { dashboard, rewrittenId, resolutions }
+        const localProfiles = {
+            gnmi: profileOptions(byKind.get('gnmi')),
+            collector: profileOptions(byKind.get('collector')),
+        }
+        const missing = missingSources(dashboard, {
+            gnmi: localProfiles.gnmi.map(p => p.id),
+            collector: localProfiles.collector.map(p => p.id),
+        })
+        return { dashboard, rewrittenId, resolutions, missing, localProfiles, mapping: {} }
     }
 
     private uniqueId (base: string, taken: Set<string>): string {

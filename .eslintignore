@@ -5,6 +5,8 @@
 # project doesn't include. They are linted via jest+ts-jest's own
 # tsconfig.test.json instead.
 /tlink-chatgpt/tests/
+/tlink-dashboards/tests/
+/tlink-dashboards/jest.config.js
 /tlink-core/tests/
 /tlink-ssh/tests/
 /tlink-core/jest.config.js

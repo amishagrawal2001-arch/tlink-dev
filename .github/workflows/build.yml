@@ -64,6 +64,9 @@ jobs:
     - name: AI-assistant plugin tests
       run: yarn --cwd tlink-ai-assistant run test
 
+    - name: Dashboards plugin tests
+      run: yarn --cwd tlink-dashboards run test
+
     # The update feed: each build's app must ask for the update file that
     # build writes (scripts/update-feed.mjs).
     - name: Update feed check
