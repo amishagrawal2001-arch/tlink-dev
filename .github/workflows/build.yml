@@ -64,6 +64,9 @@ jobs:
     - name: AI-assistant plugin tests
       run: yarn --cwd tlink-ai-assistant run test
 
+    - name: Collector plugin tests
+      run: yarn --cwd tlink-collector run test
+
     - name: gNMI plugin tests
       run: yarn --cwd tlink-gnmi run test
 

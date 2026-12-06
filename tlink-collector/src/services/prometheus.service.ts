@@ -6,6 +6,7 @@ import * as https from 'https'
 import * as url from 'url'
 import { CollectorProfile, CollectorSample } from '../api'
 import { CollectorHandle } from './mock.service'
+import { compileFilter } from './metricFilter'
 
 /**
  * One sample parsed from the Prometheus text-exposition format. Labels
@@ -193,17 +194,6 @@ function buildAuthHeader (profile: CollectorProfile): string | null {
         return `Basic ${token}`
     }
     return null
-}
-
-function compileFilter (filter: string | null | undefined): RegExp | null {
-    if (!filter) { return null }
-    try {
-        return new RegExp(filter)
-    } catch {
-        // Invalid regex: fall back to substring match wrapped in a safe regex.
-        const escaped = filter.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-        return new RegExp(escaped)
-    }
 }
 
 // ─── Path formatting ──────────────────────────────────────────────

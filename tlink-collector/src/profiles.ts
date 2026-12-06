@@ -29,6 +29,9 @@ export class CollectorProfilesService extends QuickConnectProfileProvider<Collec
             bearerToken: null,
             insecureTls: false,
             metricFilter: null,
+            listenHost: '127.0.0.1',
+            listenPort: 8186,
+            listenToken: null,
         },
     }
 
@@ -64,6 +67,20 @@ export class CollectorProfilesService extends QuickConnectProfileProvider<Collec
                 isTemplate: true,
                 weight: -1,
             },
+            {
+                id: 'collector:influx-template',
+                type: 'collector',
+                name: this.translate.instant('InfluxDB line protocol (Telegraf push)'),
+                icon: 'fas fa-inbox',
+                options: {
+                    source: 'influx',
+                    listenHost: '127.0.0.1',
+                    listenPort: 8186,
+                },
+                isBuiltin: true,
+                isTemplate: true,
+                weight: -1,
+            },
         ]
     }
 
@@ -80,8 +97,8 @@ export class CollectorProfilesService extends QuickConnectProfileProvider<Collec
 
     /**
      * Description shown in profile lists — mock says "mock (Nx idle)";
-     * prometheus says "prom → host". Optimized to be greppable in a
-     * long profile list.
+     * prometheus says "prom → host"; influx says "influx · listen
+     * host:port". Optimized to be greppable in a long profile list.
      */
     getDescription (profile: PartialProfile<CollectorProfile>): string {
         const src: string = profile.options?.source ?? 'mock'
@@ -92,6 +109,9 @@ export class CollectorProfilesService extends QuickConnectProfileProvider<Collec
         if (src === 'prometheus') {
             const u = profile.options?.url ?? '?'
             try { return `prom · ${new URL(u).host}` } catch { return `prom · ${u}` }
+        }
+        if (src === 'influx') {
+            return `influx · listen ${profile.options?.listenHost ?? '127.0.0.1'}:${profile.options?.listenPort ?? 8186}`
         }
         return src
     }

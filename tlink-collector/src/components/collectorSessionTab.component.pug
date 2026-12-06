@@ -72,6 +72,8 @@
         .stream-body
             .empty-hint(*ngIf='!filteredStream.length')
                 span(*ngIf='!stream.length') Waiting for samples…
+                span.listen-hint(*ngIf='!stream.length && influxListenUrl')
+                    | Listening on {{ influxListenUrl }}. Point Telegraf's outputs.influxdb (or anything that writes to InfluxDB) at it.
                 span(*ngIf='stream.length && !filteredStream.length') No rows match filter.
             .stream-row(
                 *ngFor='let row of filteredStream; trackBy: trackRowById',
@@ -86,6 +88,8 @@
     .latest-view(*ngIf='viewMode === "latest"')
         .empty-hint(*ngIf='!latestGroups.length')
             span(*ngIf='!latestByPath.size') Waiting for samples…
+            span.listen-hint(*ngIf='!latestByPath.size && influxListenUrl')
+                | Listening on {{ influxListenUrl }}. Point Telegraf's outputs.influxdb (or anything that writes to InfluxDB) at it.
             span(*ngIf='latestByPath.size && !latestGroups.length') No rows match filter.
 
         .lv-header(*ngIf='latestGroups.length')

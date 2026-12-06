@@ -3,15 +3,16 @@ import { Component, OnInit } from '@angular/core'
 import { ProfileSettingsComponent, NotificationsService } from 'tlink-core'
 import { CollectorProfile } from '../api'
 import { CollectorHistoryRetentionService } from '../services/historyRetention.service'
+import { INFLUX_DEFAULT_HOST, INFLUX_DEFAULT_PORT, influxListenAddress } from '../services/influx.service'
 
 /**
  * New Collector Target dialog. Three tabs today: Source (data source +
- * scrape interval), Mock OR Prometheus (source-specific config), and
- * Retention (on-disk history knobs).
+ * scrape interval), Mock, Prometheus OR InfluxDB (source-specific
+ * config), and Retention (on-disk history knobs).
  *
- * Prometheus tab is hidden when source=mock and vice-versa so the form
- * doesn't carry inert fields; Retention stays always-visible since it
- * applies to every source.
+ * Only the chosen source's tab shows, so the form doesn't carry inert
+ * fields; Retention stays always-visible since it applies to every
+ * source.
  */
 @Component({
     templateUrl: './collectorProfileSettings.component.pug',
@@ -50,6 +51,36 @@ export class CollectorProfileSettingsComponent implements ProfileSettingsCompone
         if (this.profile.options.source === 'mock' && !this.profile.options.mock) {
             this.profile.options.mock = { hostCount: 5, scenario: 'idle' }
         }
+        if (this.profile.options.source === 'influx') {
+            this.profile.options.listenHost ||= INFLUX_DEFAULT_HOST
+            this.profile.options.listenPort ||= INFLUX_DEFAULT_PORT
+        }
+    }
+
+    // ─── InfluxDB listener ──────────────────────────────────────────
+
+    /** True when the listen address isn't loopback-only. */
+    get listensBeyondThisComputer (): boolean {
+        const { host } = influxListenAddress(this.profile)
+        return !['127.0.0.1', 'localhost', '::1'].includes(host)
+    }
+
+    /**
+     * The telegraf.conf output that writes here. The token itself is
+     * never echoed; a placeholder marks where it goes.
+     */
+    get telegrafSnippet (): string {
+        const { host, port } = influxListenAddress(this.profile)
+        const reachable = ['0.0.0.0', '::'].includes(host) ? '<this-computer>' : host.includes(':') ? `[${host}]` : host
+        const lines = [
+            '[[outputs.influxdb]]',
+            `  urls = ["http://${reachable}:${port}"]`,
+            '  skip_database_creation = true',
+        ]
+        if (this.profile.options.listenToken) {
+            lines.push('  username = "telegraf"', '  password = "<your token>"')
+        }
+        return lines.join('\n')
     }
 
     // ─── On-disk history retention ──────────────────────────────────

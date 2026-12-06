@@ -1,8 +1,8 @@
 # tlink-collector
 
-**Pull-based metrics client for tlink.**
+**Metrics client for tlink.**
 
-Scrape Prometheus-format `/metrics` endpoints — Prometheus server itself, Telegraf's `prometheus_client` output, Node Exporter, Blackbox Exporter, your app's `/metrics` route, anything speaking the [Prometheus text-exposition format](https://prometheus.io/docs/instrumenting/exposition_formats/). View live gauges, counters, rates, and current state alongside your SSH / RDP / gNMI tabs. Ships with a Mock source for demos and offline development.
+Scrape Prometheus-format `/metrics` endpoints, or take metrics that Telegraf pushes as InfluxDB line protocol. Scrape — Prometheus server itself, Telegraf's `prometheus_client` output, Node Exporter, Blackbox Exporter, your app's `/metrics` route, anything speaking the [Prometheus text-exposition format](https://prometheus.io/docs/instrumenting/exposition_formats/). View live gauges, counters, rates, and current state alongside your SSH / RDP / gNMI tabs. Ships with a Mock source for demos and offline development.
 
 ## Quickstart
 
@@ -11,6 +11,7 @@ Scrape Prometheus-format `/metrics` endpoints — Prometheus server itself, Tele
 - **Mock metrics source** — no setup; a synthetic exporter with 5 hosts × 4 metrics starts streaming immediately.
 - **Prometheus** — defaults to `http://localhost:9090/metrics` (Prometheus server's own self-scrape).
 - **Telegraf endpoint** — defaults to `http://localhost:9273/metrics` (Telegraf's `prometheus_client` output default port).
+- **InfluxDB line protocol (Telegraf push)** — listens on `http://127.0.0.1:8186` for writes; point Telegraf's `outputs.influxdb` at it.
 
 Each entry opens the profile edit modal pre-filled with the right template; fill in URL / auth / scrape interval and hit **Save** to open the session tab.
 
@@ -55,6 +56,26 @@ Auth: **Bearer token** wins over **basic (username/password)** when both are set
 
 **Metric filter** is a regex compiled once per start; invalid regex falls back to escaped-substring match rather than silently dropping everything. Example: `^(node_cpu|node_memory)` scopes to just those families.
 
+### InfluxDB line protocol (Telegraf push)
+
+The other way round: the collector listens, and Telegraf (or anything that writes to InfluxDB) pushes. Add to `telegraf.conf`:
+
+```toml
+[[outputs.influxdb]]
+  urls = ["http://127.0.0.1:8186"]
+  skip_database_creation = true
+```
+
+The profile's InfluxDB tab shows this snippet for its own address. The listener:
+
+- Takes `POST /write` (InfluxDB v1, Telegraf `outputs.influxdb`) and `POST /api/v2/write` (v2, `outputs.influxdb_v2`), with the `precision` parameter and gzip bodies (up to 32 MB unpacked). Answers `/ping`, `/health` and `/query` (so Telegraf's create-database call succeeds) without storing anything.
+- Turns each field into a sample at `/influx/<measurement>[tag=value]…/<field>`, tags sorted, so `cpu,cpu=cpu0,host=mac usage_idle=97` becomes `/influx/cpu[cpu=cpu0][host=mac]/usage_idle`. Floats, integers (`12i`, `12u`), strings and booleans are read; lines without a timestamp get the time they arrived.
+- Skips malformed lines (reported on the tab's error strip) and keeps the rest; a write with only bad lines gets a 400.
+- Listens on **127.0.0.1** by default, so only this computer can write. Set the address to `0.0.0.0` to take writes from your network, and set a **token** then: writers send it as `Authorization: Token …` (v2 `token`), as the basic-auth password (v1 `password`), or as `?p=…`.
+- Starts when the session tab opens and closes the port when it closes. If the port is taken, the error strip says so.
+
+**Metric filter** matches the measurement or `measurement_field` (e.g. `^(cpu|mem)` or `cpu_usage_idle`).
+
 ## Troubleshooting
 
 **"Prometheus source needs a URL"** — the URL field is empty on the profile. Fill in the full URL including `http://` or `https://` and the `/metrics` path.
@@ -77,13 +98,15 @@ Per-profile options (Settings → Profiles → your Collector target):
 
 | Field | Notes |
 |---|---|
-| Source | `mock` or `prometheus`. Telegraf uses `prometheus` with its `prometheus_client` output URL. |
-| Scrape interval | Seconds. Default 10 (5 for Mock). Minimum 1. |
+| Source | `mock`, `prometheus` or `influx`. Telegraf works with `prometheus` (its `prometheus_client` output URL) or `influx` (its `outputs.influxdb` pushes here). |
+| Scrape interval | Seconds. Default 10 (5 for Mock). Minimum 1. Not used by `influx` (push). |
 | URL | Required for `prometheus`. Must be `http://` or `https://`. |
 | Username / Password | Basic auth. Password saved via keychain. |
 | Bearer token | Takes precedence over basic auth when both set. |
 | Insecure TLS | Skip server cert verification. HTTPS only; `http://` ignores this field. |
-| Metric filter | Optional regex applied to metric names after scraping. Invalid regex falls back to substring. |
+| Metric filter | Optional regex applied to metric names after scraping (for `influx`: the measurement or `measurement_field`). Invalid regex falls back to substring. |
+| Listen address / Port | `influx` only. Default `127.0.0.1` / `8186`. `0.0.0.0` takes writes from your network. |
+| Token | `influx` only. Optional; when set, writes without it get a 401. |
 | Mock host count | Mock only. Default 5; raise to pressure-test throttled CD. |
 | Mock scenario | Mock only. `idle` · `busy` · `flapping` · `growing`. |
 
@@ -102,7 +125,8 @@ Native `node:http` / `node:https` — no undici workaround needed for `rejectUna
 - **Protobuf exposition format** — rarely used by exporters today; text format covers ~100 % of what you'll hit.
 - **OpenMetrics-specific features** (exemplars, suffix stripping conventions) — parsed as plain text; no semantic handling yet.
 - **Pushgateway**, **ServiceMonitor-style discovery**, or **relabeling** — bring the final URL yourself.
-- **InfluxDB / OTLP** — separate source types; not on the roadmap.
+- **OTLP** — a separate source type; not on the roadmap.
+- **InfluxDB queries** (Flux / InfluxQL against a running InfluxDB) — the `influx` source only receives writes.
 - **On-disk retention** of scraped history — tab-lifetime only. (Planned, matches the gNMI plugin's optional retention.)
 
 ## Source
@@ -110,4 +134,5 @@ Native `node:http` / `node:https` — no undici workaround needed for `rejectUna
 - Plugin: [`tlink-collector/src`](./src)
 - Prometheus adapter + parser: [`src/services/prometheus.service.ts`](./src/services/prometheus.service.ts)
 - Mock source: [`src/services/mock.service.ts`](./src/services/mock.service.ts)
+- InfluxDB listener + line-protocol parser: [`src/services/influxLineProtocol.ts`](./src/services/influxLineProtocol.ts)
 - Formatter: [`src/services/valueFormatter.service.ts`](./src/services/valueFormatter.service.ts)
