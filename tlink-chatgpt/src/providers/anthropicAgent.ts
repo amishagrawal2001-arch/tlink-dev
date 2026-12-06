@@ -186,3 +186,17 @@ export function anthropicToolResultsMessage (results: AgentToolOutcome[]): { rol
         })),
     }
 }
+
+/**
+ * Add a user instruction after the last turn. Right after tool results it
+ * joins their user message (a text block after the tool_result blocks), so
+ * user and assistant turns keep alternating.
+ */
+export function appendAnthropicUserText (messages: Record<string, any>[], text: string): void {
+    const last = messages.length ? messages[messages.length - 1] : undefined
+    if (last?.role === 'user' && Array.isArray(last.content)) {
+        last.content.push({ type: 'text', text })
+        return
+    }
+    messages.push({ role: 'user', content: [{ type: 'text', text }] })
+}
