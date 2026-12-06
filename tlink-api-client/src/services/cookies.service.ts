@@ -1,6 +1,6 @@
 import { Injectable } from '@angular/core'
 import { BehaviorSubject, Observable } from 'rxjs'
-import { ConfigService } from 'tlink-core'
+import { ConfigService, isEncryptedSecret } from 'tlink-core'
 import { CookieEntry } from '../api/interfaces'
 
 /**
@@ -37,7 +37,8 @@ export class CookiesService {
 
     /** Build the `Cookie: a=1; b=2` header value for an outgoing host. */
     buildCookieHeader (host: string): string | null {
-        const matches = this.cookies.filter(c => c.enabled && this.domainMatches(c.domain, host))
+        // A value encrypted on another computer can't be sent.
+        const matches = this.cookies.filter(c => c.enabled && !isEncryptedSecret(c.value) && this.domainMatches(c.domain, host))
         if (!matches.length) {return null}
         return matches.map(c => `${c.name}=${c.value}`).join('; ')
     }

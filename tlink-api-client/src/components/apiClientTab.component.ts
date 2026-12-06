@@ -1,7 +1,7 @@
 import { Component, Injector, HostBinding, HostListener, ViewChild, ElementRef, OnDestroy } from '@angular/core'
 import { NgbModal } from '@ng-bootstrap/ng-bootstrap'
 import { Subscription } from 'rxjs'
-import { BaseTabComponent, ConfigService, NotificationsService, HotkeysService } from 'tlink-core'
+import { BaseTabComponent, ConfigService, NotificationsService, HotkeysService, PlatformService } from 'tlink-core'
 import { HttpClientService } from '../services/httpClient.service'
 import { EnvironmentService } from '../services/environment.service'
 import { HistoryService } from '../services/history.service'
@@ -15,10 +15,11 @@ import {
     APIClientProfile, APIResponse, HttpMethod, BodyType, AuthType, RequestHeader,
     SavedRequest, APICollection, APIEnvironment, EnvironmentVariable,
     FormDataField, ResponseExtractor, ResponseAssertion, GraphQLPayload, OAuth2Config,
-    APIKeyLocation, OAuth2GrantType, AwsSigV4Config, TLSConfig, CookieEntry, APIFolder,
+    APIKeyLocation, OAuth2GrantType, AwsSigV4Config, TLSConfig, CookieEntry, APIFolder, APIClientOptions,
 } from '../api/interfaces'
 import { ImportModalComponent, ImportCollectionResult, ImportModalResult } from './importModal.component'
 import { HelpModalComponent } from './helpModal.component'
+import { platformCipher, readableRequestOptions, sealRecoveryState, UNREADABLE_CREDENTIALS_MESSAGE } from '../secretFields'
 
 /**
  * The big API-client tab. Hosts:
@@ -185,6 +186,7 @@ export class APIClientTabComponent extends BaseTabComponent implements OnDestroy
     ws: WebSocketService
     private hotkeys: HotkeysService
     private ngbModal: NgbModal
+    private platform: PlatformService
 
     @ViewChild('urlInput') urlInputRef?: ElementRef<HTMLInputElement>
 
@@ -202,6 +204,7 @@ export class APIClientTabComponent extends BaseTabComponent implements OnDestroy
         this.ws = injector.get(WebSocketService)
         this.hotkeys = injector.get(HotkeysService)
         this.ngbModal = injector.get(NgbModal)
+        this.platform = injector.get(PlatformService)
         this.setTitle('API Client')
         this.icon = 'fas fa-globe'
     }
@@ -210,7 +213,12 @@ export class APIClientTabComponent extends BaseTabComponent implements OnDestroy
         // Recovered profiles can ship with options shaped differently
         // than the current type (older saves), so the guards below
         // remain defensive even when the static type says otherwise.
-        const opts = this.profile.options as Partial<typeof this.profile.options> | undefined
+        // Credentials saved on another computer can't be decrypted here: empty.
+        const readable = readableRequestOptions(this.profile.options as Partial<APIClientOptions> | undefined)
+        if (readable.unreadable) {
+            this.notifications.info(UNREADABLE_CREDENTIALS_MESSAGE)
+        }
+        const opts = readable.options
         if (opts) {
             /* eslint-disable @typescript-eslint/prefer-nullish-coalescing -- empty-string saved values should fall back to defaults */
             this.url = opts.url || this.url
@@ -892,7 +900,11 @@ export class APIClientTabComponent extends BaseTabComponent implements OnDestroy
     }
 
     loadRequest (req: SavedRequest): void {
-        this.applyImportedRequest(JSON.parse(JSON.stringify(req.options)))
+        const readable = readableRequestOptions(req.options)
+        if (readable.unreadable) {
+            this.notifications.info(UNREADABLE_CREDENTIALS_MESSAGE)
+        }
+        this.applyImportedRequest(readable.options)
         this.preScript = req.options.preScript ?? ''
         this.postScript = req.options.postScript ?? ''
         this.extractors = req.options.extractors ? JSON.parse(JSON.stringify(req.options.extractors)) : []
@@ -1124,8 +1136,14 @@ export class APIClientTabComponent extends BaseTabComponent implements OnDestroy
     rerunHistory (id: string): void {
         const e = this.historyService.entries.find(h => h.id === id)
         if (!e) {return}
-        this.applyImportedRequest(e.options)
+        const readable = readableRequestOptions(e.options)
+        this.applyImportedRequest(readable.options)
         this.activeRequestTab = 'headers'
+        if (readable.unreadable) {
+            // Not sent without its credentials.
+            this.notifications.info(UNREADABLE_CREDENTIALS_MESSAGE)
+            return
+        }
         void this.send()
     }
 
@@ -1196,10 +1214,12 @@ export class APIClientTabComponent extends BaseTabComponent implements OnDestroy
     // ----- recovery ----------------------------------------------------
 
     async getRecoveryToken (): Promise<any> {
-        return {
+        // Saved tab state isn't encrypted on its own (localStorage, workspaces):
+        // credentials in it are, for this computer.
+        return sealRecoveryState({
             type: 'app:api-client-tab',
-            profile: this.profile,
+            profile: JSON.parse(JSON.stringify(this.profile)),
             savedState: JSON.parse(JSON.stringify(this.snapshotOptions())),
-        }
+        }, platformCipher(this.platform))
     }
 }
