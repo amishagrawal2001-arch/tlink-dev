@@ -1,0 +1,204 @@
+#!/usr/bin/env bash
+# Merge a pull request into main (optional), bring this checkout up to the
+# latest main, and rebuild the dev app, so restarting the app shows the change.
+#
+#   scripts/merge-and-rebuild.sh 181          merge PR #181, then update and rebuild
+#   scripts/merge-and-rebuild.sh 181 --wait   wait for its CI checks to finish first
+#   scripts/merge-and-rebuild.sh              only update to the latest main and rebuild
+#
+# Options:
+#   --wait     wait for CI checks that are still running, then merge if they pass
+#   --yes, -y  don't ask before merging (still stops if CI failed)
+#   --clean    clear every plugin's build cache (slower; use if the app looks stale)
+#
+# The dev build watcher (yarn watch) is restarted in the background and keeps
+# rebuilding on every code change. Its log is /tmp/tlink-watch.log.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$ROOT"
+REPO="${TLINK_REPO:-$(git remote get-url origin | sed -E 's#^.*[:/]([^/]+/[^/]+)$#\1#; s#\.git$##')}"
+LOG="${TLINK_WATCH_LOG:-/tmp/tlink-watch.log}"
+
+PR="" WAIT=0 YES=0 CLEAN=0
+for arg in "$@"; do
+    case "$arg" in
+        --wait) WAIT=1 ;;
+        --yes|-y) YES=1 ;;
+        --clean) CLEAN=1 ;;
+        -h|--help) sed -n '2,15p' "$0" | sed -E 's/^# ?//'; exit 0 ;;
+        ''|*[!0-9]*) echo "Unknown argument: $arg (see --help)" >&2; exit 2 ;;
+        *) PR="$arg" ;;
+    esac
+done
+
+say ()     { printf '\033[1m==>\033[0m %s\n' "$*"; }
+fail ()    { printf '\033[31mStopped:\033[0m %s\n' "$*" >&2; exit 1; }
+confirm () { [ "$YES" = 1 ] && return 0; read -r -p "$1 [y/N] " answer; [ "$answer" = y ] || [ "$answer" = Y ]; }
+
+# --- Preconditions -----------------------------------------------------------
+branch="$(git symbolic-ref --short -q HEAD || true)"
+[ "$branch" = main ] || fail "this checkout is on '${branch:-a detached commit}', not main. Switch with: git switch main"
+git diff --quiet && git diff --cached --quiet \
+    || fail "this checkout has uncommitted changes (see git status). Commit or discard them first."
+
+# --- 1. Merge the pull request ----------------------------------------------
+checks_in () {  # names of the PR's checks in a state: pass, fail, pending, skipping
+    gh pr checks "$PR" -R "$REPO" --json name,bucket -q ".[] | select(.bucket == \"$1\") | .name" 2>/dev/null || true
+}
+
+if [ -n "$PR" ]; then
+    command -v gh >/dev/null || fail "merging needs the GitHub CLI: brew install gh"
+    info="$(gh pr view "$PR" -R "$REPO" --json state,baseRefName,headRefOid,title \
+        -q '[.state, .baseRefName, .headRefOid, .title] | @tsv')" || fail "couldn't read PR #$PR on $REPO."
+    IFS=$'\t' read -r state base sha title <<< "$info"
+
+    if [ "$state" = MERGED ]; then
+        say "PR #$PR is already merged: $title"
+    elif [ "$state" != OPEN ]; then
+        fail "PR #$PR is $state, not open."
+    else
+        [ "$base" = main ] || fail "PR #$PR targets '$base', not main."
+        say "PR #$PR: $title"
+
+        pending="$(checks_in pending | grep -c . || true)"
+        if [ "$pending" -gt 0 ] && [ "$WAIT" = 1 ]; then
+            say "Waiting for $pending CI check(s) to finish (Ctrl-C stops waiting; nothing is merged yet)..."
+            gh pr checks "$PR" -R "$REPO" --watch --fail-fast --interval 30 >/dev/null 2>&1 || true
+            pending="$(checks_in pending | grep -c . || true)"
+        fi
+        failing="$(checks_in fail)"
+        [ -z "$failing" ] || fail "CI failed on PR #$PR, not merging:
+$(echo "$failing" | sed 's/^/    /')"
+        if [ "$pending" -gt 0 ]; then
+            confirm "$pending CI check(s) on #$PR are still running. Merge without waiting?" \
+                || fail "not merged. Run again with --wait to merge once CI passes."
+        fi
+
+        mergeable=UNKNOWN
+        for _ in $(seq 1 30); do
+            mergeable="$(gh pr view "$PR" -R "$REPO" --json mergeable -q .mergeable)"
+            [ "$mergeable" != UNKNOWN ] && break
+            sleep 2
+        done
+        [ "$mergeable" = MERGEABLE ] || fail "GitHub says PR #$PR can't be merged ($mergeable). Resolve conflicts first."
+
+        confirm "Merge PR #$PR into main?" || fail "not merged."
+        # --match-head-commit: refuse if someone pushed to the PR after we checked it.
+        gh pr merge "$PR" -R "$REPO" --merge --match-head-commit "$sha" >/dev/null \
+            || fail "GitHub refused the merge (see the message above)."
+        for _ in $(seq 1 15); do
+            [ "$(gh pr view "$PR" -R "$REPO" --json state -q .state)" = MERGED ] && break
+            sleep 2
+        done
+        say "Merged PR #$PR."
+    fi
+fi
+
+# --- 2. Update this checkout -------------------------------------------------
+before="$(git rev-parse HEAD)"
+git fetch -q origin main
+[ -z "$(git log --oneline origin/main..HEAD)" ] \
+    || fail "your local main has commits that aren't on GitHub (git log origin/main..main), so it can't simply be updated."
+# An untracked file that main now tracks with the same content (for example a
+# copy of this script made before it was committed) would block the update.
+git diff --name-only --diff-filter=A HEAD origin/main | while IFS= read -r file; do
+    if [ -f "$file" ] && ! git ls-files --error-unmatch "$file" >/dev/null 2>&1 \
+        && git show "origin/main:$file" | cmp -s - "$file"; then
+        rm -f "$file"
+    fi
+done
+git merge --ff-only -q origin/main || fail "git couldn't update this checkout (see its message above)."
+after="$(git rev-parse HEAD)"
+changed="$(git diff --name-only "$before" "$after")"
+if [ "$before" = "$after" ]; then
+    say "Already at the latest main: $(git log --oneline -1)"
+else
+    say "Updated to $(git log --oneline -1) ($(grep -c . <<< "$changed") files changed)."
+fi
+
+if grep -qE '(^|/)yarn\.lock$' <<< "$changed"; then
+    say "Dependencies changed, so they need installing before the build."
+    confirm "Run yarn install now?" || fail "run 'yarn install', then this script again (without the PR number)."
+    yarn install
+fi
+
+# --- 3. Rebuild --------------------------------------------------------------
+watcher_pids () {  # this checkout's yarn-watch processes (cross-env and its webpack child)
+    local pid cwd
+    for pid in $(pgrep -f 'cross-env .*webpack --progress --color --watch' || true); do
+        cwd="$(lsof -a -d cwd -p "$pid" -Fn 2>/dev/null | sed -n 's/^n//p')"
+        [ "$cwd" = "$ROOT" ] || continue
+        pgrep -P "$pid" || true
+        echo "$pid"
+    done
+}
+
+running="$(watcher_pids)"
+if [ "$before" = "$after" ] && [ -n "$running" ] && [ "$CLEAN" = 0 ]; then
+    say "Nothing new to build: the running watcher already has this code."
+    echo "If the app still looks old, run this script with --clean."
+    exit 0
+fi
+
+if [ -n "$running" ]; then
+    say "Stopping the running build watcher..."
+    # shellcheck disable=SC2086
+    kill $running 2>/dev/null || true
+    for _ in $(seq 1 15); do
+        [ -z "$(watcher_pids)" ] && break
+        sleep 1
+    done
+    left="$(watcher_pids)"
+    # shellcheck disable=SC2086
+    [ -z "$left" ] || kill -9 $left 2>/dev/null || true
+fi
+
+# Clear the build cache of each package that changed. A changed folder without
+# its own cache (a shared library such as tlink-license-client) or a changed
+# build config means everything gets rebuilt from scratch.
+caches="$(ls -d tlink-*/node_modules/.webpack-cache 2>/dev/null || true)"
+if [ "$CLEAN" = 0 ] && grep -qE '^(webpack[^/]*\.mjs|tsconfig[^/]*\.json|app/webpack)' <<< "$changed"; then
+    CLEAN=1
+fi
+if [ "$CLEAN" = 0 ]; then
+    for dir in $(grep -oE '^tlink-[^/]+' <<< "$changed" | sort -u); do
+        if [ -d "$dir/node_modules/.webpack-cache" ]; then
+            rm -rf "$dir/node_modules/.webpack-cache"
+        elif [ -d "$dir/src" ]; then
+            CLEAN=1
+        fi
+    done
+fi
+if [ "$CLEAN" = 1 ] && [ -n "$caches" ]; then
+    say "Clearing every plugin's build cache (the first build takes longer)."
+    # shellcheck disable=SC2086
+    rm -rf $caches
+fi
+
+say "Rebuilding (usually about a minute)..."
+: > "$LOG"
+# Own session (setsid), so closing this terminal or pressing Ctrl-C doesn't stop it.
+perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV or die "exec: $!"' yarn watch > "$LOG" 2>&1 < /dev/null &
+watch_pid=$!
+started=$SECONDS
+while :; do
+    sleep 3
+    if [ "$(grep -acE 'ERROR in|compiled with .*[0-9]+ error' "$LOG" || true)" -gt 0 ]; then
+        grep -aE -A4 'ERROR in' "$LOG" | head -40 || true
+        fail "the build has errors (full log: $LOG).
+The watcher is still running and rebuilds as soon as the code is fixed."
+    fi
+    configs="$(grep -ac 'Using config' "$LOG" || true)"
+    built="$(grep -ac 'compiled' "$LOG" || true)"
+    [ "$configs" -gt 0 ] && [ "$built" -ge "$configs" ] && break
+    kill -0 "$watch_pid" 2>/dev/null || { tail -20 "$LOG"; fail "the watcher stopped unexpectedly (full log: $LOG)."; }
+    [ $((SECONDS - started)) -lt 900 ] || fail "the build is taking over 15 minutes; check $LOG."
+done
+
+say "Done: all $configs builds are up to date at $(git log --oneline -1)."
+echo
+echo "    Restart the app now (quit it fully, then start it again) to see the changes."
+echo
+echo "The watcher keeps running in the background and rebuilds whenever the code changes."
+echo "Log: $LOG    Stop it: pkill -f 'cross-env .*webpack --progress --color --watch'"

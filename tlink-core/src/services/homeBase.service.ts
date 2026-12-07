@@ -42,10 +42,6 @@ export class HomeBaseService {
         this.platform.openExternal(PROJECT_REPO_URL)
     }
 
-    openDiscord (): void {
-        this.platform.openExternal('https://discord.gg/Vn7BjmzhtF')
-    }
-
     openTranslations (): void {
         this.platform.openExternal('https://translate.tlink.sh/project/tlink')
     }

@@ -232,6 +232,43 @@ export class SettingsTabComponent extends BaseTabComponent {
         this.isShellIntegrationInstalled = await this.platform.isShellIntegrationInstalled()
     }
 
+    /**
+     * Puts the look back to the built-in defaults: the app theme, the dark and
+     * light colour schemes and the terminal font. A config keeps its own copy of
+     * the selected colour scheme, so an install that picked "NexTerm Default
+     * Light" before its colours changed still shows the old ones; this is the
+     * way back. Light/dark mode, custom CSS and saved custom schemes are kept.
+     */
+    async resetAppearance (): Promise<void> {
+        const { response } = await this.platform.showMessageBox({
+            type: 'warning',
+            message: this.translate.instant('Reset the look to its defaults?'),
+            detail: this.translate.instant('This restores the default theme, colour schemes and terminal font. Light/dark mode, custom CSS and your saved colour schemes are kept.'),
+            buttons: [this.translate.instant('Reset'), this.translate.instant('Cancel')],
+            defaultId: 0,
+            cancelId: 1,
+        })
+        if (response !== 0) {
+            return
+        }
+        const defaults = this.config.getDefaults()
+        const { store } = this.config
+        store.appearance.theme = defaults.appearance.theme
+        if (store.terminal && defaults.terminal) {
+            for (const key of ['colorScheme', 'lightColorScheme']) {
+                // As the colour scheme page does: a fresh copy, marked so the
+                // config proxy keeps it even though it equals the default.
+                const scheme = JSON.parse(JSON.stringify(defaults.terminal[key]))
+                scheme.__selected = Date.now()
+                store.terminal[key] = scheme
+            }
+            for (const key of ['font', 'fontSize', 'fontWeight', 'fontWeightBold', 'fallbackFont']) {
+                store.terminal[key] = defaults.terminal[key]
+            }
+        }
+        await this.config.save()
+    }
+
     ngOnDestroy () {
         this.config.save()
     }

@@ -238,6 +238,8 @@ export class ThemeService implements OnDestroy {
     }
 
     private init(): void {
+        // Before the first applyTheme: "auto" may need the OS setting.
+        this.osDarkQuery = window.matchMedia?.('(prefers-color-scheme: dark)') ?? null;
         const savedTheme = this.config.get<string>('theme', 'auto') as ThemeType;
         this.setTheme(savedTheme);
 
@@ -250,7 +252,17 @@ export class ThemeService implements OnDestroy {
                 this.applyTheme('auto');
             }
         });
+
+        // With the app on Auto too, follow the OS switching light/dark.
+        this.osDarkQuery?.addEventListener('change', this.onOsThemeChange);
     }
+
+    private osDarkQuery: MediaQueryList|null = null;
+    private readonly onOsThemeChange = (): void => {
+        if (this.config.get<string>('theme', 'auto') === 'auto') {
+            this.applyTheme('auto');
+        }
+    };
 
     /**
      * 获取当前主题
@@ -638,24 +650,19 @@ ${this.containerSelectors.join(',\n')} {
     /**
      * Get Tlink's current effective theme
      */
+    /**
+     * Light or dark, decided the way the app decides it (tlink-core
+     * ThemesService): appearance.colorSchemeMode, and the OS when that is
+     * "auto". This read appearance.colorScheme, which doesn't exist, so "Auto"
+     * always came out dark and the AI Assistant and Tabby Server settings were
+     * dark cards inside a light app.
+     */
     private getTlinkEffectiveTheme(): 'light' | 'dark' {
-        const appearance = this.tlinkConfig.store?.appearance;
-
-        if (appearance) {
-            if (appearance.colorScheme) {
-                const scheme = appearance.colorScheme.toLowerCase();
-                if (scheme === 'light') return 'light';
-                if (scheme === 'dark') return 'dark';
-            }
-
-            const theme = appearance.theme?.toLowerCase() || '';
-            const darkThemes = ['hype', 'standard', 'dark', 'dracula', 'monokai', 'one-dark'];
-            if (darkThemes.some(t => theme.includes(t))) {
-                return 'dark';
-            }
+        const mode = this.tlinkConfig.store?.appearance?.colorSchemeMode ?? 'auto';
+        if (mode === 'light' || mode === 'dark') {
+            return mode;
         }
-
-        return 'dark';
+        return this.osDarkQuery?.matches === false ? 'light' : 'dark';
     }
 
     /**
@@ -672,6 +679,7 @@ ${this.containerSelectors.join(',\n')} {
             this.styleElement.parentNode.removeChild(this.styleElement);
         }
         this.tlinkSubscription?.unsubscribe();
+        this.osDarkQuery?.removeEventListener('change', this.onOsThemeChange);
         this.currentTheme$.complete();
     }
 }

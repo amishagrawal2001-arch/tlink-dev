@@ -127,7 +127,7 @@ div
                 .color-swatch-wrapper(style='position: relative; width: 20px; height: 20px; flex-shrink: 0;')
                     div(
                         [style.background-color]='rule.color',
-                        style='width: 100%; height: 100%; border-radius: 4px; border: 1px solid rgba(255,255,255,0.15);'
+                        style='width: 100%; height: 100%; border-radius: 4px; border: 1px solid color-mix(in srgb, var(--theme-fg) 25%, transparent);'
                     )
                     input(
                         type='color',
@@ -139,7 +139,7 @@ div
                     type='text',
                     [(ngModel)]='rule.pattern',
                     (ngModelChange)='config.save()',
-                    style='flex: 1; font-family: "SF Mono", monospace; font-size: 11px; padding: 2px 6px; height: 24px; background: rgba(0,0,0,0.15); border: 1px solid rgba(255,255,255,0.08); border-radius: 3px;'
+                    style='flex: 1; font-family: "SF Mono", monospace; font-size: 11px; padding: 2px 6px; height: 24px;'
                 )
                 input.form-control.form-control-sm(
                     type='text',
@@ -147,7 +147,7 @@ div
                     (ngModelChange)='config.save()',
                     [ngbTooltip]='"g = all matches, i = case insensitive, m = multiline"',
                     container='body',
-                    style='width: 32px; font-family: monospace; font-size: 11px; padding: 2px 4px; height: 24px; text-align: center; background: rgba(0,0,0,0.15); border: 1px solid rgba(255,255,255,0.08); border-radius: 3px;'
+                    style='width: 32px; font-family: monospace; font-size: 11px; padding: 2px 4px; height: 24px; text-align: center;'
                 )
                 span(
                     [style.color]='rule.color',
