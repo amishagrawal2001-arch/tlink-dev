@@ -855,6 +855,19 @@
             font-size: 12px;
         }
 
+        // The same chevron as the app's other dropdowns (tlink-core
+        // theme.new.scss) instead of the system pop-up arrow.
+        select.tabby-model-input {
+            appearance: none;
+            background-image:
+                linear-gradient(45deg, transparent 50%, currentColor 50%),
+                linear-gradient(135deg, currentColor 50%, transparent 50%);
+            background-position: calc(100% - 15px) 55%, calc(100% - 10px) 55%;
+            background-size: 5px 5px;
+            background-repeat: no-repeat;
+            padding-right: 2rem;
+        }
+
         .tabby-platform-note {
             margin-bottom: 10px;
             font-size: 12px;
