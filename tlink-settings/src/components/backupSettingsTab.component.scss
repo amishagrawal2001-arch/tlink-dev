@@ -1,9 +1,10 @@
-// Backup settings — compact pass.
-// Was 20px content-box padding + 1rem form/alert margins. Now 12px /
-// 0.625rem, matching the rest of the Settings surface. Pure SCSS, no
-// markup changes.
-.content-box {
-    padding: 12px;
+// Backup settings — compact pass: 0.625rem form/alert margins.
+// No padding of its own (it had 12px, plus .container-fluid's 12px): the
+// settings pane already provides the page gutter, so this page now
+// starts at the same left edge and height as every other settings page.
+.content-box > .container-fluid {
+    padding-left: 0;
+    padding-right: 0;
 }
 
 .list-group-item {
