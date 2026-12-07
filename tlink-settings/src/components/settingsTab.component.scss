@@ -278,26 +278,18 @@ textarea {
     color: #e879a0;
 }
 
-// License form inputs — visible in both light and dark themes
-// Uses currentColor and contrasting background that adapts to any theme
+// License form inputs: a little larger than other fields (they carry leading
+// icons), but the same fill, border and focus as every field (theme.new.scss).
+// Their own 1.5px border used --bs-border-color, which the theme sets to the
+// page colour, so the fields were invisible in both light and dark.
 .license-input-row .form-control,
 .license-key-input {
-    background: var(--bs-tertiary-bg, rgba(128, 128, 128, 0.12)) !important;
-    border: 1.5px solid var(--bs-border-color, rgba(128, 128, 128, 0.3)) !important;
-    color: var(--bs-body-color, currentColor) !important;
     padding: 8px 12px;
-    border-radius: 6px;
     font-size: 14px;
 
     &::placeholder {
         color: var(--bs-secondary-color, rgba(128, 128, 128, 0.6)) !important;
         opacity: 1;
-    }
-
-    &:focus {
-        border-color: #667eea !important;
-        box-shadow: 0 0 0 2px rgba(102, 126, 234, 0.25) !important;
-        outline: none;
     }
 }
 
@@ -728,5 +720,6 @@ textarea {
 
 // Result of the last update check, under "Check for updates".
 .update-status {
+    margin-bottom: 1rem;
     max-width: 320px;
 }
