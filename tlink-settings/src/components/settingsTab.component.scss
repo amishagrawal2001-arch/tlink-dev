@@ -343,26 +343,10 @@ textarea {
         }
     }
 
-    // Form rows in the License panel — minimal padding, no divider.
-    // The previous version had a faint separator between every row
-    // which made the panel feel like a long ledger; the eyebrow caps
-    // already mark section breaks, so per-row dividers were redundant.
-    // Even tighter than the global compact .form-line (which is now 6px)
-    // since License-panel rows are uniformly text + a single control —
-    // they don't need the breathing room that, say, a profile-config
-    // row needs.
-    > .form-line {
-        padding: 4px 0 !important;
-    }
-    > .form-line .header .title {
-        font-weight: 600;
-        font-size: 13.5px;
-    }
-    > .form-line .header .description {
-        font-size: 12px;
-        opacity: 0.7;
-        margin-top: 2px;
-    }
+    // Rows here use the global .form-line style (app/src/global.scss).
+    // An override for License rows used to sit here, but .content-box also
+    // wraps the Application page, so both pages had bolder, smaller row
+    // titles and different descriptions from every other settings page.
 }
 
 // Heartbeat stats — render the inline numbers as chips instead of

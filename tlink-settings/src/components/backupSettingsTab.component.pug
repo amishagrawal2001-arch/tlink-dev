@@ -4,7 +4,7 @@
         p.text-muted {{ 'Automatically backup your configuration and workspaces. Restore from previous backups if needed.' | translate }}
 
         // Settings Section
-        h4 {{ 'Backup Settings' | translate }}
+        h3.mt-4 {{ 'Backup Settings' | translate }}
         .form-group
             .form-check
                 input.form-check-input(
@@ -72,7 +72,7 @@
 
         // Manual Backup Section
         .mb-3.mt-4
-            h4 {{ 'Manual Backup' | translate }}
+            h3 {{ 'Manual Backup' | translate }}
             button.btn.btn-primary.me-2(
                 (click)='createManualBackup()',
                 [disabled]='creatingBackup'
@@ -104,7 +104,7 @@
                     | {{ formatDate(getBackupStats().oldestBackup!) }}
 
         // Backups List
-        h4.mt-4 {{ 'Backups' | translate }}
+        h3.mt-4 {{ 'Backups' | translate }}
         .list-group.mb-3
             .list-group-item(
                 *ngFor='let backup of backups',

@@ -1,3 +1,10 @@
+// The settings pane already provides the page gutter; without this,
+// .container-fluid's own 12px put this page right of every other one.
+.content-box > .container-fluid {
+    padding-left: 0;
+    padding-right: 0;
+}
+
 .list-group-item {
     cursor: pointer;
     transition: background-color 0.2s;

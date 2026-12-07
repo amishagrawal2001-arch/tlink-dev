@@ -42,11 +42,18 @@ a, button {
 // The License panel inside settingsTab.component.scss already has
 // its own tighter `.content-box > .form-line` override at 4px; this
 // matches that density everywhere else.
+//
+// Every row is at least as tall as a title + one-line description row
+// (4 + 21 + 1 + 18 + 4). Without this a row's height followed its
+// control: 29px with no control, 38px with a switch, 43px with a field
+// or button, 48px with a description. Lines on a page were spaced
+// unevenly, depending on which control each row happened to have.
 .form-line {
     display: flex;
     align-items: center;
     padding: 4px 0;
     margin: 0;
+    min-height: 48px;
 
     .header {
         margin-right: auto;
