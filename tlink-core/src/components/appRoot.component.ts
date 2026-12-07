@@ -1036,12 +1036,15 @@ export class AppRootComponent implements OnInit {
         if (sshCmd) {
             this.sshSidebarCommand = sshCmd
         }
-        this.tabbyUrlCommand = all.find(x => x.label.toLowerCase().includes('open tabby url')) ?? null
+        // tlink-ai-assistant's OPEN_SELF_HOSTED_AI_LABEL (it was "Open Tabby URL").
+        // startsWith, not includes: the status dot's tooltip mentions the page too.
+        const isSelfHostedAiOpen = (x: Command) => x.label.toLowerCase().startsWith('open self-hosted ai')
+        this.tabbyUrlCommand = all.find(isSelfHostedAiOpen) ?? null
 
         const buttons = all
             .filter(x => x.locations?.includes(aboveZero ? CommandLocation.RightToolbar : CommandLocation.LeftToolbar))
             .filter(x => !x.label.toLowerCase().includes('toggle ssh connections sidebar'))
-            .filter(x => !x.label.toLowerCase().includes('open tabby url')) // Filter Open Tabby URL from toolbar (only in dock)
+            .filter(x => !isSelfHostedAiOpen(x)) // only in the left dock, not the toolbar
 
         if (!aboveZero) {
             return buttons
@@ -1525,7 +1528,7 @@ export class AppRootComponent implements OnInit {
                 return 'AI Chat'
             case 'tabby-url':
                 // eslint-disable-next-line @typescript-eslint/prefer-nullish-coalescing -- an empty label falls back too
-                return this.tabbyUrlCommand?.label || 'Open Tabby URL'
+                return this.tabbyUrlCommand?.label || 'Open Self-hosted AI'
             case 'share-all-sessions':
                 return this.shareAllSessionsInProgress
                     ? 'Sharing open sessions...'

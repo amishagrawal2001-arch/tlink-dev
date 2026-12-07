@@ -80,7 +80,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
     localStatus: { [key: string]: boolean } = {};
     /** Last Tabby health probe: says why a running Tabby can't be used (token). */
     tabbyHealth: TabbyHealth | null = null;
-    /** Shared Tabby status (TabbyStatusService), shown on the Tabby Server card. */
+    /** Shared Tabby status (TabbyStatusService), shown on the Self-hosted AI card. */
     tabbyServerStatus: TabbyStatus | null = null;
     /**
      * "checked 10s ago". Stored and updated on a timer: computing it from
@@ -88,7 +88,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
      * second passed between the check and its verification pass.
      */
     tabbyCheckedAgo = '';
-    /** Inline edit of the Tabby URL on the Tabby Server card. */
+    /** Inline edit of the Tabby URL on the Self-hosted AI card. */
     editingTabbyUrl = false;
     tabbyUrlDraft = '';
     private checkedAgoTimer?: ReturnType<typeof setInterval>;
@@ -1429,7 +1429,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             : `Tabby URL set to ${value}.`);
     }
 
-    /** Status line on the Tabby Server card: checking, running, locked, or stopped. */
+    /** Status line on the Self-hosted AI card: checking, running, locked, or stopped. */
     tabbyStatusState(): 'checking' | 'running' | 'locked' | 'stopped' {
         const status = this.tabbyServerStatus;
         if (!status?.checked) {

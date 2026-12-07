@@ -54,7 +54,7 @@ const LOG_LINES = 40;
 const WAIT_LIMIT_MS = 30 * 60_000;
 
 /**
- * "Install on a remote server" on the Tabby Server card.
+ * "Install on a remote server" on the Self-hosted AI card.
  *
  * Works through an SSH tab that is already connected, so whatever
  * authentication that session used (password, key, jump host) carries over.

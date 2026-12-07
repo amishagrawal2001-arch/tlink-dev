@@ -127,7 +127,7 @@ import { AiAssistantCLIHandler } from './cli';
 
         // Tlink Integration Providers. The chat itself is AI Chat (tlink-chatgpt),
         // which also owns the AI hotkeys; this plugin keeps the AI settings,
-        // the Tabby Server page and the Tabby status dot.
+        // the Self-hosted AI page (it runs Tabby) and the Tabby status dot.
         { provide: ToolbarButtonProvider, useClass: TabbyToolbarButtonProvider, multi: true },
         { provide: SettingsTabProvider, useClass: AiSettingsTabProvider, multi: true },
         { provide: SettingsTabProvider, useClass: TabbyServerSettingsTabProvider, multi: true },

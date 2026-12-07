@@ -5,19 +5,24 @@ import { LoggerService } from '../../services/core/logger.service';
 import { TabbyStatus, TabbyStatusService } from '../../services/core/tabby-status.service';
 
 /**
- * Two toolbar buttons: "Open Tabby URL" (shown in the left dock), and a
+ * Two toolbar buttons: "Open Self-hosted AI" (shown in the left dock), and a
  * status dot (green running, amber running but needs/rejects the API token,
  * red stopped, grey checking) in the bottom-right toolbar.
  *
- * The dot follows TabbyStatusService, the same status the Tabby Server
+ * The dot follows TabbyStatusService, the same status the Self-hosted AI
  * settings card shows. The toolbar builds its buttons once, so this keeps
  * one button object and updates its title and icon in place (core's
  * Command.fromToolbarButton reads them live).
  *
  * Clicking the dot opens Tabby's web page while Tabby answers, which is also
- * where its API token is; while it's stopped, it opens the Tabby Server
+ * where its API token is; while it's stopped, it opens the Self-hosted AI
  * settings, where Start is.
+ *
+ * tlink-core's AppRootComponent finds the open button by its label
+ * (OPEN_SELF_HOSTED_AI_LABEL): change both together.
  */
+export const OPEN_SELF_HOSTED_AI_LABEL = 'Open Self-hosted AI';
+
 @Injectable()
 export class TabbyToolbarButtonProvider extends ToolbarButtonProvider {
     private status: TabbyStatus;
@@ -39,8 +44,8 @@ export class TabbyToolbarButtonProvider extends ToolbarButtonProvider {
                 <path d="M13.5 3.5a.5.5 0 0 1 .5.5v8A2.5 2.5 0 0 1 11.5 14h-8A2.5 2.5 0 0 1 1 11.5v-8A2.5 2.5 0 0 1 3.5 1h3a.5.5 0 0 1 0 1h-3A1.5 1.5 0 0 0 2 3.5v8A1.5 1.5 0 0 0 3.5 13h8a1.5 1.5 0 0 0 1.5-1.5v-8a.5.5 0 0 1 .5-.5z"/>
             </svg>`,
             weight: 1,
-            title: 'Open Tabby URL',
-            touchBarTitle: 'Tabby',
+            title: OPEN_SELF_HOSTED_AI_LABEL,
+            touchBarTitle: 'Self-hosted AI',
             click: () => {
                 this.openTabbyUrl();
             },
@@ -49,7 +54,7 @@ export class TabbyToolbarButtonProvider extends ToolbarButtonProvider {
             icon: this.getStatusIconSvg(),
             weight: 12,
             title: this.getStatusTitle(),
-            touchBarTitle: 'Tabby',
+            touchBarTitle: 'Self-hosted AI',
             click: () => {
                 this.onStatusClick();
             },
@@ -94,21 +99,21 @@ export class TabbyToolbarButtonProvider extends ToolbarButtonProvider {
 
     private getStatusTitle(): string {
         if (!this.status.checked) {
-            return 'Tabby server status: checking... (click for Tabby Server settings)';
+            return 'Self-hosted AI: checking... (click for Self-hosted AI settings)';
         }
-        // Keep "AI Assistant", "SSH" and "Open Tabby URL" out of this text:
-        // the toolbar finds and filters its commands by those label words.
+        // Keep "AI Assistant", "SSH" and "Open Self-hosted AI" out of this
+        // text: the toolbar finds and filters its commands by those labels.
         const open = ` (click to open ${this.status.root || 'the Tabby page'})`;
         if (this.locked) {
             return this.status.health.state === 'token-rejected'
-                ? `Tabby server status: running, API token rejected (update it under Settings → Providers → Tabby)${open}`
-                : `Tabby server status: running, needs an API token (copy it from the Tabby page)${open}`;
+                ? `Self-hosted AI: running, API token rejected (update it under Settings → Providers → Tabby)${open}`
+                : `Self-hosted AI: running, needs an API token (copy it from the Tabby page)${open}`;
         }
         if (this.status.running) {
             const chatModel = this.status.health.chatModel;
-            return `Tabby server status: running${chatModel ? `, chat model ${chatModel}` : ''}${open}`;
+            return `Self-hosted AI: running${chatModel ? `, chat model ${chatModel}` : ''}${open}`;
         }
-        return 'Tabby server status: stopped (click for Tabby Server settings)';
+        return 'Self-hosted AI: stopped (click for Self-hosted AI settings)';
     }
 
     private getStatusDotColor(): string {
@@ -147,7 +152,7 @@ export class TabbyToolbarButtonProvider extends ToolbarButtonProvider {
         });
     }
 
-    /** Settings → Tabby Server (reuses an open Settings tab). */
+    /** Settings → Self-hosted AI (reuses an open Settings tab). */
     private openTabbyServerSettings(): void {
         try {
             const nodeRequire = (window as any).nodeRequire;
@@ -170,7 +175,7 @@ export class TabbyToolbarButtonProvider extends ToolbarButtonProvider {
             }
             this.app.openNewTabRaw({ type: SettingsTabComponent, inputs: { activeTab: 'tabby-server' } });
         } catch (error) {
-            this.logger.error('Failed to open Tabby Server settings from toolbar', error);
+            this.logger.error('Failed to open Self-hosted AI settings from toolbar', error);
         }
     }
 
@@ -188,7 +193,7 @@ export class TabbyToolbarButtonProvider extends ToolbarButtonProvider {
 
             window.open(url, '_blank', 'noopener');
         } catch (error) {
-            this.logger.error('Failed to open Tabby URL from toolbar', error);
+            this.logger.error('Failed to open the Tabby web page from toolbar', error);
         }
     }
 

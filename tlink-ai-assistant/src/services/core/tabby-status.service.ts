@@ -16,7 +16,7 @@ export interface TabbyStatus {
 
 /**
  * One place that knows whether Tabby is running, shared by the toolbar dot
- * and the Tabby Server settings card, so both change together.
+ * and the Self-hosted AI settings card, so both change together.
  *
  * Polls every 30 s while Tabby runs and backs off (30 s → 5 min) while it
  * doesn't, so a machine without Tabby isn't probed constantly. After a
