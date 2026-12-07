@@ -6,7 +6,9 @@ import { TabbyServerSettingsTabComponent } from '../../components/settings/tabby
 export class TabbyServerSettingsTabProvider extends SettingsTabProvider {
     id = 'tabby-server';
     icon = 'fa fa-wrench';
-    title = 'Tabby Server';
+    // The page runs Tabby (TabbyML), but is named for what it is, not the
+    // software. The id stays: saved settings and links open the page by it.
+    title = 'Self-hosted AI';
 
     getComponentType(): any {
         return TabbyServerSettingsTabComponent;

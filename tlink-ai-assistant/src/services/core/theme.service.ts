@@ -654,7 +654,7 @@ ${this.containerSelectors.join(',\n')} {
      * Light or dark, decided the way the app decides it (tlink-core
      * ThemesService): appearance.colorSchemeMode, and the OS when that is
      * "auto". This read appearance.colorScheme, which doesn't exist, so "Auto"
-     * always came out dark and the AI Assistant and Tabby Server settings were
+     * always came out dark and the AI Assistant and Self-hosted AI settings were
      * dark cards inside a light app.
      */
     private getTlinkEffectiveTheme(): 'light' | 'dark' {
