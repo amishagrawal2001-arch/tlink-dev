@@ -99,6 +99,14 @@
                             .description(translate) Show the Welcome tab when the app starts
                         toggle([(ngModel)]='config.store.enableWelcomeTab', (ngModelChange)='saveConfiguration()')
 
+                    .form-line
+                        .header
+                            .title(translate) Default look
+                            .description(translate) Restore the default theme, colour schemes and terminal font
+                        button.btn.btn-secondary((click)='resetAppearance()')
+                            i.fas.fa-undo
+                            span(translate) Reset to default
+
                     .form-line(*ngIf='platform.isShellIntegrationSupported()')
                         .header
                             .title(translate) Shell integration
