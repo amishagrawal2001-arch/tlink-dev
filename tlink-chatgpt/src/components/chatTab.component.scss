@@ -43,6 +43,10 @@
 
 :host-context(.has-side-panel-tabs) {
     --chat-side-tabs-offset: 34px;
+    // How far short of the window's edge the collapsed settings drawer stops,
+    // so its handle stays clear of the side-panel tabs (tlink-core's
+    // .right-dock, var(--right-dock-width) wide, drawn above the drawer).
+    --chat-collapsed-inset: var(--right-dock-width, 46px);
     --chat-separator-right-offset: calc(var(--chat-separator-inset) + var(--chat-side-tabs-offset));
 
     .chat-header {
@@ -419,10 +423,12 @@ svg[width='14'] { width: 14px; height: 14px; flex-shrink: 0; }
     animation: chat-settings-slide-in 0.18s ease-out;
     transition: transform 0.22s ease;
 
-    // Collapsed state: slide the drawer to the right by its full width,
-    // leaving only the handle visible against the viewport edge.
+    // Collapsed state: slide the drawer out to the right, leaving only the
+    // handle showing. With side-panel tabs it stops short by their column's
+    // width (--chat-collapsed-inset): that column sits above the drawer at
+    // the window's right edge and hid the handle, so it couldn't be expanded.
     &.is-collapsed {
-        transform: translateX(100%);
+        transform: translateX(calc(100% - var(--chat-collapsed-inset, 0px)));
     }
 
     // Collapse handle: a 22px tab that pokes out of the drawer's left
