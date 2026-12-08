@@ -7,7 +7,11 @@
  *  - register (the first account becomes the admin) and tokenAuth return a
  *    short-lived access token for the GraphQL API;
  *  - me { authToken } with that access token is the API token every other
- *    request (/v1/…) needs, the one the web page shows on its home page.
+ *    request (/v1/…) needs, the one the web page shows on its home page;
+ *  - resetUserAuthToken replaces that API token (the old one stops working).
+ * The GraphQL API also takes the API token itself as a session, which is
+ * enough to read the account's email, but not to replace the token: once it
+ * is replaced, the old one can't read the new one, so that takes a sign-in.
  */
 
 import { tabbyRootUrl } from './tabby-health.utils';
@@ -37,6 +41,8 @@ const TOKEN_AUTH = 'mutation SignIn($email: String!, $password: String!) { token
 const REGISTER = 'mutation Register($name: String!, $email: String!, $password1: String!, $password2: String!) '
     + '{ register(name: $name, email: $email, password1: $password1, password2: $password2) { accessToken } }';
 const API_TOKEN = 'query { me { authToken } }';
+const ACCOUNT_EMAIL = 'query { me { email } }';
+const RESET_TOKEN = 'mutation { resetUserAuthToken }';
 
 /**
  * The message to show for a GraphQL error reply: the field-level ones when
@@ -124,6 +130,34 @@ export async function signInToTabby(post: TabbyPost, base: string, email: string
     const data = await tabbyGraphql<{ tokenAuth?: { accessToken?: unknown } }>(
         post, base, TOKEN_AUTH, { email: email.trim(), password });
     return apiTokenFor(post, base, data.tokenAuth?.accessToken);
+}
+
+/**
+ * Sign in, replace the account's API token, and resolve with the new one.
+ * The old token stops working everywhere it is used (editor extensions too).
+ */
+export async function replaceTabbyToken(post: TabbyPost, base: string, email: string, password: string): Promise<string> {
+    const data = await tabbyGraphql<{ tokenAuth?: { accessToken?: unknown } }>(
+        post, base, TOKEN_AUTH, { email: email.trim(), password });
+    const accessToken = data.tokenAuth?.accessToken;
+    if (typeof accessToken !== 'string' || !accessToken) {
+        throw new TabbyAuthError('The AI server accepted the sign-in but returned no session.');
+    }
+    const reset = await tabbyGraphql<{ resetUserAuthToken?: unknown }>(post, base, RESET_TOKEN, undefined, accessToken);
+    if (reset.resetUserAuthToken !== true) {
+        throw new TabbyAuthError('The AI server did not replace the API token.');
+    }
+    return apiTokenFor(post, base, accessToken);
+}
+
+/** The email of the account an API token belongs to, or '' when the server doesn't say. Never throws. */
+export async function getTabbyAccountEmail(post: TabbyPost, base: string, apiToken: string): Promise<string> {
+    try {
+        const data = await tabbyGraphql<{ me?: { email?: unknown } }>(post, base, ACCOUNT_EMAIL, undefined, apiToken);
+        return typeof data.me?.email === 'string' ? data.me.email : '';
+    } catch {
+        return '';
+    }
 }
 
 /** Problems to fix before sending a new account, or '' when it can be sent. */

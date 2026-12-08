@@ -134,50 +134,65 @@
                     <div class="tabby-signed-in" *ngIf="tabbySignedInText() as signedInText">
                         <i class="fa" [ngClass]="tabbyHasToken() ? 'fa-check-circle' : 'fa-info-circle'"></i>
                         <span>{{ signedInText }}</span>
-                        <button type="button" class="btn btn-sm btn-link" (click)="openTabbySignIn()">
-                            {{ tabbyHasToken() ? 'Sign in again' : 'Create account' }}
-                        </button>
+                        <span class="tsi-links">
+                            <ng-container *ngIf="tabbyHasToken()">
+                                <button type="button" class="btn btn-sm btn-link" (click)="copyTabbyToken()"
+                                        title="Copy the API token, for a code editor extension or anything else that uses this server">Copy token</button>
+                                <button type="button" class="btn btn-sm btn-link" (click)="openTabbyNewToken()"
+                                        title="Replace the API token; the current one stops working everywhere">New token</button>
+                            </ng-container>
+                            <button type="button" class="btn btn-sm btn-link" (click)="openTabbySignIn()">
+                                {{ tabbyHasToken() ? 'Sign in again' : 'Create account' }}
+                            </button>
+                        </span>
                     </div>
                     <form class="tabby-sign-in" *ngIf="showTabbySignInForm()" (ngSubmit)="submitTabbySignIn()" autocomplete="off">
                         <div class="tsi-title">
-                            <i class="fa fa-key"></i>
-                            {{ tabbySignInMode === 'create' ? 'Create the server\'s account' : 'Sign in to the server' }}
+                            <i class="fa" [ngClass]="tabbyFormMode() === 'replace' ? 'fa-refresh' : 'fa-key'"></i>
+                            {{ tabbyFormMode() === 'create' ? 'Create the server\'s account'
+                                : (tabbyFormMode() === 'replace' ? 'Replace the API token' : 'Sign in to the server') }}
                         </div>
                         <div class="tsi-desc" *ngIf="tabbySsoOnly">
                             This server allows only single sign-on, which can't be done from here. Paste its API token under
                             AI Assistant → Providers → Self-hosted AI instead.
                         </div>
                         <ng-container *ngIf="!tabbySsoOnly">
-                            <div class="tsi-desc" *ngIf="tabbySignInMode === 'create'">
+                            <div class="tsi-desc" *ngIf="tabbyFormMode() === 'create'">
                                 The server has no account yet. The first account becomes its admin. The email is only the account's
                                 name: no mail is sent.
                             </div>
-                            <div class="tsi-desc" *ngIf="tabbySignInMode === 'sign-in'">
+                            <div class="tsi-desc" *ngIf="tabbyFormMode() === 'sign-in'">
                                 Use your account on <code>{{ tabbyServerStatus?.root }}</code>. The server's API token is saved for
                                 AI Assistant and AI Chat; your password is not saved.
                             </div>
+                            <div class="tsi-desc" *ngIf="tabbyFormMode() === 'replace'">
+                                The current token stops working everywhere it is used, code editor extensions included. AI Assistant
+                                and AI Chat get the new one. Enter your password to confirm.
+                            </div>
                             <div class="tsi-fields">
-                                <input *ngIf="tabbySignInMode === 'create'" type="text" name="tabbySignInName"
+                                <input *ngIf="tabbyFormMode() === 'create'" type="text" name="tabbySignInName"
                                        class="form-control form-control-sm" placeholder="Name"
                                        [(ngModel)]="tabbySignInName" autocomplete="off" [disabled]="tabbySignInBusy">
                                 <input type="email" name="tabbySignInEmail" class="form-control form-control-sm" placeholder="Email"
                                        [(ngModel)]="tabbySignInEmail" autocomplete="username" [disabled]="tabbySignInBusy">
                                 <input type="password" name="tabbySignInPassword" class="form-control form-control-sm" placeholder="Password"
                                        [(ngModel)]="tabbySignInPassword" [disabled]="tabbySignInBusy"
-                                       [attr.autocomplete]="tabbySignInMode === 'create' ? 'new-password' : 'current-password'">
-                                <input *ngIf="tabbySignInMode === 'create'" type="password" name="tabbySignInConfirm"
+                                       [attr.autocomplete]="tabbyFormMode() === 'create' ? 'new-password' : 'current-password'">
+                                <input *ngIf="tabbyFormMode() === 'create'" type="password" name="tabbySignInConfirm"
                                        class="form-control form-control-sm" placeholder="Confirm password"
                                        [(ngModel)]="tabbySignInConfirm" autocomplete="new-password" [disabled]="tabbySignInBusy">
                             </div>
-                            <div class="tsi-hint" *ngIf="tabbySignInMode === 'create'">{{ tabbyPasswordRule }}</div>
+                            <div class="tsi-hint" *ngIf="tabbyFormMode() === 'create'">{{ tabbyPasswordRule }}</div>
                         </ng-container>
                         <div class="tsi-error" *ngIf="tabbySignInError" role="alert">
                             <i class="fa fa-exclamation-circle"></i> {{ tabbySignInError }}
                         </div>
                         <div class="tsi-actions">
                             <button *ngIf="!tabbySsoOnly" type="submit" class="installer-action-btn" [disabled]="tabbySignInBusy">
-                                <i class="fa" [ngClass]="tabbySignInBusy ? 'fa-spinner fa-spin' : (tabbySignInMode === 'create' ? 'fa-user-plus' : 'fa-sign-in')"></i>
-                                {{ tabbySignInBusy ? 'Signing in…' : (tabbySignInMode === 'create' ? 'Create account and sign in' : 'Sign in') }}
+                                <i class="fa" [ngClass]="tabbySignInBusy ? 'fa-spinner fa-spin'
+                                    : (tabbyFormMode() === 'create' ? 'fa-user-plus' : (tabbyFormMode() === 'replace' ? 'fa-refresh' : 'fa-sign-in'))"></i>
+                                {{ tabbySignInBusy ? (tabbyFormMode() === 'replace' ? 'Replacing…' : 'Signing in…')
+                                    : (tabbyFormMode() === 'create' ? 'Create account and sign in' : (tabbyFormMode() === 'replace' ? 'Replace token' : 'Sign in')) }}
                             </button>
                             <button *ngIf="tabbySignInOpen" type="button" class="btn btn-sm btn-link" (click)="cancelTabbySignIn()"
                                     [disabled]="tabbySignInBusy">Cancel</button>

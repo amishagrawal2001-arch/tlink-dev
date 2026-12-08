@@ -1,7 +1,9 @@
 import {
     checkTabbyNewAccount,
     createTabbyAccount,
+    getTabbyAccountEmail,
     getTabbyServerInfo,
+    replaceTabbyToken,
     signInToTabby,
     TabbyAuthError,
     TabbyPost,
@@ -130,6 +132,51 @@ describe('createTabbyAccount', () => {
         expect(sent[0].query).toContain('register');
         expect(sent[0].variables).toEqual({ name: 'Test User', email: 'user@example.test', password1: password, password2: password });
         expect(sent[1].authorization).toBe(`Bearer ${accessToken}`);
+    });
+});
+
+describe('replaceTabbyToken', () => {
+    const newToken = ['auth', 'new', 'value'].join('_');
+
+    it('signs in, replaces the token with that session, then reads the new one', async () => {
+        const { post, sent } = fakeServer([
+            { body: { data: { tokenAuth: { accessToken } } } },
+            { body: { data: { resetUserAuthToken: true } } },
+            { body: { data: { me: { authToken: newToken } } } },
+        ]);
+        await expect(replaceTabbyToken(post, 'http://localhost:8080/v1', 'user@example.test', password)).resolves.toBe(newToken);
+        expect(sent.map(request => request.url)).toEqual(Array(3).fill('http://localhost:8080/graphql'));
+        expect(sent[0].query).toContain('tokenAuth');
+        expect(sent[1].query).toContain('resetUserAuthToken');
+        expect(sent[1].authorization).toBe(`Bearer ${accessToken}`);
+        expect(sent[2].authorization).toBe(`Bearer ${accessToken}`);
+    });
+
+    it('stops at a wrong password, before touching the token', async () => {
+        const { post, sent } = fakeServer([{ body: { data: null, errors: [{ message: 'Invalid email address or password' }] } }]);
+        await expect(replaceTabbyToken(post, 'http://localhost:8080', 'user@example.test', password)).rejects.toThrow('Invalid email address or password');
+        expect(sent).toHaveLength(1);
+    });
+
+    it('fails clearly when the server does not replace it', async () => {
+        const { post } = fakeServer([
+            { body: { data: { tokenAuth: { accessToken } } } },
+            { body: { data: { resetUserAuthToken: false } } },
+        ]);
+        await expect(replaceTabbyToken(post, 'http://localhost:8080', 'user@example.test', password)).rejects.toThrow('did not replace');
+    });
+});
+
+describe('getTabbyAccountEmail', () => {
+    it("reads the account's email with the API token", async () => {
+        const { post, sent } = fakeServer([{ body: { data: { me: { email: 'user@example.test' } } } }]);
+        await expect(getTabbyAccountEmail(post, 'http://localhost:8080', apiToken)).resolves.toBe('user@example.test');
+        expect(sent[0].authorization).toBe(`Bearer ${apiToken}`);
+    });
+
+    it('is empty when the server refuses or does not answer', async () => {
+        await expect(getTabbyAccountEmail(fakeServer([{ body: { data: null, errors: [{ message: "You're not logged in" }] } }]).post, 'http://localhost:8080', apiToken)).resolves.toBe('');
+        await expect(getTabbyAccountEmail(fakeServer([new TypeError('fetch failed')]).post, 'http://localhost:8080', apiToken)).resolves.toBe('');
     });
 });
 
