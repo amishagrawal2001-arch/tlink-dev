@@ -765,6 +765,12 @@ svg[width='14'] { width: 14px; height: 14px; flex-shrink: 0; }
         opacity: 1;
     }
 
+    .mcp-login-warning {
+        font-size: 12px;
+        color: var(--theme-warning, #b35c00);
+        overflow-wrap: anywhere;
+    }
+
     .mcp-chips {
         display: flex;
         flex-wrap: wrap;
@@ -2551,6 +2557,47 @@ svg[width='14'] { width: 14px; height: 14px; flex-shrink: 0; }
                 &::before {
                     content: '— ';
                 }
+            }
+        }
+
+        // A device refused an MCP server's login: stands out from the
+        // muted trail, since the user has something to do.
+        .mcp-login-hint {
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+            margin: 2px 0 8px;
+            padding: 8px 10px;
+            border: 1px solid var(--chat-border);
+            border-left: 3px solid var(--theme-warning, #b35c00);
+            border-radius: 6px;
+            font-size: 12px;
+            min-width: 0;
+
+            .mcp-login-hint-title {
+                font-weight: 600;
+            }
+
+            .mcp-login-hint-text {
+                overflow-wrap: anywhere;
+            }
+
+            .mcp-login-hint-commands {
+                margin: 0;
+                padding: 6px 8px;
+                border-radius: 4px;
+                border: 1px solid var(--chat-border);
+                font-family: var(--chat-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+                font-size: 11px;
+                white-space: pre-wrap;
+                overflow-wrap: anywhere;
+                user-select: text;
+            }
+
+            .mcp-login-hint-actions {
+                display: flex;
+                flex-wrap: wrap;
+                gap: 6px;
             }
         }
 

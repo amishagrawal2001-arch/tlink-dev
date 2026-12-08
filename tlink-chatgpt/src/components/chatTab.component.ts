@@ -24,7 +24,7 @@ import { isSafeChatLinkHref, renderChatMarkdown } from '../utils/markdown.utils'
 import { canAutoRunCommand, checkCommandSafety as checkCommandSafetyForPrefixes, cleanModelCommand, CommandSafetyVerdict, intersectAllowlists, matchesAllowedPrefix, RISK_ORDER } from '../utils/commandSafety'
 import { parseWholeReplyToolCall } from '../utils/inlineToolCall'
 import { interpretRawCompletion } from '../utils/rawCompletion'
-import { adaptCommandForPrompt, currentPromptLine, FULL_SCREEN_NOT_SENT, showsFullScreenProgram } from '../utils/terminalMode'
+import { adaptCommandForPrompt, currentPromptLine, FULL_SCREEN_NOT_SENT, isShellPrompt, showsFullScreenProgram } from '../utils/terminalMode'
 import { describeTerminal, matchTerminalTarget } from '../utils/terminalTargetMatch'
 import { INSECURE_KEY_TRANSPORT_MESSAGE, requestSendsKeyInsecurely } from '../utils/keyTransport'
 import { extractSuggestedCommandLines } from '../utils/suggestedCommands'
@@ -37,6 +37,7 @@ import { buildTerminalAskPrompt, extractLastCommand, readTerminalTail, TerminalA
 import { McpServerStatus, McpService } from '../mcp/mcp.service'
 import { formatKeyValueLines, importMcpServersJson, isMcpServerSetUp, parseKeyValueLines } from '../mcp/config'
 import { formatMcpResult, isMcpToolName } from '../mcp/tools'
+import { buildMcpLoginHint, findMcpLoginFailures, isJunosMcpServer, junosTypedLines, readJunosDeviceLogin } from '../mcp/loginHints'
 import { McpServerConfig, McpTool } from '../mcp/types'
 import { ConversationMeta, ConversationSnapshot, ConversationStore, deferredSwitchAction, deviceConversationKey, GENERAL_DEVICE_KEY, mergeConversationMessages, messageIds } from '../utils/conversationStore'
 import { BatchCommandResult, BatchCommandStatus, buildBatchAnalysisPrompt, cleanCapturedOutput, commandFinished } from '../utils/runAll'
@@ -104,7 +105,9 @@ import { incompleteToolCalls, openAiStopNotice } from '../providers/agentStops'
 import {
     AGENT_PLAN_MAX_STEPS,
     AgentRunStatus,
+    addTrailHint,
     AgentTrail,
+    AgentTrailHint,
     AgentTrailStep,
     describeAgentToolCall,
     describeRunOutcome,
@@ -293,6 +296,8 @@ interface AgentToolExecutionResult {
     data?: unknown
     terminate?: boolean
     summary?: string
+    /** Shown under the answer; not sent to the model (see runAgentToolCalls). */
+    trailHints?: AgentTrailHint[]
 }
 
 type DeviceVendor = 'juniper' | 'cisco' | 'arista'
@@ -4403,6 +4408,12 @@ export class ChatTabComponent extends BaseTabComponent {
             if (step) {
                 step.status = result.ok ? 'done' : 'failed'
                 step.detail = stepDetail(result.message)
+            }
+            const { trailHints, ...forModel } = result
+            for (const hint of trailHints ?? []) {
+                addTrailHint(progress.trail, hint)
+            }
+            if (step || trailHints?.length) {
                 progress.onTrail?.(progress.trail)
             }
             if (result.terminate) {
@@ -4416,7 +4427,7 @@ export class ChatTabComponent extends BaseTabComponent {
             // an id like "k3j9x2ab" would otherwise be masked as a host.
             outcomes.push({
                 id: String(toolCall?.id || generateId()),
-                content: this.serializeAgentToolResult(redactor ? mapStringsDeep(result, redactor, AGENT_RESULT_ID_KEYS) : result),
+                content: this.serializeAgentToolResult(redactor ? mapStringsDeep(forModel, redactor, AGENT_RESULT_ID_KEYS) : forModel),
                 isError: !result.ok,
             })
         }
@@ -4712,14 +4723,53 @@ export class ChatTabComponent extends BaseTabComponent {
             const result = await this.mcp.callTool(server.id, { tool: tool.name, args, shouldCancel: () => this.isAgentRunCancelled() })
             const output = formatMcpResult(result)
             const firstLine = output.split('\n').find(line => line.trim())?.trim() ?? ''
+            const login = this.mcpLoginHints(server, output, !!result.isError, args)
+            // One device, and it refused the login: the call failed, whatever the server's flag says.
+            const refused = login.hints.length === 1 && !Array.isArray(args.router_names)
             return {
-                ok: !result.isError,
-                message: result.isError ? `The tool reported an error: ${trimMiddle(firstLine, 300)}` : trimMiddle(firstLine || 'Done.', 300),
-                data: { server: server.name, tool: tool.name, output: trimMiddle(output, AGENT_TOOL_RESULT_MAX_CHARS - 1500) },
+                ok: !result.isError && !refused,
+                message: refused
+                    ? `${login.hints[0].device} refused the MCP server's login.`
+                    : login.hints.length
+                        ? `Login refused on ${login.hints.map(hint => hint.device).join(', ')}; see the output for the rest.`
+                        : result.isError ? `The tool reported an error: ${trimMiddle(firstLine, 300)}` : trimMiddle(firstLine || 'Done.', 300),
+                data: {
+                    server: server.name,
+                    tool: tool.name,
+                    output: trimMiddle(output, AGENT_TOOL_RESULT_MAX_CHARS - 1500),
+                    ...login.notes.length ? { note: login.notes.join(' ') } : {},
+                },
+                ...login.hints.length ? { trailHints: login.hints } : {},
             }
         } catch (error) {
             return { ok: false, message: `The MCP call failed: ${error instanceof Error ? error.message : String(error)}` }
         }
+    }
+
+    /**
+     * A device refused the MCP server's own login: a card under the answer
+     * says what to fix (with the key commands, for Juniper's server), the
+     * model gets a note so it doesn't guess, and Settings → MCP remembers it.
+     */
+    private mcpLoginHints (server: McpServerConfig, output: string, isError: boolean, args: Record<string, any>): { hints: AgentTrailHint[], notes: string[] } {
+        const failures = findMcpLoginFailures(output, isError, args)
+        if (!failures.length) {
+            const device = typeof args.router_name === 'string' ? args.router_name : ''
+            this.mcp.noteLoginSuccess(server.id, device)
+            return { hints: [], notes: [] }
+        }
+        const junos = isJunosMcpServer(server, this.mcp.statusOf(server.id).serverName)
+        const hints: AgentTrailHint[] = []
+        const notes: string[] = []
+        for (const failure of failures) {
+            const login = junos && failure.device ? readJunosDeviceLogin(server.command, failure.device) : null
+            const { hint, modelNote } = buildMcpLoginHint({ server: server.name, failure, junos, login })
+            hints.push(hint)
+            notes.push(modelNote)
+            this.mcp.noteLoginFailure(server.id, hint.device)
+        }
+        this.addActivity('info', `MCP: ${hints.map(hint => hint.device).join(', ')} refused the "${server.name}" server's login`, hints[0].text)
+        return { hints, notes }
     }
 
     private async confirmMcpCall (server: McpServerConfig, tool: McpTool, args: Record<string, any>): Promise<'run' | 'always' | 'cancel'> {
@@ -4790,6 +4840,86 @@ export class ChatTabComponent extends BaseTabComponent {
             default:
                 return server.enabled ? 'Not connected yet: connects when Agent mode first needs it, or use Test.' : 'Off'
         }
+    }
+
+    /** Settings → MCP: the last device that refused this server's own login. */
+    mcpLoginWarning (server: McpServerConfig): string {
+        const failure = this.mcp.lastLoginFailure(server.id)
+        if (!failure) {
+            return ''
+        }
+        const time = failure.at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+        return `Last call: ${failure.device} refused this server's login (${time}). The server logs in with its own credentials, not your terminal's; the chat answer has what to fix.`
+    }
+
+    /** The open terminal tab for a hint's device, by its address or name; a connected one first. */
+    hintTerminal (hint: AgentTrailHint): TerminalTarget | undefined {
+        const names = [hint.host, hint.device].filter((value): value is string => !!value).map(value => value.toLowerCase())
+        const matches = this.terminalTargets.filter(target => {
+            const host = String((target.tab.profile as PartialProfile<Profile> | undefined)?.options?.host ?? '').trim().toLowerCase()
+            return !!host && names.includes(host)
+        })
+        return matches.find(target => target.tab.session?.open) ?? matches[0]
+    }
+
+    copyHintCommands (hint: AgentTrailHint): void {
+        if (!hint.commands?.length) {
+            return
+        }
+        this.platform.setClipboard({ text: hint.commands.join('\n') })
+        this.notifications.notice('Copied: paste them at the device\'s CLI')
+    }
+
+    /**
+     * Type a hint's fix into the device's terminal, after showing exactly what
+     * will be typed: it changes the device's configuration. At a Junos CLI
+     * prompt the lines go one by one; at the shell (root logs in there) they
+     * go as one `cli -c '…'`.
+     */
+    async typeHintCommands (hint: AgentTrailHint): Promise<void> {
+        const target = this.hintTerminal(hint)
+        const commands = hint.commands ?? []
+        if (!target || !commands.length) {
+            return
+        }
+        const tab = target.tab
+        if (!tab.session?.open) {
+            this.notifications.error(`${target.title || 'The terminal'} is not connected. Reconnect it and try again.`)
+            return
+        }
+        const typed = junosTypedLines(commands, isShellPrompt(this.terminalPromptLine(tab)))
+        const { response } = await this.platform.showMessageBox({
+            type: 'warning',
+            message: `Change ${hint.device}'s configuration?`,
+            detail: [
+                `Terminal: ${this.describeTerminalTab(tab)}`,
+                '',
+                `This adds the "${hint.server}" MCP server's SSH key to the device, so the server can log in. Your existing logins keep working.`,
+                'The terminal should be at the device\'s prompt (not in an editor or a pager).',
+                '',
+                'AI Chat will type:',
+                ...typed,
+            ].join('\n'),
+            buttons: ['Cancel', 'Type them'],
+            defaultId: 0,
+            cancelId: 0,
+        })
+        if (response !== 1) {
+            return
+        }
+        if (!await this.confirmTypingInto(tab, typed.join('\n'))) {
+            this.notifications.notice('Not sent: the terminal is showing a full-screen program.')
+            return
+        }
+        for (const [index, line] of typed.entries()) {
+            if (index) {
+                // Give `configure` time to enter configuration mode before the next line.
+                await new Promise(resolve => setTimeout(resolve, 800))
+            }
+            tab.sendInput(`${line}\r`)
+        }
+        this.addActivity('command', `Added the "${hint.server}" MCP server's key on ${hint.device}`, `Terminal: ${target.title || 'Terminal'}`)
+        this.notifications.notice(`Typed into ${target.title || 'the terminal'}. When the commit finishes, ask again.`)
     }
 
     trackMcpServer (_index: number, server: McpServerConfig): string {

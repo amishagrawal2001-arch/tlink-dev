@@ -222,4 +222,15 @@ describe('resolveLoginPath', () => {
             process.env.SHELL = saved
         }
     }, 10_000)
+
+    it('remembers the last refused login until a later call to that device works', () => {
+        const service = makeService([server({})])
+        expect(service.lastLoginFailure('s1')).toBeUndefined()
+        service.noteLoginFailure('s1', 'r1')
+        expect(service.lastLoginFailure('s1')?.device).toBe('r1')
+        service.noteLoginSuccess('s1', 'r2')
+        expect(service.lastLoginFailure('s1')?.device).toBe('r1')
+        service.noteLoginSuccess('s1', 'r1')
+        expect(service.lastLoginFailure('s1')).toBeUndefined()
+    })
 })

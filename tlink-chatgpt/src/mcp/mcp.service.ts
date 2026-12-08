@@ -287,6 +287,27 @@ export class McpService {
         return client.callTool(call.tool, call.args, { shouldCancel: call.shouldCancel })
     }
 
+    /**
+     * The last device that refused each server's own login, for Settings →
+     * MCP: "Connected" only means the server started. Kept for this session.
+     */
+    private loginFailures = new Map<string, { device: string, at: Date }>()
+
+    noteLoginFailure (serverId: string, device: string): void {
+        this.loginFailures.set(serverId, { device, at: new Date() })
+    }
+
+    /** A later call to the same device worked: its warning goes. */
+    noteLoginSuccess (serverId: string, device: string): void {
+        if (device && this.loginFailures.get(serverId)?.device === device) {
+            this.loginFailures.delete(serverId)
+        }
+    }
+
+    lastLoginFailure (serverId: string): { device: string, at: Date } | undefined {
+        return this.loginFailures.get(serverId)
+    }
+
     /** "Always allow" from the approval prompt: this tool runs without asking from now on. */
     allowAlways (serverId: string, toolName: string): void {
         const server = this.getServers().find(item => item.id === serverId)

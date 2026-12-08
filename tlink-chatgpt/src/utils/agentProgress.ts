@@ -22,10 +22,29 @@ export interface AgentTrailStep {
     detail?: string
 }
 
+/**
+ * Something the user can act on, shown under the answer. Today: an MCP
+ * server whose login a device refused (see mcp/loginHints.ts).
+ */
+export interface AgentTrailHint {
+    kind: 'mcp-login'
+    /** The MCP server's name in Settings → MCP. */
+    server: string
+    device: string
+    text: string
+    /** The device's address, to find its terminal tab. */
+    host?: string
+    /** Device CLI lines that fix it, for Copy / type into its terminal. */
+    commands?: string[]
+}
+
 export interface AgentTrail {
     plan: AgentPlanStep[]
     steps: AgentTrailStep[]
+    hints?: AgentTrailHint[]
 }
+
+export const AGENT_TRAIL_MAX_HINTS = 10
 
 export const AGENT_PLAN_MAX_STEPS = 8
 const PLAN_STEP_MAX_CHARS = 140
@@ -181,6 +200,28 @@ export function summarizeAgentSteps (trail: AgentTrail, running: boolean): strin
 }
 
 /** A persisted trail, validated; steps left "running" (app closed mid-run) count as failed. */
+function normalizeTrailHints (raw: unknown): AgentTrailHint[] {
+    const hints: AgentTrailHint[] = []
+    for (const item of Array.isArray(raw) ? raw : []) {
+        if (hints.length >= AGENT_TRAIL_MAX_HINTS) {
+            break
+        }
+        if (!isRecord(item) || item.kind !== 'mcp-login' || typeof item.server !== 'string' || typeof item.device !== 'string' || typeof item.text !== 'string') {
+            continue
+        }
+        const commands = Array.isArray(item.commands) && item.commands.every(line => typeof line === 'string') ? item.commands as string[] : undefined
+        hints.push({
+            kind: 'mcp-login',
+            server: item.server,
+            device: item.device,
+            text: item.text,
+            ...typeof item.host === 'string' && item.host ? { host: item.host } : {},
+            ...commands?.length ? { commands } : {},
+        })
+    }
+    return hints
+}
+
 export function normalizeAgentTrail (raw: unknown): AgentTrail | undefined {
     if (!isRecord(raw)) {
         return undefined
@@ -197,5 +238,12 @@ export function normalizeAgentTrail (raw: unknown): AgentTrail | undefined {
             })
         }
     }
-    return plan.length || steps.length ? { plan, steps } : undefined
+    const hints = normalizeTrailHints(raw.hints)
+    return plan.length || steps.length || hints.length ? { plan, steps, ...hints.length ? { hints } : {} } : undefined
+}
+
+/** Add or replace (same server and device) a hint on the trail. */
+export function addTrailHint (trail: AgentTrail, hint: AgentTrailHint): void {
+    const hints = (trail.hints ?? []).filter(item => item.server !== hint.server || item.device !== hint.device)
+    trail.hints = [...hints, hint].slice(-AGENT_TRAIL_MAX_HINTS)
 }
