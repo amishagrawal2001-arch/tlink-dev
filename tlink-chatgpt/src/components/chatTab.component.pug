@@ -746,6 +746,7 @@
                         placeholder='Headers (optional), one "Name: value" per line, e.g. Authorization: Bearer …'
                     )
                 .mcp-status {{ mcpStatusText(server) }}
+                .mcp-login-warning(*ngIf='mcpLoginWarning(server) as warning') {{ warning }}
                 .mcp-chips(*ngIf='mcpStatusOf(server).tools.length')
                     span.mcp-chip(*ngFor='let tool of mcpStatusOf(server).tools', [title]='tool.description || tool.name') {{ tool.name }}
                 .mcp-chips(*ngIf='server.autoApprove.length')
@@ -841,6 +842,20 @@
                         span.agent-text {{ step.text }}
                         code(*ngIf='step.code') {{ step.code }}
                         span.agent-detail(*ngIf='step.detail') {{ step.detail }}
+        //- A device refused an MCP server's own login: what to fix, and the fix.
+        .mcp-login-hint(*ngFor='let hint of message.agentTrail?.hints || []', role='note')
+            .mcp-login-hint-title Login refused: {{ hint.device }}
+            .mcp-login-hint-text {{ hint.text }}
+            pre.mcp-login-hint-commands(*ngIf='hint.commands?.length') {{ hint.commands.join('\n') }}
+            .mcp-login-hint-actions(*ngIf='hint.commands?.length')
+                button.btn.btn-sm.btn-secondary(type='button', (click)='copyHintCommands(hint)') Copy commands
+                button.btn.btn-sm.btn-secondary(
+                    type='button',
+                    *ngIf='hintTerminal(hint) as terminal',
+                    (click)='typeHintCommands(hint)',
+                    [disabled]='!terminal.tab.session?.open',
+                    [title]='terminal.tab.session?.open ? "Shows the lines first, then types them into this terminal" : "This terminal is not connected"'
+                ) Type into {{ terminal.title || hint.device }}
         // Assistant text runs through marked (markdown + fenced code
         // wrappers via renderChatMarkdown). User + error messages stay
         // plain so prompts aren't accidentally markdown-interpreted and
