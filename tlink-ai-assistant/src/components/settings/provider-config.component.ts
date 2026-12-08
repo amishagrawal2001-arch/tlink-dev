@@ -46,11 +46,13 @@ import {
     isDockerCliMissing,
     isMacBrewServiceStartFailure,
     quoteForPosixShell,
+    tabbyDockerRunCommand,
     tabbyDownloadCommand,
     tabbyRestartCommand,
     TabbyServeOptions,
     tabbyStartCommand,
     tabbyStopCommand,
+    tabbyWindowsInstallCommand,
     tailOutput,
 } from '../../utils/tabby-commands.utils';
 import {
@@ -272,11 +274,6 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
 
     readonly tabbyInstallCommands = {
         brew: 'brew install tabbyml/tabby/tabby && brew services start tabby',
-        windowsNative: `powershell -NoProfile -ExecutionPolicy Bypass -Command "$ErrorActionPreference='Stop'; $zip=Join-Path $env:TEMP 'tabby_windows.zip'; $dest=Join-Path $env:LOCALAPPDATA 'Tlink\\\\Tabby'; Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/TabbyML/tabby/releases/latest/download/tabby_x86_64-windows-msvc-cpu.zip' -OutFile $zip; if(Test-Path $dest){Remove-Item $dest -Recurse -Force}; Expand-Archive -Path $zip -DestinationPath $dest -Force; $exe=Get-ChildItem -Path $dest -Filter tabby.exe -Recurse | Select-Object -First 1; if(-not $exe){throw 'tabby.exe not found in package'}; $config=Join-Path $env:USERPROFILE '.tabby\\\\config.toml'; $args=if(Test-Path $config){'serve'}else{'serve --model StarCoder-1B --chat-model Qwen2-1.5B-Instruct'}; Start-Process -FilePath $exe.FullName -ArgumentList $args -WindowStyle Hidden; Write-Output ('Tabby started from ' + $exe.FullName)"`,
-        dockerUnix: 'docker run -d --name tabby -p 8080:8080 -v "$HOME/.tabby:/data" registry.tabbyml.com/tabbyml/tabby serve --model StarCoder-1B --chat-model Qwen2-1.5B-Instruct --device cpu --chat-device cpu',
-        dockerUnixArmCompat: 'docker run -d --name tabby -p 8080:8080 -v "$HOME/.tabby:/data" --platform linux/amd64 registry.tabbyml.com/tabbyml/tabby serve --model StarCoder-1B --chat-model Qwen2-1.5B-Instruct --device cpu --chat-device cpu',
-        dockerWindows: 'docker run -d --name tabby -p 8080:8080 -v "%USERPROFILE%\\\\.tabby:/data" registry.tabbyml.com/tabbyml/tabby serve --model StarCoder-1B --chat-model Qwen2-1.5B-Instruct --device cpu --chat-device cpu',
-        dockerWindowsArmCompat: 'docker run -d --name tabby -p 8080:8080 -v "%USERPROFILE%\\\\.tabby:/data" --platform linux/amd64 registry.tabbyml.com/tabbyml/tabby serve --model StarCoder-1B --chat-model Qwen2-1.5B-Instruct --device cpu --chat-device cpu'
     };
     tabbyInstallInProgress = false;
     tabbyInstallMethod: 'native' | 'docker' | null = null;
@@ -1395,7 +1392,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
         }
 
         if (platform === 'win32') {
-            return this.tabbyInstallCommands.windowsNative;
+            return this.getTabbyWindowsInstallCommand();
         }
 
         throw new Error('Direct native install is supported on macOS and Windows. Use Docker on this platform.');
@@ -1890,17 +1887,19 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
         return tabbyDownloadCommand(this.getPlatform(), modelId);
     }
 
+    /** The Docker command (Install by hand, and Install via Tlink (Docker)), with the models picked under Active server models. */
     getDockerCommandForCurrentPlatform(): string {
-        const isArm64 = this.isArm64Arch();
-        if (this.isWindowsPlatform()) {
-            return isArm64
-                ? this.tabbyInstallCommands.dockerWindowsArmCompat
-                : this.tabbyInstallCommands.dockerWindows;
-        }
+        return tabbyDockerRunCommand({ platform: this.getPlatform(), arm64: this.isArm64Arch(), ...this.tabbyCommandModels() });
+    }
 
-        return isArm64
-            ? this.tabbyInstallCommands.dockerUnixArmCompat
-            : this.tabbyInstallCommands.dockerUnix;
+    /** The Windows download-and-start command, with the models picked under Active server models. */
+    getTabbyWindowsInstallCommand(): string {
+        return tabbyWindowsInstallCommand(this.tabbyCommandModels());
+    }
+
+    /** The models the install commands start the server with. */
+    tabbyCommandModels(): { completionModel: string; chatModel: string } {
+        return { completionModel: this.getPreferredTabbyCompletionModel(), chatModel: this.getPreferredTabbyChatModel() };
     }
 
     private executeShellCommand(command: string, cwd?: string, timeoutMs?: number): Promise<{ code: number | null; output: string }> {
@@ -3534,8 +3533,10 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
 
         addModel(this.tabbyActiveModels[kind]);
 
-        if (kind === 'chat') {
-            addModel(this.configs['tabby']?.model);
+        // Not the provider's placeholder "default": it isn't a model the server can start with.
+        const providerModel = String(this.configs['tabby']?.model || '').trim();
+        if (kind === 'chat' && providerModel.toLowerCase() !== 'default' && this.getTabbyModelKind(providerModel) === 'chat') {
+            addModel(providerModel);
         }
 
         this.tabbyInstalledModels.forEach(model => {
@@ -3707,8 +3708,9 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
         }
 
         if (kind === 'chat') {
+            // The provider's model is often the placeholder "default", or a completion model: neither is a chat model to start.
             const providerChat = String(this.configs['tabby']?.model || '').trim();
-            if (providerChat) {
+            if (providerChat && providerChat.toLowerCase() !== 'default' && this.getTabbyModelKind(providerChat) === 'chat') {
                 return providerChat;
             }
             const installedChat = this.tabbyInstalledModels.find(m => this.getTabbyModelKind(m.id) === 'chat')?.id;

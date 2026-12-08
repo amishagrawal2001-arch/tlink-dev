@@ -1046,6 +1046,45 @@
             margin-bottom: 4px;
         }
 
+        // Install by hand: the copy-paste commands, folded away by default.
+        .tabby-manual-install {
+            margin-top: 12px;
+
+            > summary {
+                display: flex;
+                align-items: baseline;
+                gap: 6px;
+                cursor: pointer;
+                list-style: none;
+                font-size: 13px;
+                font-weight: 600;
+                color: var(--ai-text-primary);
+
+                &::-webkit-details-marker {
+                    display: none;
+                }
+
+                .fa-chevron-right {
+                    font-size: 10px;
+                    transition: transform 0.15s ease;
+                }
+
+                .tmi-hint {
+                    font-size: 12px;
+                    font-weight: 400;
+                    color: var(--ai-text-secondary);
+                }
+            }
+
+            &[open] > summary .fa-chevron-right {
+                transform: rotate(90deg);
+            }
+
+            > .tabby-guide-command {
+                margin-top: 10px;
+            }
+        }
+
         .tabby-guide-note {
             margin-top: 6px;
             font-size: 12px;
