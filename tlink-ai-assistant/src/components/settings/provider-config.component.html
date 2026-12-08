@@ -140,17 +140,64 @@
                                         title="Copy the API token, for a code editor extension or anything else that uses this server">Copy token</button>
                                 <button type="button" class="btn btn-sm btn-link" (click)="openTabbyNewToken()"
                                         title="Replace the API token; the current one stops working everywhere">New token</button>
+                                <button *ngIf="tabbyIsAdmin" type="button" class="btn btn-sm btn-link" (click)="openTabbyInvite()"
+                                        title="Give someone a one-time code to create their own account on this server">Invite someone</button>
                             </ng-container>
                             <button type="button" class="btn btn-sm btn-link" (click)="openTabbySignIn()">
                                 {{ tabbyHasToken() ? 'Sign in again' : 'Create account' }}
                             </button>
                         </span>
                     </div>
+                    <!-- Invite someone (the server's admin): a one-time code for their email. -->
+                    <form class="tabby-sign-in tabby-invite" *ngIf="showTabbyInvite()" (ngSubmit)="submitTabbyInvite()" autocomplete="off">
+                        <div class="tsi-title"><i class="fa fa-user-plus"></i> Invite someone</div>
+                        <div class="tsi-desc">
+                            Every account after the first needs an invitation. The person gets a one-time code for their email address,
+                            and creates their account with it in this app: Settings → Self-hosted AI → I have an invitation.
+                        </div>
+                        <div class="tsi-desc" *ngIf="tabbySeatsText() as seatsText">{{ seatsText }}</div>
+                        <div class="tsi-fields">
+                            <input type="email" name="tabbyInviteEmail" class="form-control form-control-sm" placeholder="Their email"
+                                   [(ngModel)]="tabbyInviteEmail" autocomplete="off" [disabled]="tabbyInviteBusy">
+                            <input type="password" name="tabbyInvitePassword" class="form-control form-control-sm" placeholder="Your password"
+                                   [(ngModel)]="tabbyInvitePassword" autocomplete="current-password" [disabled]="tabbyInviteBusy">
+                        </div>
+                        <div class="tsi-hint">The server takes invitations only after a sign-in, so it asks for your password. It isn't saved.</div>
+                        <div class="tsi-error" *ngIf="tabbyInviteError" role="alert">
+                            <i class="fa fa-exclamation-circle"></i> {{ tabbyInviteError }}
+                        </div>
+                        <div class="tabby-invitation" *ngIf="tabbyInvitation as invitation" role="status">
+                            <div class="ti-line">
+                                <i class="fa fa-check-circle"></i>
+                                <span>Invitation for {{ invitation.email }}:</span>
+                                <code class="ti-code">{{ invitation.code }}</code>
+                                <span class="tsi-links">
+                                    <button type="button" class="btn btn-sm btn-link" (click)="copyTabbyInvitation(false)">Copy code</button>
+                                    <button type="button" class="btn btn-sm btn-link" (click)="copyTabbyInvitation(true)"
+                                            title="The code with the steps and the server's address, ready to send">Copy message</button>
+                                </span>
+                            </div>
+                            <div class="tsi-hint">Send it to them. The code works once, and only with this email address.</div>
+                            <div class="tsi-hint" *ngIf="tabbyServerIsLocal()">
+                                This server's address, <code>{{ tabbyServerStatus?.root }}</code>, works only on this computer. On another
+                                computer they need this computer's network address instead, and the server must accept connections from it.
+                            </div>
+                        </div>
+                        <div class="tsi-actions">
+                            <button type="submit" class="installer-action-btn" [disabled]="tabbyInviteBusy">
+                                <i class="fa" [ngClass]="tabbyInviteBusy ? 'fa-spinner fa-spin' : 'fa-envelope-o'"></i>
+                                {{ tabbyInviteBusy ? 'Inviting…' : 'Create invitation' }}
+                            </button>
+                            <button type="button" class="btn btn-sm btn-link" (click)="closeTabbyInvite()" [disabled]="tabbyInviteBusy">Close</button>
+                        </div>
+                    </form>
+
                     <form class="tabby-sign-in" *ngIf="showTabbySignInForm()" (ngSubmit)="submitTabbySignIn()" autocomplete="off">
                         <div class="tsi-title">
                             <i class="fa" [ngClass]="tabbyFormMode() === 'replace' ? 'fa-refresh' : 'fa-key'"></i>
                             {{ tabbyFormMode() === 'create' ? 'Create the server\'s account'
-                                : (tabbyFormMode() === 'replace' ? 'Replace the API token' : 'Sign in to the server') }}
+                                : (tabbyFormMode() === 'replace' ? 'Replace the API token'
+                                : (tabbyFormMode() === 'join' ? 'Create your account with an invitation' : 'Sign in to the server')) }}
                         </div>
                         <div class="tsi-desc" *ngIf="tabbySsoOnly">
                             This server allows only single sign-on, which can't be done from here. Paste its API token under
@@ -165,24 +212,38 @@
                                 Use your account on <code>{{ tabbyServerStatus?.root }}</code>. The server's API token is saved for
                                 AI Assistant and AI Chat; your password is not saved.
                             </div>
+                            <div class="tsi-desc" *ngIf="tabbyFormMode() === 'join'">
+                                Accounts on <code>{{ tabbyServerStatus?.root }}</code> need an invitation from its admin, made for your
+                                email address (the admin uses Invite someone on this page). Enter that email and the code (or the whole
+                                invite link), and choose a password. Your password is not saved.
+                            </div>
                             <div class="tsi-desc" *ngIf="tabbyFormMode() === 'replace'">
                                 The current token stops working everywhere it is used, code editor extensions included. AI Assistant
                                 and AI Chat get the new one. Enter your password to confirm.
                             </div>
                             <div class="tsi-fields">
-                                <input *ngIf="tabbyFormMode() === 'create'" type="text" name="tabbySignInName"
+                                <input *ngIf="tabbyFormMode() === 'join'" type="text" name="tabbySignInCode"
+                                       class="form-control form-control-sm" placeholder="Invitation code or link"
+                                       [ngModel]="tabbySignInCode" (ngModelChange)="onTabbyInvitationInput($event)"
+                                       autocomplete="off" spellcheck="false" [disabled]="tabbySignInBusy">
+                                <input *ngIf="tabbyFormMode() === 'create' || tabbyFormMode() === 'join'" type="text" name="tabbySignInName"
                                        class="form-control form-control-sm" placeholder="Name"
                                        [(ngModel)]="tabbySignInName" autocomplete="off" [disabled]="tabbySignInBusy">
                                 <input type="email" name="tabbySignInEmail" class="form-control form-control-sm" placeholder="Email"
                                        [(ngModel)]="tabbySignInEmail" autocomplete="username" [disabled]="tabbySignInBusy">
                                 <input type="password" name="tabbySignInPassword" class="form-control form-control-sm" placeholder="Password"
                                        [(ngModel)]="tabbySignInPassword" [disabled]="tabbySignInBusy"
-                                       [attr.autocomplete]="tabbyFormMode() === 'create' ? 'new-password' : 'current-password'">
-                                <input *ngIf="tabbyFormMode() === 'create'" type="password" name="tabbySignInConfirm"
+                                       [attr.autocomplete]="tabbyFormMode() === 'create' || tabbyFormMode() === 'join' ? 'new-password' : 'current-password'">
+                                <input *ngIf="tabbyFormMode() === 'create' || tabbyFormMode() === 'join'" type="password" name="tabbySignInConfirm"
                                        class="form-control form-control-sm" placeholder="Confirm password"
                                        [(ngModel)]="tabbySignInConfirm" autocomplete="new-password" [disabled]="tabbySignInBusy">
                             </div>
-                            <div class="tsi-hint" *ngIf="tabbyFormMode() === 'create'">{{ tabbyPasswordRule }}</div>
+                            <div class="tsi-hint" *ngIf="tabbyFormMode() === 'create' || tabbyFormMode() === 'join'">{{ tabbyPasswordRule }}</div>
+                            <div class="tsi-switch" *ngIf="tabbyFormMode() === 'sign-in' || tabbyFormMode() === 'join'">
+                                {{ tabbyFormMode() === 'join' ? 'Already have an account?' : 'New to this server?' }}
+                                <button type="button" class="btn btn-sm btn-link" (click)="setTabbyJoining(tabbyFormMode() !== 'join')"
+                                        [disabled]="tabbySignInBusy">{{ tabbyFormMode() === 'join' ? 'Sign in' : 'I have an invitation' }}</button>
+                            </div>
                         </ng-container>
                         <div class="tsi-error" *ngIf="tabbySignInError" role="alert">
                             <i class="fa fa-exclamation-circle"></i> {{ tabbySignInError }}
@@ -190,9 +251,10 @@
                         <div class="tsi-actions">
                             <button *ngIf="!tabbySsoOnly" type="submit" class="installer-action-btn" [disabled]="tabbySignInBusy">
                                 <i class="fa" [ngClass]="tabbySignInBusy ? 'fa-spinner fa-spin'
-                                    : (tabbyFormMode() === 'create' ? 'fa-user-plus' : (tabbyFormMode() === 'replace' ? 'fa-refresh' : 'fa-sign-in'))"></i>
+                                    : (tabbyFormMode() === 'create' || tabbyFormMode() === 'join' ? 'fa-user-plus' : (tabbyFormMode() === 'replace' ? 'fa-refresh' : 'fa-sign-in'))"></i>
                                 {{ tabbySignInBusy ? (tabbyFormMode() === 'replace' ? 'Replacing…' : 'Signing in…')
-                                    : (tabbyFormMode() === 'create' ? 'Create account and sign in' : (tabbyFormMode() === 'replace' ? 'Replace token' : 'Sign in')) }}
+                                    : (tabbyFormMode() === 'create' || tabbyFormMode() === 'join' ? 'Create account and sign in'
+                                    : (tabbyFormMode() === 'replace' ? 'Replace token' : 'Sign in')) }}
                             </button>
                             <button *ngIf="tabbySignInOpen" type="button" class="btn btn-sm btn-link" (click)="cancelTabbySignIn()"
                                     [disabled]="tabbySignInBusy">Cancel</button>

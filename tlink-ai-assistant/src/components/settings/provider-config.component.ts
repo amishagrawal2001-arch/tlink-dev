@@ -20,11 +20,16 @@ import { TabbyStatus, TabbyStatusService } from '../../services/core/tabby-statu
 import {
     createTabbyAccount,
     createTabbyPost,
+    getTabbyAccount,
     getTabbyServerInfo,
-    getTabbyAccountEmail,
+    getTabbySeats,
+    inviteToTabby,
+    parseTabbyInvitation,
     replaceTabbyToken,
     signInToTabby,
     TabbyAuthError,
+    TabbyInvitation,
+    TabbySeats,
     withTabbyTokenInChatProfiles,
 } from '../../utils/tabby-auth.utils';
 import { openSelfHostedAiSettings } from '../../providers/tlink/tabby-toolbar-button.provider';
@@ -119,9 +124,23 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
     tabbySignInConfirm = '';
     /** The form replaces the API token (New token) instead of signing in. */
     tabbyReplacingToken = false;
+    /** The form creates an account with an admin's invitation instead of signing in. */
+    tabbyJoining = false;
+    /** The invitation code (or the pasted invite link) while joining. */
+    tabbySignInCode = '';
     /** Email of the account the saved token belongs to, when the server says. */
     tabbyAccountEmail = '';
+    /** Whether that account is the server's admin (it can invite people). */
+    tabbyIsAdmin = false;
     private tabbyAccountKey = '';
+    /** Invite someone (admins): the form, the invitation it made, and the license's seats. */
+    tabbyInviteOpen = false;
+    tabbyInviteEmail = '';
+    tabbyInvitePassword = '';
+    tabbyInviteBusy = false;
+    tabbyInviteError = '';
+    tabbyInvitation: TabbyInvitation | null = null;
+    tabbySeats: TabbySeats | null = null;
     /** The server's own password rule (Tabby checks it when an account is created). */
     readonly tabbyPasswordRule = 'Password: 8 to 20 characters, with a lowercase letter, an uppercase letter, a digit and a symbol.';
     /** Server and status the mode above was read for (re-read when either changes). */
@@ -738,7 +757,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
                 void this.loadTabbyServerInfo(status);
             }
             if (this.tabbyOnly && status.health.state === 'ok') {
-                void this.loadTabbyAccountEmail(status.root);
+                void this.loadTabbyAccount(status.root);
             }
         });
         this.zone.runOutsideAngular(() => {
@@ -1512,9 +1531,133 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
         return `Signed in${who}. AI Assistant and AI Chat use this server's API token.`;
     }
 
-    /** What the sign-in form does: create the first account, sign in, or replace the token. */
-    tabbyFormMode(): 'create' | 'sign-in' | 'replace' {
-        return this.tabbyReplacingToken ? 'replace' : this.tabbySignInMode;
+    /** What the sign-in form does: create the first account, sign in, join with an invitation, or replace the token. */
+    tabbyFormMode(): 'create' | 'sign-in' | 'join' | 'replace' {
+        if (this.tabbyReplacingToken) {
+            return 'replace';
+        }
+        return this.tabbySignInMode === 'sign-in' && this.tabbyJoining ? 'join' : this.tabbySignInMode;
+    }
+
+    /** "I have an invitation" / "I have an account": switch the sign-in form. */
+    setTabbyJoining(joining: boolean): void {
+        this.tabbyJoining = joining;
+        this.tabbySignInError = '';
+    }
+
+    /** A pasted invite link becomes its code, and fills in the email it was made for. */
+    onTabbyInvitationInput(value: string): void {
+        this.tabbySignInCode = value;
+        if (/invitationCode=/i.test(value || '')) {
+            const invitation = parseTabbyInvitation(value);
+            this.tabbySignInCode = invitation.code;
+            if (invitation.email && !this.tabbySignInEmail.trim()) {
+                this.tabbySignInEmail = invitation.email;
+            }
+        }
+    }
+
+    /** The invite form: for the server's admin while signed in, and not while signing in again. */
+    showTabbyInvite(): boolean {
+        return this.tabbyInviteOpen && this.tabbyIsAdmin && this.tabbyStatusState() === 'running' && !this.tabbySignInOpen;
+    }
+
+    openTabbyInvite(): void {
+        this.tabbyInviteOpen = true;
+        this.tabbyInviteError = '';
+        this.tabbyInvitation = null;
+        void this.loadTabbySeats();
+    }
+
+    closeTabbyInvite(): void {
+        this.tabbyInviteOpen = false;
+        this.tabbyInviteEmail = '';
+        this.tabbyInvitePassword = '';
+        this.tabbyInviteError = '';
+        this.tabbyInvitation = null;
+    }
+
+    /** "Accounts: 2 of 5 used", or that none is left. */
+    tabbySeatsText(): string {
+        const seats = this.tabbySeats;
+        if (!seats || seats.seats <= 0) {
+            return '';
+        }
+        return seats.used >= seats.seats
+            ? `All ${seats.seats} accounts the server's license allows are in use, so it takes no more invitations.`
+            : `Accounts: ${seats.used} of ${seats.seats} used.`;
+    }
+
+    /** localhost works only on this computer: say so next to an invitation. */
+    tabbyServerIsLocal(): boolean {
+        const root = this.tabbyServerStatus?.root || tabbyRootUrl(this.getTabbyBaseUrl());
+        try {
+            return ['localhost', '127.0.0.1', '[::1]'].includes(new URL(root).hostname);
+        } catch {
+            return false;
+        }
+    }
+
+    async submitTabbyInvite(event?: Event): Promise<void> {
+        event?.preventDefault();
+        if (this.tabbyInviteBusy) {
+            return;
+        }
+        const root = this.tabbyServerStatus?.root || tabbyRootUrl(this.getTabbyBaseUrl());
+        this.tabbyInviteError = '';
+        this.tabbyInvitation = null;
+        if (!this.tabbyAccountEmail) {
+            this.tabbyInviteError = 'The server did not say which account you use. Sign in again, then invite.';
+            return;
+        }
+        this.tabbyInviteBusy = true;
+        try {
+            const invitation = await inviteToTabby(this.tabbyPost, root,
+                { email: this.tabbyAccountEmail, password: this.tabbyInvitePassword }, this.tabbyInviteEmail);
+            this.zone.run(() => {
+                this.tabbyInvitation = invitation;
+                this.tabbyInviteEmail = '';
+                this.tabbyInvitePassword = '';
+            });
+            this.logger.info('Invited someone to the AI server', { root });
+        } catch (error: any) {
+            this.zone.run(() => {
+                this.tabbyInviteError = error instanceof TabbyAuthError
+                    ? error.message
+                    : `Inviting failed: ${error?.message || String(error)}`;
+            });
+            this.logger.warn('Inviting someone to the AI server failed', { root, error: this.tabbyInviteError });
+        } finally {
+            this.zone.run(() => { this.tabbyInviteBusy = false; });
+            void this.loadTabbySeats();
+        }
+    }
+
+    /** Copy the invitation: the code alone, or a message with what to do. */
+    copyTabbyInvitation(withMessage: boolean): void {
+        const invitation = this.tabbyInvitation;
+        if (!invitation) {
+            return;
+        }
+        const root = this.tabbyServerStatus?.root || tabbyRootUrl(this.getTabbyBaseUrl());
+        const text = withMessage
+            ? [
+                `You're invited to the self-hosted AI server at ${root}.`,
+                'In Tlink: Settings → Self-hosted AI → Sign in → I have an invitation.',
+                `Email: ${invitation.email}`,
+                `Invitation code: ${invitation.code}`,
+                'The code works once, and only with this email address.',
+            ].join('\n')
+            : invitation.code;
+        this.platform.setClipboard({ text });
+        this.toast.success(withMessage ? 'Invitation message copied.' : 'Invitation code copied.');
+    }
+
+    private async loadTabbySeats(): Promise<void> {
+        const root = this.tabbyServerStatus?.root;
+        const token = String(this.config.getProviderConfig('tabby')?.apiKey || '').trim();
+        const seats = root && token ? await getTabbySeats(this.tabbyPost, root, token) : null;
+        this.zone.run(() => { this.tabbySeats = seats; });
     }
 
     /** Copy token: for a code editor extension, or anything else that uses the server. */
@@ -1533,18 +1676,22 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
         this.tabbyReplacingToken = true;
     }
 
-    /** Which account the saved token belongs to (shown, and filled into the email field). */
-    private async loadTabbyAccountEmail(root: string): Promise<void> {
+    /** Which account the saved token belongs to (shown, filled into the email field), and whether it can invite. */
+    private async loadTabbyAccount(root: string): Promise<void> {
         const token = String(this.config.getProviderConfig('tabby')?.apiKey || '').trim();
         const key = token ? `${root}\n${token}` : '';
         if (key === this.tabbyAccountKey) {
             return;
         }
         this.tabbyAccountKey = key;
-        const email = token ? await getTabbyAccountEmail(this.tabbyPost, root, token) : '';
+        const account = token ? await getTabbyAccount(this.tabbyPost, root, token) : { email: '', isAdmin: false };
         if (this.tabbyAccountKey === key) {
             this.zone.run(() => {
-                this.tabbyAccountEmail = email;
+                this.tabbyAccountEmail = account.email;
+                this.tabbyIsAdmin = account.isAdmin;
+                if (!account.isAdmin) {
+                    this.closeTabbyInvite();
+                }
             });
         }
     }
@@ -1557,7 +1704,9 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
     openTabbySignIn(): void {
         this.tabbySignInOpen = true;
         this.tabbyReplacingToken = false;
+        this.tabbyJoining = false;
         this.tabbySignInError = '';
+        this.closeTabbyInvite();
         if (!this.tabbySignInEmail && this.tabbyAccountEmail) {
             this.tabbySignInEmail = this.tabbyAccountEmail;
         }
@@ -1570,6 +1719,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
     cancelTabbySignIn(): void {
         this.tabbySignInOpen = false;
         this.tabbyReplacingToken = false;
+        this.tabbyJoining = false;
         this.clearTabbySignInForm();
     }
 
@@ -1608,7 +1758,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
         }
         const root = this.tabbyServerStatus?.root || tabbyRootUrl(this.getTabbyBaseUrl());
         const mode = this.tabbyFormMode();
-        const creating = mode === 'create';
+        const creating = mode === 'create' || mode === 'join';
         this.tabbySignInError = '';
         if (!this.tabbySignInEmail.trim() || !this.tabbySignInPassword) {
             this.tabbySignInError = 'Enter the email and password.';
@@ -1617,12 +1767,13 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
         this.tabbySignInBusy = true;
         try {
             let token: string;
-            if (mode === 'create') {
+            if (creating) {
                 token = await createTabbyAccount(this.tabbyPost, root, {
                     name: this.tabbySignInName,
                     email: this.tabbySignInEmail,
                     password: this.tabbySignInPassword,
                     confirmPassword: this.tabbySignInConfirm,
+                    ...(mode === 'join' ? { invitationCode: this.tabbySignInCode } : {}),
                 });
             } else if (mode === 'replace') {
                 token = await replaceTabbyToken(this.tabbyPost, root, this.tabbySignInEmail, this.tabbySignInPassword);
@@ -1632,8 +1783,12 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             const chatProfiles = this.saveTabbyToken(root, token);
             this.tabbySignInOpen = false;
             this.tabbyReplacingToken = false;
+            this.tabbyJoining = false;
             this.tabbySignInMode = 'sign-in';
             this.clearTabbySignInForm();
+            // The next account made here is someone else's: don't offer this one's name or code.
+            this.tabbySignInCode = '';
+            this.tabbySignInName = '';
             const where = chatProfiles
                 ? `AI Assistant and ${chatProfiles} AI Chat profile${chatProfiles === 1 ? '' : 's'} now use ${mode === 'replace' ? 'the new token' : 'its API token'}.`
                 : `AI Assistant now uses ${mode === 'replace' ? 'the new token' : 'its API token'}, and new AI Chat profiles start with it.`;
@@ -1646,7 +1801,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
                 ? error.message
                 : `${mode === 'replace' ? 'Replacing the token' : 'Signing in'} failed: ${error?.message || String(error)}`;
             this.logger.warn('Signing in to the AI server failed', { root, mode, error: this.tabbySignInError });
-            if (creating) {
+            if (mode === 'create') {
                 // Someone may have created the first account meanwhile: switch to sign-in if so.
                 this.tabbyServerInfoKey = '';
                 if (this.tabbyServerStatus?.running) {

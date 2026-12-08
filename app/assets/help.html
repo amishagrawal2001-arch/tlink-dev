@@ -420,12 +420,19 @@ a:hover { text-decoration: underline; }
 <p>Once the server has an account, every request needs its API token. You don't copy it by hand: sign in on the Self-hosted AI page.</p>
 <p>&nbsp;&nbsp;&bull; <b>A new server</b> has no account yet: the page offers <b>Create account and sign in</b>. The first account becomes the server's admin. The email is only the account's name; no mail is sent.</p>
 <p>&nbsp;&nbsp;&bull; <b>Otherwise</b>, sign in with the account's email and password.</p>
+<p>&nbsp;&nbsp;&bull; <b>New to a server that has accounts?</b> You need an invitation from its admin. Choose <b>I have an invitation</b> under the sign-in fields, then enter the email the invitation was made for, the code (or the whole invite link), a name and a password.</p>
 <p>The app saves the server's API token (encrypted) for the AI Assistant and for the AI Chat profiles that use that server; the password isn't saved. After changing the server URL, sign in again: each server has its own token.</p>
 
 <h3>The API token</h3>
 <p>Once signed in, the page shows which account you use, with two buttons:</p>
 <p>&nbsp;&nbsp;&bull; <b>Copy token</b> copies the API token, for a code editor extension or anything else that uses the server. Treat it like a password: anyone with it can use your server.</p>
 <p>&nbsp;&nbsp;&bull; <b>New token</b> replaces it (for example if it leaked) after you enter your password. The old token stops working everywhere; the AI Assistant and AI Chat get the new one, anything else needs it pasted again.</p>
+
+<h3>Invite someone</h3>
+<p>Every account after the first needs an invitation. Signed in as the server's admin, choose <b>Invite someone</b>, enter the person's email and your own password (the server takes invitations only after a sign-in), then <b>Create invitation</b>.</p>
+<p>&nbsp;&nbsp;&bull; <b>Copy code</b> or <b>Copy message</b> (the code with the steps and the server's address), and send it to them. The code works once, and only with that email. Inviting the same email again shows the same code.</p>
+<p>&nbsp;&nbsp;&bull; The page shows how many accounts the server's license allows; the free edition allows 5.</p>
+<p>&nbsp;&nbsp;&bull; <code>localhost</code> works only on the server's own computer: someone on another computer needs its network address.</p>
 
 <h3>Use it</h3>
 <table>
@@ -438,7 +445,7 @@ a:hover { text-decoration: underline; }
 <table>
 <tr><td>Status says not running</td><td>Click <b>Start server</b>. For a remote server, check that its SSH tab is connected (the forward to port 18080 lives in that session).</td></tr>
 <tr><td>Needs an API token / token rejected</td><td>Sign in again on the Self-hosted AI page. If the token was replaced elsewhere, signing in fetches the current one.</td></tr>
-<tr><td>Sign-in fails</td><td>The page shows the server's reason (wrong password, password rules). Accounts other than the first need an invitation from the server's admin.</td></tr>
+<tr><td>Sign-in fails</td><td>The page shows the server's reason (wrong password, password rules). Accounts other than the first need an invitation from the server's admin: <b>I have an invitation</b>. A code works once, and only with the email it was made for.</td></tr>
 <tr><td>Slow responses</td><td>Small CPU-only models are slow on hardware without a GPU. Use a GPU, or a smaller model.</td></tr>
 <tr><td>No chat model</td><td>The server answers chat only with a chat model. Pick one under <b>Models</b> on the Self-hosted AI page and restart the server.</td></tr>
 </table>
