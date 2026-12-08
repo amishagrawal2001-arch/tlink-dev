@@ -727,26 +727,31 @@
                     ul.mcp-preset-notes
                         li(*ngFor='let note of preset.notes') {{ note }}
                     ng-container(*ngIf='preset.folder')
-                        label.form-label(for='mcp-preset-folder') Folder
+                        label.form-label(for='mcp-preset-folder') {{ preset.folderLabel || 'Folder' }}
                         .mcp-preset-folder-row
                             input.form-control.mcp-mono#mcp-preset-folder(
                                 type='text',
                                 [(ngModel)]='mcpPresetFolder',
                                 (change)='onMcpPresetFolderChange()',
-                                placeholder='~/Documents/configs'
+                                [placeholder]='preset.folderPlaceholder || ""'
                             )
                             button.btn.btn-sm.btn-secondary(type='button', (click)='browseMcpPresetFolder()') Choose…
                         .mcp-preset-problem(*ngIf='mcpPresetFolderCheck.error') {{ mcpPresetFolderCheck.error }}
                         .mcp-preset-caution(*ngIf='mcpPresetFolderCheck.warning') {{ mcpPresetFolderCheck.warning }}
-                        label.mcp-preset-check
-                            input(type='checkbox', [(ngModel)]='mcpPresetAllowChanges')
-                            span Let the AI change files in this folder (create, edit, move). Off: it can only read them.
-                    .mcp-preset-node(*ngIf='mcpPresetNodeCheck as node; else checkingNode', [class.problem]='!node.ok') {{ node.text }}
-                    ng-template(#checkingNode)
-                        .mcp-preset-node Checking for Node.js…
+                    label.mcp-preset-check(*ngIf='preset.allowChangesLabel')
+                        input(type='checkbox', [(ngModel)]='mcpPresetAllowChanges')
+                        span {{ preset.allowChangesLabel }}
+                    .mcp-preset-node(*ngIf='mcpPresetRuntimeCheck as runtime; else checkingRuntime', [class.problem]='!runtime.ok') {{ runtime.text }}
+                    ng-template(#checkingRuntime)
+                        .mcp-preset-node Checking for {{ mcpPresetRuntimeName }}…
+                    .mcp-preset-command(*ngIf='preset.dataFile && mcpPresetDataFile')
+                        span {{ preset.dataFile.label }}:
+                        code.mcp-mono {{ mcpPresetDataFile }}
                     .mcp-preset-command(*ngIf='mcpPresetCommandPreview')
                         span It runs this on your computer:
                         code.mcp-mono {{ mcpPresetCommandPreview }}
+                    //- Presets without a folder: a problem adding it (its data folder couldn't be made).
+                    .mcp-preset-problem(*ngIf='!preset.folder && mcpPresetFolderCheck.error') {{ mcpPresetFolderCheck.error }}
                     .mcp-actions
                         button.btn.btn-sm.btn-primary(
                             type='button',
