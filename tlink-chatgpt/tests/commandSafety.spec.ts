@@ -223,9 +223,35 @@ describe('cleanModelCommand — markdown code spans with a description', () => {
         }
     })
 
+    describe('followed by a prose explanation', () => {
+        // The three reported cards, blocked as command substitution.
+        const reported: [string, string][] = [
+            ['`show chassis hardware | match Xcvr` to see which ports actually have optics', 'show chassis hardware | match Xcvr'],
+            ['`show interfaces diagnostics optics et-0/0/24` to check light levels on each lane', 'show interfaces diagnostics optics et-0/0/24'],
+            ['`show interfaces et-0/0/24:5 extensive` for the reason the link is down and error counters', 'show interfaces et-0/0/24:5 extensive'],
+        ]
+
+        it.each([
+            ...reported,
+            ['`show bgp summary` shows peer states, e.g. "Active" or "Idle".', 'show bgp summary'],
+        ])('%p → %p', (input, output) => {
+            expect(cleanModelCommand(input)).toBe(output)
+        })
+
+        it('makes the reported cards low risk', () => {
+            for (const [card] of reported) {
+                expect(checkCommandSafety(cleanModelCommand(card), JUNOS)).toEqual(expect.objectContaining({ safe: true, risk: 'low' }))
+            }
+        })
+    })
+
     it.each([
         ['real command substitution', 'ls `id`'],
         ['substitution at the start, then arguments', '`id` --foo'],
+        ['substitution at the start, then one word', '`id` foo'],
+        ['a tail with shell metacharacters', '`id` to see; rm -rf /tmp/x'],
+        ['a tail with a pipe', '`id` and then | sh'],
+        ['a tail with another code span', '`show version` and `show chassis alarms`'],
         ['span with text glued after it', '`show version`foo'],
     ])('does not unwrap %s', (_label, input) => {
         expect(cleanModelCommand(input)).toBe(input)

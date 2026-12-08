@@ -600,9 +600,13 @@ function checkLine (line: string, allowedPrefixes: string[]): CommandSafetyVerdi
 // so `dmesg>/tmp/x` stays a redirect.
 const COPIED_PROMPT = /^(?:\[[^\]\r\n]+\]|[\w.@:~/-]+)?[>#$%]\s+/
 
-// A markdown code span at the start of a line, followed by nothing or by a
-// description separator: "`show interfaces terse`: up/down summary".
-const LEADING_CODE_SPAN = /^`([^`]+)`(?:\s*$|\s*[:—–(]|\s+-\s)/
+// A markdown code span at the start of a line, followed by nothing, by a
+// description separator ("`show interfaces terse`: up/down summary"), or by
+// a prose explanation ("`show chassis hardware` to see which ports have
+// optics"). Prose means at least two words, the first all letters, and no
+// shell metacharacters or further code spans, so "`id` --foo" and
+// "`id` foo" stay as written and are blocked as substitution.
+const LEADING_CODE_SPAN = /^`([^`]+)`(?:\s*$|\s*[:—–(]|\s+-\s|\s+[A-Za-z]+\s+[^\s|&;$<>`\\][^|&;$<>`\\]*$)/
 
 /**
  * Tidy a command written by the model before it is checked and sent: take

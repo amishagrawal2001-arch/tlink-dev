@@ -90,6 +90,11 @@ describe('buildNetworkSystemPrompt', () => {
             expect(prompt).toContain('Ask before suggesting the user run any command')
         })
 
+        it('asks for bare commands, without backticks, so the cards can run', () => {
+            expect(prompt).toContain('exactly as it is typed, without backticks')
+            expect(base({ inAgentMode: true })).not.toContain('without backticks')
+        })
+
         it('tells the model it cannot run commands, so it must not write their output', () => {
             expect(prompt).toContain('In this mode you cannot run commands')
             expect(prompt).toContain('Never write output for a command that does not appear in it')

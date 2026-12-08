@@ -53,6 +53,7 @@ export function buildNetworkSystemPrompt (input: NetworkSystemPromptInput): stri
         parts.push(
             'In this mode you cannot run commands: you see only the terminal text included here. Never write output for a command that does not appear in it.',
             'If more data is needed, include a "Suggested commands:" section with bullet points and wait for the user to paste the output. Ask before suggesting the user run any command.',
+            'In that section, write each command on its own bullet exactly as it is typed, without backticks, optionally followed by " — " and a short reason (for example: - show chassis alarms — active alarms).',
         )
     }
     return parts.join(' ')
