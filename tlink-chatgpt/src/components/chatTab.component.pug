@@ -149,14 +149,13 @@
             polyline(points='9 18 15 12 9 6')
     .chat-settings-head
         span.chat-settings-head-title Settings
-        //- Close button uses mousedown AND click so a swallowed click
-            can't block the close, and the dedicated closeSettings()
-            method guarantees a stray re-fire doesn't toggle the drawer
-            back open.
+        //- closeSettings(), not toggleSettings(), so a stray second click
+            can't open the drawer again. The drawer is no-drag (see the
+            .chat-settings styles): it lies over the window's title bar,
+            which otherwise took the click on macOS.
         button.chat-settings-head-close(
             type='button',
             (click)='closeSettings(); $event.stopPropagation()',
-            (mousedown)='closeSettings()',
             title='Close settings',
             aria-label='Close settings')
             //- Inline SVG instead of fa-times — same FA-subset risk as
@@ -300,7 +299,7 @@
                                 codebase's FA subset doesn't ship `fa-plug` and
                                 the user saw a garbled glyph where the icon
                                 should have been. SVG is zero-dependency.
-                            button.btn.btn-ghost.btn-sm(
+                            button.btn.btn-ghost.btn-sm.test-connection-btn(
                                 type='button',
                                 (click)='testProviderConnection()',
                                 [disabled]='providerDiagnosticsRunning || sending')

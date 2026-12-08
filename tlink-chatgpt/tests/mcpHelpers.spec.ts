@@ -1,4 +1,4 @@
-import { dedupeNames, formatKeyValueLines, importMcpServersJson, mcpCommandFingerprint, normalizeMcpServers, parseKeyValueLines, quoteShellArg } from '../src/mcp/config'
+import { dedupeNames, formatKeyValueLines, importMcpServersJson, isMcpServerSetUp, mcpCommandFingerprint, normalizeMcpServers, parseKeyValueLines, quoteShellArg } from '../src/mcp/config'
 import { SseParser } from '../src/mcp/sse'
 import { describeMcpTool, formatMcpResult, isMcpToolName, mcpServerSlug, mcpToolName, toParametersSchema } from '../src/mcp/tools'
 import { describeAgentToolCall } from '../src/utils/agentProgress'
@@ -47,6 +47,13 @@ describe('MCP tool schemas and results', () => {
 })
 
 describe('MCP server config', () => {
+    it('a server is set up once it has a URL (URL) or a command (Command)', () => {
+        expect(isMcpServerSetUp({ transport: 'http', url: '', command: 'npx x' })).toBe(false)
+        expect(isMcpServerSetUp({ transport: 'http', url: ' http://localhost:8000/mcp ', command: '' })).toBe(true)
+        expect(isMcpServerSetUp({ transport: 'stdio', url: 'http://x', command: '   ' })).toBe(false)
+        expect(isMcpServerSetUp({ transport: 'stdio', url: '', command: 'npx -y @modelcontextprotocol/server-filesystem ~' })).toBe(true)
+    })
+
     it('normalises saved servers and keeps their names distinct', () => {
         const servers = normalizeMcpServers([
             { id: 'a', name: 'files', command: 'npx x', env: { TOKEN: 1 } },
