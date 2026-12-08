@@ -69,6 +69,15 @@ export function normalizeMcpServer (raw: Partial<McpServerConfig> | null | undef
     }
 }
 
+/**
+ * The server has something to start or reach: a command, or a URL. One that
+ * was just added (or had it cleared) doesn't, and Agent mode skips it
+ * instead of failing every run on it.
+ */
+export function isMcpServerSetUp (server: Pick<McpServerConfig, 'transport' | 'command' | 'url'>): boolean {
+    return server.transport === 'http' ? !!server.url.trim() : !!server.command.trim()
+}
+
 export function normalizeMcpServers (raw: unknown): McpServerConfig[] {
     const servers = (Array.isArray(raw) ? raw : [])
         .map(item => normalizeMcpServer(item as Partial<McpServerConfig>))

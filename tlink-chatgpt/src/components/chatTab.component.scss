@@ -379,6 +379,15 @@
     to { transform: translateX(0); opacity: 1; }
 }
 
+// tlink-core's profile icon leaks a global `svg { width: 100%; height: 100% }`
+// once any profile icon is on screen. It overrides the width/height
+// attributes of the inline icons here: the settings X and the Test
+// connection plug grew to fill their buttons. Hold each to its own size.
+svg[width='10'] { width: 10px; height: 10px; flex-shrink: 0; }
+svg[width='12'] { width: 12px; height: 12px; flex-shrink: 0; }
+svg[width='13'] { width: 13px; height: 13px; flex-shrink: 0; }
+svg[width='14'] { width: 14px; height: 14px; flex-shrink: 0; }
+
 .chat-settings {
     // Right-anchored drawer. Fixed to the viewport (not the chat-tab
     // component) so it spans all the way to the window's right edge
@@ -404,6 +413,9 @@
     flex-direction: column;
     box-shadow: -6px 0 18px rgba(0, 0, 0, 0.10);
     z-index: 1000;
+    // The drawer's top lies over the window's title bar, a drag region: on
+    // macOS a click there moved the window instead of reaching the X.
+    -webkit-app-region: no-drag;
     animation: chat-settings-slide-in 0.18s ease-out;
     transition: transform 0.22s ease;
 
@@ -1610,6 +1622,12 @@
         }
 
         svg, i { display: inline-block; vertical-align: middle; }
+    }
+
+    // One line: "Test connection" wrapped under the icon when the icon grew.
+    .test-connection-btn {
+        white-space: nowrap;
+        align-items: center;
     }
 
     // Inline SVG icon inside the Test connection button. Aligns to the

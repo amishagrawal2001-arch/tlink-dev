@@ -35,7 +35,7 @@ import { BAD_DEVICE_LABEL, detectDeviceInfo, detectDeviceOs, DeviceOs, terminalD
 import { stepPromptHistory } from '../utils/promptHistory'
 import { buildTerminalAskPrompt, extractLastCommand, readTerminalTail, TerminalAskKind } from '../utils/terminalAsk'
 import { McpServerStatus, McpService } from '../mcp/mcp.service'
-import { formatKeyValueLines, importMcpServersJson, parseKeyValueLines } from '../mcp/config'
+import { formatKeyValueLines, importMcpServersJson, isMcpServerSetUp, parseKeyValueLines } from '../mcp/config'
 import { formatMcpResult, isMcpToolName } from '../mcp/tools'
 import { McpServerConfig, McpTool } from '../mcp/types'
 import { ConversationMeta, ConversationSnapshot, ConversationStore, deferredSwitchAction, deviceConversationKey, GENERAL_DEVICE_KEY, mergeConversationMessages, messageIds } from '../utils/conversationStore'
@@ -4223,7 +4223,7 @@ export class ChatTabComponent extends BaseTabComponent {
         const { messages } = wire
         const { maxRounds } = this.normalizeAgentSettings(this.agentForm)
         for (const problem of mcpProblems) {
-            progress.trail.steps.push({ text: `MCP server ${problem.server} unavailable`, status: 'failed', detail: stepDetail(problem.error.split('\n')[0]) })
+            progress.trail.steps.push({ text: `MCP server "${problem.server}" unavailable`, status: 'failed', detail: stepDetail(problem.error.split('\n')[0]) })
         }
         onTrail?.(progress.trail)
 
@@ -4774,6 +4774,11 @@ export class ChatTabComponent extends BaseTabComponent {
     }
 
     mcpStatusText (server: McpServerConfig): string {
+        if (server.enabled && !isMcpServerSetUp(server)) {
+            return server.transport === 'http'
+                ? 'Not set up: enter the server\'s URL. Agent mode skips it until then.'
+                : 'Not set up: enter the command that starts the server. Agent mode skips it until then.'
+        }
         const status = this.mcpStatusOf(server)
         switch (status.state) {
             case 'connecting':

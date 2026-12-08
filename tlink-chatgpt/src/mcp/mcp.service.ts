@@ -3,7 +3,7 @@ import { BehaviorSubject } from 'rxjs'
 import { ConfigService, isEncryptedSecret, PlatformService } from 'tlink-core'
 
 import { McpClient } from './client'
-import { mcpCommandFingerprint, normalizeMcpServers } from './config'
+import { isMcpServerSetUp, mcpCommandFingerprint, normalizeMcpServers } from './config'
 import { describeMcpTool, MCP_TOOLS_MAX, mcpServerSlug, mcpToolName, toParametersSchema } from './tools'
 import { HttpTransport, McpTransport, StdioTransport } from './transports'
 import { McpCallResult, McpServerConfig, McpTool } from './types'
@@ -121,19 +121,24 @@ export class McpService {
         return this.status$.value[serverId] ?? { state: 'off', tools: [] }
     }
 
+    /** The servers an agent run uses: turned on, with a command or URL (see isMcpServerSetUp). */
+    private usableServers (): McpServerConfig[] {
+        return this.getServers().filter(server => server.enabled && isMcpServerSetUp(server))
+    }
+
     get hasEnabledServers (): boolean {
-        return this.getServers().some(server => server.enabled)
+        return this.usableServers().length > 0
     }
 
-    /** Every enabled server is already connected (a run won't wait on any). */
+    /** Every server a run uses is already connected (a run won't wait on any). */
     get allEnabledConnected (): boolean {
-        return this.getServers().every(server => !server.enabled || this.statusOf(server.id).state === 'connected')
+        return this.usableServers().every(server => this.statusOf(server.id).state === 'connected')
     }
 
-    /** Connect every enabled server (in parallel); returns the ones that failed. */
+    /** Connect every server a run uses (in parallel); returns the ones that failed. */
     async prepare (): Promise<{ server: string, error: string }[]> {
         this.sync()
-        const servers = this.getServers().filter(server => server.enabled)
+        const servers = this.usableServers()
         const results = await Promise.all(servers.map(async server => {
             const status = await this.connect(server.id)
             return status.state === 'error' ? { server: server.name, error: status.error ?? 'unknown error' } : null

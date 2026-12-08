@@ -150,6 +150,35 @@ describe('McpService', () => {
         expect(most).toBe(1)
     })
 
+    it('a server with no URL or command (just added) is skipped by runs, not failed on', async () => {
+        const blank = { enabled: true, env: {}, headers: {}, autoApprove: [] }
+        const service = makeService([
+            { ...blank, id: 'u', name: 'server', transport: 'http', url: '' },
+            { ...blank, id: 'c', name: 'server-2', transport: 'stdio', command: '  ' },
+        ])
+        expect(service.hasEnabledServers).toBe(false)
+        expect(service.allEnabledConnected).toBe(true)
+        expect(await service.prepare()).toEqual([])
+        expect(service.statusOf('u').state).toBe('off')
+        expect(questions).toHaveLength(0)
+        // Test in Settings still says what's missing.
+        expect(await service.connect('u')).toMatchObject({ state: 'error', error: 'No URL set.' })
+    })
+
+    it('a set-up server still counts next to a blank one', async () => {
+        const service = makeService([
+            server({ FAKE_MCP_PID_FILE: pidFile, PATH: process.env.PATH ?? '' }),
+            { id: 'u', name: 'server', enabled: true, transport: 'http', url: '', env: {}, headers: {}, autoApprove: [] },
+        ])
+        service.updateServer(service.getServers()[0], { approveCommand: true })
+        expect(service.hasEnabledServers).toBe(true)
+        expect(service.allEnabledConnected).toBe(false)
+        expect(await service.prepare()).toEqual([])
+        expect(service.statusOf('s1').state).toBe('connected')
+        expect(service.allEnabledConnected).toBe(true)
+        await service.disconnect('s1')
+    })
+
     it('adds, updates and removes servers against the saved list', () => {
         const service = makeService([server({})])
         service.addServers([{ ...service.getServers()[0], id: 's2', name: 'second' }])
