@@ -1,8 +1,11 @@
 import {
     checkTabbyNewAccount,
     createTabbyAccount,
-    getTabbyAccountEmail,
+    getTabbyAccount,
+    getTabbySeats,
     getTabbyServerInfo,
+    inviteToTabby,
+    parseTabbyInvitation,
     replaceTabbyToken,
     signInToTabby,
     TabbyAuthError,
@@ -15,6 +18,9 @@ import {
 const accessToken = ['access', 'test', 'value'].join('-');
 const apiToken = ['auth', 'test', 'value'].join('_');
 const password = ['Test', 'pass', '1!'].join('-');
+/** Invitation codes are UUIDs; these are built at run time too. */
+const inviteCode = ['0000', 'test', 'invite'].join('-');
+const otherCode = ['1111', 'test', 'invite'].join('-');
 
 interface Sent {
     url: string;
@@ -133,6 +139,98 @@ describe('createTabbyAccount', () => {
         expect(sent[0].variables).toEqual({ name: 'Test User', email: 'user@example.test', password1: password, password2: password });
         expect(sent[1].authorization).toBe(`Bearer ${accessToken}`);
     });
+
+    it('sends the invitation code for a later account (a pasted invite link works too)', async () => {
+        const { post, sent } = fakeServer([
+            { body: { data: { register: { accessToken } } } },
+            { body: { data: { me: { authToken: apiToken } } } },
+        ]);
+        const link = `http://localhost:8080/auth/signup?invitationCode=${inviteCode}&email=user%40example.test`;
+        await expect(createTabbyAccount(post, 'http://localhost:8080', { ...account, invitationCode: link })).resolves.toBe(apiToken);
+        expect(sent[0].variables).toEqual({ name: 'Test User', email: 'user@example.test', password1: password, password2: password, invitationCode: inviteCode });
+    });
+
+    it('asks for the code before sending, and explains a code the server refuses', async () => {
+        expect(checkTabbyNewAccount({ ...account, invitationCode: ' ' })).toMatch(/invitation code/);
+        expect(checkTabbyNewAccount({ ...account, email: 'x', invitationCode: inviteCode })).toMatch(/invitation was made for/);
+        const refused = { body: { data: null, errors: [{ message: 'Invitation code is not valid' }] } };
+        await expect(createTabbyAccount(fakeServer([refused]).post, 'http://localhost:8080', { ...account, invitationCode: inviteCode }))
+            .rejects.toThrow("This invitation code doesn't work for user@example.test");
+        await expect(createTabbyAccount(fakeServer([refused]).post, 'http://localhost:8080', account))
+            .rejects.toThrow('needs an invitation from its admin');
+        const otherEmail = { body: { data: null, errors: [{ message: 'Invitation code is not for this email address' }] } };
+        await expect(createTabbyAccount(fakeServer([otherEmail]).post, 'http://localhost:8080', { ...account, invitationCode: inviteCode }))
+            .rejects.toThrow('made for a different email address than user@example.test');
+    });
+});
+
+describe('parseTabbyInvitation', () => {
+    it('takes the code as typed, or the code and email from the invite link', () => {
+        expect(parseTabbyInvitation(`  ${inviteCode}  `)).toEqual({ code: inviteCode, email: '' });
+        expect(parseTabbyInvitation(`http://server:8080/auth/signup?invitationCode=${inviteCode}&email=user%40example.test`))
+            .toEqual({ code: inviteCode, email: 'user@example.test' });
+        // As copied out of the invitation email's HTML.
+        expect(parseTabbyInvitation(`http://server:8080/auth/signup?invitationCode=${inviteCode}&amp;email=user@example.test`))
+            .toEqual({ code: inviteCode, email: 'user@example.test' });
+        expect(parseTabbyInvitation('')).toEqual({ code: '', email: '' });
+    });
+});
+
+describe('inviteToTabby', () => {
+    const admin = { email: 'admin@example.test', password };
+    const listed = (nodes: Array<{ email: string; code: string }>, next?: string) => ({
+        body: { data: { invitations: { edges: nodes.map(node => ({ node })), pageInfo: { hasNextPage: !!next, endCursor: next ?? null } } } },
+    });
+
+    it('signs in, invites with that session, then reads the code for that email', async () => {
+        const { post, sent } = fakeServer([
+            { body: { data: { tokenAuth: { accessToken } } } },
+            { body: { data: { createInvitation: 'id-1' } } },
+            listed([{ email: 'other@example.test', code: otherCode }, { email: 'New@Example.test', code: inviteCode }]),
+        ]);
+        await expect(inviteToTabby(post, 'http://localhost:8080/v1', admin, ' new@example.test '))
+            .resolves.toEqual({ email: 'new@example.test', code: inviteCode });
+        expect(sent[0].query).toContain('tokenAuth');
+        expect(sent[1].query).toContain('createInvitation');
+        expect(sent[1].variables).toEqual({ email: 'new@example.test' });
+        expect(sent[1].authorization).toBe(`Bearer ${accessToken}`);
+        expect(sent[2].authorization).toBe(`Bearer ${accessToken}`);
+    });
+
+    it('gives the existing code when that email was invited before, looking through every page', async () => {
+        const { post, sent } = fakeServer([
+            { body: { data: { tokenAuth: { accessToken } } } },
+            { body: { data: null, errors: [{ message: 'Failed to create invitation, email already exists' }] } },
+            listed([{ email: 'other@example.test', code: otherCode }], 'cursor-1'),
+            listed([{ email: 'new@example.test', code: inviteCode }]),
+        ]);
+        await expect(inviteToTabby(post, 'http://localhost:8080', admin, 'new@example.test'))
+            .resolves.toEqual({ email: 'new@example.test', code: inviteCode });
+        expect(sent[3].variables).toEqual({ after: 'cursor-1' });
+    });
+
+    it('explains an existing account and a full license', async () => {
+        const failing = (message: string) => fakeServer([
+            { body: { data: { tokenAuth: { accessToken } } } },
+            { body: { data: null, errors: [{ message }] } },
+        ]).post;
+        await expect(inviteToTabby(failing('User already registered'), 'http://localhost:8080', admin, 'new@example.test'))
+            .rejects.toThrow('new@example.test already has an account on this server');
+        await expect(inviteToTabby(failing('No sufficient seats under current license'), 'http://localhost:8080', admin, 'new@example.test'))
+            .rejects.toThrow("Every account the server's license allows is in use");
+        await expect(inviteToTabby(failing('Insufficient permissions'), 'http://localhost:8080', admin, 'new@example.test'))
+            .rejects.toThrow('Insufficient permissions');
+    });
+
+    it('checks the email and password before sending anything, and stops at a wrong password', async () => {
+        const quiet = fakeServer([]);
+        await expect(inviteToTabby(quiet.post, 'http://localhost:8080', admin, 'not-an-email')).rejects.toThrow('email address of the person');
+        await expect(inviteToTabby(quiet.post, 'http://localhost:8080', { ...admin, password: '' }, 'new@example.test')).rejects.toThrow('your password');
+        expect(quiet.sent).toHaveLength(0);
+        const wrong = fakeServer([{ body: { data: null, errors: [{ message: 'Invalid email address or password' }] } }]);
+        await expect(inviteToTabby(wrong.post, 'http://localhost:8080', admin, 'new@example.test')).rejects.toThrow('Invalid email address or password');
+        expect(wrong.sent).toHaveLength(1);
+    });
 });
 
 describe('replaceTabbyToken', () => {
@@ -167,16 +265,26 @@ describe('replaceTabbyToken', () => {
     });
 });
 
-describe('getTabbyAccountEmail', () => {
-    it("reads the account's email with the API token", async () => {
-        const { post, sent } = fakeServer([{ body: { data: { me: { email: 'user@example.test' } } } }]);
-        await expect(getTabbyAccountEmail(post, 'http://localhost:8080', apiToken)).resolves.toBe('user@example.test');
+describe('getTabbyAccount', () => {
+    it("reads the account's email and whether it is an admin, with the API token", async () => {
+        const { post, sent } = fakeServer([{ body: { data: { me: { email: 'user@example.test', isAdmin: true } } } }]);
+        await expect(getTabbyAccount(post, 'http://localhost:8080', apiToken)).resolves.toEqual({ email: 'user@example.test', isAdmin: true });
         expect(sent[0].authorization).toBe(`Bearer ${apiToken}`);
     });
 
-    it('is empty when the server refuses or does not answer', async () => {
-        await expect(getTabbyAccountEmail(fakeServer([{ body: { data: null, errors: [{ message: "You're not logged in" }] } }]).post, 'http://localhost:8080', apiToken)).resolves.toBe('');
-        await expect(getTabbyAccountEmail(fakeServer([new TypeError('fetch failed')]).post, 'http://localhost:8080', apiToken)).resolves.toBe('');
+    it('is empty, and not an admin, when the server refuses or does not answer', async () => {
+        const none = { email: '', isAdmin: false };
+        await expect(getTabbyAccount(fakeServer([{ body: { data: null, errors: [{ message: "You're not logged in" }] } }]).post, 'http://localhost:8080', apiToken)).resolves.toEqual(none);
+        await expect(getTabbyAccount(fakeServer([new TypeError('fetch failed')]).post, 'http://localhost:8080', apiToken)).resolves.toEqual(none);
+    });
+});
+
+describe('getTabbySeats', () => {
+    it("reads the license's seats with the API token, or null", async () => {
+        await expect(getTabbySeats(fakeServer([{ body: { data: { license: { seats: 5, seatsUsed: 2 } } } }]).post, 'http://localhost:8080', apiToken))
+            .resolves.toEqual({ seats: 5, used: 2 });
+        await expect(getTabbySeats(fakeServer([{ body: { data: { license: null } } }]).post, 'http://localhost:8080', apiToken)).resolves.toBeNull();
+        await expect(getTabbySeats(fakeServer([new TypeError('fetch failed')]).post, 'http://localhost:8080', apiToken)).resolves.toBeNull();
     });
 });
 
