@@ -469,17 +469,38 @@
                     </div>
 
                     <div class="tabby-platform-note" *ngIf="!isNativeTabbyInstallSupported()">
-                        The server installs natively on macOS and Windows. On this system, install it with Docker.
+                        On Linux, Tlink installs the server with Docker. To install it without Docker, see Install by hand below.
                     </div>
 
-                    <!-- The same installs as the buttons above, as commands to copy into a terminal. -->
+                    <!-- The installs as commands to copy into a terminal: this computer's, or another computer's to use as the server. -->
                     <details class="tabby-manual-install">
                         <summary>
                             <i class="fa fa-chevron-right" aria-hidden="true"></i>
                             Install by hand <span class="tmi-hint">commands to copy into a terminal</span>
                         </summary>
 
-                        <div class="tabby-guide-command" *ngIf="isMacPlatform()">
+                        <div class="tmi-systems" role="radiogroup" aria-label="Commands for">
+                            <span class="tmi-systems-label">Commands for</span>
+                            <button type="button" role="radio" *ngFor="let system of tabbyInstallSystems"
+                                    [class.active]="tabbyManualSystem === system.id"
+                                    [attr.aria-checked]="tabbyManualSystem === system.id"
+                                    (click)="tabbyManualSystem = system.id">
+                                {{ system.label }}<span class="tmi-this" *ngIf="system.id === thisTabbySystem()"> (this computer)</span>
+                            </button>
+                        </div>
+
+                        <div class="tabby-guide-note tmi-other" *ngIf="!tabbyManualIsThisComputer()">
+                            Run these on the other computer. Once the server is running there, click <b>Change</b> next to Current URL above,
+                            enter that computer's address with port 8080 (for example <code>http://192.168.1.20:8080</code>), and sign in.
+                            Create the server's first account straight away: until then, anyone who can reach it can make themselves its admin.
+                            <ng-container *ngIf="tabbyManualSystem === 'linux'">
+                                For a Linux server you can reach over SSH, <b>Install on a remote server</b> above does all this for you and
+                                keeps the server off the network.
+                            </ng-container>
+                        </div>
+
+                        <!-- macOS -->
+                        <div class="tabby-guide-command" *ngIf="tabbyManualSystem === 'mac' && tabbyManualIsThisComputer()">
                             <div class="command-label">Homebrew</div>
                             <div class="command-row">
                                 <code>{{ tabbyInstallCommands.brew }}</code>
@@ -487,9 +508,70 @@
                             </div>
                             <div class="tabby-guide-note">Installs the server and starts it in the background.</div>
                         </div>
+                        <ng-container *ngIf="tabbyManualSystem === 'mac' && !tabbyManualIsThisComputer()">
+                            <div class="tabby-guide-command">
+                                <div class="command-label">1. Install with Homebrew</div>
+                                <div class="command-row">
+                                    <code>{{ tabbyInstallCommands.brewInstallOnly }}</code>
+                                    <button type="button" class="copy-command-btn" (click)="copyCommand(tabbyInstallCommands.brewInstallOnly, 'Homebrew install', $event)">Copy</button>
+                                </div>
+                            </div>
+                            <div class="tabby-guide-command">
+                                <div class="command-label">2. Start it</div>
+                                <div class="command-row">
+                                    <code>{{ tabbyManualMacStartCommand() }}</code>
+                                    <button type="button" class="copy-command-btn" (click)="copyCommand(tabbyManualMacStartCommand(), 'Start command', $event)">Copy</button>
+                                </div>
+                                <div class="tabby-guide-note">
+                                    Starts the server in the background with {{ tabbyCommandModels().completionModel }} and
+                                    {{ tabbyCommandModels().chatModel }}, the models picked under Active server models, on the Mac's graphics
+                                    (Apple silicon; on an Intel Mac, leave out <code>--device metal</code>). Its output goes to
+                                    <code>~/Library/Logs/tabby-server.log</code>.
+                                </div>
+                            </div>
+                        </ng-container>
 
-                        <div class="tabby-guide-command" *ngIf="isWindowsPlatform()">
-                            <div class="command-label">Windows</div>
+                        <!-- Linux -->
+                        <ng-container *ngIf="tabbyManualSystem === 'linux'">
+                            <label class="tmi-gpu">
+                                <input type="checkbox" [(ngModel)]="tabbyManualNvidia">
+                                {{ tabbyManualIsThisComputer() ? 'This computer has' : 'It has' }} an NVIDIA graphics card
+                            </label>
+                            <ng-container *ngIf="!tabbyManualLinuxDownloadUnavailable(); else linuxArmNote">
+                                <div class="tabby-guide-command">
+                                    <div class="command-label">1. Download the server</div>
+                                    <div class="command-row">
+                                        <code>{{ tabbyManualLinuxInstallCommand() }}</code>
+                                        <button type="button" class="copy-command-btn" (click)="copyCommand(tabbyManualLinuxInstallCommand(), 'Download command', $event)">Copy</button>
+                                    </div>
+                                    <div class="tabby-guide-note">
+                                        Puts the server in <code>~/tabby</code>. It's built for x86-64 Linux.<ng-container *ngIf="tabbyManualNvidia">
+                                        The NVIDIA build needs the NVIDIA driver and CUDA 12 on that computer.</ng-container>
+                                    </div>
+                                </div>
+                                <div class="tabby-guide-command">
+                                    <div class="command-label">2. Start it</div>
+                                    <div class="command-row">
+                                        <code>{{ tabbyManualLinuxStartCommand() }}</code>
+                                        <button type="button" class="copy-command-btn" (click)="copyCommand(tabbyManualLinuxStartCommand(), 'Start command', $event)">Copy</button>
+                                    </div>
+                                    <div class="tabby-guide-note">
+                                        Starts the server in the background with {{ tabbyCommandModels().completionModel }} and
+                                        {{ tabbyCommandModels().chatModel }}, the models picked under Active server models<ng-container *ngIf="tabbyManualNvidia">,
+                                        on the graphics card</ng-container>. Its output goes to <code>~/tabby/server.log</code>.
+                                    </div>
+                                </div>
+                            </ng-container>
+                            <ng-template #linuxArmNote>
+                                <div class="tabby-guide-note">
+                                    The server's Linux download is built for x86-64 and this computer is ARM64, so install it with Docker.
+                                </div>
+                            </ng-template>
+                        </ng-container>
+
+                        <!-- Windows -->
+                        <div class="tabby-guide-command" *ngIf="tabbyManualSystem === 'windows'">
+                            <div class="command-label">Download and start</div>
                             <div class="command-row">
                                 <code>{{ getTabbyWindowsInstallCommand() }}</code>
                                 <button type="button" class="copy-command-btn" (click)="copyCommand(getTabbyWindowsInstallCommand(), 'Windows install', $event)">Copy</button>
@@ -501,22 +583,36 @@
                             </div>
                         </div>
 
-                        <div class="tabby-guide-command" *ngIf="!isMacPlatform()">
-                            <div class="command-label">Docker</div>
+                        <!-- Docker: Linux and Windows (the server's image doesn't run on macOS) -->
+                        <div class="tabby-guide-command" *ngIf="tabbyManualSystem !== 'mac'">
+                            <div class="command-label">{{ tabbyManualLinuxDownloadUnavailable() ? 'Docker' : 'Or with Docker' }}</div>
                             <div class="command-row">
-                                <code>{{ getDockerCommandForCurrentPlatform() }}</code>
-                                <button type="button" class="copy-command-btn" (click)="copyCommand(getDockerCommandForCurrentPlatform(), 'Docker run', $event)">Copy</button>
+                                <code>{{ tabbyManualDockerCommand() }}</code>
+                                <button type="button" class="copy-command-btn" (click)="copyCommand(tabbyManualDockerCommand(), 'Docker run', $event)">Copy</button>
                             </div>
-                            <div class="tabby-guide-note">
+                            <div class="tabby-guide-note" *ngIf="tabbyManualSystem === 'windows'">
                                 Starts the server with {{ tabbyCommandModels().completionModel }} and {{ tabbyCommandModels().chatModel }},
                                 the models picked under Active server models. Docker must be running:
                                 <a
                                     href="https://www.docker.com/products/docker-desktop/"
                                     (click)="openExternal('https://www.docker.com/products/docker-desktop/', $event)"
-                                    rel="noopener">Docker Desktop</a><ng-container *ngIf="isWindowsPlatform()">. Install via Tlink (Docker)
+                                    rel="noopener">Docker Desktop</a><ng-container *ngIf="tabbyManualIsThisComputer()">. Install via Tlink (Docker)
                                 installs and starts it when it's missing</ng-container>.
                             </div>
-                            <div class="tabby-guide-note" *ngIf="isArm64Arch()">
+                            <div class="tabby-guide-note" *ngIf="tabbyManualSystem === 'linux'">
+                                Starts the server with {{ tabbyCommandModels().completionModel }} and {{ tabbyCommandModels().chatModel }},
+                                the models picked under Active server models<ng-container *ngIf="tabbyManualNvidia">, on the graphics card</ng-container>.
+                                Needs
+                                <a
+                                    href="https://docs.docker.com/engine/install/"
+                                    (click)="openExternal('https://docs.docker.com/engine/install/', $event)"
+                                    rel="noopener">Docker</a><ng-container *ngIf="tabbyManualNvidia"> and the
+                                <a
+                                    href="https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html"
+                                    (click)="openExternal('https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html', $event)"
+                                    rel="noopener">NVIDIA Container Toolkit</a></ng-container>.
+                            </div>
+                            <div class="tabby-guide-note" *ngIf="tabbyManualIsThisComputer() && isArm64Arch()">
                                 This computer is ARM64, so the command adds <code>--platform linux/amd64</code>: the server's image is built for x86-64.
                             </div>
                         </div>

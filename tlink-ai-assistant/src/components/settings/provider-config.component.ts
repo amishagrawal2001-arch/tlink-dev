@@ -48,6 +48,11 @@ import {
     quoteForPosixShell,
     tabbyDockerRunCommand,
     tabbyDownloadCommand,
+    TabbyInstallSystem,
+    tabbyInstallSystemFor,
+    tabbyLinuxInstallCommand,
+    tabbyLinuxStartCommand,
+    tabbyMacStartCommand,
     tabbyRestartCommand,
     TabbyServeOptions,
     tabbyStartCommand,
@@ -274,7 +279,17 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
 
     readonly tabbyInstallCommands = {
         brew: 'brew install tabbyml/tabby/tabby && brew services start tabby',
+        brewInstallOnly: 'brew install tabbyml/tabby/tabby',
     };
+    /** Install by hand: whose commands show. Starts on this computer's system; the others are for a server on another computer. */
+    readonly tabbyInstallSystems: { id: TabbyInstallSystem; label: string }[] = [
+        { id: 'mac', label: 'macOS' },
+        { id: 'linux', label: 'Linux' },
+        { id: 'windows', label: 'Windows' },
+    ];
+    tabbyManualSystem: TabbyInstallSystem = this.thisTabbySystem();
+    /** Install by hand, Linux: the computer has an NVIDIA graphics card (the CUDA download, Docker with the GPU). */
+    tabbyManualNvidia = false;
     tabbyInstallInProgress = false;
     tabbyInstallMethod: 'native' | 'docker' | null = null;
     tabbyStartInProgress = false;
@@ -1887,7 +1902,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
         return tabbyDownloadCommand(this.getPlatform(), modelId);
     }
 
-    /** The Docker command (Install by hand, and Install via Tlink (Docker)), with the models picked under Active server models. */
+    /** The command Install via Tlink (Docker) runs, with the models picked under Active server models. */
     getDockerCommandForCurrentPlatform(): string {
         return tabbyDockerRunCommand({ platform: this.getPlatform(), arm64: this.isArm64Arch(), ...this.tabbyCommandModels() });
     }
@@ -1895,6 +1910,43 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
     /** The Windows download-and-start command, with the models picked under Active server models. */
     getTabbyWindowsInstallCommand(): string {
         return tabbyWindowsInstallCommand(this.tabbyCommandModels());
+    }
+
+    /** This computer's system, for Install by hand. */
+    thisTabbySystem(): TabbyInstallSystem {
+        return tabbyInstallSystemFor(this.getPlatform());
+    }
+
+    /** Install by hand shows this computer's commands (not another computer's). */
+    tabbyManualIsThisComputer(): boolean {
+        return this.tabbyManualSystem === this.thisTabbySystem();
+    }
+
+    /** Install by hand, Linux on this ARM64 computer: the server's Linux download is x86-64 only, so only Docker. */
+    tabbyManualLinuxDownloadUnavailable(): boolean {
+        return this.tabbyManualSystem === 'linux' && this.tabbyManualIsThisComputer() && this.isArm64Arch();
+    }
+
+    /** The Docker command under Install by hand, for the system picked there (another computer is taken to be x86-64). */
+    tabbyManualDockerCommand(): string {
+        return tabbyDockerRunCommand({
+            platform: this.tabbyManualSystem === 'windows' ? 'win32' : 'linux',
+            arm64: this.tabbyManualIsThisComputer() && this.isArm64Arch(),
+            nvidia: this.tabbyManualSystem === 'linux' && this.tabbyManualNvidia,
+            ...this.tabbyCommandModels(),
+        });
+    }
+
+    tabbyManualLinuxInstallCommand(): string {
+        return tabbyLinuxInstallCommand(this.tabbyManualNvidia);
+    }
+
+    tabbyManualLinuxStartCommand(): string {
+        return tabbyLinuxStartCommand(this.tabbyCommandModels(), this.tabbyManualNvidia);
+    }
+
+    tabbyManualMacStartCommand(): string {
+        return tabbyMacStartCommand(this.tabbyCommandModels());
     }
 
     /** The models the install commands start the server with. */
