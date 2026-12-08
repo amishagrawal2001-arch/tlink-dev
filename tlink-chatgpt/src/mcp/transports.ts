@@ -107,17 +107,38 @@ export function resolveLoginPath (): Promise<string> {
 }
 
 /**
- * `node --version` (e.g. "v24.1.0") on the login shell's PATH, where `npx`
- * servers find it, or null when there's no Node.js there.
+ * Forget the login shell's PATH, so the next lookup reads it again: after
+ * the user installs Node.js or uv, picking a ready-made server finds it
+ * without restarting the app. Servers already running keep theirs.
  */
-export async function findNodeVersion (path?: string): Promise<string | null> {
+export function forgetLoginPath (): void {
+    loginPathPromise = null
+}
+
+/** What `--version` prints: "v24.1.0" for node, "uvx 0.13.9 (…)" for uvx. */
+const VERSION_OUTPUT: Record<'node' | 'uvx', RegExp> = {
+    node: /^v\d+\./,
+    uvx: /^\S*uv\S* \d+\.\d+/,
+}
+
+/**
+ * `node --version` or `uvx --version` on the login shell's PATH, where
+ * `npx` and `uvx` servers find them (its first line), or null when the
+ * program isn't there.
+ */
+export async function findProgramVersion (program: 'node' | 'uvx', path?: string): Promise<string | null> {
     const searchPath = path ?? await resolveLoginPath()
     return new Promise(resolve => {
-        execFile('node', ['--version'], { env: { ...process.env, PATH: searchPath }, timeout: 5000, windowsHide: true }, (error, stdout) => {
-            const version = String(stdout).trim()
-            resolve(!error && /^v\d+\./.test(version) ? version : null)
+        execFile(program, ['--version'], { env: { ...process.env, PATH: searchPath }, timeout: 5000, windowsHide: true }, (error, stdout) => {
+            const version = String(stdout).trim().split('\n')[0].trim()
+            resolve(!error && VERSION_OUTPUT[program].test(version) ? version : null)
         })
     })
+}
+
+/** `node --version` (e.g. "v24.1.0") on the login shell's PATH, or null. */
+export function findNodeVersion (path?: string): Promise<string | null> {
+    return findProgramVersion('node', path)
 }
 
 export interface StdioOptions {

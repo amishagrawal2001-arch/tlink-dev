@@ -44,3 +44,25 @@ describe('parseWholeReplyToolCall — shape checks', () => {
         expect(parseWholeReplyToolCall(reply, TOOLS)).toBeNull()
     })
 })
+
+describe('parseWholeReplyToolCall — Python-style literals', () => {
+    const tools = new Set(['mcp__web__fetch'])
+
+    it('reads True, False and None as JSON (an 8B Llama writes them)', () => {
+        const reply = '{"name": "mcp__web__fetch", "parameters": {"url": "https://example.com", "max_length": 1000, "raw": False, "start_index": 0, "follow": True, "proxy": None}}'
+        expect(parseWholeReplyToolCall(reply, tools)).toEqual({
+            name: 'mcp__web__fetch',
+            args: { url: 'https://example.com', max_length: 1000, raw: false, start_index: 0, follow: true, proxy: null },
+        })
+    })
+
+    it('leaves the words alone inside strings, and in longer words', () => {
+        const reply = '{"name": "mcp__web__fetch", "parameters": {"note": "True or False? None \\" False", "Falsey": True}}'
+        expect(parseWholeReplyToolCall(reply, tools)?.args).toEqual({ note: 'True or False? None " False', Falsey: true })
+        expect(parseWholeReplyToolCall('{"name": "mcp__web__fetch", "parameters": {"raw": Falsehood}}', tools)).toBeNull()
+    })
+
+    it('still refuses a call inside prose', () => {
+        expect(parseWholeReplyToolCall('I would run {"name": "mcp__web__fetch", "parameters": {"raw": False}}', tools)).toBeNull()
+    })
+})

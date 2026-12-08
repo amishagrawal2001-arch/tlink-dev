@@ -17,7 +17,8 @@
 // the ~140 individual sites belongs in a separate cleanup pass.
 import { Component, ElementRef, HostBinding, HostListener, Injector, ViewChild } from '@angular/core'
 import { DomSanitizer, SafeHtml } from '@angular/platform-browser'
-import { promises as fs, readFileSync, statSync } from 'fs'
+import { existsSync, mkdirSync, promises as fs, readFileSync, statSync } from 'fs'
+import * as os from 'os'
 import * as path from 'path'
 import { AppService, BaseTabComponent, isEncryptedSecret, NotificationsService, openSecret, PartialProfile, PlatformService, Profile, ProfilesService, readableSecret, SplitTabComponent } from 'tlink-core'
 import { isSafeChatLinkHref, renderChatMarkdown } from '../utils/markdown.utils'
@@ -36,10 +37,11 @@ import { stepPromptHistory } from '../utils/promptHistory'
 import { buildTerminalAskPrompt, extractLastCommand, readTerminalTail, TerminalAskKind } from '../utils/terminalAsk'
 import { McpServerStatus, McpService } from '../mcp/mcp.service'
 import { formatKeyValueLines, importMcpServersJson, isMcpServerSetUp, isMcpToolOffered, parseKeyValueLines, toggleOfferedTool } from '../mcp/config'
-import { formatMcpResult, isMcpToolName } from '../mcp/tools'
+import { coerceMcpArgs, formatMcpResult, isMcpToolName } from '../mcp/tools'
 import { buildMcpLoginHint, findMcpLoginFailures, isJunosMcpServer, junosTypedLines, readJunosDeviceLogin } from '../mcp/loginHints'
-import { checkPresetFolder, describeNodeCheck, describePresetServer, explainMcpStartError, findMcpPreset, findSamePresetServer, FolderCheck, MCP_PRESETS, McpPreset, mcpPresetCommand, mcpServerFromPreset, presetPathErrorNote, presetTryAsking, resolvePresetFolder } from '../mcp/presets'
-import { findNodeVersion } from '../mcp/transports'
+import { checkPresetFolder, describePresetServer, describeRuntimeCheck, explainMcpStartError, findMcpPreset, findSamePresetServer, FolderCheck, MCP_PRESETS, McpPreset, mcpPresetCommand, mcpServerFromPreset, presetDataFile, presetErrorNote, presetRuntime, presetTryAsking, resolvePresetFolder } from '../mcp/presets'
+import { findProgramVersion, forgetLoginPath } from '../mcp/transports'
+import { systemCaBundle } from '../mcp/caBundle'
 import { McpServerConfig, McpTool } from '../mcp/types'
 import { ConversationMeta, ConversationSnapshot, ConversationStore, deferredSwitchAction, deviceConversationKey, GENERAL_DEVICE_KEY, mergeConversationMessages, messageIds } from '../utils/conversationStore'
 import { BatchCommandResult, BatchCommandStatus, buildBatchAnalysisPrompt, cleanCapturedOutput, commandFinished } from '../utils/runAll'
@@ -1066,6 +1068,11 @@ function folderKind (folder: string): boolean | null {
     } catch {
         return null
     }
+}
+
+/** A folder holds a git repository: `.git` is a folder, or a file in a worktree. */
+function hasGitFolder (folder: string): boolean {
+    return existsSync(path.join(folder, '.git'))
 }
 
 /** @hidden */
@@ -4706,12 +4713,14 @@ export class ChatTabComponent extends BaseTabComponent {
     }
 
     /** A tool from one of the user's MCP servers (Settings → MCP). Asks first unless "Always allow"ed. */
-    private async agentToolMcpCall (name: string, args: Record<string, any>): Promise<AgentToolExecutionResult> {
+    private async agentToolMcpCall (name: string, modelArgs: Record<string, any>): Promise<AgentToolExecutionResult> {
         const resolved = this.mcp.resolveTool(name)
         if (!resolved) {
             return { ok: false, message: `Unknown MCP tool: ${name}. Its server may have been turned off or removed.` }
         }
         const { server, tool } = resolved
+        // Before the approval prompt, so the user sees what will be sent.
+        const args = coerceMcpArgs(tool.inputSchema, modelArgs)
         // Dry-run means nothing runs. With "Allow command run" off, MCP tools
         // still work but always ask, even ones the user chose to always allow.
         if (this.networkForm.dryRunCommandMode) {
@@ -4737,7 +4746,7 @@ export class ChatTabComponent extends BaseTabComponent {
             const output = formatMcpResult(result)
             const firstLine = output.split('\n').find(line => line.trim())?.trim() ?? ''
             const login = this.mcpLoginHints(server, output, !!result.isError, args)
-            const pathNote = result.isError ? presetPathErrorNote(server, output) : ''
+            const pathNote = result.isError ? presetErrorNote(server, { output, args, tool: tool.name }) : ''
             const notes = pathNote ? [...login.notes, pathNote] : login.notes
             // One device, and it refused the login: the call failed, whatever the server's flag says.
             const refused = login.hints.length === 1 && !Array.isArray(args.router_names)
@@ -4840,9 +4849,13 @@ export class ChatTabComponent extends BaseTabComponent {
     mcpPresetId = ''
     mcpPresetFolder = ''
     mcpPresetAllowChanges = false
-    mcpPresetFolderCheck: FolderCheck = { error: '', warning: '' }
-    /** `node --version` on the login PATH: undefined while it's checked, null when there's none. */
-    mcpNodeVersion: string | null | undefined = undefined
+    mcpPresetFolderCheck: FolderCheck = { error: '', warning: '', folder: '' }
+    /** The picked preset's `node --version` or `uvx --version` on the login PATH: undefined while it's checked, null when there's none. */
+    mcpRuntimeVersion: string | null | undefined = undefined
+    /** Counts runtime checks, so a slow one for an earlier pick doesn't land on the current one. */
+    private mcpRuntimeCheckId = 0
+    /** A runtime check found nothing: the next one reads the login PATH again (the user may have installed it). */
+    private mcpRuntimeMissing = false
     /** The server just added from a preset, for the "Added" note under the dropdown. */
     mcpPresetAdded: { serverId: string, presetId: string, existed: boolean, folder: string } | null = null
 
@@ -4850,13 +4863,49 @@ export class ChatTabComponent extends BaseTabComponent {
         return findMcpPreset(this.mcpPresetId)
     }
 
-    /** The Node.js check for the picked preset, or null before it's done. */
-    get mcpPresetNodeCheck (): { ok: boolean, text: string } | null {
+    /** The Node.js or uv check for the picked preset, or null before it's done. */
+    get mcpPresetRuntimeCheck (): { ok: boolean, text: string } | null {
         const preset = this.selectedMcpPreset
-        if (!preset || this.mcpNodeVersion === undefined) {
+        if (!preset || this.mcpRuntimeVersion === undefined) {
             return null
         }
-        return describeNodeCheck(preset, this.mcpNodeVersion)
+        return describeRuntimeCheck(preset, this.mcpRuntimeVersion)
+    }
+
+    /** "Node.js" or "uv", for "Checking for …". */
+    get mcpPresetRuntimeName (): string {
+        const preset = this.selectedMcpPreset
+        return preset ? presetRuntime(preset).name : ''
+    }
+
+    /**
+     * The folder the picked preset gets, as typed: resolved, and for git the
+     * repository's top folder when it's in one.
+     */
+    private mcpPresetFolderToUse (): string {
+        const preset = this.selectedMcpPreset
+        const folder = resolvePresetFolder(this.mcpPresetFolder)
+        if (!preset?.folder || !folder) {
+            return folder
+        }
+        return this.checkMcpPresetFolder(preset, folder).folder || folder
+    }
+
+    private checkMcpPresetFolder (preset: McpPreset, folder: string): FolderCheck {
+        return checkPresetFolder(folder, { isDirectory: folderKind, kind: preset.folder, hasGit: hasGitFolder })
+    }
+
+    /** AI Chat's own data folder (next to its saved chats), for presets that keep a file. */
+    private aiChatDataDir (): string {
+        const configPath = this.platform.getConfigPath()
+        const root = configPath ? path.dirname(configPath) : process.env.TLINK_CONFIG_DIRECTORY
+        return path.join(root ?? os.homedir(), 'ai-chat')
+    }
+
+    /** Where the picked preset keeps its data ('' when it doesn't). */
+    get mcpPresetDataFile (): string {
+        const preset = this.selectedMcpPreset
+        return preset ? presetDataFile(preset, this.aiChatDataDir()) : ''
     }
 
     /** The command the picked preset will run, once it has what it needs. */
@@ -4865,7 +4914,7 @@ export class ChatTabComponent extends BaseTabComponent {
         if (!preset || preset.folder && !this.mcpPresetFolder.trim()) {
             return ''
         }
-        return mcpPresetCommand(preset, { folder: resolvePresetFolder(this.mcpPresetFolder), allowChanges: this.mcpPresetAllowChanges })
+        return mcpPresetCommand(preset, { folder: this.mcpPresetFolderToUse(), allowChanges: this.mcpPresetAllowChanges })
     }
 
     get mcpPresetAddedServer (): McpServerConfig | undefined {
@@ -4933,20 +4982,31 @@ export class ChatTabComponent extends BaseTabComponent {
     onMcpPresetPicked (): void {
         this.mcpPresetFolder = ''
         this.mcpPresetAllowChanges = false
-        this.mcpPresetFolderCheck = { error: '', warning: '' }
+        this.mcpPresetFolderCheck = { error: '', warning: '', folder: '' }
         this.mcpPresetAdded = null
-        if (this.selectedMcpPreset) {
-            // Checked each time one is picked, so installing Node.js and picking again works.
-            this.mcpNodeVersion = undefined
-            void findNodeVersion().then(version => {
-                this.mcpNodeVersion = version
+        const preset = this.selectedMcpPreset
+        if (preset) {
+            // Checked each time one is picked, so installing Node.js or uv
+            // and picking again works: after a miss the login shell's PATH is
+            // read again, since an installer may have just added to it.
+            const checkId = ++this.mcpRuntimeCheckId
+            this.mcpRuntimeVersion = undefined
+            if (this.mcpRuntimeMissing) {
+                forgetLoginPath()
+            }
+            void findProgramVersion(presetRuntime(preset).program).then(version => {
+                this.mcpRuntimeMissing = version === null
+                if (checkId === this.mcpRuntimeCheckId) {
+                    this.mcpRuntimeVersion = version
+                }
             })
         }
     }
 
     onMcpPresetFolderChange (): void {
+        const preset = this.selectedMcpPreset
         const folder = resolvePresetFolder(this.mcpPresetFolder)
-        this.mcpPresetFolderCheck = folder ? checkPresetFolder(folder, { isDirectory: folderKind }) : { error: '', warning: '' }
+        this.mcpPresetFolderCheck = preset && folder ? this.checkMcpPresetFolder(preset, folder) : { error: '', warning: '', folder: '' }
     }
 
     async browseMcpPresetFolder (): Promise<void> {
@@ -4973,14 +5033,25 @@ export class ChatTabComponent extends BaseTabComponent {
         if (!preset) {
             return
         }
-        const folder = preset.folder ? resolvePresetFolder(this.mcpPresetFolder) : ''
+        let folder = ''
         if (preset.folder) {
-            this.mcpPresetFolderCheck = checkPresetFolder(folder, { isDirectory: folderKind })
+            this.mcpPresetFolderCheck = this.checkMcpPresetFolder(preset, resolvePresetFolder(this.mcpPresetFolder))
             if (this.mcpPresetFolderCheck.error) {
                 return
             }
+            folder = this.mcpPresetFolderCheck.folder
         }
-        const candidate = mcpServerFromPreset(preset, { folder, allowChanges: this.mcpPresetAllowChanges })
+        const dataDir = this.aiChatDataDir()
+        if (preset.dataFile) {
+            try {
+                // The server writes its file there, but won't make the folder.
+                mkdirSync(dataDir, { recursive: true })
+            } catch (error) {
+                this.mcpPresetFolderCheck = { error: `Couldn't make ${dataDir}: ${error instanceof Error ? error.message : String(error)}`, warning: '', folder: '' }
+                return
+            }
+        }
+        const candidate = mcpServerFromPreset(preset, { folder, allowChanges: this.mcpPresetAllowChanges, dataDir, systemCertificates: systemCaBundle() !== null })
         const existing = findSamePresetServer(this.mcp.getServers(), candidate)
         if (existing) {
             this.mcp.updateServer({ ...existing, enabled: true }, { approveCommand: true })
@@ -5008,8 +5079,8 @@ export class ChatTabComponent extends BaseTabComponent {
         const status = this.mcpStatusOf(server)
         switch (status.state) {
             case 'connecting':
-                // `npx -y` downloads the package the first time.
-                return /^npx\s/.test(server.command.trim()) ? 'Starting… The first start downloads the server, which can take a minute.' : 'Connecting…'
+                // `npx -y` and `uvx` download the package the first time.
+                return /^(npx|uvx)\s/.test(server.command.trim()) ? 'Starting… The first start downloads the server, which can take a minute.' : 'Connecting…'
             case 'connected': {
                 const offered = status.tools.filter(tool => isMcpToolOffered(server, tool.name)).length
                 const count = `${status.tools.length} tool${status.tools.length === 1 ? '' : 's'}${offered < status.tools.length ? `, ${offered} offered to the AI` : ''}`

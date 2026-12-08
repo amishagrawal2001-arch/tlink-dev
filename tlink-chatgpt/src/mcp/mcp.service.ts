@@ -2,6 +2,7 @@ import { Injectable, NgZone } from '@angular/core'
 import { BehaviorSubject } from 'rxjs'
 import { ConfigService, isEncryptedSecret, PlatformService } from 'tlink-core'
 
+import { refreshCaBundleFor } from './caBundle'
 import { McpClient } from './client'
 import { isMcpServerSetUp, isMcpToolOffered, mcpCommandFingerprint, normalizeMcpServers } from './config'
 import { presetToolNote } from './presets'
@@ -257,7 +258,6 @@ export class McpService {
                 continue
             }
             const slug = mcpServerSlug(server.name)
-            const note = presetToolNote(server)
             for (const tool of status.tools) {
                 if (!isMcpToolOffered(server, tool.name)) {
                     continue
@@ -272,7 +272,7 @@ export class McpService {
                 this.toolIndex.set(name, { serverId: server.id, tool })
                 definitions.push({
                     type: 'function',
-                    'function': { name, description: describeMcpTool(server.name, tool, note), parameters: toParametersSchema(tool.inputSchema) },
+                    'function': { name, description: describeMcpTool(server.name, tool, presetToolNote(server, tool.name)), parameters: toParametersSchema(tool.inputSchema) },
                 })
             }
         }
@@ -364,7 +364,7 @@ export class McpService {
                 throw new Error('Not started: you didn\'t allow this command to run. Check it in Settings → MCP; Test starts it.')
             }
             const transport = server.transport === 'stdio'
-                ? new StdioTransport({ command: server.command, env: readableEntries(server.env) })
+                ? new StdioTransport({ command: server.command, env: refreshCaBundleFor(readableEntries(server.env)) })
                 : new HttpTransport({ url: server.url, headers: readableEntries(server.headers) })
             const client = new McpClient(transport)
             connection.transport = transport

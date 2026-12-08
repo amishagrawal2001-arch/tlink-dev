@@ -1,6 +1,6 @@
 import { dedupeNames, formatKeyValueLines, importMcpServersJson, isMcpServerSetUp, mcpCommandFingerprint, normalizeMcpServers, parseKeyValueLines, quoteShellArg } from '../src/mcp/config'
 import { SseParser } from '../src/mcp/sse'
-import { describeMcpTool, formatMcpResult, isMcpToolName, mcpServerSlug, mcpToolName, toParametersSchema } from '../src/mcp/tools'
+import { coerceMcpArgs, describeMcpTool, formatMcpResult, isMcpToolName, mcpServerSlug, mcpToolName, toParametersSchema } from '../src/mcp/tools'
 import { describeAgentToolCall } from '../src/utils/agentProgress'
 
 describe('MCP tool names', () => {
@@ -43,6 +43,23 @@ describe('MCP tool schemas and results', () => {
         expect(formatMcpResult({ content: [], isError: true })).toBe('The tool reported an error without details.')
         expect(formatMcpResult({})).toBe('(no output)')
         expect(formatMcpResult({ content: [{ type: 'text', text: 'x'.repeat(70_000) }] })).toMatch(/… \(cut at 60000 characters\)$/)
+    })
+})
+
+describe('coerceMcpArgs', () => {
+    const schema = { type: 'object', properties: { entities: { type: 'array' }, filter: { type: 'object' }, query: { type: 'string' }, any: {} } }
+
+    it('parses a list or object the model sent as JSON text', () => {
+        expect(coerceMcpArgs(schema, { entities: '[{"name": "lab-1"}]', filter: '{"type": "router"}', query: '["kept as text"]' }))
+            .toEqual({ entities: [{ name: 'lab-1' }], filter: { type: 'router' }, query: '["kept as text"]' })
+    })
+
+    it('leaves anything else for the server to refuse', () => {
+        const args = { entities: '[{"observations": ["ip": "10.0.0.1"]}]', filter: '[1]', any: '[1]', other: '[1]' }
+        expect(coerceMcpArgs(schema, args)).toEqual(args)
+        expect(coerceMcpArgs(schema, { entities: [] })).toEqual({ entities: [] })
+        expect(coerceMcpArgs(undefined, { entities: '[]' })).toEqual({ entities: '[]' })
+        expect(coerceMcpArgs({ properties: { entities: { type: 'array' } } }, { filter: '{}' })).toEqual({ filter: '{}' })
     })
 })
 

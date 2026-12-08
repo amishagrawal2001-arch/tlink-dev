@@ -56,6 +56,35 @@ export function toParametersSchema (schema: Record<string, any> | undefined): Re
 }
 
 /** The description the model sees, saying which server the tool comes from. */
+/**
+ * Arguments as the tool's schema wants them: a list or object the model
+ * sent as JSON text (`"entities": "[{…}]"`, common with small models) is
+ * parsed. Anything else is left as it is, for the server to accept or
+ * refuse.
+ */
+export function coerceMcpArgs (schema: Record<string, any> | undefined, args: Record<string, unknown>): Record<string, unknown> {
+    const properties = schema?.properties
+    if (!properties || typeof properties !== 'object') {
+        return args
+    }
+    const out: Record<string, unknown> = { ...args }
+    for (const [key, value] of Object.entries(args)) {
+        const type = (properties as Record<string, { type?: unknown } | undefined>)[key]?.type
+        if (typeof value !== 'string' || type !== 'array' && type !== 'object') {
+            continue
+        }
+        try {
+            const parsed: unknown = JSON.parse(value)
+            if (type === 'array' ? Array.isArray(parsed) : !!parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+                out[key] = parsed
+            }
+        } catch {
+            // Not JSON: the server says what's wrong.
+        }
+    }
+    return out
+}
+
 /** `note`: what the model must know to use the server, e.g. a ready-made server's folder. */
 export function describeMcpTool (serverName: string, tool: McpTool, note = ''): string {
     const text = (tool.description ?? tool.title ?? '').trim()
