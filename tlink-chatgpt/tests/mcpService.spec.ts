@@ -133,6 +133,58 @@ describe('McpService', () => {
         await service.disconnect('s1')
     })
 
+    it('a ready-made server added from Settings (addServers approveCommand) starts without a question; an import still asks', async () => {
+        const service = makeService([])
+        service.addServers([server({ FAKE_MCP_PID_FILE: pidFile, PATH: process.env.PATH ?? '' }) as McpServerConfig], { approveCommand: true })
+        await service.connect('s1')
+        expect(questions).toHaveLength(0)
+        expect(service.statusOf('s1').state).toBe('connected')
+        await service.disconnect('s1')
+
+        startAnswer = 0
+        service.addServers([server({ FAKE_MCP_PID_FILE: pidFile, PATH: process.env.PATH ?? '', IMPORTED: '1' }, { id: 's2', name: 'imported' }) as McpServerConfig])
+        expect((await service.connect('s2')).state).toBe('error')
+        expect(questions).toEqual(['Start the MCP server "imported"?'])
+    })
+
+    it('a server that exits while starting shows why (its output), not just "Disconnected"', async () => {
+        const service = makeService([server({}, { command: `"${process.execPath}" -e "console.error('zsh:1: command not found: npx'); process.exit(127)"` })])
+        service.updateServer(service.getServers()[0], { approveCommand: true })
+        const status = await service.connect('s1')
+        expect(status.state).toBe('error')
+        expect(status.error).toContain('exited with code 127')
+        expect(status.error).toContain('command not found: npx')
+        expect(status.error).not.toMatch(/^Disconnected/)
+    })
+
+    it('a connected server that exits later says so, with its last output', async () => {
+        const service = makeService([server({ FAKE_MCP_PID_FILE: pidFile, PATH: process.env.PATH ?? '' })])
+        service.updateServer(service.getServers()[0], { approveCommand: true })
+        await service.connect('s1')
+        process.kill(pids()[0], 'SIGKILL')
+        expect(await waitFor(() => service.statusOf('s1').state === 'error')).toBe(true)
+        expect(service.statusOf('s1').error).toMatch(/^Disconnected \(/)
+    })
+
+    it('offers the model only a server\'s offered tools, and counts them', async () => {
+        const service = makeService([server({ FAKE_MCP_PID_FILE: pidFile, PATH: process.env.PATH ?? '' }, { offeredTools: ['echo', 'slow'] })])
+        service.updateServer(service.getServers()[0], { approveCommand: true })
+        await service.connect('s1')
+        expect(service.statusOf('s1').tools.map(tool => tool.name)).toEqual(['echo', 'fail', 'slow', 'pingme', 'crash'])
+        expect(service.toolDefinitions().map(definition => definition.function.name)).toEqual(['mcp__fake__echo', 'mcp__fake__slow'])
+        expect(service.offeredToolCount()).toBe(2)
+        expect(service.resolveTool('mcp__fake__fail')).toBeNull()
+        // All again (absent), and none.
+        service.updateServer({ ...service.getServers()[0], offeredTools: undefined })
+        expect(service.getServers()[0].offeredTools).toBeUndefined()
+        expect(service.toolDefinitions()).toHaveLength(5)
+        service.updateServer({ ...service.getServers()[0], offeredTools: [] })
+        expect(service.toolDefinitions()).toHaveLength(0)
+        expect(service.offeredToolCount()).toBe(0)
+        await service.disconnect('s1')
+        expect(service.offeredToolCount()).toBe(0)
+    })
+
     it('several unapproved servers are asked about one at a time', async () => {
         let open = 0
         let most = 0

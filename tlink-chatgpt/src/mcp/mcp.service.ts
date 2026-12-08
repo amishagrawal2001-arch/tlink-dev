@@ -3,7 +3,8 @@ import { BehaviorSubject } from 'rxjs'
 import { ConfigService, isEncryptedSecret, PlatformService } from 'tlink-core'
 
 import { McpClient } from './client'
-import { isMcpServerSetUp, mcpCommandFingerprint, normalizeMcpServers } from './config'
+import { isMcpServerSetUp, isMcpToolOffered, mcpCommandFingerprint, normalizeMcpServers } from './config'
+import { presetToolNote } from './presets'
 import { describeMcpTool, MCP_TOOLS_MAX, mcpServerSlug, mcpToolName, toParametersSchema } from './tools'
 import { HttpTransport, McpTransport, StdioTransport } from './transports'
 import { McpCallResult, McpServerConfig, McpTool } from './types'
@@ -109,7 +110,15 @@ export class McpService {
         this.saveServers(this.getServers().map(item => item.id === server.id ? server : item))
     }
 
-    addServers (servers: McpServerConfig[]): void {
+    /**
+     * `approveCommand`: the user chose these in Settings → MCP after seeing
+     * their commands (a ready-made server), so they start without a question.
+     * Imported JSON doesn't pass it.
+     */
+    addServers (servers: McpServerConfig[], options: { approveCommand?: boolean } = {}): void {
+        if (options.approveCommand) {
+            servers.filter(server => server.transport === 'stdio' && server.command).forEach(server => this.rememberApproval(server))
+        }
         this.saveServers([...this.getServers(), ...servers])
     }
 
@@ -248,7 +257,11 @@ export class McpService {
                 continue
             }
             const slug = mcpServerSlug(server.name)
+            const note = presetToolNote(server)
             for (const tool of status.tools) {
+                if (!isMcpToolOffered(server, tool.name)) {
+                    continue
+                }
                 if (definitions.length >= MCP_TOOLS_MAX) {
                     return definitions
                 }
@@ -259,7 +272,7 @@ export class McpService {
                 this.toolIndex.set(name, { serverId: server.id, tool })
                 definitions.push({
                     type: 'function',
-                    'function': { name, description: describeMcpTool(server.name, tool), parameters: toParametersSchema(tool.inputSchema) },
+                    'function': { name, description: describeMcpTool(server.name, tool, note), parameters: toParametersSchema(tool.inputSchema) },
                 })
             }
         }
@@ -267,6 +280,13 @@ export class McpService {
     }
 
     /** Model-facing names from the last toolDefinitions(). */
+    /** How many MCP tools the model is offered now (connected, turned-on servers' offered tools). */
+    offeredToolCount (): number {
+        return this.getServers()
+            .filter(server => server.enabled && this.statusOf(server.id).state === 'connected')
+            .reduce((count, server) => count + this.statusOf(server.id).tools.filter(tool => isMcpToolOffered(server, tool.name)).length, 0)
+    }
+
     toolNames (): string[] {
         return [...this.toolIndex.keys()]
     }
@@ -349,10 +369,14 @@ export class McpService {
             const client = new McpClient(transport)
             connection.transport = transport
             connection.client = client
+            let connected = false
             client.onClose = reason => {
-                if (this.connections.get(server.id) === connection) {
+                // While it's starting, connect() fails with the server's
+                // output (why it exited) and the catch below shows that.
+                if (connected && this.connections.get(server.id) === connection) {
                     this.connections.delete(server.id)
-                    this.setStatus(server.id, { state: 'error', tools: [], error: `Disconnected (${reason}).` })
+                    const output = transport.diagnostics().trim()
+                    this.setStatus(server.id, { state: 'error', tools: [], error: `Disconnected (${reason}).${output ? `\nServer output:\n${output.split('\n').slice(-8).join('\n')}` : ''}` })
                 }
             }
             client.onToolsChanged = () => {
@@ -368,6 +392,7 @@ export class McpService {
                 await client.close().catch(() => null)
                 return
             }
+            connected = true
             this.setStatus(server.id, { state: 'connected', tools, serverName: client.serverName })
         } catch (error) {
             const current = this.connections.get(server.id) === connection

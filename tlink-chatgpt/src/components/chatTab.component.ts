@@ -17,7 +17,7 @@
 // the ~140 individual sites belongs in a separate cleanup pass.
 import { Component, ElementRef, HostBinding, HostListener, Injector, ViewChild } from '@angular/core'
 import { DomSanitizer, SafeHtml } from '@angular/platform-browser'
-import { promises as fs, readFileSync } from 'fs'
+import { promises as fs, readFileSync, statSync } from 'fs'
 import * as path from 'path'
 import { AppService, BaseTabComponent, isEncryptedSecret, NotificationsService, openSecret, PartialProfile, PlatformService, Profile, ProfilesService, readableSecret, SplitTabComponent } from 'tlink-core'
 import { isSafeChatLinkHref, renderChatMarkdown } from '../utils/markdown.utils'
@@ -35,9 +35,11 @@ import { BAD_DEVICE_LABEL, detectDeviceInfo, detectDeviceOs, DeviceOs, terminalD
 import { stepPromptHistory } from '../utils/promptHistory'
 import { buildTerminalAskPrompt, extractLastCommand, readTerminalTail, TerminalAskKind } from '../utils/terminalAsk'
 import { McpServerStatus, McpService } from '../mcp/mcp.service'
-import { formatKeyValueLines, importMcpServersJson, isMcpServerSetUp, parseKeyValueLines } from '../mcp/config'
+import { formatKeyValueLines, importMcpServersJson, isMcpServerSetUp, isMcpToolOffered, parseKeyValueLines, toggleOfferedTool } from '../mcp/config'
 import { formatMcpResult, isMcpToolName } from '../mcp/tools'
 import { buildMcpLoginHint, findMcpLoginFailures, isJunosMcpServer, junosTypedLines, readJunosDeviceLogin } from '../mcp/loginHints'
+import { checkPresetFolder, describeNodeCheck, describePresetServer, explainMcpStartError, findMcpPreset, findSamePresetServer, FolderCheck, MCP_PRESETS, McpPreset, mcpPresetCommand, mcpServerFromPreset, presetPathErrorNote, presetTryAsking, resolvePresetFolder } from '../mcp/presets'
+import { findNodeVersion } from '../mcp/transports'
 import { McpServerConfig, McpTool } from '../mcp/types'
 import { ConversationMeta, ConversationSnapshot, ConversationStore, deferredSwitchAction, deviceConversationKey, GENERAL_DEVICE_KEY, mergeConversationMessages, messageIds } from '../utils/conversationStore'
 import { BatchCommandResult, BatchCommandStatus, buildBatchAnalysisPrompt, cleanCapturedOutput, commandFinished } from '../utils/runAll'
@@ -451,6 +453,8 @@ const LEGACY_AGENT_DEFAULT_ROUNDS = 4
 const AGENT_TOOL_RESULT_MAX_CHARS = 12000
 /** How much of an MCP call's arguments the approval dialog shows. */
 const MCP_APPROVAL_ARGS_MAX = 6000
+/** More MCP tools than this and Settings → MCP cautions about small models (see mcpManyToolsWarning). */
+const MCP_MANY_TOOLS = 20
 /** Tool-result fields the redactor leaves alone (terminal ids the model passes back). */
 const AGENT_RESULT_ID_KEYS: ReadonlySet<string> = new Set(['id', 'activeTerminalId', 'targetId'])
 const AGENT_MULTI_RUN_MAX_TERMINALS = 20
@@ -1053,6 +1057,15 @@ function normalizeBaseUrl (value: string, fallback: string): string {
     const trimmed = value.trim()
     const base = trimmed || fallback
     return base.replace(/\/$/, '')
+}
+
+/** Whether a path is a folder (true), something else (false), or missing (null). */
+function folderKind (folder: string): boolean | null {
+    try {
+        return statSync(folder).isDirectory()
+    } catch {
+        return null
+    }
 }
 
 /** @hidden */
@@ -4724,6 +4737,8 @@ export class ChatTabComponent extends BaseTabComponent {
             const output = formatMcpResult(result)
             const firstLine = output.split('\n').find(line => line.trim())?.trim() ?? ''
             const login = this.mcpLoginHints(server, output, !!result.isError, args)
+            const pathNote = result.isError ? presetPathErrorNote(server, output) : ''
+            const notes = pathNote ? [...login.notes, pathNote] : login.notes
             // One device, and it refused the login: the call failed, whatever the server's flag says.
             const refused = login.hints.length === 1 && !Array.isArray(args.router_names)
             return {
@@ -4737,7 +4752,7 @@ export class ChatTabComponent extends BaseTabComponent {
                     server: server.name,
                     tool: tool.name,
                     output: trimMiddle(output, AGENT_TOOL_RESULT_MAX_CHARS - 1500),
-                    ...login.notes.length ? { note: login.notes.join(' ') } : {},
+                    ...notes.length ? { note: notes.join(' ') } : {},
                 },
                 ...login.hints.length ? { trailHints: login.hints } : {},
             }
@@ -4819,6 +4834,167 @@ export class ChatTabComponent extends BaseTabComponent {
     mcpImportText = ''
     mcpImportMessage = ''
 
+    /** Ready-made servers for the "Add a ready-made server" dropdown. */
+    readonly mcpPresets = MCP_PRESETS
+    /** The dropdown's choice: a preset id, or '' for none. */
+    mcpPresetId = ''
+    mcpPresetFolder = ''
+    mcpPresetAllowChanges = false
+    mcpPresetFolderCheck: FolderCheck = { error: '', warning: '' }
+    /** `node --version` on the login PATH: undefined while it's checked, null when there's none. */
+    mcpNodeVersion: string | null | undefined = undefined
+    /** The server just added from a preset, for the "Added" note under the dropdown. */
+    mcpPresetAdded: { serverId: string, presetId: string, existed: boolean, folder: string } | null = null
+
+    get selectedMcpPreset (): McpPreset | undefined {
+        return findMcpPreset(this.mcpPresetId)
+    }
+
+    /** The Node.js check for the picked preset, or null before it's done. */
+    get mcpPresetNodeCheck (): { ok: boolean, text: string } | null {
+        const preset = this.selectedMcpPreset
+        if (!preset || this.mcpNodeVersion === undefined) {
+            return null
+        }
+        return describeNodeCheck(preset, this.mcpNodeVersion)
+    }
+
+    /** The command the picked preset will run, once it has what it needs. */
+    get mcpPresetCommandPreview (): string {
+        const preset = this.selectedMcpPreset
+        if (!preset || preset.folder && !this.mcpPresetFolder.trim()) {
+            return ''
+        }
+        return mcpPresetCommand(preset, { folder: resolvePresetFolder(this.mcpPresetFolder), allowChanges: this.mcpPresetAllowChanges })
+    }
+
+    get mcpPresetAddedServer (): McpServerConfig | undefined {
+        const added = this.mcpPresetAdded
+        return added ? this.mcpServers.find(server => server.id === added.serverId) : undefined
+    }
+
+    get mcpPresetAddedTitle (): string {
+        const server = this.mcpPresetAddedServer
+        if (!server) {
+            return ''
+        }
+        return this.mcpPresetAdded?.existed ? `Already added as "${server.name}": it's turned on.` : `Added "${server.name}" and turned it on.`
+    }
+
+    get mcpPresetAddedTryAsking (): string[] {
+        const added = this.mcpPresetAdded
+        return added ? presetTryAsking(findMcpPreset(added.presetId), added.folder) : []
+    }
+
+    /** A "Try asking" example: into the message box (not sent), with Settings closed. */
+    tryMcpPrompt (prompt: string): void {
+        this.draft = prompt
+        this.closeSettings()
+        window.setTimeout(() => {
+            const input = this.draftInputRef?.nativeElement
+            if (input) {
+                input.value = prompt
+                input.focus()
+            }
+        }, 0)
+    }
+
+    /**
+     * Settings → MCP: a caution when the model is offered many MCP tools.
+     * Small local models (an 8B Llama, say) stop calling tools at all once
+     * there are a couple of dozen; turning off unneeded ones fixes that.
+     */
+    get mcpManyToolsWarning (): string {
+        const count = this.mcp.offeredToolCount()
+        return count > MCP_MANY_TOOLS
+            ? `The AI is offered ${count} MCP tools. Small local models often stop using tools when there are this many: turn off servers or tools you don't need (click a tool to turn it off).`
+            : ''
+    }
+
+    mcpToolOffered (server: McpServerConfig, tool: string): boolean {
+        return isMcpToolOffered(server, tool)
+    }
+
+    mcpToolTitle (server: McpServerConfig, tool: McpTool): string {
+        const state = isMcpToolOffered(server, tool.name) ? 'Offered to the AI; click to turn it off.' : 'Off: the AI isn\'t offered it; click to offer it.'
+        return `${state}\n${tool.description ?? tool.name}`
+    }
+
+    toggleMcpTool (server: McpServerConfig, tool: string): void {
+        const listed = this.mcpStatusOf(server).tools.map(item => item.name)
+        this.onMcpServerChange({ ...server, offeredTools: toggleOfferedTool(server, tool, listed) })
+    }
+
+    /** The ready-made server a saved one was made from, for its card. */
+    mcpServerPresetLabel (server: McpServerConfig): string {
+        return describePresetServer(server)
+    }
+
+    onMcpPresetPicked (): void {
+        this.mcpPresetFolder = ''
+        this.mcpPresetAllowChanges = false
+        this.mcpPresetFolderCheck = { error: '', warning: '' }
+        this.mcpPresetAdded = null
+        if (this.selectedMcpPreset) {
+            // Checked each time one is picked, so installing Node.js and picking again works.
+            this.mcpNodeVersion = undefined
+            void findNodeVersion().then(version => {
+                this.mcpNodeVersion = version
+            })
+        }
+    }
+
+    onMcpPresetFolderChange (): void {
+        const folder = resolvePresetFolder(this.mcpPresetFolder)
+        this.mcpPresetFolderCheck = folder ? checkPresetFolder(folder, { isDirectory: folderKind }) : { error: '', warning: '' }
+    }
+
+    async browseMcpPresetFolder (): Promise<void> {
+        const folder = await this.platform.pickDirectory()
+        if (folder) {
+            this.mcpPresetFolder = folder
+            this.onMcpPresetFolderChange()
+        }
+    }
+
+    cancelMcpPreset (): void {
+        this.mcpPresetId = ''
+        this.onMcpPresetPicked()
+    }
+
+    /**
+     * Add the picked preset, turned on, and start it so its tools show. The
+     * user saw the command it runs, so it starts without the start question.
+     * The same command already added is turned on (and tested) instead of
+     * added twice.
+     */
+    async addMcpPreset (): Promise<void> {
+        const preset = this.selectedMcpPreset
+        if (!preset) {
+            return
+        }
+        const folder = preset.folder ? resolvePresetFolder(this.mcpPresetFolder) : ''
+        if (preset.folder) {
+            this.mcpPresetFolderCheck = checkPresetFolder(folder, { isDirectory: folderKind })
+            if (this.mcpPresetFolderCheck.error) {
+                return
+            }
+        }
+        const candidate = mcpServerFromPreset(preset, { folder, allowChanges: this.mcpPresetAllowChanges })
+        const existing = findSamePresetServer(this.mcp.getServers(), candidate)
+        if (existing) {
+            this.mcp.updateServer({ ...existing, enabled: true }, { approveCommand: true })
+        } else {
+            this.mcp.addServers([candidate], { approveCommand: true })
+        }
+        const serverId = existing?.id ?? candidate.id
+        this.loadMcpServers()
+        this.mcpPresetId = ''
+        this.onMcpPresetPicked()
+        this.mcpPresetAdded = { serverId, presetId: preset.id, existed: !!existing, folder }
+        await this.mcp.connect(serverId, true)
+    }
+
     mcpStatusOf (server: McpServerConfig): McpServerStatus {
         return this.mcpStatus[server.id] ?? { state: 'off', tools: [] }
     }
@@ -4832,11 +5008,18 @@ export class ChatTabComponent extends BaseTabComponent {
         const status = this.mcpStatusOf(server)
         switch (status.state) {
             case 'connecting':
-                return 'Connecting…'
-            case 'connected':
-                return `Connected${status.serverName ? ` to ${status.serverName}` : ''}: ${status.tools.length} tool${status.tools.length === 1 ? '' : 's'}`
-            case 'error':
-                return status.error ?? 'Error'
+                // `npx -y` downloads the package the first time.
+                return /^npx\s/.test(server.command.trim()) ? 'Starting… The first start downloads the server, which can take a minute.' : 'Connecting…'
+            case 'connected': {
+                const offered = status.tools.filter(tool => isMcpToolOffered(server, tool.name)).length
+                const count = `${status.tools.length} tool${status.tools.length === 1 ? '' : 's'}${offered < status.tools.length ? `, ${offered} offered to the AI` : ''}`
+                return `Connected${status.serverName ? ` to ${status.serverName}` : ''}: ${count}`
+            }
+            case 'error': {
+                const error = status.error ?? 'Error'
+                const explained = explainMcpStartError(error)
+                return explained ? `${explained}\n\n${error}` : error
+            }
             default:
                 return server.enabled ? 'Not connected yet: connects when Agent mode first needs it, or use Test.' : 'Off'
         }

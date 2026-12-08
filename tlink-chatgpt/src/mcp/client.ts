@@ -90,7 +90,7 @@ export class McpClient {
 
     request (method: string, params: Record<string, any>, options: RequestOptions = {}): Promise<any> {
         if (this.closedReason !== null) {
-            return Promise.reject(new Error(`The server connection ended (${this.closedReason}).`))
+            return Promise.reject(this.withDiagnostics(new Error(`The server connection ended (${this.closedReason}).`)))
         }
         const id = this.nextId++
         return new Promise((resolve, reject) => {

@@ -66,7 +66,27 @@ export function normalizeMcpServer (raw: Partial<McpServerConfig> | null | undef
         url: String(raw.url ?? '').trim(),
         headers: stringRecord(raw.headers),
         autoApprove: Array.isArray(raw.autoApprove) ? [...new Set(raw.autoApprove.map(String).filter(Boolean))] : [],
+        ...Array.isArray(raw.offeredTools) ? { offeredTools: [...new Set(raw.offeredTools.map(String).filter(Boolean))] } : {},
     }
+}
+
+/** Whether the model is offered this tool of the server (see McpServerConfig.offeredTools). */
+export function isMcpToolOffered (server: Pick<McpServerConfig, 'offeredTools'>, tool: string): boolean {
+    return !server.offeredTools || server.offeredTools.includes(tool)
+}
+
+/**
+ * The server's offered tools after turning one on or off, given all the
+ * tools it lists: undefined (all) once every listed tool is on again.
+ */
+export function toggleOfferedTool (server: Pick<McpServerConfig, 'offeredTools'>, tool: string, listed: string[]): string[] | undefined {
+    const offered = new Set(server.offeredTools ?? listed)
+    if (offered.has(tool)) {
+        offered.delete(tool)
+    } else {
+        offered.add(tool)
+    }
+    return listed.every(name => offered.has(name)) ? undefined : [...offered]
 }
 
 /**

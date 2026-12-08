@@ -17,6 +17,12 @@ export interface McpServerConfig {
     headers: Record<string, string>
     /** Tools the user chose "Always allow" for: run without asking. */
     autoApprove: string[]
+    /**
+     * The tools offered to the model; absent means all the server lists.
+     * Small local models stop calling tools when offered too many, so the
+     * rest can stay off (Settings → MCP: click a tool).
+     */
+    offeredTools?: string[]
 }
 
 /** A tool a server lists (tools/list). */

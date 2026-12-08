@@ -701,8 +701,71 @@
         .settings-card(*ngIf="activeSettingsTab === 'mcp'", id='chat-settings-panel-mcp')
             .section-heading
                 span MCP servers
-                span.section-hint Tools from Model Context Protocol servers, for Agent mode
-            .form-text.text-danger.full(*ngIf='!agentForm.enabled && mcpServers.length') Agent mode is off (Provider tab), so these tools aren't offered to the model.
+                span.section-hint Extra tools for the AI, used in Agent mode
+            //- For people who haven't met MCP: what it is, in two sentences.
+            .mcp-intro
+                | MCP servers are add-ons that give the AI extra tools, such as reading the files in a folder.
+                | The AI uses them only in Agent mode, and asks you before each use.
+            .mcp-agent-off(*ngIf='!agentModeSupported')
+                span The current provider can't use tools. Choose an OpenAI-compatible or Anthropic provider (Provider tab).
+            .mcp-agent-off(*ngIf='agentModeSupported && !agentForm.enabled')
+                span Agent mode is off, so the AI can't use these tools.
+                button.btn.btn-sm.btn-secondary(type='button', (click)='toggleAgentMode()') Turn on Agent mode
+            .mcp-agent-off(*ngIf='mcpManyToolsWarning as warning') {{ warning }}
+            //- Ready-made servers: pick one, answer its question, and it's
+                added, turned on and started, with its tools listed.
+            .mcp-add
+                label.form-label(for='mcp-preset-select') Add a ready-made server
+                select.form-control#mcp-preset-select(
+                    [ngModel]='mcpPresetId',
+                    (ngModelChange)='mcpPresetId = $event; onMcpPresetPicked()'
+                )
+                    option(value='') Choose one…
+                    option(*ngFor='let preset of mcpPresets', [value]='preset.id') {{ preset.title }}
+                .mcp-preset(*ngIf='selectedMcpPreset as preset')
+                    .mcp-preset-summary {{ preset.summary }}
+                    ul.mcp-preset-notes
+                        li(*ngFor='let note of preset.notes') {{ note }}
+                    ng-container(*ngIf='preset.folder')
+                        label.form-label(for='mcp-preset-folder') Folder
+                        .mcp-preset-folder-row
+                            input.form-control.mcp-mono#mcp-preset-folder(
+                                type='text',
+                                [(ngModel)]='mcpPresetFolder',
+                                (change)='onMcpPresetFolderChange()',
+                                placeholder='~/Documents/configs'
+                            )
+                            button.btn.btn-sm.btn-secondary(type='button', (click)='browseMcpPresetFolder()') Choose…
+                        .mcp-preset-problem(*ngIf='mcpPresetFolderCheck.error') {{ mcpPresetFolderCheck.error }}
+                        .mcp-preset-caution(*ngIf='mcpPresetFolderCheck.warning') {{ mcpPresetFolderCheck.warning }}
+                        label.mcp-preset-check
+                            input(type='checkbox', [(ngModel)]='mcpPresetAllowChanges')
+                            span Let the AI change files in this folder (create, edit, move). Off: it can only read them.
+                    .mcp-preset-node(*ngIf='mcpPresetNodeCheck as node; else checkingNode', [class.problem]='!node.ok') {{ node.text }}
+                    ng-template(#checkingNode)
+                        .mcp-preset-node Checking for Node.js…
+                    .mcp-preset-command(*ngIf='mcpPresetCommandPreview')
+                        span It runs this on your computer:
+                        code.mcp-mono {{ mcpPresetCommandPreview }}
+                    .mcp-actions
+                        button.btn.btn-sm.btn-primary(
+                            type='button',
+                            (click)='addMcpPreset()',
+                            [disabled]='preset.folder && !mcpPresetFolder.trim()'
+                        ) Add and turn on
+                        button.btn.btn-sm.btn-link(type='button', (click)='cancelMcpPreset()') Cancel
+                .mcp-preset-added(*ngIf='mcpPresetAddedServer as server', [attr.data-state]='mcpStatusOf(server).state')
+                    .mcp-preset-added-title {{ mcpPresetAddedTitle }}
+                    .mcp-status {{ mcpStatusText(server) }}
+                    ng-container(*ngIf='mcpStatusOf(server).state === "connected" && mcpPresetAddedTryAsking.length')
+                        .mcp-preset-try-label Try asking (with Agent mode on); click one to put it in the message box:
+                        .mcp-preset-try
+                            button.btn.btn-sm.btn-link(
+                                *ngFor='let ask of mcpPresetAddedTryAsking',
+                                type='button',
+                                (click)='tryMcpPrompt(ask)'
+                            ) “{{ ask }}”
+                    button.btn.btn-sm.btn-link.mcp-preset-added-close(type='button', (click)='mcpPresetAdded = null') Close
             .mcp-server(*ngFor='let server of mcpServers; trackBy: trackMcpServer', [attr.data-state]='mcpStatusOf(server).state')
                 .mcp-server-head
                     span.mcp-dot([title]='mcpStatusText(server)')
@@ -719,6 +782,7 @@
                     label.inline-switch(title='Use this server')
                         input(type='checkbox', [(ngModel)]='server.enabled', (change)='onMcpServerChange(server)')
                         span.inline-switch-slider
+                .mcp-preset-tag(*ngIf='mcpServerPresetLabel(server) as label') Ready-made: {{ label }}
                 ng-container(*ngIf='server.transport === "stdio"')
                     input.form-control.mcp-mono(
                         type='text',
@@ -748,7 +812,15 @@
                 .mcp-status {{ mcpStatusText(server) }}
                 .mcp-login-warning(*ngIf='mcpLoginWarning(server) as warning') {{ warning }}
                 .mcp-chips(*ngIf='mcpStatusOf(server).tools.length')
-                    span.mcp-chip(*ngFor='let tool of mcpStatusOf(server).tools', [title]='tool.description || tool.name') {{ tool.name }}
+                    span.mcp-chips-label Tools (click to turn on or off):
+                    button.mcp-chip.mcp-tool-toggle(
+                        *ngFor='let tool of mcpStatusOf(server).tools',
+                        type='button',
+                        [class.off]='!mcpToolOffered(server, tool.name)',
+                        [attr.aria-pressed]='mcpToolOffered(server, tool.name)',
+                        [title]='mcpToolTitle(server, tool)',
+                        (click)='toggleMcpTool(server, tool.name)'
+                    ) {{ tool.name }}
                 .mcp-chips(*ngIf='server.autoApprove.length')
                     span.mcp-chips-label Always allowed:
                     span.mcp-chip.approved(*ngFor='let tool of server.autoApprove')
@@ -762,7 +834,7 @@
                     ) {{ mcpStatusOf(server).state === 'connected' ? 'Reconnect' : 'Test connection' }}
                     button.btn.btn-sm.btn-link.mcp-remove(type='button', (click)='removeMcpServer(server)') Remove
             .mcp-actions
-                button.btn.btn-sm.btn-secondary(type='button', (click)='addMcpServer()') Add server
+                button.btn.btn-sm.btn-secondary(type='button', (click)='addMcpServer()') Add your own server
                 button.btn.btn-sm.btn-link(type='button', (click)='mcpImportOpen = !mcpImportOpen') Paste JSON config…
             .mcp-import(*ngIf='mcpImportOpen')
                 textarea.form-control.mcp-mono(
