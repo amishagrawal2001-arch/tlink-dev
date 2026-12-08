@@ -9,8 +9,12 @@ import {
     isDockerCliMissing,
     isMacBrewServiceStartFailure,
     quoteForPosixShell,
+    DEFAULT_TABBY_CHAT_MODEL,
+    DEFAULT_TABBY_COMPLETION_MODEL,
+    tabbyDockerRunCommand,
     tabbyDownloadCommand,
     tabbyRestartCommand,
+    tabbyWindowsInstallCommand,
     tabbyStartCommand,
     tabbyStopCommand,
     tailOutput,
@@ -99,5 +103,40 @@ describe('tailOutput', () => {
         expect(tailOutput('a\n\n b \nc', 2)).toBe('b\nc')
         expect(tailOutput('  ')).toBe('')
         expect(tailOutput('x'.repeat(700)).length).toBe(600)
+    })
+})
+
+describe('install commands use the picked models', () => {
+    // The commands as they were written out before (fixed models): the defaults must still give exactly these.
+    const before = {
+        dockerUnix: 'docker run -d --name tabby -p 8080:8080 -v "$HOME/.tabby:/data" registry.tabbyml.com/tabbyml/tabby serve --model StarCoder-1B --chat-model Qwen2-1.5B-Instruct --device cpu --chat-device cpu',
+        dockerUnixArmCompat: 'docker run -d --name tabby -p 8080:8080 -v "$HOME/.tabby:/data" --platform linux/amd64 registry.tabbyml.com/tabbyml/tabby serve --model StarCoder-1B --chat-model Qwen2-1.5B-Instruct --device cpu --chat-device cpu',
+        dockerWindows: 'docker run -d --name tabby -p 8080:8080 -v "%USERPROFILE%\\\\.tabby:/data" registry.tabbyml.com/tabbyml/tabby serve --model StarCoder-1B --chat-model Qwen2-1.5B-Instruct --device cpu --chat-device cpu',
+        dockerWindowsArmCompat: 'docker run -d --name tabby -p 8080:8080 -v "%USERPROFILE%\\\\.tabby:/data" --platform linux/amd64 registry.tabbyml.com/tabbyml/tabby serve --model StarCoder-1B --chat-model Qwen2-1.5B-Instruct --device cpu --chat-device cpu',
+        windowsNative: `powershell -NoProfile -ExecutionPolicy Bypass -Command "$ErrorActionPreference='Stop'; $zip=Join-Path $env:TEMP 'tabby_windows.zip'; $dest=Join-Path $env:LOCALAPPDATA 'Tlink\\\\Tabby'; Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/TabbyML/tabby/releases/latest/download/tabby_x86_64-windows-msvc-cpu.zip' -OutFile $zip; if(Test-Path $dest){Remove-Item $dest -Recurse -Force}; Expand-Archive -Path $zip -DestinationPath $dest -Force; $exe=Get-ChildItem -Path $dest -Filter tabby.exe -Recurse | Select-Object -First 1; if(-not $exe){throw 'tabby.exe not found in package'}; $config=Join-Path $env:USERPROFILE '.tabby\\\\config.toml'; $args=if(Test-Path $config){'serve'}else{'serve --model StarCoder-1B --chat-model Qwen2-1.5B-Instruct'}; Start-Process -FilePath $exe.FullName -ArgumentList $args -WindowStyle Hidden; Write-Output ('Tabby started from ' + $exe.FullName)"`,
+    }
+    const defaults = { completionModel: DEFAULT_TABBY_COMPLETION_MODEL, chatModel: DEFAULT_TABBY_CHAT_MODEL }
+
+    test('the default models give the same commands as before', () => {
+        expect(tabbyDockerRunCommand({ platform: 'linux', arm64: false, ...defaults })).toBe(before.dockerUnix)
+        expect(tabbyDockerRunCommand({ platform: 'linux', arm64: true, ...defaults })).toBe(before.dockerUnixArmCompat)
+        expect(tabbyDockerRunCommand({ platform: 'win32', arm64: false, ...defaults })).toBe(before.dockerWindows)
+        expect(tabbyDockerRunCommand({ platform: 'win32', arm64: true, ...defaults })).toBe(before.dockerWindowsArmCompat)
+        expect(tabbyWindowsInstallCommand(defaults)).toBe(before.windowsNative)
+    })
+
+    test('the picked models go into the commands', () => {
+        const picked = { completionModel: 'TabbyML/DeepseekCoder-1.3B', chatModel: 'Qwen2.5-Coder-7B-Instruct' }
+        const docker = tabbyDockerRunCommand({ platform: 'linux', arm64: false, ...picked })
+        expect(docker).toContain('serve --model TabbyML/DeepseekCoder-1.3B --chat-model Qwen2.5-Coder-7B-Instruct --device cpu')
+        expect(tabbyWindowsInstallCommand(picked)).toContain("'serve --model TabbyML/DeepseekCoder-1.3B --chat-model Qwen2.5-Coder-7B-Instruct'")
+    })
+
+    test('a pick that is not a plain model id, or none, gets the default instead of reaching the shell', () => {
+        const odd = { completionModel: 'x; rm -rf ~', chatModel: '' }
+        const docker = tabbyDockerRunCommand({ platform: 'linux', arm64: false, ...odd })
+        expect(docker).toContain(`--model ${DEFAULT_TABBY_COMPLETION_MODEL} --chat-model ${DEFAULT_TABBY_CHAT_MODEL}`)
+        expect(docker).not.toContain('rm -rf')
+        expect(tabbyWindowsInstallCommand(odd)).not.toContain('rm -rf')
     })
 })

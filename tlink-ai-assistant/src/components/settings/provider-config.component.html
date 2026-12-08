@@ -272,6 +272,7 @@
                             {{ getTabbyPrimaryInstallLabel() }}
                         </button>
                         <button
+                            *ngIf="!isMacPlatform()"
                             type="button"
                             class="installer-action-btn"
                             [disabled]="tabbyInstallInProgress"
@@ -421,12 +422,12 @@
                             </div>
 
                             <div class="tabby-guide-note">
-                                Pick any docs-registry model, click Install next to it, then Apply model config and Restart server.
+                                Pick a model for each role, click Install next to any that isn't installed yet, then Apply model config and Restart server.
                             </div>
                         </div>
 
                         <div class="tabby-guide-command">
-                            <div class="command-label">Install model from docs registry</div>
+                            <div class="command-label">Install another model</div>
                             <div class="tabby-model-install-row">
                                 <select
                                     class="tabby-model-input"
@@ -449,7 +450,7 @@
                                     type="text"
                                     class="tabby-model-input"
                                     [(ngModel)]="tabbyCustomModelId"
-                                    placeholder="Optional custom model id (overrides selected)">
+                                    placeholder="Or a model id that isn't in the list">
 
                                 <button
                                     type="button"
@@ -461,57 +462,65 @@
                                 </button>
                             </div>
                             <div class="tabby-guide-note">
-                                Uses <code>tabby download --model &lt;id&gt;</code>. After install, choose it in Active server models above and click Restart server.
+                                Runs <code>tabby download --model &lt;id&gt;</code>. Once it's installed, pick it under Active server models above, then
+                                Apply model config and Restart server.
                             </div>
                         </div>
                     </div>
 
-                    <div class="tabby-guide-note">
-                        If you only see login at the base URL, refer to Register docs. Some servers hide signup after the first account is created.
-                    </div>
                     <div class="tabby-platform-note" *ngIf="!isNativeTabbyInstallSupported()">
-                        Direct native install is available on macOS and Windows. Use Docker on this platform.
+                        The server installs natively on macOS and Windows. On this system, install it with Docker.
                     </div>
 
-                    <div class="tabby-guide-command" *ngIf="isMacPlatform()">
-                        <div class="command-label">Direct Homebrew command</div>
-                        <div class="command-row">
-                            <code>{{ tabbyInstallCommands.brew }}</code>
-                            <button type="button" class="copy-command-btn" (click)="copyCommand(tabbyInstallCommands.brew, 'Homebrew install', $event)">Copy</button>
-                        </div>
-                    </div>
+                    <!-- The same installs as the buttons above, as commands to copy into a terminal. -->
+                    <details class="tabby-manual-install">
+                        <summary>
+                            <i class="fa fa-chevron-right" aria-hidden="true"></i>
+                            Install by hand <span class="tmi-hint">commands to copy into a terminal</span>
+                        </summary>
 
-                    <div class="tabby-guide-command" *ngIf="isWindowsPlatform()">
-                        <div class="command-label">Direct Windows command</div>
-                        <div class="command-row">
-                            <code>{{ tabbyInstallCommands.windowsNative }}</code>
-                            <button type="button" class="copy-command-btn" (click)="copyCommand(tabbyInstallCommands.windowsNative, 'Windows install', $event)">Copy</button>
+                        <div class="tabby-guide-command" *ngIf="isMacPlatform()">
+                            <div class="command-label">Homebrew</div>
+                            <div class="command-row">
+                                <code>{{ tabbyInstallCommands.brew }}</code>
+                                <button type="button" class="copy-command-btn" (click)="copyCommand(tabbyInstallCommands.brew, 'Homebrew install', $event)">Copy</button>
+                            </div>
+                            <div class="tabby-guide-note">Installs the server and starts it in the background.</div>
                         </div>
-                    </div>
 
-                    <div class="tabby-guide-command">
-                        <div class="command-label">Manual Docker</div>
-                        <div class="command-row">
-                            <code>{{ getDockerCommandForCurrentPlatform() }}</code>
-                            <button type="button" class="copy-command-btn" (click)="copyCommand(getDockerCommandForCurrentPlatform(), 'Docker run', $event)">Copy</button>
+                        <div class="tabby-guide-command" *ngIf="isWindowsPlatform()">
+                            <div class="command-label">Windows</div>
+                            <div class="command-row">
+                                <code>{{ getTabbyWindowsInstallCommand() }}</code>
+                                <button type="button" class="copy-command-btn" (click)="copyCommand(getTabbyWindowsInstallCommand(), 'Windows install', $event)">Copy</button>
+                            </div>
+                            <div class="tabby-guide-note">
+                                Downloads the server and starts it with {{ tabbyCommandModels().completionModel }} and
+                                {{ tabbyCommandModels().chatModel }} (picked under Active server models), or with the models in
+                                <code>~/.tabby/config.toml</code> once you've applied a model config.
+                            </div>
                         </div>
-                        <div class="tabby-guide-note">
-                            Need Docker Desktop?
-                            <a
-                                href="https://www.docker.com/products/docker-desktop/"
-                                (click)="openExternal('https://www.docker.com/products/docker-desktop/', $event)"
-                                rel="noopener">
-                                Download it here
-                            </a>
-                            and make sure it is running before retrying. Tlink will try auto-install (macOS/Windows) and auto-start when possible.
+
+                        <div class="tabby-guide-command" *ngIf="!isMacPlatform()">
+                            <div class="command-label">Docker</div>
+                            <div class="command-row">
+                                <code>{{ getDockerCommandForCurrentPlatform() }}</code>
+                                <button type="button" class="copy-command-btn" (click)="copyCommand(getDockerCommandForCurrentPlatform(), 'Docker run', $event)">Copy</button>
+                            </div>
+                            <div class="tabby-guide-note">
+                                Starts the server with {{ tabbyCommandModels().completionModel }} and {{ tabbyCommandModels().chatModel }},
+                                the models picked under Active server models. Docker must be running:
+                                <a
+                                    href="https://www.docker.com/products/docker-desktop/"
+                                    (click)="openExternal('https://www.docker.com/products/docker-desktop/', $event)"
+                                    rel="noopener">Docker Desktop</a><ng-container *ngIf="isWindowsPlatform()">. Install via Tlink (Docker)
+                                installs and starts it when it's missing</ng-container>.
+                            </div>
+                            <div class="tabby-guide-note" *ngIf="isArm64Arch()">
+                                This computer is ARM64, so the command adds <code>--platform linux/amd64</code>: the server's image is built for x86-64.
+                            </div>
                         </div>
-                        <div class="tabby-guide-note" *ngIf="isArm64Arch()">
-                            ARM64 host detected: Docker command uses `--platform linux/amd64` compatibility mode for the server image.
-                        </div>
-                        <div class="tabby-guide-note" *ngIf="isMacPlatform()">
-                            The server's Docker image depends on NVIDIA CUDA runtime and is not supported on macOS hosts; Docker install request auto-switches to Homebrew.
-                        </div>
-                    </div>
+                    </details>
                 </div>
             </div>
         </div>

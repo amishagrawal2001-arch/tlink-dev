@@ -7,6 +7,8 @@
  * `platform` is Node's process.platform ('darwin', 'win32', 'linux', …).
  */
 
+import { isValidTabbyModelId } from './tabby-model-config.utils';
+
 /** Printed by the Homebrew-service lines when launchd runs Tabby; the component tells the user. */
 export const HOMEBREW_TABBY_SERVICE_MARKER = 'TLINK_TABBY_HOMEBREW_SERVICE';
 
@@ -257,4 +259,38 @@ export function tailOutput(output: string, maxLines = 8): string {
         .map(line => line.trim())
         .filter(Boolean);
     return lines.slice(-maxLines).join('\n').slice(0, 600);
+}
+
+/** The models a server starts with when none are picked (or a pick isn't a plain model id). */
+export const DEFAULT_TABBY_COMPLETION_MODEL = 'StarCoder-1B';
+export const DEFAULT_TABBY_CHAT_MODEL = 'Qwen2-1.5B-Instruct';
+
+/** Model ids go into the commands unquoted, so only plain ones (isValidTabbyModelId); anything else gets the default. */
+function commandModel(modelId: string, fallback: string): string {
+    const id = String(modelId || '').trim();
+    return id && isValidTabbyModelId(id) ? id : fallback;
+}
+
+/**
+ * `docker run` for the AI server, with the models picked on the page: the
+ * command shown under Install by hand, and the one Install via Tlink (Docker)
+ * runs. On arm64 it runs the x86-64 image (`--platform linux/amd64`). Not
+ * for macOS: the image needs NVIDIA CUDA.
+ */
+export function tabbyDockerRunCommand(options: TabbyServeOptions): string {
+    const completion = commandModel(options.completionModel, DEFAULT_TABBY_COMPLETION_MODEL);
+    const chat = commandModel(options.chatModel, DEFAULT_TABBY_CHAT_MODEL);
+    const volume = options.platform === 'win32' ? '"%USERPROFILE%\\\\.tabby:/data"' : '"$HOME/.tabby:/data"';
+    const compat = options.arm64 ? ' --platform linux/amd64' : '';
+    return `docker run -d --name tabby -p 8080:8080 -v ${volume}${compat} registry.tabbyml.com/tabbyml/tabby serve --model ${completion} --chat-model ${chat} --device cpu --chat-device cpu`;
+}
+
+/**
+ * Windows: download the server and start it. With a ~/.tabby/config.toml it
+ * starts with that file's models, otherwise with the models picked on the page.
+ */
+export function tabbyWindowsInstallCommand(models: { completionModel: string; chatModel: string }): string {
+    const completion = commandModel(models.completionModel, DEFAULT_TABBY_COMPLETION_MODEL);
+    const chat = commandModel(models.chatModel, DEFAULT_TABBY_CHAT_MODEL);
+    return `powershell -NoProfile -ExecutionPolicy Bypass -Command "$ErrorActionPreference='Stop'; $zip=Join-Path $env:TEMP 'tabby_windows.zip'; $dest=Join-Path $env:LOCALAPPDATA 'Tlink\\\\Tabby'; Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/TabbyML/tabby/releases/latest/download/tabby_x86_64-windows-msvc-cpu.zip' -OutFile $zip; if(Test-Path $dest){Remove-Item $dest -Recurse -Force}; Expand-Archive -Path $zip -DestinationPath $dest -Force; $exe=Get-ChildItem -Path $dest -Filter tabby.exe -Recurse | Select-Object -First 1; if(-not $exe){throw 'tabby.exe not found in package'}; $config=Join-Path $env:USERPROFILE '.tabby\\\\config.toml'; $args=if(Test-Path $config){'serve'}else{'serve --model ${completion} --chat-model ${chat}'}; Start-Process -FilePath $exe.FullName -ArgumentList $args -WindowStyle Hidden; Write-Output ('Tabby started from ' + $exe.FullName)"`;
 }
