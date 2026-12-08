@@ -326,12 +326,12 @@ describe('waiting for Tabby to start on the server', () => {
     it('explains why it stopped', () => {
         expect(explainTabbyExit(wait('', '000', ''))).toMatch(/no longer on the server/);
         const offline = 'ERROR tabby_download: Failed to fetch model registry: error sending request for url (https://raw.githubusercontent.com/TabbyML/registry-tabby/main/models.json)';
-        expect(explainTabbyExit(wait('restarting 1 false 3', '000', offline))).toMatch(/^Tabby keeps crashing on the server \(exit code 1; Docker restarted it 3 times\)\. It couldn't download its models.*-e HTTPS_PROXY=/);
-        expect(explainTabbyExit(wait('exited 137 true 0', '000', ''))).toMatch(/^Tabby stopped on the server \(exit code 137\)\. It was killed.*out of memory/);
+        expect(explainTabbyExit(wait('restarting 1 false 3', '000', offline))).toMatch(/^The AI server keeps crashing \(exit code 1; Docker restarted it 3 times\)\. It couldn't download its models.*-e HTTPS_PROXY=/);
+        expect(explainTabbyExit(wait('exited 137 true 0', '000', ''))).toMatch(/^The AI server stopped \(exit code 137\)\. It was killed.*out of memory/);
         expect(explainTabbyExit(wait('exited 132 false 0', '000', ''))).toMatch(/AVX2/);
         expect(explainTabbyExit(wait('exited 1 false 0', '000', 'No space left on device (os error 28)'))).toMatch(/disk space/);
         // Tabby's own model server refusing connections while it starts isn't a network problem.
-        expect(explainTabbyExit(wait('exited 1 false 0', '000', 'WARN llama-server: connection refused (os error 111)'))).toBe('Tabby stopped on the server (exit code 1). Its latest output is above.');
+        expect(explainTabbyExit(wait('exited 1 false 0', '000', 'WARN llama-server: connection refused (os error 111)'))).toBe('The AI server stopped (exit code 1). Its latest output is above.');
     });
 });
 
@@ -410,7 +410,7 @@ describe('what answers on the port: Tabby, or another service', () => {
         expect(isRemoteTabbyRunning(check)).toBe(false);
         expect(portTakenByOtherService(check)).toBe(true);
         const plan = recommendTabbyPlan(check, 8080);
-        expect(checkWarnings(check, plan)).toContainEqual(expect.stringMatching(/Something other than Tabby answers on the server's port 8080 \(HTTP 401\)/));
+        expect(checkWarnings(check, plan)).toContainEqual(expect.stringMatching(/Something other than the AI server answers on the server's port 8080 \(HTTP 401\)/));
     });
 
     it('a sign-in in front of everything: can\'t tell, so a 401 still counts as Tabby', async () => {
@@ -444,6 +444,12 @@ describe('replacing an earlier Tabby forward', () => {
         // Tabby's container now publishes 9090; the old forward took 18080 to 8080.
         expect(isStaleTabbyForward(forward(18080, 8080), 18080, 9090)).toBe(true);
         expect(isStaleTabbyForward(forward(18081, 8080), 18080, 9090)).toBe(true);
+    });
+
+    it('replaces one an earlier version labelled "Tabby (remote)" the same way', () => {
+        expect(TABBY_FORWARD_DESCRIPTION).toBe('Self-hosted AI (remote)');
+        expect(isStaleTabbyForward(forward(18080, 8080, 'Tabby (remote)'), 18080, 9090)).toBe(true);
+        expect(isStaleTabbyForward(forward(18080, 8080, 'Tabby (remote)'), 18080, 8080)).toBe(false);
     });
 
     it('keeps the current one, one on another local port to the same server port, and other forwards', () => {

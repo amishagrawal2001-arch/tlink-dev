@@ -172,7 +172,7 @@ export const PROVIDER_DEFAULTS: Record<string, ProviderDefaults> = {
         retries: 3,
         contextWindow: 16384,
         authConfig: { type: 'bearer', credentials: {} },
-        displayName: 'Tabby'
+        displayName: 'Self-hosted AI'
     },
     // Legacy alias kept for backward compatibility; will be normalized to tlink-agentic
     'tlink-proxy': {
@@ -210,6 +210,12 @@ export namespace ProviderConfigUtils {
             if (!displayName || legacy.includes('tlink edge')) {
                 displayName = 'Tlink Agentic';
             }
+        }
+        // This provider was called "Tabby": the old default name (also with an
+        // automatic " · <model>" after it) reads "Self-hosted AI" now. A name
+        // the user made up stays as it is.
+        if (canonicalName === 'tabby') {
+            displayName = displayName.replace(/^Tabby(?: \(self-hosted\))?(?=$| · )/i, 'Self-hosted AI');
         }
 
         return {

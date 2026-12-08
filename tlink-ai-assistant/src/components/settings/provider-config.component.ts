@@ -2,7 +2,7 @@ import { Component, Input, Output, EventEmitter, NgZone, OnInit, OnDestroy, View
 import { Subject } from 'rxjs';
 import { takeUntil } from 'rxjs/operators';
 import { NgbModal } from '@ng-bootstrap/ng-bootstrap';
-import { isEncryptedSecret } from 'tlink-core';
+import { AppService, ConfigService as CoreConfigService, isEncryptedSecret } from 'tlink-core';
 import { ConfigProviderService } from '../../services/core/config-provider.service';
 import { LoggerService } from '../../services/core/logger.service';
 import { ToastService } from '../../services/core/toast.service';
@@ -15,8 +15,17 @@ import { formatCost, getProviderPricing, ModelPricing, calculateCost } from '../
 import { OllamaModelService, OllamaModel, ModelPullProgress } from '../../services/ollama/ollama-model.service';
 import { CircuitBreakerSnapshot } from '../../services/providers/circuit-breaker';
 import { DocViewerComponent } from '../doc-viewer/doc-viewer.component';
-import { describeTabbyHealth, identifyTabby, isTabbyUp, probeTabbyHealth, TabbyHealth, tabbyRootUrl } from '../../utils/tabby-health.utils';
+import { describeTabbyHealth, displayModelName, identifyTabby, isTabbyUp, probeTabbyHealth, TabbyHealth, tabbyRootUrl } from '../../utils/tabby-health.utils';
 import { TabbyStatus, TabbyStatusService } from '../../services/core/tabby-status.service';
+import {
+    createTabbyAccount,
+    createTabbyPost,
+    getTabbyServerInfo,
+    signInToTabby,
+    TabbyAuthError,
+    withTabbyTokenInChatProfiles,
+} from '../../utils/tabby-auth.utils';
+import { openSelfHostedAiSettings } from '../../providers/tlink/tabby-toolbar-button.provider';
 // Bundled vLLM setup guide — webpack `asset/source` rule imports it as a
 // raw string. Shipping the text inside the plugin bundle means the in-app
 // viewer works in both dev and packaged installs with no filesystem lookup.
@@ -91,6 +100,26 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
     /** Inline edit of the Tabby URL on the Self-hosted AI card. */
     editingTabbyUrl = false;
     tabbyUrlDraft = '';
+    /**
+     * Sign-in on the Self-hosted AI card: the app gets the API token itself
+     * (Tabby's GraphQL API), so nobody needs the server's web page. The form
+     * shows while the server needs a token, or when asked for.
+     */
+    tabbySignInOpen = false;
+    /** 'create' while the server has no account yet (the first one becomes its admin). */
+    tabbySignInMode: 'sign-in' | 'create' = 'sign-in';
+    tabbySsoOnly = false;
+    tabbySignInBusy = false;
+    tabbySignInError = '';
+    tabbySignInName = '';
+    tabbySignInEmail = '';
+    tabbySignInPassword = '';
+    tabbySignInConfirm = '';
+    /** The server's own password rule (Tabby checks it when an account is created). */
+    readonly tabbyPasswordRule = 'Password: 8 to 20 characters, with a lowercase letter, an uppercase letter, a digit and a symbol.';
+    /** Server and status the mode above was read for (re-read when either changes). */
+    private tabbyServerInfoKey = '';
+    private readonly tabbyPost = createTabbyPost();
     private checkedAgoTimer?: ReturnType<typeof setInterval>;
     passwordVisibility: { [key: string]: { [fieldKey: string]: boolean } } = {};
 
@@ -249,7 +278,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
         'ollama': 'Ollama',
         'ollama-cloud': 'Ollama Cloud',
         'vllm': 'vLLM',
-        'tabby': 'Tabby',
+        'tabby': 'Self-hosted AI',
         'tlink-agentic': 'Tlink Agentic',
         'tlink-agent': 'Tlink Agentic',
         'tlink-proxy': 'Tlink Agentic',
@@ -383,13 +412,13 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
     // 本地提供商模板（不需要 API Key）
     localProviderTemplates = {
         'tabby': {
-            name: 'Tabby (Self-hosted)',
-            description: 'Self-hosted AI coding assistant from TabbyML (OpenAI-compatible). Once Tabby has an admin account (Tabby 0.11+), every request needs its API token: open the Tabby web page, sign in, and copy the token from the home page.',
+            name: 'Self-hosted AI',
+            description: 'Your own AI server, on this computer or a server you run (OpenAI-compatible). Once the server has an account, every request needs its API token: sign in under Settings → Self-hosted AI and it is filled in here.',
             icon: 'fa-code',
             defaultURL: 'http://localhost:8080',
             fields: [
                 { key: 'baseURL', label: 'Base URL', type: 'text', default: 'http://localhost:8080', required: true, placeholder: 'http://localhost:8080' },
-                { key: 'apiKey', label: 'API Token', type: 'password', required: false, placeholder: 'From the Tabby web page (home page, after signing in)' },
+                { key: 'apiKey', label: 'API Token', type: 'password', required: false, placeholder: 'Filled in when you sign in under Settings → Self-hosted AI' },
                 { key: 'model', label: 'Model', type: 'text', default: 'default', required: false, placeholder: 'default (or specific model name, e.g. Qwen2-1.5B-Instruct)' },
                 { key: 'contextWindow', label: 'Context Window', type: 'number', default: 16384, required: false, placeholder: 'Default: 16384' }
             ]
@@ -467,6 +496,8 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
         private usageAggregator: UsageAggregatorService,
         private tabbyStatus: TabbyStatusService,
         private zone: NgZone,
+        private app: AppService,
+        private coreConfig: CoreConfigService,
     ) {
         this.t = this.translate.t;
     }
@@ -695,6 +726,9 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
         this.tabbyStatus.status$.pipe(takeUntil(this.destroy$)).subscribe(status => {
             this.tabbyServerStatus = status;
             this.tabbyCheckedAgo = this.describeCheckedAgo();
+            if (this.tabbyOnly && status.running && `${status.root} ${status.health.state}` !== this.tabbyServerInfoKey) {
+                void this.loadTabbyServerInfo(status);
+            }
         });
         this.zone.runOutsideAngular(() => {
             this.checkedAgoTimer = setInterval(() => {
@@ -939,7 +973,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
         }
 
         const message =
-            `Tabby model pre-check: ${warnings.join(' ')} ` +
+            `Model pre-check: ${warnings.join(' ')} ` +
             `Using completion "${resolvedCompletion}" and chat "${resolvedChat}" for startup.`;
         this.toast.warning(message, 9000);
         this.logger.warn('Tabby model pre-check adjusted startup model selection', {
@@ -965,19 +999,19 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
 
         if (this.tabbyStartInProgress) {
             if (!silent) {
-                this.toast.info('Tabby start is already in progress.');
+                this.toast.info('Server start is already in progress.');
             }
             return false;
         }
         if (this.tabbyRestartInProgress) {
             if (!silent) {
-                this.toast.info('Tabby restart is already in progress.');
+                this.toast.info('Server restart is already in progress.');
             }
             return false;
         }
         if (this.tabbyStopInProgress) {
             if (!silent) {
-                this.toast.info('Tabby stop is already in progress.');
+                this.toast.info('Server stop is already in progress.');
             }
             return false;
         }
@@ -1000,12 +1034,12 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             // Something answers there; Tabby could only start on a free port.
             if (await identifyTabby(root, 3000) === 'other') {
                 if (!silent) {
-                    this.toast.error(`Another service, not Tabby, is answering at ${root}, so Tabby can't start on that port. Stop it, or change the Tabby URL and port.`, 9000);
+                    this.toast.error(`Another service, not the AI server, is answering at ${root}, so the AI server can't start on that port. Stop it, or change the server URL and port.`, 9000);
                 }
                 return false;
             }
             if (!silent) {
-                this.toast.info(`Tabby is already running at ${root}. Use Restart to relaunch it.`);
+                this.toast.info(`The AI server is already running at ${root}. Use Restart to relaunch it.`);
             }
             return true;
         }
@@ -1013,7 +1047,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
         this.runTabbyStartModelPrecheck(silent);
 
         if (!silent) {
-            this.toast.info('Starting Tabby server...');
+            this.toast.info('Starting the AI server...');
         }
 
         try {
@@ -1023,7 +1057,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
                 const shortOutput = tailOutput(result.output);
                 const detail = shortOutput ? `\n\n${this.makeToastSafe(shortOutput)}` : '';
                 if (!silent) {
-                    this.toast.error(`Failed to start Tabby server.${detail}`, 9000);
+                    this.toast.error(`Failed to start the AI server.${detail}`, 9000);
                 }
                 this.logger.error('Tabby start command failed', {
                     code: result.code,
@@ -1035,20 +1069,20 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             const reachable = await this.waitForTabbyReachability(20, 2000);
             if (reachable) {
                 if (!silent) {
-                    this.toast.success('Tabby server started and is reachable.');
+                    this.toast.success('The AI server started and is reachable.');
                     this.noteHomebrewTabbyService(result.output);
                 }
                 return true;
             }
 
             if (!silent) {
-                this.toast.warning('Tabby start command ran, but server is not reachable yet. Check ~/.tabby/tlink-tabby.log', 9000);
+                this.toast.warning('Server start command ran, but server is not reachable yet. Check ~/.tabby/tlink-tabby.log', 9000);
             }
             return false;
         } catch (error) {
             const message = error instanceof Error ? error.message : String(error);
             if (!silent) {
-                this.toast.error(`Unable to start Tabby server: ${message}`);
+                this.toast.error(`Unable to start the AI server: ${message}`);
             }
             this.logger.error('Failed to start Tabby server', { error: message });
             return false;
@@ -1071,26 +1105,26 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
         }
 
         if (this.tabbyRestartInProgress) {
-            this.toast.info('Tabby restart is already in progress.');
+            this.toast.info('Server restart is already in progress.');
             return false;
         }
         if (this.tabbyStartInProgress) {
-            this.toast.info('Tabby start is already in progress.');
+            this.toast.info('Server start is already in progress.');
             return false;
         }
         if (this.tabbyInstallInProgress) {
-            this.toast.info('Tabby install is in progress. Restart after it completes.');
+            this.toast.info('Server install is in progress. Restart after it completes.');
             return false;
         }
         if (this.tabbyStopInProgress) {
-            this.toast.info('Tabby stop is in progress. Restart after it completes.');
+            this.toast.info('Server stop is in progress. Restart after it completes.');
             return false;
         }
 
         this.runTabbyStartModelPrecheck(false);
 
         this.tabbyRestartInProgress = true;
-        this.toast.info('Restarting Tabby server...');
+        this.toast.info('Restarting the AI server...');
 
         try {
             const command = this.getTabbyRestartCommandForCurrentPlatform();
@@ -1098,7 +1132,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             if (result.code !== 0) {
                 const shortOutput = tailOutput(result.output);
                 const detail = shortOutput ? `\n\n${this.makeToastSafe(shortOutput)}` : '';
-                this.toast.error(`Failed to restart Tabby server.${detail}`, 9000);
+                this.toast.error(`Failed to restart the AI server.${detail}`, 9000);
                 this.logger.error('Tabby restart command failed', {
                     code: result.code,
                     output: shortOutput
@@ -1108,16 +1142,16 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
 
             const reachable = await this.waitForTabbyReachability(20, 2000);
             if (reachable) {
-                this.toast.success('Tabby server restarted and is reachable.');
+                this.toast.success('The AI server restarted and is reachable.');
                 this.noteHomebrewTabbyService(result.output);
                 return true;
             }
 
-            this.toast.warning('Tabby restart command ran, but server is not reachable yet. Check ~/.tabby/tlink-tabby.log', 9000);
+            this.toast.warning('Server restart command ran, but server is not reachable yet. Check ~/.tabby/tlink-tabby.log', 9000);
             return false;
         } catch (error) {
             const message = error instanceof Error ? error.message : String(error);
-            this.toast.error(`Unable to restart Tabby server: ${message}`);
+            this.toast.error(`Unable to restart the AI server: ${message}`);
             this.logger.error('Failed to restart Tabby server', { error: message });
             return false;
         } finally {
@@ -1139,24 +1173,24 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
         }
 
         if (this.tabbyStopInProgress) {
-            this.toast.info('Tabby stop is already in progress.');
+            this.toast.info('Server stop is already in progress.');
             return false;
         }
         if (this.tabbyStartInProgress) {
-            this.toast.info('Tabby start is in progress. Stop after it completes.');
+            this.toast.info('Server start is in progress. Stop after it completes.');
             return false;
         }
         if (this.tabbyRestartInProgress) {
-            this.toast.info('Tabby restart is in progress. Stop after it completes.');
+            this.toast.info('Server restart is in progress. Stop after it completes.');
             return false;
         }
         if (this.tabbyInstallInProgress) {
-            this.toast.info('Tabby install is in progress. Stop after it completes.');
+            this.toast.info('Server install is in progress. Stop after it completes.');
             return false;
         }
 
         this.tabbyStopInProgress = true;
-        this.toast.info('Stopping Tabby server...');
+        this.toast.info('Stopping the AI server...');
 
         try {
             const command = this.getTabbyStopCommandForCurrentPlatform();
@@ -1164,7 +1198,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             if (result.code !== 0) {
                 const shortOutput = tailOutput(result.output);
                 const detail = shortOutput ? `\n\n${this.makeToastSafe(shortOutput)}` : '';
-                this.toast.error(`Failed to stop Tabby server.${detail}`, 9000);
+                this.toast.error(`Failed to stop the AI server.${detail}`, 9000);
                 this.logger.error('Tabby stop command failed', {
                     code: result.code,
                     output: shortOutput
@@ -1174,15 +1208,15 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
 
             const stopped = await this.waitForTabbyStopped(12, 1000);
             if (stopped) {
-                this.toast.success('Tabby server stopped.');
+                this.toast.success('The AI server stopped.');
                 return true;
             }
 
-            this.toast.warning('Tabby stop command ran, but service still appears reachable on configured URL.', 9000);
+            this.toast.warning('Server stop command ran, but service still appears reachable on configured URL.', 9000);
             return false;
         } catch (error) {
             const message = error instanceof Error ? error.message : String(error);
-            this.toast.error(`Unable to stop Tabby server: ${message}`);
+            this.toast.error(`Unable to stop the AI server: ${message}`);
             this.logger.error('Failed to stop Tabby server', { error: message });
             return false;
         } finally {
@@ -1192,35 +1226,6 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
         }
     }
 
-    async openTabbyServerUrl(event?: Event): Promise<void> {
-        if (event) {
-            event.preventDefault();
-            event.stopPropagation();
-        }
-
-        const base = this.getTabbyBaseUrl();
-        if (!base) {
-            this.toast.error('Tabby URL is empty. Set Base URL first.');
-            return;
-        }
-
-        const webUrl = this.getTabbyWebUrl(base);
-        await this.openExternal(webUrl);
-    }
-
-    private getTabbyWebUrl(baseURL: string): string {
-        const trimmed = String(baseURL || '').trim().replace(/\/+$/, '');
-        if (!trimmed) {
-            return trimmed;
-        }
-
-        // Convert API endpoints to web root: /v1, /v1beta, /models
-        return trimmed
-            .replace(/\/(v1beta|v1)\/models$/i, '')
-            .replace(/\/(v1beta|v1)$/i, '')
-            .replace(/\/models$/i, '');
-    }
-
     async installTabbyWithInstaller(method: 'native' | 'docker', event?: Event): Promise<void> {
         if (event) {
             event.preventDefault();
@@ -1228,7 +1233,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
         }
 
         if (this.tabbyInstallInProgress) {
-            this.toast.info('Tabby installation is already running. Please wait...');
+            this.toast.info('Server installation is already running. Please wait...');
             return;
         }
 
@@ -1236,14 +1241,14 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
         let effectiveMethod: 'native' | 'docker' = method;
         if (requestedMethod === 'docker' && this.isMacPlatform()) {
             effectiveMethod = 'native';
-            this.toast.info('Tabby Docker image requires NVIDIA CUDA and is not supported on macOS. Switching to Homebrew install.', 7000);
+            this.toast.info('The AI server\'s Docker image requires NVIDIA CUDA and is not supported on macOS. Switching to Homebrew install.', 7000);
         }
 
         const methodLabel = this.getInstallMethodLabel(effectiveMethod);
 
         this.tabbyInstallInProgress = true;
         this.tabbyInstallMethod = effectiveMethod;
-        this.toast.info(`Starting Tabby install via ${methodLabel}...`, 4000);
+        this.toast.info(`Starting server install via ${methodLabel}...`, 4000);
 
         try {
             if (effectiveMethod === 'docker') {
@@ -1278,7 +1283,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
 
             const result = await this.executeShellCommand(command);
             if (result.code === 0) {
-                this.toast.success(`Tabby install command completed via ${methodLabel}.`);
+                this.toast.success(`Server install command completed via ${methodLabel}.`);
                 const reachable = await this.checkTabbyReachability();
                 if (effectiveMethod === 'docker' && !reachable) {
                     await this.diagnoseDockerTabbyStartup();
@@ -1300,7 +1305,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
                     ? dockerFailureHint(result.output)
                     : null;
                 const toastMessage = dockerHint || (
-                    `Tabby install failed via ${methodLabel}.` +
+                    `Server install failed via ${methodLabel}.` +
                     (shortOutput ? `\n\n${this.makeToastSafe(shortOutput)}` : '')
                 );
                 this.toast.error(toastMessage, 9000);
@@ -1313,7 +1318,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             }
         } catch (error) {
             const message = error instanceof Error ? error.message : String(error);
-            this.toast.error(`Failed to run Tabby installer: ${message}`);
+            this.toast.error(`Failed to run the server installer: ${message}`);
             this.logger.error('Failed to run Tabby installer command', {
                 method: effectiveMethod,
                 requestedMethod,
@@ -1387,7 +1392,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
     }
 
     private remoteTabbyNotice(): string {
-        return `Start, Stop and Restart manage the Tabby on this Mac (http://localhost:8080). Your Tabby URL is ${tabbyRootUrl(this.getTabbyServiceBaseUrl())}; manage that server where it runs.`;
+        return `Start, Stop and Restart manage the AI server on this Mac (http://localhost:8080). Your server URL is ${tabbyRootUrl(this.getTabbyServiceBaseUrl())}; manage that server where it runs.`;
     }
 
     startEditTabbyUrl(): void {
@@ -1425,8 +1430,8 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
         this.aiService.refreshProvider('tabby');
         void this.tabbyStatus.refresh(true);
         this.toast.success(clearToken
-            ? `Tabby URL set to ${value}. The API token was for the old server, so it was cleared: paste this server's token under Providers → Tabby.`
-            : `Tabby URL set to ${value}.`);
+            ? `Server URL set to ${value}. The API token was for the old server, so it was cleared: sign in to this server below.`
+            : `Server URL set to ${value}.`);
     }
 
     /** Status line on the Self-hosted AI card: checking, running, locked, or stopped. */
@@ -1444,25 +1449,25 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
 
     tabbyStatusText(): string {
         const status = this.tabbyServerStatus;
-        if (this.tabbyStartInProgress) { return 'Starting Tabby…'; }
-        if (this.tabbyRestartInProgress) { return 'Restarting Tabby…'; }
-        if (this.tabbyStopInProgress) { return 'Stopping Tabby…'; }
+        if (this.tabbyStartInProgress) { return 'Starting server…'; }
+        if (this.tabbyRestartInProgress) { return 'Restarting server…'; }
+        if (this.tabbyStopInProgress) { return 'Stopping server…'; }
         if (!status?.checked) {
-            return 'Checking Tabby…';
+            return 'Checking the server…';
         }
         const health = status.health;
         switch (this.tabbyStatusState()) {
             case 'locked':
                 return health.state === 'token-rejected'
-                    ? `Running at ${status.root}, but the API token was rejected. Update it under AI Assistant → Providers → Tabby.`
-                    : `Running at ${status.root}, but it needs an API token. Add it under AI Assistant → Providers → Tabby.`;
+                    ? `Running at ${status.root}, but the API token was rejected: sign in again below.`
+                    : `Running at ${status.root}; sign in below to use it.`;
             case 'running': {
-                const details = [health.version, health.chatModel ? `chat model ${health.chatModel}` : ''].filter(Boolean).join(', ');
+                const details = [health.version, health.chatModel ? `chat model ${displayModelName(health.chatModel)}` : ''].filter(Boolean).join(', ');
                 return details ? `Running at ${status.root} (${details})` : `Running at ${status.root}`;
             }
             default:
                 return health.state === 'error'
-                    ? `Something else answered at ${status.root} (HTTP ${health.status}); Tabby is not running there.`
+                    ? `Something else answered at ${status.root} (HTTP ${health.status}); the AI server is not running there.`
                     : `Not running (nothing answers at ${status.root}).`;
         }
     }
@@ -1478,14 +1483,157 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
         void this.tabbyStatus.refresh();
     }
 
+    /** The sign-in form: while the server needs a token, or when asked for while it runs. */
+    showTabbySignInForm(): boolean {
+        const state = this.tabbyStatusState();
+        return state === 'locked' || (state === 'running' && this.tabbySignInOpen);
+    }
+
+    /** One line while the server runs and needs nothing: signed in, or no account yet. */
+    tabbySignedInText(): string {
+        if (this.tabbyStatusState() !== 'running' || this.tabbySignInOpen) {
+            return '';
+        }
+        return this.tabbyHasToken()
+            ? 'Signed in. AI Assistant and AI Chat use this server\'s API token.'
+            : 'This server has no account yet, so it needs no sign-in. Once an account exists, sign in here.';
+    }
+
+    tabbyHasToken(): boolean {
+        const apiKey = this.config.getProviderConfig('tabby')?.apiKey;
+        return typeof apiKey === 'string' && !!apiKey.trim();
+    }
+
+    openTabbySignIn(): void {
+        this.tabbySignInOpen = true;
+        this.tabbySignInError = '';
+        const status = this.tabbyServerStatus;
+        if (status?.running) {
+            void this.loadTabbyServerInfo(status);
+        }
+    }
+
+    cancelTabbySignIn(): void {
+        this.tabbySignInOpen = false;
+        this.clearTabbySignInForm();
+    }
+
+    /** Providers → Self-hosted AI: the "Sign in" button next to the token hint. */
+    goToTabbySignIn(event?: Event): void {
+        event?.preventDefault();
+        openSelfHostedAiSettings(this.app, this.logger);
+    }
+
+    /** Whether to show "create the first account" or "sign in" (and whether passwords work at all). */
+    private async loadTabbyServerInfo(status: TabbyStatus): Promise<void> {
+        const key = `${status.root} ${status.health.state}`;
+        this.tabbyServerInfoKey = key;
+        try {
+            const info = await getTabbyServerInfo(this.tabbyPost, status.root);
+            if (this.tabbyServerInfoKey !== key) {
+                return;
+            }
+            this.zone.run(() => {
+                this.tabbySignInMode = info.isAdminInitialized ? 'sign-in' : 'create';
+                this.tabbySsoOnly = info.disablePasswordLogin;
+            });
+        } catch (error) {
+            // Read again on the next status change; signing in reports its own error.
+            if (this.tabbyServerInfoKey === key) {
+                this.tabbyServerInfoKey = '';
+            }
+            this.logger.debug('Reading the AI server sign-in info failed', { error: String(error) });
+        }
+    }
+
+    async submitTabbySignIn(event?: Event): Promise<void> {
+        event?.preventDefault();
+        if (this.tabbySignInBusy) {
+            return;
+        }
+        const root = this.tabbyServerStatus?.root || tabbyRootUrl(this.getTabbyBaseUrl());
+        const creating = this.tabbySignInMode === 'create';
+        this.tabbySignInError = '';
+        if (!this.tabbySignInEmail.trim() || !this.tabbySignInPassword) {
+            this.tabbySignInError = 'Enter the email and password.';
+            return;
+        }
+        this.tabbySignInBusy = true;
+        try {
+            const token = creating
+                ? await createTabbyAccount(this.tabbyPost, root, {
+                    name: this.tabbySignInName,
+                    email: this.tabbySignInEmail,
+                    password: this.tabbySignInPassword,
+                    confirmPassword: this.tabbySignInConfirm,
+                })
+                : await signInToTabby(this.tabbyPost, root, this.tabbySignInEmail, this.tabbySignInPassword);
+            const chatProfiles = this.saveTabbyToken(root, token);
+            this.tabbySignInOpen = false;
+            this.tabbySignInMode = 'sign-in';
+            this.clearTabbySignInForm();
+            const where = chatProfiles
+                ? `AI Assistant and ${chatProfiles} AI Chat profile${chatProfiles === 1 ? '' : 's'} now use its API token.`
+                : 'AI Assistant now uses its API token, and new AI Chat profiles start with it.';
+            this.toast.success(`${creating ? 'Account created and signed in' : 'Signed in'} to ${root}. ${where}`);
+            this.logger.info('Signed in to the AI server', { root, created: creating, chatProfiles });
+        } catch (error: any) {
+            this.tabbySignInError = error instanceof TabbyAuthError
+                ? error.message
+                : `Signing in failed: ${error?.message || String(error)}`;
+            this.logger.warn('Signing in to the AI server failed', { root, created: creating, error: this.tabbySignInError });
+            if (creating) {
+                // Someone may have created the first account meanwhile: switch to sign-in if so.
+                this.tabbyServerInfoKey = '';
+                if (this.tabbyServerStatus?.running) {
+                    void this.loadTabbyServerInfo(this.tabbyServerStatus);
+                }
+            }
+        } finally {
+            this.tabbySignInBusy = false;
+            void this.tabbyStatus.refresh(true);
+        }
+    }
+
+    /**
+     * The API token from signing in: AI Assistant's Self-hosted AI provider,
+     * and the AI Chat profiles that use the same server. Both are encrypted
+     * on disk. Returns how many AI Chat profiles changed.
+     */
+    private saveTabbyToken(root: string, token: string): number {
+        const current: any = this.config.getProviderConfig('tabby') ?? this.configs['tabby'] ?? {};
+        this.config.setProviderConfig('tabby', { ...current, name: 'tabby', apiKey: token });
+        this.configs['tabby'] = { ...(this.configs['tabby'] ?? {}), apiKey: token };
+        this.aiService.refreshProvider('tabby');
+
+        const chat: any = this.coreConfig.store?.chatgpt;
+        if (!chat || !Array.isArray(chat.profiles)) {
+            return 0;
+        }
+        const result = withTabbyTokenInChatProfiles(chat.profiles, root, token);
+        if (result.changed) {
+            chat.profiles = result.profiles;
+            this.coreConfig.save().catch(error => {
+                this.logger.error('Saving the API token to AI Chat profiles failed', { error: String(error) });
+            });
+        }
+        return result.changed;
+    }
+
+    private clearTabbySignInForm(): void {
+        this.tabbySignInPassword = '';
+        this.tabbySignInConfirm = '';
+        this.tabbySignInError = '';
+    }
+
     /** Shown under API Token while Tabby answers 401 (no token, or a wrong one). */
     tabbyAuthHint(): string {
         const state = this.tabbyHealth?.state;
         if (state === 'auth-required') {
-            return 'Tabby is running but needs its API token: open Tabby, sign in, and copy the token from the home page.';
+            return 'The AI server is running but needs its API token: sign in under Settings → Self-hosted AI.';
         }
         if (state === 'token-rejected') {
-            return 'Tabby rejected this token. Copy the current one from the Tabby home page (after signing in).';
+            return 'The AI server rejected this token: sign in again under Settings → Self-hosted AI.';
         }
         return '';
     }
@@ -1493,7 +1641,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
     /** After a start/restart through launchd, say where Tabby's models come from. */
     private noteHomebrewTabbyService(output: string): void {
         if (output.includes(HOMEBREW_TABBY_SERVICE_MARKER)) {
-            this.toast.info('Tabby runs as a Homebrew service, so it uses the models in ~/.tabby/config.toml; the model choices here apply only when Tlink starts Tabby itself.', 9000);
+            this.toast.info('The AI server runs as a Homebrew service, so it uses the models in ~/.tabby/config.toml; the model choices here apply only when Tlink starts the server itself.', 9000);
         }
     }
 
@@ -1755,7 +1903,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
     }
 
     private async tryStartTabbyDirectlyOnMac(): Promise<boolean> {
-        this.toast.warning('Homebrew service start failed. Trying direct Tabby launch...', 6000);
+        this.toast.warning('Homebrew service start failed. Trying to launch the AI server directly...', 6000);
         const completionModel = quoteForPosixShell(this.getPreferredTabbyCompletionModel());
         const chatModel = quoteForPosixShell(this.getPreferredTabbyChatModel());
 
@@ -1766,7 +1914,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             'if [ -z "$TABBY_BIN" ]; then echo "tabby binary not found"; exit 1; fi',
             'mkdir -p "$HOME/.tabby"',
             `nohup "$TABBY_BIN" serve --model ${completionModel} --chat-model ${chatModel} --host 0.0.0.0 --port 8080 --device cpu --chat-device cpu > "$HOME/.tabby/tlink-tabby.log" 2>&1 < /dev/null &`,
-            'echo "Started Tabby directly: $TABBY_BIN"'
+            'echo "Started the AI server directly: $TABBY_BIN"'
         ].join('\n');
 
         const result = await this.executeShellCommand(command);
@@ -1778,11 +1926,11 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
 
         const reachable = await this.waitForTabbyReachability(8, 2500);
         if (reachable) {
-            this.toast.success('Tabby started directly (without brew services) and is reachable at http://localhost:8080');
+            this.toast.success('The AI server started directly (without brew services) and is reachable at http://localhost:8080');
             return true;
         }
 
-        this.toast.warning('Tabby launch command ran, but service is not reachable yet. Check logs at ~/.tabby/tlink-tabby.log', 9000);
+        this.toast.warning('Server launch command ran, but service is not reachable yet. Check logs at ~/.tabby/tlink-tabby.log', 9000);
         return true;
     }
 
@@ -1804,7 +1952,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             const stateLower = stateLine.toLowerCase();
 
             if (stateLower.startsWith('true|')) {
-                this.toast.info('Tabby container is running. Service may still be warming up models.');
+                this.toast.info('The AI server container is running. Service may still be warming up models.');
                 return;
             }
 
@@ -1814,7 +1962,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
 
             if (lower.includes('libcuda.so.1') || lower.includes('no such file or directory') && lower.includes('cuda')) {
                 this.toast.error(
-                    'Tabby Docker image requires NVIDIA CUDA runtime (libcuda.so.1). On macOS, use native Homebrew install instead of Docker.',
+                    'The AI server\'s Docker image requires NVIDIA CUDA runtime (libcuda.so.1). On macOS, use native Homebrew install instead of Docker.',
                     10000
                 );
                 this.logger.error('Tabby Docker startup failed with CUDA runtime error', {
@@ -1825,9 +1973,9 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             }
 
             if (tail) {
-                this.toast.error(`Tabby container exited during startup.\n\n${this.makeToastSafe(tail)}`, 10000);
+                this.toast.error(`The AI server container exited during startup.\n\n${this.makeToastSafe(tail)}`, 10000);
             } else {
-                this.toast.error('Tabby container exited during startup. Check Docker logs: docker logs tabby', 8000);
+                this.toast.error('The AI server container exited during startup. Check Docker logs: docker logs tabby', 8000);
             }
             this.logger.error('Tabby Docker startup diagnostics', {
                 state: stateLine,
@@ -1876,21 +2024,21 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
                 const response = await this.fetchWithTimeout(endpoint, this.tabbyReachabilityRequestTimeoutMs);
                 if (response.ok) {
                     if (!silent) {
-                        this.toast.success(`Tabby server is reachable at ${base}`);
+                        this.toast.success(`The AI server is reachable at ${base}`);
                     }
                     return true;
                 }
 
                 if (response.status === 401 || response.status === 403) {
                     if (!silent) {
-                        this.toast.success(`Tabby server is reachable at ${base} (auth required)`);
+                        this.toast.success(`The AI server is reachable at ${base} (auth required)`);
                     }
                     return true;
                 }
 
                 if (response.status < 500 && response.status !== 404) {
                     if (!silent) {
-                        this.toast.success(`Tabby server is reachable at ${base}`);
+                        this.toast.success(`The AI server is reachable at ${base}`);
                     }
                     return true;
                 }
@@ -1900,7 +2048,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
         }
 
         if (!silent) {
-            this.toast.warning(`Tabby install finished, but ${base} is not reachable yet. It may still be starting up.`);
+            this.toast.warning(`Server install finished, but ${base} is not reachable yet. It may still be starting up.`);
         }
         return false;
     }
@@ -3204,7 +3352,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
 
         if (this.tabbyModelConfigLoading) {
             if (!silent) {
-                this.toast.info('Tabby model config load is already in progress.');
+                this.toast.info('Model config load is already in progress.');
             }
             return;
         }
@@ -3234,7 +3382,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
 
             if (!silent) {
                 if (fs.existsSync(configPath)) {
-                    this.toast.success('Loaded Tabby model config from ~/.tabby/config.toml');
+                    this.toast.success('Loaded the model config from ~/.tabby/config.toml');
                 } else {
                     this.toast.info('No ~/.tabby/config.toml found yet. Select models and click Apply model config.');
                 }
@@ -3242,7 +3390,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
         } catch (error) {
             const message = error instanceof Error ? error.message : String(error);
             if (!silent) {
-                this.toast.error(`Failed to load Tabby model config: ${message.substring(0, 200)}`);
+                this.toast.error(`Failed to load model config: ${message.substring(0, 200)}`);
             }
             this.logger.error('Failed to load Tabby model config', { error: message });
         } finally {
@@ -3257,11 +3405,11 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
         }
 
         if (this.tabbyModelConfigSaving) {
-            this.toast.info('Tabby model config apply is already in progress.');
+            this.toast.info('Model config apply is already in progress.');
             return;
         }
         if (this.tabbyInstallInProgress || this.tabbyStartInProgress || this.tabbyRestartInProgress || this.tabbyStopInProgress || this.tabbyModelInstallInProgress) {
-            this.toast.info('Tabby server/model action is in progress. Retry after it completes.');
+            this.toast.info('A server or model action is in progress. Retry after it completes.');
             return;
         }
 
@@ -3315,7 +3463,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             }
 
             this.toast.success('Updated ~/.tabby/config.toml model sections.');
-            this.toast.info('Click Restart Tabby to apply the new models.');
+            this.toast.info('Click Restart server to apply the new models.');
             this.logger.info('Tabby model config updated via Tlink UI', {
                 completion,
                 chat,
@@ -3323,7 +3471,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             });
         } catch (error) {
             const message = error instanceof Error ? error.message : String(error);
-            this.toast.error(`Failed to apply Tabby model config: ${message.substring(0, 200)}`);
+            this.toast.error(`Failed to apply model config: ${message.substring(0, 200)}`);
             this.logger.error('Failed to apply Tabby model config', { error: message });
         } finally {
             this.tabbyModelConfigSaving = false;
@@ -3373,7 +3521,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
 
         if (this.tabbyInstalledModelsLoading) {
             if (!silent) {
-                this.toast.info('Installed Tabby model refresh is already in progress.');
+                this.toast.info('Refreshing installed models is already in progress.');
             }
             return;
         }
@@ -3430,13 +3578,13 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             }
 
             if (!silent) {
-                this.toast.success(`Loaded ${discovered.length} installed Tabby models.`);
+                this.toast.success(`Loaded ${discovered.length} installed models.`);
             }
             this.logger.info('Tabby installed models refreshed', { count: discovered.length });
         } catch (error) {
             const message = error instanceof Error ? error.message : String(error);
             if (!silent) {
-                this.toast.error(`Failed to load installed Tabby models: ${message.substring(0, 200)}`);
+                this.toast.error(`Failed to load installed models: ${message.substring(0, 200)}`);
             }
             this.logger.error('Failed to refresh installed Tabby models', { error: message });
         } finally {
@@ -3454,11 +3602,11 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
         }
 
         if (this.tabbyModelInstallInProgress) {
-            this.toast.info('Tabby model install is already in progress.');
+            this.toast.info('Model install is already in progress.');
             return;
         }
         if (this.tabbyInstallInProgress || this.tabbyStartInProgress || this.tabbyRestartInProgress || this.tabbyStopInProgress) {
-            this.toast.info('Tabby server action is in progress. Try model install after it completes.');
+            this.toast.info('A server action is in progress. Try the model install after it completes.');
             return;
         }
 
@@ -3485,11 +3633,11 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
         }
 
         if (this.tabbyModelInstallInProgress) {
-            this.toast.info('Tabby model install is already in progress.');
+            this.toast.info('Model install is already in progress.');
             return;
         }
         if (this.tabbyInstallInProgress || this.tabbyStartInProgress || this.tabbyRestartInProgress || this.tabbyStopInProgress) {
-            this.toast.info('Tabby server action is in progress. Try model install after it completes.');
+            this.toast.info('A server action is in progress. Try the model install after it completes.');
             return;
         }
 
@@ -3512,7 +3660,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
 
     private async installTabbyModelById(modelId: string, showPostInstallHint: boolean): Promise<boolean> {
         this.tabbyModelInstallInProgress = true;
-        this.toast.info(`Installing Tabby model: ${modelId} ...`, 5000);
+        this.toast.info(`Installing model: ${modelId} ...`, 5000);
 
         try {
             const command = this.getTabbyDownloadCommandForCurrentPlatform(modelId);
@@ -3520,7 +3668,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             if (result.code !== 0) {
                 const shortOutput = tailOutput(result.output, 12);
                 const detail = shortOutput ? `\n\n${this.makeToastSafe(shortOutput)}` : '';
-                this.toast.error(`Tabby model install failed for ${modelId}.${detail}`, 10000);
+                this.toast.error(`Model install failed for ${modelId}.${detail}`, 10000);
                 this.logger.error('Tabby model download command failed', {
                     modelId,
                     code: result.code,
@@ -3535,14 +3683,14 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             }
             await this.refreshInstalledTabbyModels(undefined, true);
 
-            this.toast.success(`Tabby model installed: ${modelId}`);
+            this.toast.success(`Model installed: ${modelId}`);
             if (showPostInstallHint) {
-                this.toast.info('Use Active server models below to update ~/.tabby/config.toml, then click Restart Tabby.');
+                this.toast.info('Use Active server models below to update ~/.tabby/config.toml, then click Restart server.');
             }
             return true;
         } catch (error) {
             const message = error instanceof Error ? error.message : String(error);
-            this.toast.error(`Failed to install Tabby model: ${message.substring(0, 200)}`);
+            this.toast.error(`Failed to install model: ${message.substring(0, 200)}`);
             this.logger.error('Failed to install Tabby model', { error: message, modelId });
             return false;
         } finally {
@@ -3679,7 +3827,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
         const providerConfig = this.configs['tabby'];
         if (!providerConfig || !providerConfig.baseURL) {
             if (!silent) {
-                this.toast.error('Please set Tabby Base URL first');
+                this.toast.error('Please set the Base URL first');
             }
             return;
         }
@@ -3739,7 +3887,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
                     const started = await this.startTabbyServer(undefined, true);
                     if (started) {
                         if (!silent) {
-                            this.toast.info('Tabby was not running. Started local Tabby server, retrying model refresh...');
+                            this.toast.info('The AI server was not running. Started it on this computer, retrying model refresh...');
                         }
                         await this.refreshTabbyModels(silent, false);
                         return;
@@ -3747,7 +3895,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
                 }
 
                 if (lastStatus === 401 || lastStatus === 403) {
-                    throw new Error('Unauthorized. Set a valid Tabby auth token (API Key) and retry.');
+                    throw new Error('Unauthorized. Sign in under Settings → Self-hosted AI to get a valid API token, then retry.');
                 }
 
                 // Some Tabby deployments expose chat/completions but do not expose model listing.
@@ -3765,15 +3913,15 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
                         status: lastStatus
                     });
                     if (!silent) {
-                        this.toast.info('Tabby server is reachable, but this instance does not expose model listing. Use the Model field manually (for example: default).', 9000);
+                        this.toast.info('The AI server is reachable, but this instance does not expose model listing. Use the Model field manually (for example: default).', 9000);
                     }
                     return;
                 }
 
                 const detail = lastStatus
                     ? `Status ${lastStatus}: ${lastBody.substring(0, 200)}`
-                    : `Cannot reach Tabby at ${baseURL}. Start Tabby server and retry. ${lastBody.substring(0, 120)}`;
-                throw new Error(detail || `Cannot reach Tabby at ${baseURL}`);
+                    : `Cannot reach the AI server at ${baseURL}. Start the server and retry. ${lastBody.substring(0, 120)}`;
+                throw new Error(detail || `Cannot reach the AI server at ${baseURL}`);
             }
 
             const models: { id: string; ownedBy?: string }[] = [];
@@ -3831,14 +3979,14 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             this.logger.info('Tabby models list', { models: uniqueModels });
 
             if (!silent) {
-                this.toast.success(`Loaded ${uniqueModels.length} Tabby models`);
+                this.toast.success(`Loaded ${uniqueModels.length} models`);
             }
             this.logger.info('Tabby models refreshed', { count: uniqueModels.length, silent });
         } catch (error) {
             const message = error instanceof Error ? error.message : String(error);
             this.modelsLoadError['tabby'] = message.substring(0, 300);
             if (!silent) {
-                this.toast.error(`Failed to refresh Tabby models: ${message.substring(0, 200)}`);
+                this.toast.error(`Failed to refresh models: ${message.substring(0, 200)}`);
             }
             this.logger.error('Tabby models refresh failed', { error: message });
         } finally {

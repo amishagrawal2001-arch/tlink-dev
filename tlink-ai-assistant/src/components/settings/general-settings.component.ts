@@ -63,7 +63,7 @@ export class GeneralSettingsComponent implements OnInit, OnDestroy {
         'ollama': 'Ollama (Local)',
         'ollama-cloud': 'Ollama Cloud',
         'vllm': 'vLLM (Local)',
-        'tabby': 'Tabby (Self-hosted)'
+        'tabby': 'Self-hosted AI'
     };
 
     constructor(
@@ -202,7 +202,7 @@ export class GeneralSettingsComponent implements OnInit, OnDestroy {
             'ollama': 'Locally running Ollama service (port 11434)',
             'ollama-cloud': 'Ollama Cloud hosted models',
             'vllm': 'Locally running vLLM service (port 8000)',
-            'tabby': 'Self-hosted Tabby server (default port 8080)',
+            'tabby': 'Self-hosted AI server (default port 8080)',
             'tlink-agentic': 'Tlink Agentic gateway (agent tools enabled)',
             'tlink-agent': 'Tlink Agentic gateway (legacy alias)'
         };

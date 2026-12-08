@@ -3,7 +3,7 @@
         <span><i class="fa fa-server"></i> Install on a remote server</span>
     </div>
     <p class="rti-intro">
-        Runs Tabby in Docker on a Linux server you're connected to in an SSH tab. Tabby listens only on the
+        Runs the AI server in Docker on a Linux server you're connected to in an SSH tab. It listens only on the
         server's localhost; Tlink reaches it through an SSH port forward, so it isn't exposed on the network.
     </p>
 
@@ -30,7 +30,7 @@
         <li><span class="rti-k">System</span><span>{{ systemSummary() }}</span></li>
         <li [class.rti-bad]="check.docker !== 'ok'"><span class="rti-k">Docker</span><span>{{ dockerSummary() }}</span></li>
         <li><span class="rti-k">GPU</span><span>{{ gpuSummary() }}</span></li>
-        <li [class.rti-good]="alreadyRunning"><span class="rti-k">Tabby</span><span>{{ containerSummary() }}</span></li>
+        <li [class.rti-good]="alreadyRunning"><span class="rti-k">AI server</span><span>{{ containerSummary() }}</span></li>
     </ul>
 
     <div class="rti-warning" *ngFor="let warning of warnings">
@@ -121,17 +121,16 @@
     <div class="rti-ready" *ngIf="phase === 'ready'">
         <div>
             <i class="fa fa-check-circle"></i>
-            Tabby is running on {{ target?.title }} and reachable at <code>{{ localUrl }}</code>
+            The AI server is running on {{ target?.title }} and reachable at <code>{{ localUrl }}</code>
             {{ forwardSaved ? '(the port forward is saved in the SSH profile).' : '(the port forward lasts while this SSH session is open).' }}
         </div>
         <ol>
-            <li>Open the Tabby page, create the admin account, and copy the token from the home page.</li>
-            <li>Use this server for Tabby, then paste the token under Providers → Tabby.</li>
-            <li>For AI Chat, add a profile with provider Tabby (self-hosted), Base URL <code>{{ localUrl }}</code>, and the token as API key.</li>
+            <li>Use this server (below), so Self-hosted AI connects to <code>{{ localUrl }}</code>.</li>
+            <li>Create the server's account, or sign in, under Server setup above. The API token is saved for AI Assistant and AI Chat.</li>
+            <li>For AI Chat, add a profile with provider Self-hosted AI: it starts with this server's URL and token.</li>
         </ol>
         <div class="rti-buttons">
-            <button type="button" class="installer-action-btn" (click)="openTabbyPage()"><i class="fa fa-external-link"></i> Open Tabby page</button>
-            <button type="button" class="installer-action-btn" (click)="useForTabby()"><i class="fa fa-exchange"></i> Use this server for Tabby</button>
+            <button type="button" class="installer-action-btn" (click)="useForTabby()"><i class="fa fa-exchange"></i> Use this server</button>
         </div>
     </div>
 </div>

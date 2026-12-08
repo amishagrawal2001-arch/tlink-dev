@@ -97,7 +97,7 @@ describe('probeTabbyHealth', () => {
         const health = await probeTabbyHealth('http://localhost:8080', 'tok', 1000, fetchFn);
         expect(health).toEqual({ state: 'error', status: 401, notTabby: true });
         expect(isTabbyUp(health)).toBe(false);
-        expect(describeTabbyHealth(health, 'http://localhost:8080')).toMatch(/isn't a Tabby server/);
+        expect(describeTabbyHealth(health, 'http://localhost:8080')).toMatch(/isn't the AI server/);
     });
 
     it('can\'t tell behind a sign-in, so a 401 still counts', async () => {
@@ -114,12 +114,15 @@ describe('probeTabbyHealth', () => {
 describe('describeTabbyHealth', () => {
     it('tells the user where to get a token', () => {
         expect(describeTabbyHealth({ state: 'auth-required', status: 401 }, 'http://localhost:8080/v1'))
-            .toBe('Tabby is running at http://localhost:8080 but needs an API token. Open http://localhost:8080, sign in, copy the token from the home page, and paste it into API Token.');
+            .toBe('The AI server is running at http://localhost:8080 but needs an API token: sign in under Settings → Self-hosted AI.');
     });
 
     it('names the chat model when running', () => {
         expect(describeTabbyHealth({ state: 'ok', chatModel: 'Qwen2-1.5B-Instruct', version: 'v0.32.0' }, 'http://localhost:8080'))
-            .toBe('Tabby is running at http://localhost:8080 (v0.32.0, chat model Qwen2-1.5B-Instruct).');
+            .toBe('The AI server is running at http://localhost:8080 (v0.32.0, chat model Qwen2-1.5B-Instruct).');
+        // The server's own models come as "TabbyML/…": shown without the vendor.
+        expect(describeTabbyHealth({ state: 'ok', chatModel: 'TabbyML/Qwen2-1.5B-Instruct', version: 'v0.32.0' }, 'http://localhost:8080'))
+            .toBe('The AI server is running at http://localhost:8080 (v0.32.0, chat model Qwen2-1.5B-Instruct).');
     });
 });
 

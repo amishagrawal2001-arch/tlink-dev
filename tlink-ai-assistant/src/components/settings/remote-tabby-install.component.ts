@@ -187,7 +187,7 @@ export class RemoteTabbyInstallComponent implements OnInit, OnDestroy {
         if (this.alreadyRunning) { return 'Connect to it'; }
         if (this.stoppedContainer && !this.reinstall) { return 'Start the existing container'; }
         if (this.stoppedContainer || this.leftoverContainer || this.crashingContainer) { return 'Replace the container and install'; }
-        return 'Install Tabby';
+        return 'Install the AI server';
     }
 
     /** The command Install will run, or the reason it can't be built. */
@@ -303,7 +303,7 @@ export class RemoteTabbyInstallComponent implements OnInit, OnDestroy {
             if (onBus) {
                 return `${onBus === 1 ? 'an NVIDIA GPU' : `${onBus} NVIDIA GPUs`}, but the NVIDIA driver isn't working (see below); this plan uses the CPU`;
             }
-            return 'no NVIDIA GPU found: Tabby will run on the CPU (slow; small models)';
+            return 'no NVIDIA GPU found: the AI server will run on the CPU (slow; small models)';
         }
         const names = gpus.map(gpu => `${gpu.name}${gpu.memoryMiB ? ` (${(gpu.memoryMiB / 1024).toFixed(0)} GB)` : ''}`).join(', ');
         if (this.needsToolkit) { return `${names}, but Docker can't use it yet (no NVIDIA Container Toolkit)`; }
@@ -403,8 +403,8 @@ export class RemoteTabbyInstallComponent implements OnInit, OnDestroy {
                     command,
                     '',
                     command.startsWith('docker start')
-                        ? 'Starts the Tabby container that is already on the server.'
-                        : `${command.startsWith('docker rm -f') ? 'Removes the crashing "tabby" container, then downloads' : command.startsWith('docker rm') ? 'Removes the stopped "tabby" container, then downloads' : 'Downloads'} the Tabby image (a few GB) and starts it. Tabby listens only on the server's 127.0.0.1:${this.remotePort}.`,
+                        ? 'Starts the AI server container that is already on the server.'
+                        : `${command.startsWith('docker rm -f') ? 'Removes the crashing "tabby" container, then downloads' : command.startsWith('docker rm') ? 'Removes the stopped "tabby" container, then downloads' : 'Downloads'} the AI server image (a few GB) and starts it. It listens only on the server's 127.0.0.1:${this.remotePort}.`,
                 ].join('\n'),
                 command.startsWith('docker start') ? 'Start' : 'Install',
             );
@@ -422,7 +422,7 @@ export class RemoteTabbyInstallComponent implements OnInit, OnDestroy {
             this.phase = 'installing';
             this.statusText = command.startsWith('docker start')
                 ? 'Starting the existing container…'
-                : 'Downloading the Tabby image and starting the container (the first time takes a few minutes)…';
+                : 'Downloading the AI server image and starting the container (the first time takes a few minutes)…';
             try {
                 // An image pull can take long; this is a limit on silence, not on the whole run.
                 const { output, code } = await this.exec(target, command, 10 * 60_000, text => this.appendLog(text));
@@ -465,14 +465,14 @@ export class RemoteTabbyInstallComponent implements OnInit, OnDestroy {
         }
 
         this.phase = 'waiting';
-        this.statusText = 'Waiting for Tabby to answer. The first start downloads the models, which can take several minutes.';
+        this.statusText = 'Waiting for the AI server to answer. The first start downloads the models, which can take several minutes.';
         this.waitCancelled = false;
         const deadline = Date.now() + WAIT_LIMIT_MS;
         let restartsAtStart: number | null = null;
         let forwardMisses = 0;
         while (!this.waitCancelled && !this.destroyed && Date.now() < deadline) {
             if (!target.tab.sshSession?.open) {
-                this.fail(new Error('The SSH session closed while waiting. Tabby may still be starting on the server: reconnect, then Check again.'));
+                this.fail(new Error('The SSH session closed while waiting. The AI server may still be starting: reconnect, then Check again.'));
                 return;
             }
             // Ask the server first: the container's state, Tabby's health
@@ -510,7 +510,7 @@ export class RemoteTabbyInstallComponent implements OnInit, OnDestroy {
                     this.statusText = '';
                 });
                 void this.tabbyStatus.refresh();
-                this.toast.success(`Tabby is running on ${target.title} and reachable at ${this.localUrl}.`);
+                this.toast.success(`The AI server is running on ${target.title} and reachable at ${this.localUrl}.`);
                 return;
             }
             // Tabby answers on the server, but not through the forward.
@@ -518,7 +518,7 @@ export class RemoteTabbyInstallComponent implements OnInit, OnDestroy {
                 this.zone.run(() => {
                     this.phase = 'failed';
                     this.statusText = '';
-                    this.error = `Tabby answers on the server's port ${this.remotePort}, but not through localhost:${this.localPort}. Check the forward in the SSH tab's port forwarding (and that the server allows TCP forwarding), then Connect again.`;
+                    this.error = `The AI server answers on the server's port ${this.remotePort}, but not through localhost:${this.localPort}. Check the forward in the SSH tab's port forwarding (and that the server allows TCP forwarding), then Connect again.`;
                 });
                 return;
             }
@@ -527,11 +527,11 @@ export class RemoteTabbyInstallComponent implements OnInit, OnDestroy {
         this.zone.run(() => {
             if (this.waitCancelled) {
                 this.phase = 'checked';
-                this.statusText = 'Stopped waiting. Tabby keeps starting on the server; use Check again to see where it is.';
+                this.statusText = 'Stopped waiting. the AI server keeps starting on the server; use Check again to see where it is.';
             } else if (!this.destroyed) {
                 this.phase = 'failed';
                 this.statusText = '';
-                this.error = `Tabby didn't answer within ${WAIT_LIMIT_MS / 60_000} minutes. The log above shows its latest output.`;
+                this.error = `The AI server didn't answer within ${WAIT_LIMIT_MS / 60_000} minutes. The log above shows its latest output.`;
             }
         });
     }
@@ -602,10 +602,10 @@ export class RemoteTabbyInstallComponent implements OnInit, OnDestroy {
     async useForTabby(): Promise<void> {
         const current: any = this.aiConfig.getProviderConfig('tabby') ?? {};
         const confirmed = await this.confirm(
-            `Use ${this.localUrl} for Tabby?`,
+            `Use ${this.localUrl} for Self-hosted AI?`,
             [
-                `The Tabby URL changes from ${current.baseURL || 'http://localhost:8080'} to ${this.localUrl}.`,
-                current.apiKey ? 'The current API token belongs to the old server, so it is cleared. Paste the new server\'s token under Providers → Tabby.' : 'Paste the new server\'s token under Providers → Tabby.',
+                `The server URL changes from ${current.baseURL || 'http://localhost:8080'} to ${this.localUrl}.`,
+                current.apiKey ? 'The current API token belongs to the old server, so it is cleared. Then sign in to the new server under Server setup.' : 'Then sign in to the new server under Server setup.',
             ].join('\n'),
             'Switch',
         );
@@ -614,20 +614,7 @@ export class RemoteTabbyInstallComponent implements OnInit, OnDestroy {
         }
         this.aiConfig.setProviderConfig('tabby', { ...current, name: 'tabby', baseURL: this.localUrl, apiKey: '' });
         void this.tabbyStatus.refresh(true);
-        this.toast.success(`Tabby now uses ${this.localUrl}. Add its API token under Providers → Tabby.`);
-    }
-
-    async openTabbyPage(): Promise<void> {
-        try {
-            const shell = (window as any).require?.('electron')?.shell;
-            if (shell?.openExternal) {
-                await shell.openExternal(this.localUrl);
-                return;
-            }
-            window.open(this.localUrl, '_blank', 'noopener');
-        } catch (error) {
-            this.logger.error('Failed to open the remote Tabby page', error);
-        }
+        this.toast.success(`Self-hosted AI now uses ${this.localUrl}. Sign in under Server setup to get its API token.`);
     }
 
     /**
