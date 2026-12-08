@@ -422,6 +422,11 @@ a:hover { text-decoration: underline; }
 <p>&nbsp;&nbsp;&bull; <b>Otherwise</b>, sign in with the account's email and password.</p>
 <p>The app saves the server's API token (encrypted) for the AI Assistant and for the AI Chat profiles that use that server; the password isn't saved. After changing the server URL, sign in again: each server has its own token.</p>
 
+<h3>The API token</h3>
+<p>Once signed in, the page shows which account you use, with two buttons:</p>
+<p>&nbsp;&nbsp;&bull; <b>Copy token</b> copies the API token, for a code editor extension or anything else that uses the server. Treat it like a password: anyone with it can use your server.</p>
+<p>&nbsp;&nbsp;&bull; <b>New token</b> replaces it (for example if it leaked) after you enter your password. The old token stops working everywhere; the AI Assistant and AI Chat get the new one, anything else needs it pasted again.</p>
+
 <h3>Use it</h3>
 <table>
 <tr><td><b>Chat</b></td><td>Pick <b>Self-hosted AI</b> as the provider of an AI Chat profile; answers come from your server instead of a cloud API.</td></tr>
@@ -432,7 +437,7 @@ a:hover { text-decoration: underline; }
 <h3>Troubleshooting</h3>
 <table>
 <tr><td>Status says not running</td><td>Click <b>Start server</b>. For a remote server, check that its SSH tab is connected (the forward to port 18080 lives in that session).</td></tr>
-<tr><td>Needs an API token / token rejected</td><td>Sign in again on the Self-hosted AI page.</td></tr>
+<tr><td>Needs an API token / token rejected</td><td>Sign in again on the Self-hosted AI page. If the token was replaced elsewhere, signing in fetches the current one.</td></tr>
 <tr><td>Sign-in fails</td><td>The page shows the server's reason (wrong password, password rules). Accounts other than the first need an invitation from the server's admin.</td></tr>
 <tr><td>Slow responses</td><td>Small CPU-only models are slow on hardware without a GPU. Use a GPU, or a smaller model.</td></tr>
 <tr><td>No chat model</td><td>The server answers chat only with a chat model. Pick one under <b>Models</b> on the Self-hosted AI page and restart the server.</td></tr>

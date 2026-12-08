@@ -2,7 +2,7 @@ import { Component, Input, Output, EventEmitter, NgZone, OnInit, OnDestroy, View
 import { Subject } from 'rxjs';
 import { takeUntil } from 'rxjs/operators';
 import { NgbModal } from '@ng-bootstrap/ng-bootstrap';
-import { AppService, ConfigService as CoreConfigService, isEncryptedSecret } from 'tlink-core';
+import { AppService, ConfigService as CoreConfigService, isEncryptedSecret, PlatformService } from 'tlink-core';
 import { ConfigProviderService } from '../../services/core/config-provider.service';
 import { LoggerService } from '../../services/core/logger.service';
 import { ToastService } from '../../services/core/toast.service';
@@ -21,6 +21,8 @@ import {
     createTabbyAccount,
     createTabbyPost,
     getTabbyServerInfo,
+    getTabbyAccountEmail,
+    replaceTabbyToken,
     signInToTabby,
     TabbyAuthError,
     withTabbyTokenInChatProfiles,
@@ -115,6 +117,11 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
     tabbySignInEmail = '';
     tabbySignInPassword = '';
     tabbySignInConfirm = '';
+    /** The form replaces the API token (New token) instead of signing in. */
+    tabbyReplacingToken = false;
+    /** Email of the account the saved token belongs to, when the server says. */
+    tabbyAccountEmail = '';
+    private tabbyAccountKey = '';
     /** The server's own password rule (Tabby checks it when an account is created). */
     readonly tabbyPasswordRule = 'Password: 8 to 20 characters, with a lowercase letter, an uppercase letter, a digit and a symbol.';
     /** Server and status the mode above was read for (re-read when either changes). */
@@ -498,6 +505,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
         private zone: NgZone,
         private app: AppService,
         private coreConfig: CoreConfigService,
+        private platform: PlatformService,
     ) {
         this.t = this.translate.t;
     }
@@ -728,6 +736,9 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             this.tabbyCheckedAgo = this.describeCheckedAgo();
             if (this.tabbyOnly && status.running && `${status.root} ${status.health.state}` !== this.tabbyServerInfoKey) {
                 void this.loadTabbyServerInfo(status);
+            }
+            if (this.tabbyOnly && status.health.state === 'ok') {
+                void this.loadTabbyAccountEmail(status.root);
             }
         });
         this.zone.runOutsideAngular(() => {
@@ -1494,9 +1505,48 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
         if (this.tabbyStatusState() !== 'running' || this.tabbySignInOpen) {
             return '';
         }
-        return this.tabbyHasToken()
-            ? 'Signed in. AI Assistant and AI Chat use this server\'s API token.'
-            : 'This server has no account yet, so it needs no sign-in. Once an account exists, sign in here.';
+        if (!this.tabbyHasToken()) {
+            return 'This server has no account yet, so it needs no sign-in. Once an account exists, sign in here.';
+        }
+        const who = this.tabbyAccountEmail ? ` as ${this.tabbyAccountEmail}` : '';
+        return `Signed in${who}. AI Assistant and AI Chat use this server's API token.`;
+    }
+
+    /** What the sign-in form does: create the first account, sign in, or replace the token. */
+    tabbyFormMode(): 'create' | 'sign-in' | 'replace' {
+        return this.tabbyReplacingToken ? 'replace' : this.tabbySignInMode;
+    }
+
+    /** Copy token: for a code editor extension, or anything else that uses the server. */
+    copyTabbyToken(): void {
+        const token = this.config.getProviderConfig('tabby')?.apiKey;
+        if (typeof token !== 'string' || !token.trim()) {
+            return;
+        }
+        this.platform.setClipboard({ text: token.trim() });
+        this.toast.success('API token copied. Treat it like a password: anyone with it can use the AI server.');
+    }
+
+    /** New token: the form asks for the password, then replaces the token. */
+    openTabbyNewToken(): void {
+        this.openTabbySignIn();
+        this.tabbyReplacingToken = true;
+    }
+
+    /** Which account the saved token belongs to (shown, and filled into the email field). */
+    private async loadTabbyAccountEmail(root: string): Promise<void> {
+        const token = String(this.config.getProviderConfig('tabby')?.apiKey || '').trim();
+        const key = token ? `${root}\n${token}` : '';
+        if (key === this.tabbyAccountKey) {
+            return;
+        }
+        this.tabbyAccountKey = key;
+        const email = token ? await getTabbyAccountEmail(this.tabbyPost, root, token) : '';
+        if (this.tabbyAccountKey === key) {
+            this.zone.run(() => {
+                this.tabbyAccountEmail = email;
+            });
+        }
     }
 
     tabbyHasToken(): boolean {
@@ -1506,7 +1556,11 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
 
     openTabbySignIn(): void {
         this.tabbySignInOpen = true;
+        this.tabbyReplacingToken = false;
         this.tabbySignInError = '';
+        if (!this.tabbySignInEmail && this.tabbyAccountEmail) {
+            this.tabbySignInEmail = this.tabbyAccountEmail;
+        }
         const status = this.tabbyServerStatus;
         if (status?.running) {
             void this.loadTabbyServerInfo(status);
@@ -1515,6 +1569,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
 
     cancelTabbySignIn(): void {
         this.tabbySignInOpen = false;
+        this.tabbyReplacingToken = false;
         this.clearTabbySignInForm();
     }
 
@@ -1552,7 +1607,8 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             return;
         }
         const root = this.tabbyServerStatus?.root || tabbyRootUrl(this.getTabbyBaseUrl());
-        const creating = this.tabbySignInMode === 'create';
+        const mode = this.tabbyFormMode();
+        const creating = mode === 'create';
         this.tabbySignInError = '';
         if (!this.tabbySignInEmail.trim() || !this.tabbySignInPassword) {
             this.tabbySignInError = 'Enter the email and password.';
@@ -1560,28 +1616,36 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
         }
         this.tabbySignInBusy = true;
         try {
-            const token = creating
-                ? await createTabbyAccount(this.tabbyPost, root, {
+            let token: string;
+            if (mode === 'create') {
+                token = await createTabbyAccount(this.tabbyPost, root, {
                     name: this.tabbySignInName,
                     email: this.tabbySignInEmail,
                     password: this.tabbySignInPassword,
                     confirmPassword: this.tabbySignInConfirm,
-                })
-                : await signInToTabby(this.tabbyPost, root, this.tabbySignInEmail, this.tabbySignInPassword);
+                });
+            } else if (mode === 'replace') {
+                token = await replaceTabbyToken(this.tabbyPost, root, this.tabbySignInEmail, this.tabbySignInPassword);
+            } else {
+                token = await signInToTabby(this.tabbyPost, root, this.tabbySignInEmail, this.tabbySignInPassword);
+            }
             const chatProfiles = this.saveTabbyToken(root, token);
             this.tabbySignInOpen = false;
+            this.tabbyReplacingToken = false;
             this.tabbySignInMode = 'sign-in';
             this.clearTabbySignInForm();
             const where = chatProfiles
-                ? `AI Assistant and ${chatProfiles} AI Chat profile${chatProfiles === 1 ? '' : 's'} now use its API token.`
-                : 'AI Assistant now uses its API token, and new AI Chat profiles start with it.';
-            this.toast.success(`${creating ? 'Account created and signed in' : 'Signed in'} to ${root}. ${where}`);
-            this.logger.info('Signed in to the AI server', { root, created: creating, chatProfiles });
+                ? `AI Assistant and ${chatProfiles} AI Chat profile${chatProfiles === 1 ? '' : 's'} now use ${mode === 'replace' ? 'the new token' : 'its API token'}.`
+                : `AI Assistant now uses ${mode === 'replace' ? 'the new token' : 'its API token'}, and new AI Chat profiles start with it.`;
+            this.toast.success(mode === 'replace'
+                ? `New API token for ${root}. ${where} The old token no longer works: anything else that used it (a code editor extension) needs the new one (Copy token).`
+                : `${creating ? 'Account created and signed in' : 'Signed in'} to ${root}. ${where}`, mode === 'replace' ? 12000 : undefined);
+            this.logger.info(mode === 'replace' ? 'Replaced the AI server API token' : 'Signed in to the AI server', { root, created: creating, chatProfiles });
         } catch (error: any) {
             this.tabbySignInError = error instanceof TabbyAuthError
                 ? error.message
-                : `Signing in failed: ${error?.message || String(error)}`;
-            this.logger.warn('Signing in to the AI server failed', { root, created: creating, error: this.tabbySignInError });
+                : `${mode === 'replace' ? 'Replacing the token' : 'Signing in'} failed: ${error?.message || String(error)}`;
+            this.logger.warn('Signing in to the AI server failed', { root, mode, error: this.tabbySignInError });
             if (creating) {
                 // Someone may have created the first account meanwhile: switch to sign-in if so.
                 this.tabbyServerInfoKey = '';
