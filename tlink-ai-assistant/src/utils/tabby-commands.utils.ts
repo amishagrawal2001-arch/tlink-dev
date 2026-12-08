@@ -271,18 +271,25 @@ function commandModel(modelId: string, fallback: string): string {
     return id && isValidTabbyModelId(id) ? id : fallback;
 }
 
+export interface TabbyDockerOptions extends TabbyServeOptions {
+    /** Run on an NVIDIA graphics card (`--gpus all`, CUDA); needs the NVIDIA Container Toolkit. */
+    nvidia?: boolean;
+}
+
 /**
  * `docker run` for the AI server, with the models picked on the page: the
  * command shown under Install by hand, and the one Install via Tlink (Docker)
  * runs. On arm64 it runs the x86-64 image (`--platform linux/amd64`). Not
  * for macOS: the image needs NVIDIA CUDA.
  */
-export function tabbyDockerRunCommand(options: TabbyServeOptions): string {
+export function tabbyDockerRunCommand(options: TabbyDockerOptions): string {
     const completion = commandModel(options.completionModel, DEFAULT_TABBY_COMPLETION_MODEL);
     const chat = commandModel(options.chatModel, DEFAULT_TABBY_CHAT_MODEL);
     const volume = options.platform === 'win32' ? '"%USERPROFILE%\\\\.tabby:/data"' : '"$HOME/.tabby:/data"';
     const compat = options.arm64 ? ' --platform linux/amd64' : '';
-    return `docker run -d --name tabby -p 8080:8080 -v ${volume}${compat} registry.tabbyml.com/tabbyml/tabby serve --model ${completion} --chat-model ${chat} --device cpu --chat-device cpu`;
+    const gpus = options.nvidia ? ' --gpus all' : '';
+    const device = options.nvidia ? 'cuda' : 'cpu';
+    return `docker run -d --name tabby${gpus} -p 8080:8080 -v ${volume}${compat} registry.tabbyml.com/tabbyml/tabby serve --model ${completion} --chat-model ${chat} --device ${device} --chat-device ${device}`;
 }
 
 /**
@@ -293,4 +300,49 @@ export function tabbyWindowsInstallCommand(models: { completionModel: string; ch
     const completion = commandModel(models.completionModel, DEFAULT_TABBY_COMPLETION_MODEL);
     const chat = commandModel(models.chatModel, DEFAULT_TABBY_CHAT_MODEL);
     return `powershell -NoProfile -ExecutionPolicy Bypass -Command "$ErrorActionPreference='Stop'; $zip=Join-Path $env:TEMP 'tabby_windows.zip'; $dest=Join-Path $env:LOCALAPPDATA 'Tlink\\\\Tabby'; Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/TabbyML/tabby/releases/latest/download/tabby_x86_64-windows-msvc-cpu.zip' -OutFile $zip; if(Test-Path $dest){Remove-Item $dest -Recurse -Force}; Expand-Archive -Path $zip -DestinationPath $dest -Force; $exe=Get-ChildItem -Path $dest -Filter tabby.exe -Recurse | Select-Object -First 1; if(-not $exe){throw 'tabby.exe not found in package'}; $config=Join-Path $env:USERPROFILE '.tabby\\\\config.toml'; $args=if(Test-Path $config){'serve'}else{'serve --model ${completion} --chat-model ${chat}'}; Start-Process -FilePath $exe.FullName -ArgumentList $args -WindowStyle Hidden; Write-Output ('Tabby started from ' + $exe.FullName)"`;
+}
+
+/** The systems Install by hand has commands for. */
+export type TabbyInstallSystem = 'mac' | 'linux' | 'windows';
+
+/** The Install by hand system for Node's process.platform (anything not macOS or Windows gets the Linux commands). */
+export function tabbyInstallSystemFor(platform: string): TabbyInstallSystem {
+    if (platform === 'darwin') {
+        return 'mac';
+    }
+    if (platform === 'win32') {
+        return 'windows';
+    }
+    return 'linux';
+}
+
+/**
+ * The server's Linux downloads (x86-64 only): a folder holding `tabby` and
+ * the `llama-server` it runs next to it. The NVIDIA build needs the NVIDIA
+ * driver and the CUDA 12 runtime.
+ */
+export const TABBY_LINUX_DOWNLOADS = {
+    cpu: 'https://github.com/TabbyML/tabby/releases/latest/download/tabby_x86_64-manylinux_2_28.tar.gz',
+    nvidia: 'https://github.com/TabbyML/tabby/releases/latest/download/tabby_x86_64-manylinux_2_28-cuda123.tar.gz',
+};
+
+/** Linux without Docker: download the server into ~/tabby. */
+export function tabbyLinuxInstallCommand(nvidia: boolean): string {
+    const url = nvidia ? TABBY_LINUX_DOWNLOADS.nvidia : TABBY_LINUX_DOWNLOADS.cpu;
+    return `mkdir -p ~/tabby && curl -fL ${url} | tar -xz -C ~/tabby --strip-components=1`;
+}
+
+/** Linux without Docker: start the downloaded server in the background with the picked models; its output goes to ~/tabby/server.log. */
+export function tabbyLinuxStartCommand(models: { completionModel: string; chatModel: string }, nvidia: boolean): string {
+    const completion = commandModel(models.completionModel, DEFAULT_TABBY_COMPLETION_MODEL);
+    const chat = commandModel(models.chatModel, DEFAULT_TABBY_CHAT_MODEL);
+    const device = nvidia ? ' --device cuda' : '';
+    return `nohup ~/tabby/tabby serve --model ${completion} --chat-model ${chat}${device} > ~/tabby/server.log 2>&1 &`;
+}
+
+/** Another Mac (after `brew install tabbyml/tabby/tabby`): start the server in the background with the picked models, on Apple silicon's GPU. */
+export function tabbyMacStartCommand(models: { completionModel: string; chatModel: string }): string {
+    const completion = commandModel(models.completionModel, DEFAULT_TABBY_COMPLETION_MODEL);
+    const chat = commandModel(models.chatModel, DEFAULT_TABBY_CHAT_MODEL);
+    return `nohup tabby serve --model ${completion} --chat-model ${chat} --device metal > ~/Library/Logs/tabby-server.log 2>&1 &`;
 }

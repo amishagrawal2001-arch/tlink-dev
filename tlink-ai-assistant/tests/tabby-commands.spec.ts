@@ -13,6 +13,10 @@ import {
     DEFAULT_TABBY_COMPLETION_MODEL,
     tabbyDockerRunCommand,
     tabbyDownloadCommand,
+    tabbyInstallSystemFor,
+    tabbyLinuxInstallCommand,
+    tabbyLinuxStartCommand,
+    tabbyMacStartCommand,
     tabbyRestartCommand,
     tabbyWindowsInstallCommand,
     tabbyStartCommand,
@@ -138,5 +142,52 @@ describe('install commands use the picked models', () => {
         expect(docker).toContain(`--model ${DEFAULT_TABBY_COMPLETION_MODEL} --chat-model ${DEFAULT_TABBY_CHAT_MODEL}`)
         expect(docker).not.toContain('rm -rf')
         expect(tabbyWindowsInstallCommand(odd)).not.toContain('rm -rf')
+    })
+})
+
+describe('Install by hand: commands for each system', () => {
+    const picked = { completionModel: 'TabbyML/DeepseekCoder-1.3B', chatModel: 'Qwen2.5-Coder-7B-Instruct' }
+
+    test('this computer\'s system picks which commands show first', () => {
+        expect(tabbyInstallSystemFor('darwin')).toBe('mac')
+        expect(tabbyInstallSystemFor('win32')).toBe('windows')
+        expect(tabbyInstallSystemFor('linux')).toBe('linux')
+        expect(tabbyInstallSystemFor('freebsd')).toBe('linux')
+    })
+
+    test('Linux download: the regular build, or the NVIDIA (CUDA) one, unpacked into ~/tabby', () => {
+        const cpu = tabbyLinuxInstallCommand(false)
+        expect(cpu).toBe('mkdir -p ~/tabby && curl -fL https://github.com/TabbyML/tabby/releases/latest/download/tabby_x86_64-manylinux_2_28.tar.gz | tar -xz -C ~/tabby --strip-components=1')
+        const nvidia = tabbyLinuxInstallCommand(true)
+        expect(nvidia).toContain('/tabby_x86_64-manylinux_2_28-cuda123.tar.gz |')
+        expect(nvidia).toContain('tar -xz -C ~/tabby --strip-components=1')
+    })
+
+    test('Linux start: the picked models, in the background, on the graphics card when it has an NVIDIA one', () => {
+        expect(tabbyLinuxStartCommand(picked, false)).toBe(
+            'nohup ~/tabby/tabby serve --model TabbyML/DeepseekCoder-1.3B --chat-model Qwen2.5-Coder-7B-Instruct > ~/tabby/server.log 2>&1 &')
+        expect(tabbyLinuxStartCommand(picked, true)).toContain('--chat-model Qwen2.5-Coder-7B-Instruct --device cuda >')
+    })
+
+    test('another Mac: start with the picked models on the Mac\'s graphics', () => {
+        expect(tabbyMacStartCommand(picked)).toBe(
+            'nohup tabby serve --model TabbyML/DeepseekCoder-1.3B --chat-model Qwen2.5-Coder-7B-Instruct --device metal > ~/Library/Logs/tabby-server.log 2>&1 &')
+    })
+
+    test('Docker with an NVIDIA graphics card passes the GPU in and runs on CUDA', () => {
+        const docker = tabbyDockerRunCommand({ platform: 'linux', arm64: false, nvidia: true, ...picked })
+        expect(docker).toContain('docker run -d --name tabby --gpus all -p 8080:8080')
+        expect(docker).toContain('--device cuda --chat-device cuda')
+        expect(docker).not.toContain('--device cpu')
+        expect(tabbyDockerRunCommand({ platform: 'linux', arm64: false, nvidia: false, ...picked })).not.toContain('--gpus')
+    })
+
+    test('a pick that is not a plain model id gets the default in these commands too', () => {
+        const odd = { completionModel: 'x; rm -rf ~', chatModel: '$(id)' }
+        for (const command of [tabbyLinuxStartCommand(odd, false), tabbyLinuxStartCommand(odd, true), tabbyMacStartCommand(odd)]) {
+            expect(command).toContain(`--model ${DEFAULT_TABBY_COMPLETION_MODEL} --chat-model ${DEFAULT_TABBY_CHAT_MODEL}`)
+            expect(command).not.toContain('rm -rf')
+            expect(command).not.toContain('$(id)')
+        }
     })
 })
