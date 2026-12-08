@@ -56,9 +56,10 @@ export function toParametersSchema (schema: Record<string, any> | undefined): Re
 }
 
 /** The description the model sees, saying which server the tool comes from. */
-export function describeMcpTool (serverName: string, tool: McpTool): string {
+/** `note`: what the model must know to use the server, e.g. a ready-made server's folder. */
+export function describeMcpTool (serverName: string, tool: McpTool, note = ''): string {
     const text = (tool.description ?? tool.title ?? '').trim()
-    return `[MCP server "${serverName}"] ${text || tool.name}`.slice(0, 1024)
+    return `[MCP server "${serverName}"${note ? `: ${note}` : ''}] ${text || tool.name}`.slice(0, 1024)
 }
 
 /**

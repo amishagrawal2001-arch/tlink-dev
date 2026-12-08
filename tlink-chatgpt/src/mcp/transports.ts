@@ -1,4 +1,4 @@
-import { ChildProcessWithoutNullStreams, spawn } from 'child_process'
+import { ChildProcessWithoutNullStreams, execFile, spawn } from 'child_process'
 import * as http from 'http'
 import * as https from 'https'
 import * as os from 'os'
@@ -104,6 +104,20 @@ export function resolveLoginPath (): Promise<string> {
         child.on('exit', () => finish(pattern.exec(output)?.[1] ?? fallback))
     })
     return loginPathPromise
+}
+
+/**
+ * `node --version` (e.g. "v24.1.0") on the login shell's PATH, where `npx`
+ * servers find it, or null when there's no Node.js there.
+ */
+export async function findNodeVersion (path?: string): Promise<string | null> {
+    const searchPath = path ?? await resolveLoginPath()
+    return new Promise(resolve => {
+        execFile('node', ['--version'], { env: { ...process.env, PATH: searchPath }, timeout: 5000, windowsHide: true }, (error, stdout) => {
+            const version = String(stdout).trim()
+            resolve(!error && /^v\d+\./.test(version) ? version : null)
+        })
+    })
 }
 
 export interface StdioOptions {

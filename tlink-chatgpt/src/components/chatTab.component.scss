@@ -794,6 +794,23 @@ svg[width='14'] { width: 14px; height: 14px; flex-shrink: 0; }
         }
     }
 
+    .mcp-tool-toggle {
+        background: none;
+        color: inherit;
+        font-size: inherit;
+        line-height: inherit;
+        cursor: pointer;
+
+        &.off {
+            opacity: 0.45;
+            text-decoration: line-through;
+        }
+
+        &:hover {
+            border-color: var(--theme-fg-more, rgba(127, 127, 127, 0.7));
+        }
+    }
+
     .mcp-chip-remove {
         margin-left: 4px;
         padding: 0;
@@ -817,6 +834,140 @@ svg[width='14'] { width: 14px; height: 14px; flex-shrink: 0; }
 
     .mcp-remove {
         color: #e03131;
+    }
+
+    .mcp-intro {
+        font-size: 12px;
+        line-height: 1.5;
+        opacity: 0.85;
+    }
+
+    .mcp-agent-off {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 8px;
+        font-size: 12px;
+        color: var(--theme-warning, #b35c00);
+    }
+
+    .mcp-add {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        margin-bottom: 4px;
+
+        > select {
+            max-width: 320px;
+        }
+    }
+
+    .mcp-preset,
+    .mcp-preset-added {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        padding: 8px 10px;
+        border: 1px solid var(--theme-border, rgba(127, 127, 127, 0.3));
+        border-radius: 6px;
+        font-size: 12px;
+    }
+
+    .mcp-preset-summary,
+    .mcp-preset-added-title {
+        font-size: 13px;
+        font-weight: 600;
+    }
+
+    .mcp-preset-notes {
+        margin: 0;
+        padding-left: 18px;
+        opacity: 0.85;
+    }
+
+    .mcp-preset-folder-row {
+        display: flex;
+        gap: 6px;
+
+        input {
+            flex: 1 1 auto;
+            min-width: 0;
+        }
+
+        button {
+            flex: 0 0 auto;
+        }
+    }
+
+    .mcp-preset-problem {
+        color: #e03131;
+        overflow-wrap: anywhere;
+    }
+
+    .mcp-preset-caution,
+    .mcp-preset-node.problem {
+        color: var(--theme-warning, #b35c00);
+        overflow-wrap: anywhere;
+    }
+
+    .mcp-preset-node {
+        opacity: 0.85;
+    }
+
+    .mcp-preset-check {
+        display: flex;
+        align-items: flex-start;
+        gap: 6px;
+        cursor: pointer;
+
+        input {
+            margin-top: 2px;
+        }
+    }
+
+    .mcp-preset-command {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+
+        code {
+            padding: 4px 6px;
+            border-radius: 4px;
+            background: rgba(127, 127, 127, 0.12);
+            color: inherit;
+            white-space: pre-wrap;
+            overflow-wrap: anywhere;
+        }
+    }
+
+    .mcp-preset-added[data-state='error'] .mcp-status {
+        color: #e03131;
+        opacity: 1;
+    }
+
+    .mcp-preset-try-label {
+        opacity: 0.85;
+    }
+
+    .mcp-preset-try {
+        display: flex;
+        flex-direction: column;
+        align-items: flex-start;
+
+        button {
+            padding: 0;
+            text-align: left;
+        }
+    }
+
+    .mcp-preset-added-close {
+        align-self: flex-start;
+        padding: 0;
+    }
+
+    .mcp-preset-tag {
+        font-size: 11px;
+        opacity: 0.75;
     }
 
     .mcp-import {
