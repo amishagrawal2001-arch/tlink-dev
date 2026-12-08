@@ -971,7 +971,7 @@ const PROVIDER_BY_ID: Record<ChatProvider, ProviderDefinition> = {
     },
     tabby: {
         id: 'tabby',
-        label: 'Tabby (self-hosted)',
+        label: 'Self-hosted AI',
         // Tabby answers with the chat model it was started with.
         defaultModel: 'default',
         defaultBaseUrl: DEFAULT_TABBY_BASE_URL,
@@ -1517,6 +1517,46 @@ export class ChatTabComponent extends BaseTabComponent {
         this.subscribeUntilDestroyed(this.config.ready$, () => {
             this.initializeFromConfig()
         })
+        this.subscribeUntilDestroyed(this.config.changed$, () => {
+            this.takeSavedSelfHostedTokens()
+        })
+    }
+
+    /**
+     * Signing in under Settings → Self-hosted AI saves the server's API token
+     * into the AI Chat profiles that use it. Take it into this tab's copies:
+     * the next profile save here writes them back, old token included. The
+     * open form follows unless its API key field was edited.
+     */
+    private takeSavedSelfHostedTokens (): void {
+        const saved = this.config.store ? this.getChatStore().profiles : undefined
+        if (!Array.isArray(saved)) {
+            return
+        }
+        let changed = false
+        for (const profile of this.profiles) {
+            if (profile.provider !== 'tabby') {
+                continue
+            }
+            const stored = saved.find((candidate: any) => candidate?.id === profile.id)
+            if (!stored || typeof stored.apiKey !== 'string' || stored.apiKey === profile.apiKey) {
+                continue
+            }
+            const previous = profile.apiKey
+            profile.apiKey = stored.apiKey
+            changed = true
+            if (profile.id === this.activeProfileId && this.profileForm.id === profile.id && this.profileForm.apiKey === previous) {
+                const wasDirty = this.isProviderDirty
+                this.profileForm.apiKey = stored.apiKey
+                if (!wasDirty) {
+                    this.captureProviderBaseline()
+                }
+            }
+        }
+        if (changed) {
+            this.resetProviderDiagnostics()
+            this.refreshEffectiveSettings()
+        }
     }
 
     private markReady: () => void = () => null
@@ -3775,7 +3815,7 @@ export class ChatTabComponent extends BaseTabComponent {
             : 'Optional system prompt'
 
         const baseHint = providerDefinition.id === 'tabby'
-            ? 'Tabby API token: open the Tabby web page, sign in, and copy it from the home page. Needed once Tabby has an admin account.'
+            ? 'API token for the AI server: signing in under Settings → Self-hosted AI fills it in. Needed once the server has an account.'
             : providerDefinition.requiresApiKey
                 ? 'API key is stored per profile.'
                 : 'API key is optional for this provider.'

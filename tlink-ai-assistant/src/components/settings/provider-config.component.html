@@ -86,12 +86,12 @@
         </button>
     </div>
 
-    <!-- Tabby server setup -->
+    <!-- Self-hosted AI server setup -->
     <div class="provider-section tabby-server-section" *ngIf="tabbyOnly">
         <div class="section-header">
             <i class="fa fa-wrench"></i>
             <h4>Self-hosted AI</h4>
-            <span class="section-desc">Install, start and manage your own AI server (Tabby), on this computer or a remote server</span>
+            <span class="section-desc">Install, start and manage your own AI server, on this computer or a remote server</span>
         </div>
 
         <div class="tabby-server-card">
@@ -99,20 +99,6 @@
                 <div class="tabby-install-guide">
                     <div class="tabby-guide-header">
                         <span><i class="fa fa-wrench"></i> Server setup</span>
-                        <div class="tabby-guide-links">
-                            <a
-                                href="https://tabby.tabbyml.com/docs/quick-start/installation/docker/"
-                                (click)="openExternal('https://tabby.tabbyml.com/docs/quick-start/installation/docker/', $event)"
-                                rel="noopener">
-                                Install docs
-                            </a>
-                            <a
-                                href="https://tabby.tabbyml.com/docs/quick-start/register-account/"
-                                (click)="openExternal('https://tabby.tabbyml.com/docs/quick-start/register-account/', $event)"
-                                rel="noopener">
-                                Register docs
-                            </a>
-                        </div>
                     </div>
 
                     <!-- Live server status (same as the toolbar dot). -->
@@ -140,9 +126,63 @@
                         </ng-container>
                     </div>
                     <div class="tabby-url-hint" *ngIf="editingTabbyUrl">
-                        A Tabby on another server, reached through an SSH port forward, is <code>http://localhost:&lt;local port&gt;</code>
-                        (18080 from "Install on a remote server"). Each Tabby server has its own API token: set it under Providers → Tabby.
+                        An AI server on another machine, reached through an SSH port forward, is <code>http://localhost:&lt;local port&gt;</code>
+                        (18080 from "Install on a remote server"). Each server has its own API token: sign in again after changing the URL.
                     </div>
+
+                    <!-- Sign in: the app gets the server's API token itself, without its web page. -->
+                    <div class="tabby-signed-in" *ngIf="tabbySignedInText() as signedInText">
+                        <i class="fa" [ngClass]="tabbyHasToken() ? 'fa-check-circle' : 'fa-info-circle'"></i>
+                        <span>{{ signedInText }}</span>
+                        <button type="button" class="btn btn-sm btn-link" (click)="openTabbySignIn()">
+                            {{ tabbyHasToken() ? 'Sign in again' : 'Create account' }}
+                        </button>
+                    </div>
+                    <form class="tabby-sign-in" *ngIf="showTabbySignInForm()" (ngSubmit)="submitTabbySignIn()" autocomplete="off">
+                        <div class="tsi-title">
+                            <i class="fa fa-key"></i>
+                            {{ tabbySignInMode === 'create' ? 'Create the server\'s account' : 'Sign in to the server' }}
+                        </div>
+                        <div class="tsi-desc" *ngIf="tabbySsoOnly">
+                            This server allows only single sign-on, which can't be done from here. Paste its API token under
+                            AI Assistant → Providers → Self-hosted AI instead.
+                        </div>
+                        <ng-container *ngIf="!tabbySsoOnly">
+                            <div class="tsi-desc" *ngIf="tabbySignInMode === 'create'">
+                                The server has no account yet. The first account becomes its admin. The email is only the account's
+                                name: no mail is sent.
+                            </div>
+                            <div class="tsi-desc" *ngIf="tabbySignInMode === 'sign-in'">
+                                Use your account on <code>{{ tabbyServerStatus?.root }}</code>. The server's API token is saved for
+                                AI Assistant and AI Chat; your password is not saved.
+                            </div>
+                            <div class="tsi-fields">
+                                <input *ngIf="tabbySignInMode === 'create'" type="text" name="tabbySignInName"
+                                       class="form-control form-control-sm" placeholder="Name"
+                                       [(ngModel)]="tabbySignInName" autocomplete="off" [disabled]="tabbySignInBusy">
+                                <input type="email" name="tabbySignInEmail" class="form-control form-control-sm" placeholder="Email"
+                                       [(ngModel)]="tabbySignInEmail" autocomplete="username" [disabled]="tabbySignInBusy">
+                                <input type="password" name="tabbySignInPassword" class="form-control form-control-sm" placeholder="Password"
+                                       [(ngModel)]="tabbySignInPassword" [disabled]="tabbySignInBusy"
+                                       [attr.autocomplete]="tabbySignInMode === 'create' ? 'new-password' : 'current-password'">
+                                <input *ngIf="tabbySignInMode === 'create'" type="password" name="tabbySignInConfirm"
+                                       class="form-control form-control-sm" placeholder="Confirm password"
+                                       [(ngModel)]="tabbySignInConfirm" autocomplete="new-password" [disabled]="tabbySignInBusy">
+                            </div>
+                            <div class="tsi-hint" *ngIf="tabbySignInMode === 'create'">{{ tabbyPasswordRule }}</div>
+                        </ng-container>
+                        <div class="tsi-error" *ngIf="tabbySignInError" role="alert">
+                            <i class="fa fa-exclamation-circle"></i> {{ tabbySignInError }}
+                        </div>
+                        <div class="tsi-actions">
+                            <button *ngIf="!tabbySsoOnly" type="submit" class="installer-action-btn" [disabled]="tabbySignInBusy">
+                                <i class="fa" [ngClass]="tabbySignInBusy ? 'fa-spinner fa-spin' : (tabbySignInMode === 'create' ? 'fa-user-plus' : 'fa-sign-in')"></i>
+                                {{ tabbySignInBusy ? 'Signing in…' : (tabbySignInMode === 'create' ? 'Create account and sign in' : 'Sign in') }}
+                            </button>
+                            <button *ngIf="tabbySignInOpen" type="button" class="btn btn-sm btn-link" (click)="cancelTabbySignIn()"
+                                    [disabled]="tabbySignInBusy">Cancel</button>
+                        </div>
+                    </form>
 
                     <div class="tabby-guide-actions">
                         <button
@@ -168,7 +208,7 @@
                             [disabled]="tabbyStartInProgress || tabbyRestartInProgress || tabbyStopInProgress"
                             (click)="startTabbyServer($event)">
                             <i class="fa" [ngClass]="isStartingTabby() ? 'fa-spinner fa-spin' : 'fa-play'"></i>
-                            {{ isStartingTabby() ? 'Starting Tabby...' : 'Start Tabby' }}
+                            {{ isStartingTabby() ? 'Starting server...' : 'Start server' }}
                         </button>
                         <button
                             type="button"
@@ -176,7 +216,7 @@
                             [disabled]="tabbyRestartInProgress || tabbyStartInProgress || tabbyStopInProgress || tabbyInstallInProgress"
                             (click)="restartTabbyServer($event)">
                             <i class="fa" [ngClass]="isRestartingTabby() ? 'fa-spinner fa-spin' : 'fa-refresh'"></i>
-                            {{ isRestartingTabby() ? 'Restarting Tabby...' : 'Restart Tabby' }}
+                            {{ isRestartingTabby() ? 'Restarting server...' : 'Restart server' }}
                         </button>
                         <button
                             type="button"
@@ -184,14 +224,7 @@
                             [disabled]="tabbyStopInProgress || tabbyStartInProgress || tabbyRestartInProgress || tabbyInstallInProgress"
                             (click)="stopTabbyServer($event)">
                             <i class="fa" [ngClass]="isStoppingTabby() ? 'fa-spinner fa-spin' : 'fa-stop'"></i>
-                            {{ isStoppingTabby() ? 'Stopping Tabby...' : 'Stop Tabby' }}
-                        </button>
-                        <button
-                            type="button"
-                            class="installer-action-btn"
-                            (click)="openTabbyServerUrl($event)">
-                            <i class="fa fa-external-link"></i>
-                            Open Self-hosted AI
+                            {{ isStoppingTabby() ? 'Stopping server...' : 'Stop server' }}
                         </button>
                     </div>
 
@@ -199,18 +232,12 @@
 
                     <div class="tabby-model-manager">
                         <div class="tabby-model-header">
-                            <span><i class="fa fa-cubes"></i> Tabby models</span>
-                            <a
-                                href="https://tabby.tabbyml.com/docs/models/"
-                                (click)="openExternal('https://tabby.tabbyml.com/docs/models/', $event)"
-                                rel="noopener">
-                                Model docs
-                            </a>
+                            <span><i class="fa fa-cubes"></i> Models</span>
                         </div>
 
                         <div class="tabby-models-local-note" *ngIf="!isLocallyManagedTabby()">
                             <i class="fa fa-info-circle"></i>
-                            These manage the Tabby models on this computer (<code>~/.tabby</code>). Your Tabby URL is
+                            These manage the models on this computer (<code>~/.tabby</code>). Your server URL is
                             <code>{{ tabbyRootUrlForDisplay() }}</code>, so installing here doesn't change that server:
                             its models are the <code>--model</code> and <code>--chat-model</code> it was started with.
                         </div>
@@ -317,7 +344,7 @@
                             </div>
 
                             <div class="tabby-guide-note">
-                                Pick any docs-registry model, click Install next to it, then Apply model config and Restart Tabby.
+                                Pick any docs-registry model, click Install next to it, then Apply model config and Restart server.
                             </div>
                         </div>
 
@@ -357,7 +384,7 @@
                                 </button>
                             </div>
                             <div class="tabby-guide-note">
-                                Uses <code>tabby download --model &lt;id&gt;</code>. After install, choose it in Active server models above and click Restart Tabby.
+                                Uses <code>tabby download --model &lt;id&gt;</code>. After install, choose it in Active server models above and click Restart server.
                             </div>
                         </div>
                     </div>
@@ -373,7 +400,7 @@
                         <div class="command-label">Direct Homebrew command</div>
                         <div class="command-row">
                             <code>{{ tabbyInstallCommands.brew }}</code>
-                            <button type="button" class="copy-command-btn" (click)="copyCommand(tabbyInstallCommands.brew, 'Tabby Homebrew install', $event)">Copy</button>
+                            <button type="button" class="copy-command-btn" (click)="copyCommand(tabbyInstallCommands.brew, 'Homebrew install', $event)">Copy</button>
                         </div>
                     </div>
 
@@ -381,7 +408,7 @@
                         <div class="command-label">Direct Windows command</div>
                         <div class="command-row">
                             <code>{{ tabbyInstallCommands.windowsNative }}</code>
-                            <button type="button" class="copy-command-btn" (click)="copyCommand(tabbyInstallCommands.windowsNative, 'Tabby Windows install', $event)">Copy</button>
+                            <button type="button" class="copy-command-btn" (click)="copyCommand(tabbyInstallCommands.windowsNative, 'Windows install', $event)">Copy</button>
                         </div>
                     </div>
 
@@ -389,7 +416,7 @@
                         <div class="command-label">Manual Docker</div>
                         <div class="command-row">
                             <code>{{ getDockerCommandForCurrentPlatform() }}</code>
-                            <button type="button" class="copy-command-btn" (click)="copyCommand(getDockerCommandForCurrentPlatform(), 'Tabby Docker run', $event)">Copy</button>
+                            <button type="button" class="copy-command-btn" (click)="copyCommand(getDockerCommandForCurrentPlatform(), 'Docker run', $event)">Copy</button>
                         </div>
                         <div class="tabby-guide-note">
                             Need Docker Desktop?
@@ -402,10 +429,10 @@
                             and make sure it is running before retrying. Tlink will try auto-install (macOS/Windows) and auto-start when possible.
                         </div>
                         <div class="tabby-guide-note" *ngIf="isArm64Arch()">
-                            ARM64 host detected: Docker command uses `--platform linux/amd64` compatibility mode for Tabby image.
+                            ARM64 host detected: Docker command uses `--platform linux/amd64` compatibility mode for the server image.
                         </div>
                         <div class="tabby-guide-note" *ngIf="isMacPlatform()">
-                            Docker Tabby image depends on NVIDIA CUDA runtime and is not supported on macOS hosts; Docker install request auto-switches to Homebrew.
+                            The server's Docker image depends on NVIDIA CUDA runtime and is not supported on macOS hosts; Docker install request auto-switches to Homebrew.
                         </div>
                     </div>
                 </div>
@@ -542,16 +569,6 @@
                                         (click)="openExternal('https://platform.openai.com/docs/overview', $event)"
                                         rel="noopener"
                                         title="OpenAI API reference">
-                                        <i class="fa fa-link"></i>
-                                    </a>
-                                </ng-container>
-                                <ng-container *ngIf="providerName === 'tabby' && field.key === 'baseURL'">
-                                    <a
-                                        class="ml-2"
-                                        href="https://tabby.tabbyml.com/docs/api"
-                                        (click)="openExternal('https://tabby.tabbyml.com/docs/api', $event)"
-                                        rel="noopener"
-                                        title="Tabby API reference">
                                         <i class="fa fa-link"></i>
                                     </a>
                                 </ng-container>
@@ -908,7 +925,7 @@
                                 unavailable · retry in {{ getBreakerCooldownSec(providerName) }}s
                             </span>
                             <!-- Per-provider lifetime usage. Local
-                                 providers (vLLM, Ollama, Tabby) show
+                                 providers (vLLM, Ollama, Self-hosted AI) show
                                  tokens but no cost (the helper returns
                                  empty for self-hosted pricing). -->
                             <span class="lifetime-badge" *ngIf="getProviderLifetimeUsage(providerName) as agg"
@@ -1028,11 +1045,11 @@
                                 <i class="fa" [ngClass]="validateApiKeyFormat(providerName, configs[providerName][field.key]).valid ? 'fa-check-circle' : 'fa-exclamation-circle'"></i>
                                 {{ validateApiKeyFormat(providerName, configs[providerName][field.key]).message || 'Format correct' }}
                             </div>
-                            <!-- Tabby is up but locked: say where the token comes from. -->
+                            <!-- The server is up but locked: signing in on its page gets the token. -->
                             <div *ngIf="providerName === 'tabby' && field.key === 'apiKey' && tabbyAuthHint()" class="tabby-auth-hint">
                                 <i class="fa fa-key"></i>
                                 <span>{{ tabbyAuthHint() }}</span>
-                                <button type="button" class="btn btn-sm btn-link" (click)="openTabbyServerUrl($event)">Open Tabby</button>
+                                <button type="button" class="btn btn-sm btn-link" (click)="goToTabbySignIn($event)">Sign in</button>
                             </div>
 
                             <!-- Self-hosted providers (ollama, vllm, tabby) run

@@ -49,14 +49,14 @@ describe('Tabby start / restart / stop', () => {
         const start = tabbyStartCommand(serve('win32'))
         expect(start.startsWith('powershell -NoProfile')).toBe(true)
         expect(start).toContain("--model Star''Coder-1B")
-        expect(tabbyRestartCommand(serve('win32'))).toContain('Restarted Tabby')
+        expect(tabbyRestartCommand(serve('win32'))).toContain('Restarted the AI server')
         expect(tabbyStopCommand('win32')).toContain('Stop-Process')
     })
 
     test('other platforms are told to manage Tabby themselves', () => {
-        expect(() => tabbyStartCommand(serve('linux'))).toThrow('Start Tabby manually')
-        expect(() => tabbyRestartCommand(serve('linux'))).toThrow('Restart Tabby manually')
-        expect(() => tabbyStopCommand('linux')).toThrow('Stop Tabby manually')
+        expect(() => tabbyStartCommand(serve('linux'))).toThrow('Start it manually')
+        expect(() => tabbyRestartCommand(serve('linux'))).toThrow('Restart it manually')
+        expect(() => tabbyStopCommand('linux')).toThrow('Stop it manually')
     })
 
     test('download quotes the model id for the shell it runs in', () => {

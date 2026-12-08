@@ -63,8 +63,8 @@ export function readTabbyHealth (body: unknown): TabbyHealthInfo {
 /** What to tell the user when Tabby answers 401/403. */
 export function tabbyAuthMessage (root: string, hasToken: boolean): string {
     return hasToken
-        ? `Tabby at ${root} rejected the API token. Copy the current token from ${root} (home page, after signing in) into this profile's API key.`
-        : `Tabby at ${root} needs its API token. Open ${root}, sign in, copy the token from the home page, and paste it into this profile's API key.`
+        ? `The AI server at ${root} rejected the API token. Sign in again under Settings → Self-hosted AI, which updates the API key of profiles using this server.`
+        : `The AI server at ${root} needs its API token. Sign in under Settings → Self-hosted AI, which fills in the API key of profiles using this server.`
 }
 
 function tabbyHeaders (apiKey: string): Record<string, string> {
@@ -83,7 +83,7 @@ async function fetchTabbyHealth (settings: EffectiveChatSettings): Promise<Tabby
         throw new Error(tabbyAuthMessage(root, !!settings.apiKey.trim()))
     }
     if (!response.ok) {
-        throw new Error(`${root}/v1/health answered HTTP ${response.status}; is this a Tabby server?`)
+        throw new Error(`${root}/v1/health answered HTTP ${response.status}; is this the AI server?`)
     }
     return readTabbyHealth(await response.json())
 }
@@ -139,10 +139,11 @@ export function createTabbyProvider (deps: ChatProviderDeps): ChatProviderClient
             const root = tabbyRootUrl(settings.baseUrl)
             const info = await fetchTabbyHealth(settings)
             if (!info.chatModel) {
-                throw new Error(`Tabby at ${root} is running but has no chat model. Start it with --chat-model, or set [model.chat.local] in ~/.tabby/config.toml.`)
+                throw new Error(`The AI server at ${root} is running but has no chat model. Start it with --chat-model, or set [model.chat.local] in ~/.tabby/config.toml.`)
             }
-            const version = info.version ? `Tabby ${info.version}` : 'Tabby'
-            return `Connection OK (${version}, chat model ${info.chatModel})`
+            const version = info.version ? `AI server ${info.version}` : 'AI server'
+            // Without the "TabbyML/" vendor prefix the server puts on its own models.
+            return `Connection OK (${version}, chat model ${info.chatModel.replace(/^TabbyML\//i, '')})`
         },
 
         async listModels (settings) {
@@ -150,7 +151,7 @@ export function createTabbyProvider (deps: ChatProviderDeps): ChatProviderClient
                 const info = await fetchTabbyHealth(settings)
                 return info.chatModel
                     ? { models: [info.chatModel] }
-                    : { models: [], error: 'Tabby has no chat model configured.' }
+                    : { models: [], error: 'The AI server has no chat model configured.' }
             } catch (error) {
                 return { models: [], error: error instanceof Error ? error.message : String(error) }
             }

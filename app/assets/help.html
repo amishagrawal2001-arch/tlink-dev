@@ -128,7 +128,7 @@ a:hover { text-decoration: underline; }
     <a href="#shortcuts">Keyboard Shortcuts</a>
     <a href="#ai">AI Chat</a>
     <a href="#agent">AI Chat agent mode</a>
-    <a href="#tabby">Tabby (Self-hosted AI)</a>
+    <a href="#tabby">Self-hosted AI</a>
     <a href="#sharing">Session Sharing &amp; WebSocket</a>
     <a href="#license">License</a>
 </nav>
@@ -239,7 +239,7 @@ a:hover { text-decoration: underline; }
 <p><kbd>Cmd+S</kbd> saves. For remote files, the save round-trips over the same SFTP session you opened from &mdash; if the SSH connection has dropped, Studio prompts to reconnect before writing. Unsaved files show a dot on the tab; closing prompts to save.</p>
 
 <h3>AI in the editor</h3>
-<p>When the AI Assistant is configured (<b>Settings &rarr; AI Assistant</b>), Studio surfaces inline explain / fix actions from the right-click menu &mdash; selects code, sends it to the configured provider, returns suggestions inline. Works with any AI provider, not just cloud ones &mdash; Ollama / vLLM / Tabby all route through the same path.</p>
+<p>When the AI Assistant is configured (<b>Settings &rarr; AI Assistant</b>), Studio surfaces inline explain / fix actions from the right-click menu &mdash; selects code, sends it to the configured provider, returns suggestions inline. Works with any AI provider, not just cloud ones &mdash; Ollama / vLLM / Self-hosted AI all route through the same path.</p>
 
 <h3>Limits</h3>
 <p>Studio isn't a full IDE &mdash; no language-server integration, no debugger, no project tree. Studio is for quick edits without tab-switching to a full editor.</p>
@@ -368,7 +368,7 @@ a:hover { text-decoration: underline; }
 <h2 id="ai">AI Chat</h2>
 <div class="section">
 <p><b>AI Chat</b> is the app's AI assistant. Open it from the <b>AI Chat</b> icon in the left dock, the <b>AI Chat</b> profile, or its shortcut (<kbd>Cmd+Shift+A</kbd> on macOS, <kbd>Ctrl+Shift+O</kbd> on Windows/Linux). One AI Chat tab serves the whole window; it follows the terminal you're working in.</p>
-<p><b>Providers:</b> each AI Chat profile picks a provider and model &mdash; OpenAI, Anthropic, Google Gemini, Groq, any OpenAI-compatible server (vLLM, LM Studio&hellip;), local Ollama, Tabby, or Tlink Agentic. Open the chat's settings (gear icon) to add or edit profiles. A new profile starts from what you set for that provider under <b>Settings &rarr; AI Assistant &rarr; Providers</b>.</p>
+<p><b>Providers:</b> each AI Chat profile picks a provider and model &mdash; OpenAI, Anthropic, Google Gemini, Groq, any OpenAI-compatible server (vLLM, LM Studio&hellip;), local Ollama, Self-hosted AI, or Tlink Agentic. Open the chat's settings (gear icon) to add or edit profiles. A new profile starts from what you set for that provider under <b>Settings &rarr; AI Assistant &rarr; Providers</b>.</p>
 <p><b>Conversations per device:</b> each terminal's device (its SSH host, or its profile) keeps its own conversation history. Switching terminals shows that device's latest conversation; the picker in the header lists older ones.</p>
 <p><b>From the terminal:</b> <kbd>Cmd/Ctrl+Shift+G</kbd> suggests a command for the current terminal; <kbd>Cmd/Ctrl+Shift+X</kbd> explains the selected text or the last command. Shortcuts can be changed in <b>Settings &rarr; Hotkeys</b>.</p>
 <p><b>Commands it suggests</b> appear as buttons you can run in the chosen terminal, one at a time or with <b>Run all</b>; Run all captures each command's output and asks the AI to analyse them together.</p>
@@ -404,55 +404,39 @@ a:hover { text-decoration: underline; }
 </div>
 <a href="#" class="back-top">&uarr; Back to top</a>
 
-<h2 id="tabby">Tabby (Self-hosted AI)</h2>
+<h2 id="tabby">Self-hosted AI</h2>
 <div class="section">
-<p><b>Tabby</b> here means <a href="https://tabby.tabbyml.com/" target="_blank" rel="noopener">Tabby ML</a> &mdash; the self-hosted, open-source AI coding assistant with an OpenAI-compatible API. (Not the terminal app this codebase forked from.) NexTerm treats it as one of the AI providers in the Assistant, plus ships a dedicated <b>Settings &rarr; Self-hosted AI</b> tab for a streamlined config flow.</p>
+<p><b>Self-hosted AI</b> is your own AI server, an open-source coding assistant with an OpenAI-compatible API, running on this computer or on a server you run. NexTerm uses it like any other AI provider, and <b>Settings &rarr; Self-hosted AI</b> installs it, starts and stops it, and signs in to it.</p>
 
-<p><b>Why use it:</b> your prompts and code never leave your machine / private server. Good fit when your org's policy bans sending code to OpenAI / Anthropic / Claude.</p>
+<p><b>Why use it:</b> your prompts and code never leave your machine or private server. A good fit when your organisation doesn't allow sending code to cloud AI services.</p>
 
-<h3>Install Tabby (Docker, quickest path)</h3>
-<p>On a machine with an NVIDIA GPU (or CPU-only for small models):</p>
-<pre style="background:rgba(255,255,255,0.05);padding:12px;border-radius:6px;font-size:12px;overflow-x:auto;color:#d4d4d8">docker run -it --gpus all -p 8080:8080 \
-  -v $HOME/.tabby:/data \
-  tabbyml/tabby \
-  serve --model StarCoder-1B --device cuda</pre>
-<p>Leave the container running. Tabby listens on <code>http://localhost:8080</code> by default.</p>
-<p>Full install options (CPU-only, Apple Silicon, systemd, k8s) at <a href="https://tabby.tabbyml.com/docs/quick-start/installation/docker/" target="_blank" rel="noopener">tabbyml.com/docs/quick-start</a>.</p>
+<h3>Install and start the server</h3>
+<p>Open <b>Settings &rarr; Self-hosted AI</b>:</p>
+<p>&nbsp;&nbsp;&bull; <b>Install via Tlink</b> (Homebrew on macOS, the Windows package on Windows, or Docker), then <b>Start server</b>. It listens on <code>http://localhost:8080</code>.</p>
+<p>&nbsp;&nbsp;&bull; <b>Install on a remote server</b> runs it in Docker on a Linux server you're connected to in an SSH tab, and forwards it to <code>http://localhost:18080</code> here.</p>
+<p>&nbsp;&nbsp;&bull; The status line shows whether it's running, and the dot in the bottom-right toolbar shows the same; clicking the dot opens this page.</p>
 
-<h3>Register an account &amp; get an API token</h3>
-<p>1. Open <code>http://localhost:8080</code> in your browser.</p>
-<p>2. Create the first admin account (Tabby auto-promotes the first user).</p>
-<p>3. Go to <b>Settings &rarr; General &rarr; Credentials</b> (or equivalent) and copy your <b>API token</b>.</p>
-<p>Full walkthrough: <a href="https://tabby.tabbyml.com/docs/quick-start/register-account/" target="_blank" rel="noopener">tabbyml.com/docs/quick-start/register-account</a>.</p>
+<h3>Sign in</h3>
+<p>Once the server has an account, every request needs its API token. You don't copy it by hand: sign in on the Self-hosted AI page.</p>
+<p>&nbsp;&nbsp;&bull; <b>A new server</b> has no account yet: the page offers <b>Create account and sign in</b>. The first account becomes the server's admin. The email is only the account's name; no mail is sent.</p>
+<p>&nbsp;&nbsp;&bull; <b>Otherwise</b>, sign in with the account's email and password.</p>
+<p>The app saves the server's API token (encrypted) for the AI Assistant and for the AI Chat profiles that use that server; the password isn't saved. After changing the server URL, sign in again: each server has its own token.</p>
 
-<h3>Configure NexTerm to use Tabby</h3>
-<p>Two equivalent paths:</p>
-<p><b>Option A &mdash; Self-hosted AI tab (streamlined):</b></p>
-<p>&nbsp;&nbsp;&bull; <b>Settings &rarr; Self-hosted AI</b></p>
-<p>&nbsp;&nbsp;&bull; Endpoint: <code>http://localhost:8080</code> (or your remote Tabby URL)</p>
-<p>&nbsp;&nbsp;&bull; API token: paste the one from the Tabby UI</p>
-<p>&nbsp;&nbsp;&bull; Pick completion / chat / embedding models (dropdowns auto-load from Tabby's catalog)</p>
-
-<p><b>Option B &mdash; AI Assistant provider tab:</b></p>
-<p>&nbsp;&nbsp;&bull; <b>Settings &rarr; AI Assistant &rarr; Providers</b> &rarr; select <b>Tabby</b></p>
-<p>&nbsp;&nbsp;&bull; Same fields (base URL, API key, model); shares storage with Option A.</p>
-
-<h3>What you get</h3>
+<h3>Use it</h3>
 <table>
-<tr><td><b>Chat</b></td><td>Pick Tabby in an AI Chat profile; answers come from your Tabby server instead of a cloud API.</td></tr>
-<tr><td><b>Completion</b></td><td>If you wire the completion model, Tabby drives inline code suggestions.</td></tr>
-<tr><td><b>Command help</b></td><td>The terminal's AI helpers (explain error, fix command) route through Tabby the same way they route through OpenAI.</td></tr>
+<tr><td><b>Chat</b></td><td>Pick <b>Self-hosted AI</b> as the provider of an AI Chat profile; answers come from your server instead of a cloud API.</td></tr>
+<tr><td><b>AI Assistant</b></td><td><b>Settings &rarr; AI Assistant &rarr; Providers &rarr; Self-hosted AI</b> holds the same URL, token and model.</td></tr>
+<tr><td><b>Command help</b></td><td>The terminal's AI helpers (explain error, fix command) go through it the same way they go through a cloud provider.</td></tr>
 </table>
 
 <h3>Troubleshooting</h3>
 <table>
-<tr><td>Connection test fails</td><td>Verify Tabby is running: <code>curl http://localhost:8080/health</code>. If remote, check firewall / port forwarding.</td></tr>
-<tr><td>401 / 403 on requests</td><td>API token wrong or revoked. Regenerate in Tabby's Settings and re-paste in NexTerm.</td></tr>
-<tr><td>Slow responses</td><td>Small CPU-only models (StarCoder-1B) are slow on non-GPU hardware. Use a larger GPU model or smaller context window.</td></tr>
-<tr><td>Models dropdown empty</td><td>Tabby needs at least one model loaded. Check the Tabby UI under <b>Models</b> &mdash; see <a href="https://tabby.tabbyml.com/docs/models/" target="_blank" rel="noopener">model docs</a>.</td></tr>
+<tr><td>Status says not running</td><td>Click <b>Start server</b>. For a remote server, check that its SSH tab is connected (the forward to port 18080 lives in that session).</td></tr>
+<tr><td>Needs an API token / token rejected</td><td>Sign in again on the Self-hosted AI page.</td></tr>
+<tr><td>Sign-in fails</td><td>The page shows the server's reason (wrong password, password rules). Accounts other than the first need an invitation from the server's admin.</td></tr>
+<tr><td>Slow responses</td><td>Small CPU-only models are slow on hardware without a GPU. Use a GPU, or a smaller model.</td></tr>
+<tr><td>No chat model</td><td>The server answers chat only with a chat model. Pick one under <b>Models</b> on the Self-hosted AI page and restart the server.</td></tr>
 </table>
-
-<p>API reference (if you're scripting against the same endpoint): <a href="https://tabby.tabbyml.com/docs/api" target="_blank" rel="noopener">tabbyml.com/docs/api</a>.</p>
 </div>
 <a href="#" class="back-top">&uarr; Back to top</a>
 

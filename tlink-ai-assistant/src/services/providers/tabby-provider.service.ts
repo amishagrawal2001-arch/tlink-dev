@@ -14,7 +14,7 @@ import { LoggerService } from '../core/logger.service';
 @Injectable()
 export class TabbyProviderService extends BaseAiProvider {
     readonly name = 'tabby';
-    readonly displayName = 'Tabby (Self-hosted)';
+    readonly displayName = 'Self-hosted AI';
     readonly capabilities = [
         ProviderCapability.CHAT,
         ProviderCapability.COMMAND_GENERATION,
@@ -51,7 +51,7 @@ export class TabbyProviderService extends BaseAiProvider {
 
     private async postChatCompletions(payload: any, axiosOptions: any = {}): Promise<any> {
         if (!this.client) {
-            throw new Error('Tabby client not initialized');
+            throw new Error('Self-hosted AI client not initialized');
         }
 
         const endpoints = ['/v1beta/chat/completions', '/v1/chat/completions', '/chat/completions'];
@@ -75,7 +75,7 @@ export class TabbyProviderService extends BaseAiProvider {
             }
         }
 
-        throw lastError || new Error('Tabby chat endpoint unavailable');
+        throw lastError || new Error('No chat endpoint answered on the AI server');
     }
 
     private initializeClient(): void {
@@ -118,7 +118,7 @@ export class TabbyProviderService extends BaseAiProvider {
 
     async chat(request: ChatRequest): Promise<ChatResponse> {
         if (!this.client) {
-            throw new Error('Tabby client not initialized');
+            throw new Error('Self-hosted AI client not initialized');
         }
 
         this.logRequest(request);
@@ -183,7 +183,7 @@ export class TabbyProviderService extends BaseAiProvider {
                         this.logger.error('Tabby response was neither SSE nor JSON', {
                             preview: text.slice(0, 500),
                         });
-                        throw new Error('Tabby returned an unparseable response (not SSE, not JSON). Check the server logs.');
+                        throw new Error('The AI server returned an unparseable response (not SSE, not JSON). Check the server logs.');
                     }
                 }
 
@@ -208,7 +208,7 @@ export class TabbyProviderService extends BaseAiProvider {
 
         } catch (error) {
             this.logError(error, { request });
-            throw new Error(`Tabby chat failed: ${error instanceof Error ? error.message : String(error)}`);
+            throw new Error(`Chat with the AI server failed: ${error instanceof Error ? error.message : String(error)}`);
         }
     }
 
@@ -218,7 +218,7 @@ export class TabbyProviderService extends BaseAiProvider {
     chatStream(request: ChatRequest): Observable<StreamEvent> {
         return new Observable<StreamEvent>((subscriber) => {
             if (!this.client) {
-                const error = new Error('Tabby client not initialized');
+                const error = new Error('Self-hosted AI client not initialized');
                 subscriber.next({ type: 'error', error: error.message });
                 subscriber.error(error);
                 return;
@@ -366,7 +366,7 @@ export class TabbyProviderService extends BaseAiProvider {
                     const status = (error as any)?.response?.status;
                     const body = (error as any)?.response?.data;
                     const upstreamMessage = body?.error?.message || JSON.stringify(body || {});
-                    const baseMessage = `Tabby stream failed: ${error instanceof Error ? error.message : String(error)}`;
+                    const baseMessage = `Streaming from the AI server failed: ${error instanceof Error ? error.message : String(error)}`;
                     const errorMessage = `${baseMessage}${upstreamMessage ? ` | ${upstreamMessage}` : ''}`;
                     this.logger.error('Stream error', {
                         status,
@@ -445,7 +445,7 @@ export class TabbyProviderService extends BaseAiProvider {
 
     protected async sendTestRequest(request: ChatRequest): Promise<ChatResponse> {
         if (!this.client) {
-            throw new Error('Tabby client not initialized');
+            throw new Error('Self-hosted AI client not initialized');
         }
 
         const response = await this.postChatCompletions({
@@ -468,7 +468,7 @@ export class TabbyProviderService extends BaseAiProvider {
         if (!this.config?.baseURL) {
             return {
                 valid: false,
-                errors: [...(result.errors || []), 'Tabby server URL is required']
+                errors: [...(result.errors || []), 'Server URL is required']
             };
         }
 

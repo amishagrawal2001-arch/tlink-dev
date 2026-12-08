@@ -80,17 +80,17 @@ export function tabbyStartCommand(options: TabbyServeOptions, action: 'start' | 
             'sleep 1',
             'if lsof -nP -iTCP:8080 -sTCP:LISTEN >/dev/null 2>&1; then echo "tabby already listening on 8080"; exit 0; fi',
             `nohup "$TABBY_BIN" serve --model ${escapedCompletionModel} --chat-model ${escapedChatModel} --host 0.0.0.0 --port 8080 --device ${deviceBackend} --chat-device ${deviceBackend} > "$HOME/.tabby/tlink-tabby.log" 2>&1 < /dev/null &`,
-            'echo "Started Tabby: $TABBY_BIN"'
+            'echo "Started the AI server: $TABBY_BIN"'
         ].join('\n');
     }
 
     if (platform === 'win32') {
         const escapedCompletionModel = escapeForPowerShellSingleQuote(completionModel);
         const escapedChatModel = escapeForPowerShellSingleQuote(chatModel);
-        return `powershell -NoProfile -ExecutionPolicy Bypass -Command "$tabby=(Get-Command tabby -ErrorAction SilentlyContinue); if(-not $tabby){ throw 'tabby binary not found in PATH' }; $args='serve --model ${escapedCompletionModel} --chat-model ${escapedChatModel} --host 0.0.0.0 --port 8080 --device cpu --chat-device cpu'; Start-Process -FilePath $tabby.Source -ArgumentList $args -WindowStyle Hidden; Write-Output ('Started Tabby: ' + $tabby.Source)"`;
+        return `powershell -NoProfile -ExecutionPolicy Bypass -Command "$tabby=(Get-Command tabby -ErrorAction SilentlyContinue); if(-not $tabby){ throw 'tabby binary not found in PATH' }; $args='serve --model ${escapedCompletionModel} --chat-model ${escapedChatModel} --host 0.0.0.0 --port 8080 --device cpu --chat-device cpu'; Start-Process -FilePath $tabby.Source -ArgumentList $args -WindowStyle Hidden; Write-Output ('Started the AI server: ' + $tabby.Source)"`;
     }
 
-    throw new Error('Auto-start Tabby is supported on macOS and Windows in Tlink. Start Tabby manually on this OS.');
+    throw new Error('Starting the AI server automatically works on macOS and Windows. Start it manually on this OS.');
 }
 
 export function tabbyRestartCommand(options: TabbyServeOptions): string {
@@ -103,10 +103,10 @@ export function tabbyRestartCommand(options: TabbyServeOptions): string {
     if (platform === 'win32') {
         const completionModel = escapeForPowerShellSingleQuote(options.completionModel);
         const chatModel = escapeForPowerShellSingleQuote(options.chatModel);
-        return `powershell -NoProfile -ExecutionPolicy Bypass -Command "Get-Process tabby -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue; Start-Sleep -Milliseconds 750; $tabby=(Get-Command tabby -ErrorAction SilentlyContinue); if(-not $tabby){ throw 'tabby binary not found in PATH' }; $args='serve --model ${completionModel} --chat-model ${chatModel} --host 0.0.0.0 --port 8080 --device cpu --chat-device cpu'; Start-Process -FilePath $tabby.Source -ArgumentList $args -WindowStyle Hidden; Write-Output ('Restarted Tabby: ' + $tabby.Source)"`;
+        return `powershell -NoProfile -ExecutionPolicy Bypass -Command "Get-Process tabby -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue; Start-Sleep -Milliseconds 750; $tabby=(Get-Command tabby -ErrorAction SilentlyContinue); if(-not $tabby){ throw 'tabby binary not found in PATH' }; $args='serve --model ${completionModel} --chat-model ${chatModel} --host 0.0.0.0 --port 8080 --device cpu --chat-device cpu'; Start-Process -FilePath $tabby.Source -ArgumentList $args -WindowStyle Hidden; Write-Output ('Restarted the AI server: ' + $tabby.Source)"`;
     }
 
-    throw new Error('Auto-restart Tabby is supported on macOS and Windows in Tlink. Restart Tabby manually on this OS.');
+    throw new Error('Restarting the AI server automatically works on macOS and Windows. Restart it manually on this OS.');
 }
 
 export function tabbyStopCommand(platform: string): string {
@@ -116,15 +116,15 @@ export function tabbyStopCommand(platform: string): string {
             'pkill -f "tabby serve" >/dev/null 2>&1 || true',
             'pkill -f "llama-server -m $HOME/.tabby/models/TabbyML/" >/dev/null 2>&1 || true',
             'sleep 1',
-            'echo "Stop command sent for Tabby."'
+            'echo "Stop command sent to the AI server."'
         ].join('\n');
     }
 
     if (platform === 'win32') {
-        return `powershell -NoProfile -ExecutionPolicy Bypass -Command "Get-Process tabby -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue; Get-Process llama-server -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue; Start-Sleep -Milliseconds 750; Write-Output 'Stop command sent for Tabby.'"`;
+        return `powershell -NoProfile -ExecutionPolicy Bypass -Command "Get-Process tabby -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue; Get-Process llama-server -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue; Start-Sleep -Milliseconds 750; Write-Output 'Stop command sent to the AI server.'"`;
     }
 
-    throw new Error('Auto-stop Tabby is supported on macOS and Windows in Tlink. Stop Tabby manually on this OS.');
+    throw new Error('Stopping the AI server automatically works on macOS and Windows. Stop it manually on this OS.');
 }
 
 export function tabbyDownloadCommand(platform: string, modelId: string): string {
@@ -211,7 +211,7 @@ export function dockerFailureHint(output: string): string | null {
         (text.includes('cuda') && text.includes('cannot open shared object file'));
 
     if (cudaRuntimeMissing) {
-        return 'Tabby Docker image requires NVIDIA CUDA runtime. This host cannot provide libcuda.so.1. Use native install (Homebrew on macOS / Windows package on Windows).';
+        return 'The AI server\'s Docker image requires NVIDIA CUDA runtime. This host cannot provide libcuda.so.1. Use native install (Homebrew on macOS / Windows package on Windows).';
     }
 
     const daemonUnavailable =

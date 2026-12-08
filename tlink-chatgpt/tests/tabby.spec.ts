@@ -81,14 +81,14 @@ describe('createTabbyProvider', () => {
         it('reports the running chat model', async () => {
             const fetchMock = mockFetch(200, { chat_model: 'TabbyML/Qwen2-1.5B-Instruct', version: { git_describe: 'v0.32.0' } })
             const message = await createTabbyProvider(createStubDeps().deps).diagnose(tabby({ apiKey: 'auth_abc' }))
-            expect(message).toBe('Connection OK (Tabby v0.32.0, chat model TabbyML/Qwen2-1.5B-Instruct)')
+            expect(message).toBe('Connection OK (AI server v0.32.0, chat model Qwen2-1.5B-Instruct)')
             expect(fetchMock.mock.calls[0][0]).toBe('http://localhost:8080/v1/health')
             expect(fetchMock.mock.calls[0][1].headers.Authorization).toBe('Bearer auth_abc')
         })
 
         it('explains a 401', async () => {
             mockFetch(401)
-            await expect(createTabbyProvider(createStubDeps().deps).diagnose(tabby())).rejects.toThrow(/needs its API token\. Open http:\/\/localhost:8080, sign in/)
+            await expect(createTabbyProvider(createStubDeps().deps).diagnose(tabby())).rejects.toThrow(/needs its API token\. Sign in under Settings → Self-hosted AI/)
         })
 
         it('explains a server without a chat model', async () => {

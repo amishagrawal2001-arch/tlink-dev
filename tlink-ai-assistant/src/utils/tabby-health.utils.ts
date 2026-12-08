@@ -119,6 +119,11 @@ export function interpretTabbyHealth(status: number, body: unknown, hasToken: bo
     };
 }
 
+/** A model name for display: without the "TabbyML/" vendor prefix the server puts on its own models. */
+export function displayModelName(model: string | undefined): string {
+    return String(model || '').replace(/^TabbyML\//i, '');
+}
+
 /** True when a Tabby server answered, with or without a usable token. */
 export function isTabbyUp(health: TabbyHealth): boolean {
     return health.state === 'ok' || health.state === 'auth-required' || health.state === 'token-rejected';
@@ -171,19 +176,19 @@ export function describeTabbyHealth(health: TabbyHealth, base: string): string {
     const root = tabbyRootUrl(base);
     switch (health.state) {
         case 'ok': {
-            const parts = [health.version, health.chatModel ? `chat model ${health.chatModel}` : 'no chat model configured']
+            const parts = [health.version, health.chatModel ? `chat model ${displayModelName(health.chatModel)}` : 'no chat model configured']
                 .filter(Boolean);
-            return `Tabby is running at ${root} (${parts.join(', ')}).`;
+            return `The AI server is running at ${root} (${parts.join(', ')}).`;
         }
         case 'auth-required':
-            return `Tabby is running at ${root} but needs an API token. Open ${root}, sign in, copy the token from the home page, and paste it into API Token.`;
+            return `The AI server is running at ${root} but needs an API token: sign in under Settings → Self-hosted AI.`;
         case 'token-rejected':
-            return `Tabby at ${root} rejected the API token. Copy the current token from ${root} (home page, after signing in) and paste it into API Token.`;
+            return `The AI server at ${root} rejected the API token: sign in again under Settings → Self-hosted AI.`;
         case 'error':
             return health.notTabby
-                ? `${root} answered HTTP ${health.status}, but it isn't a Tabby server (its pages don't name Tabby). Check the URL and port.`
-                : `${root} answered HTTP ${health.status}; it may not be a Tabby server.`;
+                ? `${root} answered HTTP ${health.status}, but it isn't the AI server (it doesn't identify itself as one). Check the URL and port.`
+                : `${root} answered HTTP ${health.status}; it may not be the AI server.`;
         default:
-            return `Tabby is not reachable at ${root}.`;
+            return `The AI server is not reachable at ${root}.`;
     }
 }

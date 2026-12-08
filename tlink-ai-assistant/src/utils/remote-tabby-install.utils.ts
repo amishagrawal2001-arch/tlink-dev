@@ -277,10 +277,13 @@ export function portTakenByOtherService(check: RemoteTabbyCheck): boolean {
 }
 
 /** The label on the SSH forward the installer adds (and the one it replaces). */
-export const TABBY_FORWARD_DESCRIPTION = 'Tabby (remote)';
+export const TABBY_FORWARD_DESCRIPTION = 'Self-hosted AI (remote)';
+
+/** Labels earlier versions gave that forward: still recognised, so it is replaced too. */
+export const LEGACY_TABBY_FORWARD_DESCRIPTIONS: readonly string[] = ['Tabby (remote)'];
 
 /**
- * An earlier "Tabby (remote)" forward that the new one replaces: it holds
+ * An earlier installer forward that the new one replaces: it holds
  * the same local port (the new forward couldn't listen there), or it leads
  * to a server port Tabby no longer uses. One on another local port to the
  * same server port still works, and the Tabby URL may use it, so it stays.
@@ -290,7 +293,9 @@ export function isStaleTabbyForward(
     localPort: number,
     remotePort: number,
 ): boolean {
-    if (String(forward.type) !== 'Local' || forward.description !== TABBY_FORWARD_DESCRIPTION) {
+    const description = String(forward.description ?? '');
+    if (String(forward.type) !== 'Local'
+        || (description !== TABBY_FORWARD_DESCRIPTION && !LEGACY_TABBY_FORWARD_DESCRIPTIONS.includes(description))) {
         return false;
     }
     const port = Number(forward.port);
@@ -343,7 +348,7 @@ export function gpuDriverProblem(check: RemoteTabbyCheck): string | null {
     }
     const bound = check.nvidiaPciDrivers;
     if (bound.length && bound.every(driver => driver === 'vfio-pci')) {
-        return 'The NVIDIA GPU is bound to vfio-pci, which reserves it for virtual machines, so this server and its containers can\'t use it. Install Tabby inside the VM that has the GPU, or release it from vfio-pci, then Check again.';
+        return 'The NVIDIA GPU is bound to vfio-pci, which reserves it for virtual machines, so this server and its containers can\'t use it. Install the AI server inside the VM that has the GPU, or release it from vfio-pci, then Check again.';
     }
     if (check.nouveau || bound.includes('nouveau')) {
         return 'The open-source nouveau driver has the GPU, which keeps NVIDIA\'s driver from loading. Blacklist nouveau ("blacklist nouveau" in /etc/modprobe.d/blacklist-nouveau.conf), rebuild the initramfs (sudo update-initramfs -u, or sudo dracut --force), reboot, then Check again.';
@@ -506,10 +511,10 @@ const NETWORK_OS = /\b(junos|evo|eos|arista|nx-?os|ios-?xr|cumulus|sonic|wind ri
 export function checkWarnings(check: RemoteTabbyCheck, plan: RemoteTabbyPlan | null): string[] {
     const warnings: string[] = [];
     if (plan && portTakenByOtherService(check)) {
-        warnings.push(`Something other than Tabby answers on the server's port ${plan.remotePort} (HTTP ${check.health}), so Install would fail there ("port is already allocated"). Pick another server port, then Check again.`);
+        warnings.push(`Something other than the AI server answers on the server's port ${plan.remotePort} (HTTP ${check.health}), so Install would fail there ("port is already allocated"). Pick another server port, then Check again.`);
     }
     if (NETWORK_OS.test(check.distro) || NETWORK_OS.test(check.os)) {
-        warnings.push(`This looks like a network device (${check.distro || check.os}). Install Tabby on a general-purpose Linux server instead.`);
+        warnings.push(`This looks like a network device (${check.distro || check.os}). Install the AI server on a general-purpose Linux server instead.`);
     }
     const large = !!plan && /-(7|14|32)B\b/.test(`${plan.completionModel} ${plan.chatModel}`);
     const neededMiB = large ? 16_384 : 8_192;
@@ -557,7 +562,7 @@ export function explainDockerFailure(output: string): string {
         return 'Docker can\'t use the GPU: install the NVIDIA Container Toolkit on the server (docs.nvidia.com/datacenter/cloud-native/container-toolkit), or install with CPU instead.';
     }
     if (/nvidia-container-cli|prestart hook/i.test(output)) {
-        return 'NVIDIA\'s container hook failed while starting Tabby on the GPU (see the log). Install with CPU, or fix the GPU setup on the server and Check again.';
+        return 'NVIDIA\'s container hook failed while starting the AI server on the GPU (see the log). Install with CPU, or fix the GPU setup on the server and Check again.';
     }
     if (/port is already allocated|address already in use/i.test(output)) {
         return 'That port is already in use on the server. Pick another server port.';
@@ -660,13 +665,13 @@ export function explainTabbyExit(progress: RemoteTabbyProgress): string {
     }
     const log = progress.log.join('\n');
     const crashed = progress.status === 'restarting' || (progress.status === 'running' && progress.restarts > 0)
-        ? `Tabby keeps crashing on the server (exit code ${progress.exitCode}; Docker restarted it ${progress.restarts} time${progress.restarts === 1 ? '' : 's'})`
-        : `Tabby stopped on the server (exit code ${progress.exitCode})`;
+        ? `The AI server keeps crashing (exit code ${progress.exitCode}; Docker restarted it ${progress.restarts} time${progress.restarts === 1 ? '' : 's'})`
+        : `The AI server stopped (exit code ${progress.exitCode})`;
     let reason = 'Its latest output is above.';
     if (progress.oomKilled || progress.exitCode === 137) {
         reason = 'It was killed (exit 137), usually because the server ran out of memory. Pick smaller models, or free memory on the server.';
     } else if (progress.exitCode === 132 || /illegal instruction/i.test(log)) {
-        reason = 'The CPU lacks an instruction set Tabby\'s model server needs (usually AVX2).';
+        reason = 'The CPU lacks an instruction set the AI server\'s model runner needs (usually AVX2).';
     } else if (/no space left on device/i.test(log)) {
         reason = 'The server ran out of disk space while downloading the models.';
     } else if (/error sending request for url|dns error|failed to lookup address|failed to (fetch|download)|unable to get local issuer|certificate verify failed/i.test(log)) {
