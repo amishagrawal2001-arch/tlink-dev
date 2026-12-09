@@ -4,11 +4,11 @@ import { ConfigService, isEncryptedSecret, PlatformService } from 'tlink-core'
 
 import { refreshCaBundleFor } from './caBundle'
 import { McpClient } from './client'
-import { isMcpServerSetUp, isMcpToolOffered, mcpCommandFingerprint, normalizeMcpServers } from './config'
+import { isMcpServerSetUp, isMcpToolOffered, mcpCommandFingerprint, mcpConnectionKey, normalizeMcpServer, normalizeMcpServers, normalizeRemovedServers, withRemovedServer } from './config'
 import { presetToolNote } from './presets'
 import { describeMcpTool, MCP_TOOLS_MAX, mcpServerSlug, mcpToolName, toParametersSchema } from './tools'
 import { HttpTransport, McpTransport, StdioTransport } from './transports'
-import { McpCallResult, McpServerConfig, McpTool } from './types'
+import { McpCallResult, McpServerConfig, McpTool, RemovedMcpServer } from './types'
 
 /**
  * Headers / environment variables for connecting, without the values still
@@ -45,9 +45,7 @@ interface Connection {
 const APPROVED_COMMANDS_KEY = 'tlink.mcp.approvedCommands'
 
 /** What to reconnect on: how the server runs, not its name or approvals. */
-const connectionKey = (server: McpServerConfig): string => JSON.stringify(server.transport === 'stdio'
-    ? [server.transport, server.command, server.env]
-    : [server.transport, server.url, server.headers])
+const connectionKey = mcpConnectionKey
 
 /**
  * AI Chat's MCP servers: one connection per enabled server, opened when an
@@ -123,15 +121,60 @@ export class McpService {
         this.saveServers([...this.getServers(), ...servers])
     }
 
+    /** Remove a server; it's kept under Recently removed (see getRemovedServers). */
     removeServer (serverId: string): void {
+        const server = this.getServers().find(item => item.id === serverId)
+        if (server) {
+            this.setRemovedServers(withRemovedServer(this.getRemovedServers(), server))
+        }
         this.saveServers(this.getServers().filter(item => item.id !== serverId))
     }
 
     /** Put a removed server back where it was, as it was (Settings → MCP: Undo). */
     restoreServer (server: McpServerConfig, index: number): void {
+        this.setRemovedServers(this.getRemovedServers().filter(item => item.id !== server.id))
         const servers = this.getServers().filter(item => item.id !== server.id)
-        servers.splice(Math.min(Math.max(index, 0), servers.length), 0, server)
+        servers.splice(Math.min(Math.max(index, 0), servers.length), 0, normalizeMcpServer(server) ?? server)
         this.saveServers(servers)
+    }
+
+    /** The last few removed servers, newest first, with their settings and approvals. */
+    getRemovedServers (): RemovedMcpServer[] {
+        return normalizeRemovedServers(this.config.store?.chatgpt?.mcp?.removedServers)
+    }
+
+    /**
+     * Recently removed → Restore: back at the end of the list. When the list
+     * already has a server that runs the same command (or URL), that one is
+     * kept and no copy is added. Returns the server now in the list.
+     */
+    restoreRemovedServer (serverId: string): McpServerConfig | undefined {
+        const removed = this.getRemovedServers().find(item => item.id === serverId)
+        const server = normalizeMcpServer(removed)
+        if (!server) {
+            return undefined
+        }
+        const same = this.getServers().find(item => item.id === server.id || connectionKey(item) === connectionKey(server))
+        if (same) {
+            this.setRemovedServers(this.getRemovedServers().filter(item => item.id !== serverId))
+            this.saveServers(this.getServers())
+            return same
+        }
+        this.restoreServer(server, Number.MAX_SAFE_INTEGER)
+        return this.getServers().find(item => item.id === server.id)
+    }
+
+    /** Recently removed → Forget: delete it for good, with its environment and headers. */
+    forgetRemovedServer (serverId: string): void {
+        this.setRemovedServers(this.getRemovedServers().filter(item => item.id !== serverId))
+        this.config.save()
+    }
+
+    /** Saved with the next config.save (saveServers or forgetRemovedServer). */
+    private setRemovedServers (servers: RemovedMcpServer[]): void {
+        const store = this.config.store.chatgpt
+        store.mcp ??= {}
+        store.mcp.removedServers = servers
     }
 
     statusOf (serverId: string): McpServerStatus {

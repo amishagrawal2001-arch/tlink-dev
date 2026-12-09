@@ -15,6 +15,8 @@ export class ChatGPTConfigProvider extends ConfigProvider {
         'chatgpt.profiles.*.apiKey',
         'chatgpt.mcp.servers.*.headers.*',
         'chatgpt.mcp.servers.*.env.*',
+        'chatgpt.mcp.removedServers.*.headers.*',
+        'chatgpt.mcp.removedServers.*.env.*',
     ]
 
     defaults = {
@@ -30,6 +32,8 @@ export class ChatGPTConfigProvider extends ConfigProvider {
             // MCP servers whose tools Agent mode can use (Settings → MCP).
             mcp: {
                 servers: [],
+                // Settings → MCP, Recently removed: the last few, to restore.
+                removedServers: [],
             },
             apiKey: '',
             model: DEFAULT_MODEL,

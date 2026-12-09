@@ -1,6 +1,6 @@
 import { createHash } from 'crypto'
 import { MCP_SERVER_SLUG_MAX, mcpServerSlug } from './tools'
-import { McpServerConfig } from './types'
+import { McpServerConfig, RemovedMcpServer } from './types'
 
 const SAFE_ARG = /^[A-Za-z0-9_\-./:=@%+,]+$/
 
@@ -103,6 +103,51 @@ export function normalizeMcpServers (raw: unknown): McpServerConfig[] {
         .map(item => normalizeMcpServer(item as Partial<McpServerConfig>))
         .filter((item): item is McpServerConfig => !!item)
     return dedupeNames(servers)
+}
+
+/** What a server runs or reaches: two servers with the same key are the same server under different names. */
+export function mcpConnectionKey (server: Pick<McpServerConfig, 'transport' | 'command' | 'env' | 'url' | 'headers'>): string {
+    return JSON.stringify(server.transport === 'stdio'
+        ? [server.transport, server.command, server.env]
+        : [server.transport, server.url, server.headers])
+}
+
+/** How many removed servers Settings → MCP keeps to restore. */
+export const MCP_REMOVED_MAX = 5
+
+/** The saved "Recently removed" list: newest first, one entry per server, at most MCP_REMOVED_MAX. */
+export function normalizeRemovedServers (raw: unknown): RemovedMcpServer[] {
+    const seen = new Set<string>()
+    return (Array.isArray(raw) ? raw : [])
+        .map((item: Partial<RemovedMcpServer> | null) => {
+            const server = normalizeMcpServer(item)
+            const removedAt = Number(item?.removedAt)
+            return server ? { ...server, removedAt: Number.isFinite(removedAt) && removedAt > 0 ? removedAt : 0 } : null
+        })
+        .filter((item): item is RemovedMcpServer => !!item)
+        .sort((a, b) => b.removedAt - a.removedAt)
+        .filter(item => {
+            if (seen.has(item.id)) {
+                return false
+            }
+            seen.add(item.id)
+            return true
+        })
+        .slice(0, MCP_REMOVED_MAX)
+}
+
+/**
+ * The "Recently removed" list after removing `server`, newest first. It
+ * replaces an older entry for the same server (same id, or same command or
+ * URL). A server with no command or URL yet has nothing worth restoring.
+ */
+export function withRemovedServer (list: RemovedMcpServer[], server: McpServerConfig, now = Date.now()): RemovedMcpServer[] {
+    if (!isMcpServerSetUp(server)) {
+        return list
+    }
+    const key = mcpConnectionKey(server)
+    const older = list.filter(item => item.id !== server.id && mcpConnectionKey(item) !== key)
+    return [{ ...server, removedAt: now }, ...older].slice(0, MCP_REMOVED_MAX)
 }
 
 /** "KEY=value" lines (env) or "Name: value" lines (headers) ⇄ records, for the settings text areas. */

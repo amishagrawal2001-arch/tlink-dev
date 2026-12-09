@@ -239,6 +239,74 @@ describe('McpService', () => {
         expect(service.getServers().map(item => item.name)).toEqual(['second'])
     })
 
+    it('keeps removed servers under Recently removed, newest first, at most 5', () => {
+        const service = makeService([server({ TOKEN: 'x' }, { autoApprove: ['echo'] })])
+        service.removeServer('s1')
+        const [removed] = service.getRemovedServers()
+        expect(removed).toMatchObject({ id: 's1', name: 'fake', env: { TOKEN: 'x' }, autoApprove: ['echo'] })
+        expect(removed.removedAt).toBeGreaterThan(0)
+        // A blank one (Add your own server, then Remove) has nothing to restore.
+        service.addServers([{ ...service.getRemovedServers()[0], id: 'blank', name: 'blank', command: '' }])
+        service.removeServer('blank')
+        expect(service.getRemovedServers().map(item => item.id)).toEqual(['s1'])
+        for (let n = 2; n <= 7; n++) {
+            service.addServers([{ ...removed, id: `s${n}`, name: `n${n}`, command: `run ${n}` }])
+            service.removeServer(`s${n}`)
+        }
+        expect(service.getRemovedServers().map(item => item.id)).toEqual(['s7', 's6', 's5', 's4', 's3'])
+        // Removing the same server again (same command, new id) replaces its older entry.
+        service.addServers([{ ...removed, id: 'again', name: 'n7', command: 'run 7' }])
+        service.removeServer('again')
+        expect(service.getRemovedServers().map(item => item.id)).toEqual(['again', 's6', 's5', 's4', 's3'])
+    })
+
+    it('restores from Recently removed at the end of the list, once', () => {
+        const service = makeService([server({}), server({}, { id: 's2', name: 'second', command: 'run second', autoApprove: ['a'] })])
+        service.removeServer('s2')
+        expect(service.getServers().map(item => item.id)).toEqual(['s1'])
+        const restored = service.restoreRemovedServer('s2')
+        expect(restored).toMatchObject({ id: 's2', name: 'second', autoApprove: ['a'] })
+        expect(service.getServers().map(item => item.id)).toEqual(['s1', 's2'])
+        expect(service.getRemovedServers()).toEqual([])
+        expect(service.restoreRemovedServer('s2')).toBeUndefined()
+        expect(service.getServers()).toHaveLength(2)
+        // Saved without the removedAt it had while removed.
+        expect(Object.keys(service.getServers()[1])).not.toContain('removedAt')
+    })
+
+    it('doesn\'t restore a copy of a server that runs the same command as one in the list', () => {
+        const service = makeService([server({}, { id: 's2', name: 'juniper', command: 'python jmcp.py -f devices.json' })])
+        service.removeServer('s2')
+        service.addServers([{ ...service.getRemovedServers()[0], id: 'again', name: 'juniper', autoApprove: [] }])
+        const kept = service.restoreRemovedServer('s2')
+        expect(kept?.id).toBe('again')
+        expect(service.getServers().map(item => item.id)).toEqual(['again'])
+        expect(service.getRemovedServers()).toEqual([])
+    })
+
+    it('forgets a removed server for good, and Undo takes it off the list', () => {
+        const service = makeService([server({}), server({}, { id: 's2', name: 'second', command: 'run second' })])
+        service.removeServer('s1')
+        service.removeServer('s2')
+        service.forgetRemovedServer('s1')
+        expect(service.getRemovedServers().map(item => item.id)).toEqual(['s2'])
+        service.restoreServer(service.getRemovedServers()[0], 0)
+        expect(service.getRemovedServers()).toEqual([])
+        expect(service.getServers().map(item => item.id)).toEqual(['s2'])
+    })
+
+    it('reads a saved Recently removed list defensively', () => {
+        const service = makeService([])
+        ;(service as any).config.store.chatgpt.mcp.removedServers = [
+            null, 'junk', { name: '' },
+            { id: 'old', name: 'old', command: 'a', removedAt: 100 },
+            { id: 'new', name: 'new', command: 'b', removedAt: 200 },
+            { id: 'old', name: 'old twice', command: 'a', removedAt: 50 },
+            { id: 'when', name: 'no time', command: 'c', removedAt: 'soon' },
+        ]
+        expect(service.getRemovedServers().map(item => [item.id, item.removedAt])).toEqual([['new', 200], ['old', 100], ['when', 0]])
+    })
+
     it('puts a removed server back where it was, as it was (Undo)', () => {
         const service = makeService([server({}), server({}, { id: 's2', name: 'second' }), server({}, { id: 's3', name: 'third' })])
         const removed = { ...service.getServers()[1], autoApprove: ['echo'], offeredTools: ['echo'] }
