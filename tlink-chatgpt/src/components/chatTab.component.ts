@@ -39,7 +39,7 @@ import { McpServerStatus, McpService } from '../mcp/mcp.service'
 import { formatKeyValueLines, importMcpServersJson, isMcpServerSetUp, isMcpToolOffered, parseKeyValueLines, toggleOfferedTool } from '../mcp/config'
 import { coerceMcpArgs, formatMcpResult, isMcpToolName } from '../mcp/tools'
 import { buildMcpLoginHint, findMcpLoginFailures, isJunosMcpServer, junosTypedLines, readJunosDeviceLogin } from '../mcp/loginHints'
-import { checkPresetFolder, describePresetServer, describeRuntimeCheck, explainMcpStartError, findMcpPreset, findSamePresetServer, FolderCheck, MCP_PRESETS, McpPreset, mcpPresetCommand, mcpServerFromPreset, presetDataFile, presetErrorNote, presetRuntime, presetTryAsking, resolvePresetFolder } from '../mcp/presets'
+import { checkPresetFolder, describePresetServer, describeRuntimeCheck, explainMcpStartError, findMcpPreset, findSamePresetServer, FolderCheck, MCP_PRESETS, McpPreset, mcpPresetCommand, mcpServerFromPreset, presetAlreadyAdded, presetDataFile, presetErrorNote, presetRuntime, presetTryAsking, resolvePresetFolder } from '../mcp/presets'
 import { findProgramVersion, forgetLoginPath } from '../mcp/transports'
 import { systemCaBundle } from '../mcp/caBundle'
 import { McpServerConfig, McpTool } from '../mcp/types'
@@ -2215,6 +2215,7 @@ export class ChatTabComponent extends BaseTabComponent {
 
     toggleSettings (): void {
         this.showSettings = !this.showSettings
+        this.mcpRemoved = null
         if (this.showSettings) {
             this.loadMcpServers()
             // Re-opening always expands the drawer; leaving it closed
@@ -2233,6 +2234,7 @@ export class ChatTabComponent extends BaseTabComponent {
     // toggleSettings so a stray double-fire can't reopen it.
     closeSettings (): void {
         this.showSettings = false
+        this.mcpRemoved = null
     }
 
     // Arrow-key tab navigation per WAI-ARIA tabs pattern.
@@ -4858,6 +4860,8 @@ export class ChatTabComponent extends BaseTabComponent {
     private mcpRuntimeMissing = false
     /** The server just added from a preset, for the "Added" note under the dropdown. */
     mcpPresetAdded: { serverId: string, presetId: string, existed: boolean, folder: string } | null = null
+    /** The server last removed in Settings → MCP, for Undo (until the next remove or Settings closes). */
+    mcpRemoved: { server: McpServerConfig, index: number } | null = null
 
     get selectedMcpPreset (): McpPreset | undefined {
         return findMcpPreset(this.mcpPresetId)
@@ -4915,6 +4919,21 @@ export class ChatTabComponent extends BaseTabComponent {
             return ''
         }
         return mcpPresetCommand(preset, { folder: this.mcpPresetFolderToUse(), allowChanges: this.mcpPresetAllowChanges })
+    }
+
+    /** Saved servers made from the picked ready-made one, and what to tell the user about them. */
+    get mcpPresetAlready (): { servers: McpServerConfig[], note: string } {
+        const preset = this.selectedMcpPreset
+        return preset ? presetAlreadyAdded(preset, this.mcpServers) : { servers: [], note: '' }
+    }
+
+    /** The picked preset has no folder and is already added: there's nothing to add, at most one to turn on. */
+    get mcpPresetNothingToAdd (): boolean {
+        return !!this.selectedMcpPreset && !this.selectedMcpPreset.folder && this.mcpPresetAlready.servers.length > 0
+    }
+
+    get mcpPresetAlreadyOn (): boolean {
+        return this.mcpPresetAlready.servers.some(server => server.enabled)
     }
 
     get mcpPresetAddedServer (): McpServerConfig | undefined {
@@ -5064,6 +5083,25 @@ export class ChatTabComponent extends BaseTabComponent {
         this.onMcpPresetPicked()
         this.mcpPresetAdded = { serverId, presetId: preset.id, existed: !!existing, folder }
         await this.mcp.connect(serverId, true)
+    }
+
+    /**
+     * The picked preset is already added but turned off: turn that one on and
+     * start it. Its command may have been edited or imported since, so the
+     * usual start question applies.
+     */
+    async turnOnMcpPresetServer (): Promise<void> {
+        const preset = this.selectedMcpPreset
+        const server = this.mcpPresetAlready.servers[0] as McpServerConfig | undefined
+        if (!preset || !server) {
+            return
+        }
+        this.mcp.updateServer({ ...server, enabled: true })
+        this.loadMcpServers()
+        this.mcpPresetId = ''
+        this.onMcpPresetPicked()
+        this.mcpPresetAdded = { serverId: server.id, presetId: preset.id, existed: true, folder: '' }
+        await this.mcp.connect(server.id, true)
     }
 
     mcpStatusOf (server: McpServerConfig): McpServerStatus {
@@ -5221,8 +5259,22 @@ export class ChatTabComponent extends BaseTabComponent {
         this.loadMcpServers()
     }
 
+    /** Remove a server; Undo puts it back as it was (its "Always allow" tools too). */
     removeMcpServer (server: McpServerConfig): void {
+        const saved = this.mcp.getServers()
+        const index = saved.findIndex(item => item.id === server.id)
+        this.mcpRemoved = index === -1 ? null : { server: saved[index], index }
         this.mcp.removeServer(server.id)
+        this.loadMcpServers()
+    }
+
+    undoRemoveMcpServer (): void {
+        const removed = this.mcpRemoved
+        if (!removed) {
+            return
+        }
+        this.mcpRemoved = null
+        this.mcp.restoreServer(removed.server, removed.index)
         this.loadMcpServers()
     }
 

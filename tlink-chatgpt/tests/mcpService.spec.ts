@@ -238,6 +238,23 @@ describe('McpService', () => {
         service.removeServer('s1')
         expect(service.getServers().map(item => item.name)).toEqual(['second'])
     })
+
+    it('puts a removed server back where it was, as it was (Undo)', () => {
+        const service = makeService([server({}), server({}, { id: 's2', name: 'second' }), server({}, { id: 's3', name: 'third' })])
+        const removed = { ...service.getServers()[1], autoApprove: ['echo'], offeredTools: ['echo'] }
+        service.updateServer(removed)
+        service.removeServer('s2')
+        expect(service.getServers().map(item => item.id)).toEqual(['s1', 's3'])
+        service.restoreServer(removed, 1)
+        expect(service.getServers().map(item => item.id)).toEqual(['s1', 's2', 's3'])
+        expect(service.getServers()[1]).toMatchObject({ name: 'second', autoApprove: ['echo'], offeredTools: ['echo'] })
+        // A list that shrank meanwhile: it goes at the end, never twice.
+        service.removeServer('s2')
+        service.removeServer('s3')
+        service.restoreServer(removed, 5)
+        service.restoreServer(removed, 5)
+        expect(service.getServers().map(item => item.id)).toEqual(['s1', 's2'])
+    })
 })
 
 describe('McpClient: initialize is never cancelled', () => {

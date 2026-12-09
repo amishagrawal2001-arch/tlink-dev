@@ -542,6 +542,30 @@ export function presetFolders (server: Pick<McpServerConfig, 'transport' | 'comm
 }
 
 /**
+ * Settings → MCP: the saved servers made from a ready-made one, and what to
+ * say when it's picked again. One without a folder has nothing to add a
+ * second time; one with a folder can be added once per folder.
+ */
+export function presetAlreadyAdded (preset: McpPreset, servers: McpServerConfig[], windows = process.platform === 'win32'): { servers: McpServerConfig[], note: string } {
+    const existing = servers.filter(server => presetForServer(server)?.id === preset.id)
+    if (!existing.length) {
+        return { servers: [], note: '' }
+    }
+    if (preset.folder) {
+        const where = existing.map(server => {
+            const folders = presetFolders(server, windows)
+            return folders.length ? `"${server.name}" for ${folders.join(', ')}` : `"${server.name}"`
+        })
+        return { servers: existing, note: `Already added below: ${where.join('; ')}. Pick another folder to add one more.` }
+    }
+    const names = existing.map(server => `"${server.name}"`).join(' and ')
+    return {
+        servers: existing,
+        note: existing.some(server => server.enabled) ? `Already added below as ${names}, and turned on.` : `Already added below as ${names}, but turned off.`,
+    }
+}
+
+/**
  * What the model needs to know to use a preset's tools, for their
  * descriptions: the folder, or the kind of names it takes. '' for other
  * servers, and for a folder preset whose folder can't be read back.
