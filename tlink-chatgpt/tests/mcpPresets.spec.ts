@@ -16,6 +16,7 @@ import {
     mcpPresetCommand,
     mcpServerFromPreset,
     nodeMajorVersion,
+    presetAlreadyAdded,
     presetDataFile,
     presetErrorNote,
     presetFolders,
@@ -26,6 +27,7 @@ import {
     resolvePresetFolder,
 } from '../src/mcp/presets'
 import { describeMcpTool } from '../src/mcp/tools'
+import { McpServerConfig } from '../src/mcp/types'
 import { findNodeVersion, findProgramVersion } from '../src/mcp/transports'
 
 const files = findMcpPreset('filesystem') as McpPreset
@@ -140,6 +142,36 @@ describe('MCP presets', () => {
         ])
         expect(presetTryAsking(everything)).toEqual(everything.tryAsking)
         expect(presetTryAsking(undefined)).toEqual([])
+    })
+})
+
+describe('Picking a ready-made server that is already added', () => {
+    const saved = (preset: McpPreset, choices: { folder?: string } = {}, extra: Partial<McpServerConfig> = {}): McpServerConfig =>
+        ({ ...mcpServerFromPreset(preset, choices, false), ...extra })
+
+    it('says nothing when it isn\'t added, or only other servers are', () => {
+        expect(presetAlreadyAdded(time, [], false)).toEqual({ servers: [], note: '' })
+        const juniper = { ...saved(time), name: 'juniper', command: '/Users/me/mcp/.venv/bin/python /Users/me/mcp/jmcp.py -f devices.json' }
+        expect(presetAlreadyAdded(time, [juniper, saved(everything)], false).note).toBe('')
+    })
+
+    it('names the one already added, and whether it is on', () => {
+        const on = saved(everything, {}, { name: 'everything' })
+        expect(presetAlreadyAdded(everything, [on], false)).toEqual({ servers: [on], note: 'Already added below as "everything", and turned on.' })
+        const off = saved(time, {}, { name: 'time', enabled: false })
+        expect(presetAlreadyAdded(time, [off], false).note).toBe('Already added below as "time", but turned off.')
+        // Another version of the same package still counts.
+        const older = { ...on, name: 'tests', command: 'npx -y @modelcontextprotocol/server-everything@2.0.0' }
+        expect(presetAlreadyAdded(everything, [on, older], false).note).toBe('Already added below as "everything" and "tests", and turned on.')
+    })
+
+    it('lists the folders of a folder preset, since another folder can still be added', () => {
+        const a = saved(files, { folder: '/Users/me/configs' }, { name: 'files' })
+        const b = saved(files, { folder: '/Users/me/My Logs' }, { name: 'logs' })
+        expect(presetAlreadyAdded(files, [a, b], false).note)
+            .toBe('Already added below: "files" for /Users/me/configs; "logs" for /Users/me/My Logs. Pick another folder to add one more.')
+        const repo = saved(git, { folder: '/Users/me/backups' }, { name: 'git' })
+        expect(presetAlreadyAdded(git, [a, repo], false).servers).toEqual([repo])
     })
 })
 

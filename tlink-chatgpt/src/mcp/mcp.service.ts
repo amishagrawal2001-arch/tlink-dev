@@ -127,6 +127,13 @@ export class McpService {
         this.saveServers(this.getServers().filter(item => item.id !== serverId))
     }
 
+    /** Put a removed server back where it was, as it was (Settings → MCP: Undo). */
+    restoreServer (server: McpServerConfig, index: number): void {
+        const servers = this.getServers().filter(item => item.id !== server.id)
+        servers.splice(Math.min(Math.max(index, 0), servers.length), 0, server)
+        this.saveServers(servers)
+    }
+
     statusOf (serverId: string): McpServerStatus {
         return this.status$.value[serverId] ?? { state: 'off', tools: [] }
     }

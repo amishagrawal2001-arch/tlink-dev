@@ -664,6 +664,7 @@
                     label.form-label Command allowlist (per variant)
                     textarea.form-control(
                         rows='3',
+                        spellcheck='false',
                         [(ngModel)]='allowlistText',
                         (input)='onAllowlistChange()',
                         placeholder='show\nping\ntraceroute'
@@ -724,6 +725,8 @@
                     option(*ngFor='let preset of mcpPresets', [value]='preset.id') {{ preset.title }}
                 .mcp-preset(*ngIf='selectedMcpPreset as preset')
                     .mcp-preset-summary {{ preset.summary }}
+                    //- Said up front, not after pressing Add: picking one again is easy.
+                    .mcp-preset-already(*ngIf='mcpPresetAlready.note') {{ mcpPresetAlready.note }}
                     ul.mcp-preset-notes
                         li(*ngFor='let note of preset.notes') {{ note }}
                     ng-container(*ngIf='preset.folder')
@@ -731,6 +734,7 @@
                         .mcp-preset-folder-row
                             input.form-control.mcp-mono#mcp-preset-folder(
                                 type='text',
+                                spellcheck='false',
                                 [(ngModel)]='mcpPresetFolder',
                                 (change)='onMcpPresetFolderChange()',
                                 [placeholder]='preset.folderPlaceholder || ""'
@@ -752,13 +756,21 @@
                         code.mcp-mono {{ mcpPresetCommandPreview }}
                     //- Presets without a folder: a problem adding it (its data folder couldn't be made).
                     .mcp-preset-problem(*ngIf='!preset.folder && mcpPresetFolderCheck.error') {{ mcpPresetFolderCheck.error }}
-                    .mcp-actions
+                    .mcp-actions(*ngIf='mcpPresetNothingToAdd; else addPreset')
                         button.btn.btn-sm.btn-primary(
+                            *ngIf='!mcpPresetAlreadyOn',
                             type='button',
-                            (click)='addMcpPreset()',
-                            [disabled]='preset.folder && !mcpPresetFolder.trim()'
-                        ) Add and turn on
-                        button.btn.btn-sm.btn-link(type='button', (click)='cancelMcpPreset()') Cancel
+                            (click)='turnOnMcpPresetServer()'
+                        ) Turn it on
+                        button.btn.btn-sm.btn-link(type='button', (click)='cancelMcpPreset()') Close
+                    ng-template(#addPreset)
+                        .mcp-actions
+                            button.btn.btn-sm.btn-primary(
+                                type='button',
+                                (click)='addMcpPreset()',
+                                [disabled]='preset.folder && !mcpPresetFolder.trim()'
+                            ) Add and turn on
+                            button.btn.btn-sm.btn-link(type='button', (click)='cancelMcpPreset()') Cancel
                 .mcp-preset-added(*ngIf='mcpPresetAddedServer as server', [attr.data-state]='mcpStatusOf(server).state')
                     .mcp-preset-added-title {{ mcpPresetAddedTitle }}
                     .mcp-status {{ mcpStatusText(server) }}
@@ -771,11 +783,15 @@
                                 (click)='tryMcpPrompt(ask)'
                             ) “{{ ask }}”
                     button.btn.btn-sm.btn-link.mcp-preset-added-close(type='button', (click)='mcpPresetAdded = null') Close
+            .mcp-removed(*ngIf='mcpRemoved as removed', role='status')
+                span Removed "{{ removed.server.name }}".
+                button.btn.btn-sm.btn-link(type='button', (click)='undoRemoveMcpServer()') Undo
             .mcp-server(*ngFor='let server of mcpServers; trackBy: trackMcpServer', [attr.data-state]='mcpStatusOf(server).state')
                 .mcp-server-head
                     span.mcp-dot([title]='mcpStatusText(server)')
                     input.form-control.mcp-name(
                         type='text',
+                        spellcheck='false',
                         [(ngModel)]='server.name',
                         (change)='onMcpServerChange(server)',
                         placeholder='Name',
@@ -791,12 +807,14 @@
                 ng-container(*ngIf='server.transport === "stdio"')
                     input.form-control.mcp-mono(
                         type='text',
+                        spellcheck='false',
                         [(ngModel)]='server.command',
                         (change)='onMcpServerChange(server)',
                         placeholder='npx -y @modelcontextprotocol/server-filesystem ~/projects'
                     )
                     textarea.form-control.mcp-mono(
                         rows='2',
+                        spellcheck='false',
                         [(ngModel)]='mcpEnvText[server.id]',
                         (change)='onMcpServerChange(server)',
                         placeholder='Environment (optional), one KEY=value per line'
@@ -804,12 +822,14 @@
                 ng-container(*ngIf='server.transport === "http"')
                     input.form-control.mcp-mono(
                         type='text',
+                        spellcheck='false',
                         [(ngModel)]='server.url',
                         (change)='onMcpServerChange(server)',
                         placeholder='http://localhost:8000/mcp'
                     )
                     textarea.form-control.mcp-mono(
                         rows='2',
+                        spellcheck='false',
                         [(ngModel)]='mcpHeadersText[server.id]',
                         (change)='onMcpServerChange(server)',
                         placeholder='Headers (optional), one "Name: value" per line, e.g. Authorization: Bearer …'
@@ -844,6 +864,7 @@
             .mcp-import(*ngIf='mcpImportOpen')
                 textarea.form-control.mcp-mono(
                     rows='6',
+                    spellcheck='false',
                     [(ngModel)]='mcpImportText',
                     placeholder='{ "mcpServers": { "files": { "command": "npx", "args": ["-y", "@modelcontextprotocol/server-filesystem", "/Users/me/projects"] } } }'
                 )
