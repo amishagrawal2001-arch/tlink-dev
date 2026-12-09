@@ -858,6 +858,24 @@
                         [disabled]='mcpStatusOf(server).state === "connecting"'
                     ) {{ mcpStatusOf(server).state === 'connected' ? 'Reconnect' : 'Test connection' }}
                     button.btn.btn-sm.btn-link.mcp-remove(type='button', (click)='removeMcpServer(server)') Remove
+            //- Removed servers stay here (the last few) with their settings,
+                so one removed by mistake is a click away, even after a restart.
+            .mcp-recent(*ngIf='mcpRecentlyRemoved.length')
+                .mcp-recent-title Recently removed
+                .mcp-recent-row(*ngFor='let server of mcpRecentlyRemoved; trackBy: trackMcpServer')
+                    .mcp-recent-what
+                        .mcp-recent-head
+                            span.mcp-recent-name {{ server.name }}
+                            span.mcp-recent-when(*ngIf='server.removedAt') removed {{ server.removedAt | date:'MMM d, HH:mm' }}
+                        code.mcp-mono.mcp-recent-detail([title]='mcpRemovedDetail(server)') {{ mcpRemovedDetail(server) }}
+                    button.btn.btn-sm.btn-secondary(type='button', (click)='restoreRemovedMcpServer(server)') Restore
+                    button.btn.btn-sm.btn-link(
+                        type='button',
+                        (click)='forgetRemovedMcpServer(server)',
+                        title='Delete it for good, with its environment and headers'
+                    ) Forget
+                .form-text Restore puts a server back with its settings and "Always allow" tools. The last 5 removed are kept here.
+            .form-text(*ngIf='mcpRestoreMessage') {{ mcpRestoreMessage }}
             .mcp-actions
                 button.btn.btn-sm.btn-secondary(type='button', (click)='addMcpServer()') Add your own server
                 button.btn.btn-sm.btn-link(type='button', (click)='mcpImportOpen = !mcpImportOpen') Paste JSON config…

@@ -42,7 +42,7 @@ import { buildMcpLoginHint, findMcpLoginFailures, isJunosMcpServer, junosTypedLi
 import { checkPresetFolder, describePresetServer, describeRuntimeCheck, explainMcpStartError, findMcpPreset, findSamePresetServer, FolderCheck, MCP_PRESETS, McpPreset, mcpPresetCommand, mcpServerFromPreset, presetAlreadyAdded, presetDataFile, presetErrorNote, presetRuntime, presetTryAsking, resolvePresetFolder } from '../mcp/presets'
 import { findProgramVersion, forgetLoginPath } from '../mcp/transports'
 import { systemCaBundle } from '../mcp/caBundle'
-import { McpServerConfig, McpTool } from '../mcp/types'
+import { McpServerConfig, McpTool, RemovedMcpServer } from '../mcp/types'
 import { ConversationMeta, ConversationSnapshot, ConversationStore, deferredSwitchAction, deviceConversationKey, GENERAL_DEVICE_KEY, mergeConversationMessages, messageIds } from '../utils/conversationStore'
 import { BatchCommandResult, BatchCommandStatus, buildBatchAnalysisPrompt, cleanCapturedOutput, commandFinished } from '../utils/runAll'
 import { assistantConfigPaths, SharedProviderConfig, sharedProviderConfig } from '../utils/sharedProviderConfig'
@@ -2216,6 +2216,7 @@ export class ChatTabComponent extends BaseTabComponent {
     toggleSettings (): void {
         this.showSettings = !this.showSettings
         this.mcpRemoved = null
+        this.mcpRestoreMessage = ''
         if (this.showSettings) {
             this.loadMcpServers()
             // Re-opening always expands the drawer; leaving it closed
@@ -2235,6 +2236,7 @@ export class ChatTabComponent extends BaseTabComponent {
     closeSettings (): void {
         this.showSettings = false
         this.mcpRemoved = null
+        this.mcpRestoreMessage = ''
     }
 
     // Arrow-key tab navigation per WAI-ARIA tabs pattern.
@@ -4844,6 +4846,9 @@ export class ChatTabComponent extends BaseTabComponent {
     mcpImportOpen = false
     mcpImportText = ''
     mcpImportMessage = ''
+    /** Settings → MCP, Recently removed (newest first), and what the last Restore said. */
+    mcpRecentlyRemoved: RemovedMcpServer[] = []
+    mcpRestoreMessage = ''
 
     /** Ready-made servers for the "Add a ready-made server" dropdown. */
     readonly mcpPresets = MCP_PRESETS
@@ -5220,6 +5225,7 @@ export class ChatTabComponent extends BaseTabComponent {
 
     private loadMcpServers (): void {
         this.mcpServers = this.mcp.getServers()
+        this.mcpRecentlyRemoved = this.mcp.getRemovedServers()
         this.mcpEnvText = {}
         this.mcpHeadersText = {}
         for (const server of this.mcpServers) {
@@ -5264,6 +5270,7 @@ export class ChatTabComponent extends BaseTabComponent {
         const saved = this.mcp.getServers()
         const index = saved.findIndex(item => item.id === server.id)
         this.mcpRemoved = index === -1 ? null : { server: saved[index], index }
+        this.mcpRestoreMessage = ''
         this.mcp.removeServer(server.id)
         this.loadMcpServers()
     }
@@ -5274,8 +5281,40 @@ export class ChatTabComponent extends BaseTabComponent {
             return
         }
         this.mcpRemoved = null
+        this.mcpRestoreMessage = ''
         this.mcp.restoreServer(removed.server, removed.index)
         this.loadMcpServers()
+    }
+
+    /** Recently removed → Restore. One already in the list again isn't added twice. */
+    restoreRemovedMcpServer (server: RemovedMcpServer): void {
+        if (this.mcpRemoved?.server.id === server.id) {
+            this.mcpRemoved = null
+        }
+        const restored = this.mcp.restoreRemovedServer(server.id)
+        this.loadMcpServers()
+        if (!restored || restored.id === server.id) {
+            this.mcpRestoreMessage = ''
+        } else if (restored.name === server.name) {
+            this.mcpRestoreMessage = `"${server.name}" is already in the list again (same command), so it wasn't added twice.`
+        } else {
+            this.mcpRestoreMessage = `"${server.name}" runs the same command as "${restored.name}", which is already in the list, so it wasn't added again.`
+        }
+    }
+
+    /** Recently removed → Forget: gone for good, with its environment and headers. */
+    forgetRemovedMcpServer (server: RemovedMcpServer): void {
+        if (this.mcpRemoved?.server.id === server.id) {
+            this.mcpRemoved = null
+        }
+        this.mcp.forgetRemovedServer(server.id)
+        this.loadMcpServers()
+        this.mcpRestoreMessage = ''
+    }
+
+    /** What a removed server ran: its ready-made name, else its command or URL. */
+    mcpRemovedDetail (server: McpServerConfig): string {
+        return describePresetServer(server) || (server.transport === 'http' ? server.url : server.command)
     }
 
     removeMcpAutoApprove (server: McpServerConfig, tool: string): void {

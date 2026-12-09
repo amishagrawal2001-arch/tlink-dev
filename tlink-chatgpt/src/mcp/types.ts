@@ -25,6 +25,12 @@ export interface McpServerConfig {
     offeredTools?: string[]
 }
 
+/** A server removed in Settings → MCP, kept for a while so it can be restored. */
+export interface RemovedMcpServer extends McpServerConfig {
+    /** When it was removed (ms since 1970); 0 if unknown. */
+    removedAt: number
+}
+
 /** A tool a server lists (tools/list). */
 export interface McpTool {
     name: string
