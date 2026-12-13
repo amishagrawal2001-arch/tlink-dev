@@ -618,11 +618,15 @@ export function presetRuntime (preset: Pick<McpPreset, 'runtime'>): { program: '
 /**
  * What the runtime check found, for the preset's panel: `version` is the
  * output of `node --version` or `uvx --version` on the login PATH, or null
- * when the program isn't there.
+ * when the program isn't there. `builtIn`: that uvx is the app's own (the
+ * user has none).
  */
-export function describeRuntimeCheck (preset: McpPreset, version: string | null): { ok: boolean, text: string } {
+export function describeRuntimeCheck (preset: McpPreset, version: string | null, builtIn = false): { ok: boolean, text: string } {
     if (preset.runtime === 'uv') {
         const found = /(\d+\.\d+(?:\.\d+)?)/.exec(version ?? '')
+        if (found && builtIn) {
+            return { ok: true, text: `Runs on Python, through the uv built into this app (${found[1]}). The first start downloads Python and the server.` }
+        }
         return found
             ? { ok: true, text: `Needs uv, which runs Python programs: found uv ${found[1]}. The first start also downloads Python if needed.` }
             : { ok: false, text: 'Needs uv, which runs Python programs. It wasn\'t found on this computer: install it from docs.astral.sh/uv, then pick this again.' }

@@ -3,6 +3,7 @@ import * as http from 'http'
 import * as https from 'https'
 import * as os from 'os'
 
+import { withBundledUv } from './bundledUv'
 import { SseParser } from './sse'
 import { JsonRpcMessage } from './types'
 
@@ -122,12 +123,12 @@ const VERSION_OUTPUT: Record<'node' | 'uvx', RegExp> = {
 }
 
 /**
- * `node --version` or `uvx --version` on the login shell's PATH, where
- * `npx` and `uvx` servers find them (its first line), or null when the
- * program isn't there.
+ * `node --version` or `uvx --version` on the PATH `npx` and `uvx` servers
+ * get (the login shell's, then the app's own uv), its first line, or null
+ * when the program isn't there.
  */
 export async function findProgramVersion (program: 'node' | 'uvx', path?: string): Promise<string | null> {
-    const searchPath = path ?? await resolveLoginPath()
+    const searchPath = withBundledUv(path ?? await resolveLoginPath())
     return new Promise(resolve => {
         execFile(program, ['--version'], { env: { ...process.env, PATH: searchPath }, timeout: 5000, windowsHide: true }, (error, stdout) => {
             const version = String(stdout).trim().split('\n')[0].trim()
@@ -146,7 +147,7 @@ export interface StdioOptions {
     command: string
     env: Record<string, string>
     cwd?: string
-    /** PATH to run it with (default: the login shell's). */
+    /** PATH to run it with (default: the login shell's). The app's own uv is added last either way. */
     path?: string
 }
 
@@ -161,7 +162,7 @@ export class StdioTransport implements McpTransport {
 
     async start (onMessage: (message: JsonRpcMessage) => void, onClose: (reason: string) => void): Promise<void> {
         const windows = process.platform === 'win32'
-        const path = this.options.path ?? await resolveLoginPath()
+        const path = withBundledUv(this.options.path ?? await resolveLoginPath())
         const child = spawn(userShell(), windows ? ['/d', '/s', '/c', `"${this.options.command}"`] : ['-c', this.options.command], {
             cwd: this.options.cwd ?? os.homedir(),
             env: { ...process.env, ...path ? { PATH: path } : {}, ...this.options.env },

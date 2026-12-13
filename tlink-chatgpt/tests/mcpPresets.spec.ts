@@ -2,6 +2,7 @@ import * as fs from 'fs'
 import * as os from 'os'
 import * as path from 'path'
 
+import { bundledUvDir } from '../src/mcp/bundledUv'
 import { isMcpToolOffered, normalizeMcpServer, toggleOfferedTool } from '../src/mcp/config'
 import {
     checkPresetFolder,
@@ -386,10 +387,20 @@ describe('Node.js check', () => {
             .toEqual({ ok: false, text: 'Needs uv, which runs Python programs. It wasn\'t found on this computer: install it from docs.astral.sh/uv, then pick this again.' })
     })
 
+    it('says when the uv in use is the one built into the app', () => {
+        expect(describeRuntimeCheck(time, 'uvx 0.13.10 (e3e7c1eac 2026-11-24 aarch64-apple-darwin)', true))
+            .toEqual({ ok: true, text: 'Runs on Python, through the uv built into this app (0.13.10). The first start downloads Python and the server.' })
+        // Only for uv: a Node.js preset ignores it.
+        expect(describeRuntimeCheck(files, 'v25.2.1', true).text).toBe('Needs Node.js 24 or later: found v25.2.1.')
+    })
+
     it('finds node on a PATH, and null without one', async () => {
         expect(await findNodeVersion(path.dirname(process.execPath))).toMatch(/^v\d+\./)
         expect(await findNodeVersion(path.join(__dirname, 'no-such-dir'))).toBeNull()
-        expect(await findProgramVersion('uvx', path.join(__dirname, 'no-such-dir'))).toBeNull()
+        // A checkout that ran `yarn fetch:uv` finds the app's own uvx on any PATH (bundledUv.spec.ts).
+        if (!bundledUvDir()) {
+            expect(await findProgramVersion('uvx', path.join(__dirname, 'no-such-dir'))).toBeNull()
+        }
     })
 
     if (process.platform !== 'win32') {

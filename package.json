@@ -162,7 +162,8 @@
     "graph:validate": "depcruise tlink-*/src --include-only '^tlink-'",
     "fetch:gnmic": "node scripts/fetch-gnmic.mjs",
     "fetch:gnmic:all": "node scripts/fetch-gnmic.mjs --all",
-    "fetch:ollama": "node scripts/fetch-ollama.mjs"
+    "fetch:ollama": "node scripts/fetch-ollama.mjs",
+    "fetch:uv": "node scripts/fetch-uv.mjs"
   },
   "type": "module",
   "private": true,

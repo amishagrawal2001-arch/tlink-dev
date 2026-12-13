@@ -40,7 +40,8 @@ import { formatKeyValueLines, importMcpServersJson, isMcpServerSetUp, isMcpToolO
 import { coerceMcpArgs, formatMcpResult, isMcpToolName } from '../mcp/tools'
 import { buildMcpLoginHint, findMcpLoginFailures, isJunosMcpServer, junosTypedLines, readJunosDeviceLogin } from '../mcp/loginHints'
 import { checkPresetFolder, describePresetServer, describeRuntimeCheck, explainMcpStartError, findMcpPreset, findSamePresetServer, FolderCheck, MCP_PRESETS, McpPreset, mcpPresetCommand, mcpServerFromPreset, presetAlreadyAdded, presetDataFile, presetErrorNote, presetRuntime, presetTryAsking, resolvePresetFolder } from '../mcp/presets'
-import { findProgramVersion, forgetLoginPath } from '../mcp/transports'
+import { bundledUvDir, pathHasProgram } from '../mcp/bundledUv'
+import { findProgramVersion, forgetLoginPath, resolveLoginPath } from '../mcp/transports'
 import { systemCaBundle } from '../mcp/caBundle'
 import { McpServerConfig, McpTool, RemovedMcpServer } from '../mcp/types'
 import { ConversationMeta, ConversationSnapshot, ConversationStore, deferredSwitchAction, deviceConversationKey, GENERAL_DEVICE_KEY, mergeConversationMessages, messageIds } from '../utils/conversationStore'
@@ -4859,6 +4860,8 @@ export class ChatTabComponent extends BaseTabComponent {
     mcpPresetFolderCheck: FolderCheck = { error: '', warning: '', folder: '' }
     /** The picked preset's `node --version` or `uvx --version` on the login PATH: undefined while it's checked, null when there's none. */
     mcpRuntimeVersion: string | null | undefined = undefined
+    /** The uvx found is the app's own: the login shell's PATH has none. */
+    mcpRuntimeBuiltIn = false
     /** Counts runtime checks, so a slow one for an earlier pick doesn't land on the current one. */
     private mcpRuntimeCheckId = 0
     /** A runtime check found nothing: the next one reads the login PATH again (the user may have installed it). */
@@ -4878,7 +4881,7 @@ export class ChatTabComponent extends BaseTabComponent {
         if (!preset || this.mcpRuntimeVersion === undefined) {
             return null
         }
-        return describeRuntimeCheck(preset, this.mcpRuntimeVersion)
+        return describeRuntimeCheck(preset, this.mcpRuntimeVersion, this.mcpRuntimeBuiltIn)
     }
 
     /** "Node.js" or "uv", for "Checking for …". */
@@ -5018,9 +5021,11 @@ export class ChatTabComponent extends BaseTabComponent {
             if (this.mcpRuntimeMissing) {
                 forgetLoginPath()
             }
-            void findProgramVersion(presetRuntime(preset).program).then(version => {
+            const program = presetRuntime(preset).program
+            void Promise.all([findProgramVersion(program), resolveLoginPath()]).then(([version, loginPath]) => {
                 this.mcpRuntimeMissing = version === null
                 if (checkId === this.mcpRuntimeCheckId) {
+                    this.mcpRuntimeBuiltIn = program === 'uvx' && version !== null && !!bundledUvDir() && !pathHasProgram(loginPath, 'uvx')
                     this.mcpRuntimeVersion = version
                 }
             })
