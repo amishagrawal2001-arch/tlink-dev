@@ -2543,6 +2543,27 @@ svg[width='14'] { width: 14px; height: 14px; flex-shrink: 0; }
     }
 }
 
+.jump-to-latest {
+    position: sticky;
+    bottom: 4px;
+    align-self: center;
+    z-index: 2;
+    flex: 0 0 auto;
+    padding: 5px 14px;
+    border: 1px solid var(--chat-border);
+    border-radius: 999px;
+    background: var(--chat-panel-bg);
+    color: var(--chat-fg);
+    font-size: 12px;
+    font-weight: 600;
+    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.18);
+    cursor: pointer;
+
+    &:hover {
+        color: var(--chat-accent);
+    }
+}
+
 .chat-messages {
     flex: 1 1 auto;
     overflow-y: auto;

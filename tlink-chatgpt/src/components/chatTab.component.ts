@@ -15,14 +15,14 @@
 // acknowledge pre-existing lint debt across this 6200-line file. They
 // are scoped to this file only; other plugins are unaffected. Fixing
 // the ~140 individual sites belongs in a separate cleanup pass.
-import { Component, ElementRef, HostBinding, HostListener, Injector, ViewChild } from '@angular/core'
+import { AfterViewInit, Component, ElementRef, HostBinding, HostListener, Injector, NgZone, ViewChild } from '@angular/core'
 import { DomSanitizer, SafeHtml } from '@angular/platform-browser'
 import { existsSync, mkdirSync, promises as fs, readFileSync, statSync } from 'fs'
 import * as os from 'os'
 import * as path from 'path'
 import { AppService, BaseTabComponent, isEncryptedSecret, NotificationsService, openSecret, PartialProfile, PlatformService, Profile, ProfilesService, readableSecret, SplitTabComponent } from 'tlink-core'
 import { isSafeChatLinkHref, renderChatMarkdown } from '../utils/markdown.utils'
-import { blockedCommandHint, canAutoRunCommand, checkCommandSafety as checkCommandSafetyForPrefixes, cleanModelCommand, CommandSafetyVerdict, intersectAllowlists, matchesAllowedPrefix, RISK_ORDER } from '../utils/commandSafety'
+import { blockedCommandHint, canAutoRunCommand, checkCommandSafety as checkCommandSafetyForPrefixes, cleanModelCommand, CommandSafetyVerdict, intersectAllowlists, matchesAllowedPrefix, RISK_ORDER, splitCodeSpanCommands } from '../utils/commandSafety'
 import { parseWholeReplyToolCall, trailingTextToolCall, writtenToolCallNames } from '../utils/inlineToolCall'
 import { interpretRawCompletion } from '../utils/rawCompletion'
 import { adaptCommandWithFilters, currentPromptLine, FULL_SCREEN_NOT_SENT, isShellPrompt, showsFullScreenProgram } from '../utils/terminalMode'
@@ -1097,7 +1097,7 @@ function hasGitFolder (folder: string): boolean {
     templateUrl: './chatTab.component.pug',
     styleUrls: ['./chatTab.component.scss'],
 })
-export class ChatTabComponent extends BaseTabComponent {
+export class ChatTabComponent extends BaseTabComponent implements AfterViewInit {
     @HostBinding('class.chat-tab-host') hostClass = true
     @HostBinding('style.--chat-bg') chatBg = 'var(--body-bg)'
     @HostBinding('style.--chat-fg') chatFg = 'var(--theme-fg)'
@@ -1117,6 +1117,14 @@ export class ChatTabComponent extends BaseTabComponent {
     @HostBinding('style.--chat-error-fg') chatErrorFg = 'var(--theme-danger)'
 
     @ViewChild('messagesContainer') messagesRef?: ElementRef<HTMLElement>
+    /** Shown when the user has scrolled up, away from the newest messages. */
+    showJumpToLatest = false
+    /** Keep the newest message in view; false while the user reads further up. */
+    private followLatest = true
+    /** Where the user left the list, to put it back when the tab shows again. */
+    private messagesScrollTop = 0
+    private messagesResize?: ResizeObserver
+    private readonly zone: NgZone
     @ViewChild('draftInput') draftInputRef?: ElementRef<HTMLTextAreaElement>
     @ViewChild('activitySearch') activitySearchRef?: ElementRef<HTMLInputElement>
     @ViewChild('terminalSelect') terminalSelectRef?: ElementRef<HTMLSelectElement>
@@ -1357,8 +1365,52 @@ export class ChatTabComponent extends BaseTabComponent {
         injector: Injector,
     ) {
         super(injector)
+        this.zone = injector.get(NgZone)
         this.setTitle('AI Chat')
         this.icon = null
+    }
+
+    ngAfterViewInit (): void {
+        const element = this.messagesRef?.nativeElement
+        if (!element) {
+            return
+        }
+        this.zone.runOutsideAngular(() => {
+            element.addEventListener('scroll', () => this.onMessagesScroll(element), { passive: true })
+            // A chat restored at startup loads while its tab is hidden, where
+            // scrolling does nothing, and a hidden list forgets its place:
+            // when it gets a size again, go to the newest message (or back
+            // to where the user was reading).
+            this.messagesResize = new ResizeObserver(() => {
+                if (element.clientHeight > 0) {
+                    element.scrollTop = this.followLatest ? element.scrollHeight : this.messagesScrollTop
+                }
+            })
+            this.messagesResize.observe(element)
+        })
+    }
+
+    /** "Jump to latest": back to the newest message, and stay there. */
+    jumpToLatest (): void {
+        this.followLatest = true
+        this.showJumpToLatest = false
+        const element = this.messagesRef?.nativeElement
+        element?.scrollTo({ top: element.scrollHeight, behavior: 'smooth' })
+    }
+
+    private onMessagesScroll (element: HTMLElement): void {
+        if (!element.clientHeight) {
+            return
+        }
+        const fromBottom = element.scrollHeight - element.scrollTop - element.clientHeight
+        this.followLatest = fromBottom < 80
+        this.messagesScrollTop = element.scrollTop
+        const show = fromBottom > element.clientHeight / 2
+        if (show !== this.showJumpToLatest) {
+            this.zone.run(() => {
+                this.showJumpToLatest = show
+            })
+        }
     }
 
     /**
@@ -1513,13 +1565,10 @@ export class ChatTabComponent extends BaseTabComponent {
         // terminal as-is, letting the shell handle each line.
         const trimmed = cleanModelCommand(code.replace(/\s+$/, ''))
         // Every line is checked; a multi-line block comes back as 'medium'
-        // so runSuggestedCommand always confirms it.
+        // and a flagged one as not safe, so runSuggestedCommand confirms
+        // both (a flagged one with "Run anyway").
         const safety = this.checkCommandSafety(trimmed)
-        if (!safety.safe) {
-            this.notifications.error(`Blocked: ${safety.reason || 'did not pass safety check'}`)
-            return
-        }
-        await this.runSuggestedCommand(trimmed, true, 'Code block', safety.risk, safety.reason)
+        await this.runSuggestedCommand(trimmed, safety.safe, 'Code block', safety.risk, safety.reason)
     }
 
     ngOnDestroy (): void {
@@ -1529,6 +1578,7 @@ export class ChatTabComponent extends BaseTabComponent {
         this.cancelActiveRequest()
         this.terminalOutputSubscription?.unsubscribe()
         this.terminalOutputSubscription = undefined
+        this.messagesResize?.disconnect()
         const pendingSaves: [number | undefined, () => void][] = [
             [this.chatHistoryPersistTimeout, () => this.persistChatHistory()],
             [this.quickQuestionPersistTimeout, () => this.persistQuickQuestions()],
@@ -6995,7 +7045,8 @@ export class ChatTabComponent extends BaseTabComponent {
         }
         const seen = new Set<string>()
         const cards: SuggestedCommand[] = []
-        for (const line of extractSuggestedCommandLines(content, value => this.looksLikeCommand(value))) {
+        const lines = extractSuggestedCommandLines(content, value => this.looksLikeCommand(value))
+        for (const line of lines.flatMap(item => this.commandsInSuggestedLine(item))) {
             const command = cleanModelCommand(this.stripInlineDescription(this.stripWrappingQuotes(line)))
             if (!command || seen.has(command)) {
                 continue
@@ -7011,6 +7062,20 @@ export class ChatTabComponent extends BaseTabComponent {
             })
         }
         return cards
+    }
+
+    /**
+     * The commands in one suggested line: one, or each code span of a line
+     * like "`a` and `b`, each run twice". Spans that aren't commands (an
+     * interface name) are dropped unless none of them look like one.
+     */
+    private commandsInSuggestedLine (line: string): string[] {
+        const parts = splitCodeSpanCommands(line)
+        if (parts.length < 2) {
+            return parts
+        }
+        const commands = parts.filter(part => this.looksLikeCommand(part))
+        return commands.length ? commands : parts
     }
 
     /**
@@ -9777,12 +9842,19 @@ export class ChatTabComponent extends BaseTabComponent {
         }, 0)
     }
 
-    getRunBlockReason (suggestion: SuggestedCommand): string {
+    /** The line under a card: why it was flagged, and what Run does with it. */
+    getSuggestionNote (suggestion: SuggestedCommand): string {
+        if (suggestion.safe) {
+            return suggestion.reason ?? ''
+        }
+        const reason = (suggestion.reason || 'Did not pass the safety check').replace(/\.$/, '')
+        return `${reason}. Left out of Run all; Run anyway asks you first.`
+    }
+
+    /** Why Run is off for a card (a failed safety check isn't one: it asks first). */
+    getRunBlockReason (_suggestion: SuggestedCommand): string {
         if (!this.networkForm.allowCommandRun) {
             return '"Allow command run" is off - enable it in the Network Context card.'
-        }
-        if (!suggestion.safe) {
-            return suggestion.reason ? `Blocked by safety check: ${suggestion.reason}` : 'Blocked by safety check.'
         }
         if (!this.terminalTargets.length) {
             return 'No terminal selected - open or pick a terminal tab from the header.'
@@ -9802,16 +9874,12 @@ export class ChatTabComponent extends BaseTabComponent {
         // now logs AND surfaces a toast so the failure mode is visible.
         console.log('[chat-tab] runSuggestedCommand', { command, safe, risk, allowCommandRun: this.networkForm.allowCommandRun, dryRun: this.networkForm.dryRunCommandMode, targets: this.terminalTargets.length })
 
-        if (!safe) {
-            this.notifications.error('Blocked: command did not pass safety checks.')
-            return false
-        }
         if (!this.networkForm.allowCommandRun) {
             this.notifications.error('Blocked: "Allow command run" is off in settings (Network Context card).')
             return false
         }
         const prepared = this.adaptToTerminalPrompt(this.applyPaginationBypass(this.stripInlineDescription(this.stripWrappingQuotes(command))))
-        const label = source ? `${source} - ${prepared}` : `Run: ${prepared}`
+        const label = source ? `${source} - ${prepared}` : `${safe ? 'Run' : 'Run anyway'}: ${prepared}`
 
         if (this.networkForm.dryRunCommandMode) {
             this.platform.setClipboard({ text: prepared })
@@ -9830,28 +9898,13 @@ export class ChatTabComponent extends BaseTabComponent {
             return false
         }
         // Skip the confirm dialog only when the user has explicitly
-        // opted out AND the command is low-risk. Anything else — e.g. a
-        // multi-line block — always prompts.
-        const needsConfirm = this.networkForm.requireConfirmation || risk !== 'low'
-        if (needsConfirm) {
-            const response = await this.platform.showMessageBox({
-                type: 'warning',
-                message: 'Run command in selected terminal?',
-                detail: [
-                    `Terminal: ${this.describeTerminalTab(terminal)}`,
-                    `Risk: ${risk.toUpperCase()}`,
-                    reason ? `Safety note: ${reason}` : 'Safety note: Command passed allowlist checks.',
-                    '',
-                    prepared,
-                ].join('\n'),
-                buttons: ['Cancel', 'Run once'],
-                defaultId: 0,
-                cancelId: 0,
-            })
-            if (response.response !== 1) {
-                this.notifications.notice('Run cancelled.')
-                return false
-            }
+        // opted out AND the command is low-risk and passed the safety
+        // check. Anything else — a multi-line block, a flagged command —
+        // always prompts.
+        const needsConfirm = !safe || this.networkForm.requireConfirmation || risk !== 'low'
+        if (needsConfirm && !await this.confirmRun(terminal, prepared, safe, risk, reason)) {
+            this.notifications.notice('Run cancelled.')
+            return false
         }
         if (!await this.confirmTypingInto(terminal, prepared)) {
             this.notifications.notice('Not sent: the terminal is showing a full-screen program.')
@@ -9868,6 +9921,41 @@ export class ChatTabComponent extends BaseTabComponent {
             this.notifications.error(`Failed to send command: ${String((err)?.message || err)}`)
             return false
         }
+    }
+
+    /**
+     * Ask before typing a command. One that failed the safety check gets
+     * its own wording and a "Run anyway" button: the user may run it, but
+     * only on purpose, one command at a time (Run all and the agent never do).
+     */
+    private async confirmRun (
+        terminal: BaseTerminalTabComponent<any>,
+        prepared: string,
+        safe: boolean,
+        risk: 'low' | 'medium' | 'high',
+        reason?: string,
+    ): Promise<boolean> {
+        const detail = safe
+            ? [reason ? `Safety note: ${reason}` : 'Safety note: Command passed allowlist checks.']
+            : [
+                `Flagged: ${reason || 'did not pass the safety check'}`,
+                'It will be typed into the terminal exactly as shown below. Check it before you run it.',
+            ]
+        const response = await this.platform.showMessageBox({
+            type: 'warning',
+            message: safe ? 'Run command in selected terminal?' : 'Run a command that did not pass the safety check?',
+            detail: [
+                `Terminal: ${this.describeTerminalTab(terminal)}`,
+                `Risk: ${risk.toUpperCase()}`,
+                ...detail,
+                '',
+                prepared,
+            ].join('\n'),
+            buttons: ['Cancel', safe ? 'Run once' : 'Run anyway'],
+            defaultId: 0,
+            cancelId: 0,
+        })
+        return response.response === 1
     }
 
     private applyPaginationBypass (command: string, variant = this.networkForm.variant): string {
@@ -9907,11 +9995,15 @@ export class ChatTabComponent extends BaseTabComponent {
     }
 
     private scrollToBottom (): void {
-        setTimeout(() => {
+        this.followLatest = true
+        const scroll = () => {
             const element = this.messagesRef?.nativeElement
-            if (element) {
+            if (element && this.followLatest) {
                 element.scrollTop = element.scrollHeight
             }
-        })
+        }
+        setTimeout(scroll)
+        // Long replies (code blocks, tables) finish laying out a moment later.
+        setTimeout(scroll, 250)
     }
 }

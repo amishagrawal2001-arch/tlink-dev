@@ -673,6 +673,27 @@ export function cleanModelCommand (command: string): string {
         .trim()
 }
 
+// Two or more code spans joined by a comma, "and", "or", "then"…:
+// "`show lacp statistics interfaces ae1` and `show interfaces et-0/0/0`".
+const CODE_SPAN_LIST = /^`[^`]+`(?:\s*(?:,\s*(?:and|or|then)?|;|\/|\+|&|and|or|then|plus)\s*`[^`]+`)+/i
+// What may follow the list: nothing, a description separator, or prose.
+const AFTER_CODE_SPAN_LIST = /^(?:\s*$|\s*[:—–(,;]|\.(?:\s|$)|\s+-\s|\s+[A-Za-z])/
+
+/**
+ * Split a suggested line that lists several commands, each in its own code
+ * span ("`a` and `b`, each run twice"), into those commands. Any other line
+ * comes back as it is, in a list of one. Without this the whole sentence was
+ * one card, blocked as command substitution for its backticks.
+ */
+export function splitCodeSpanCommands (line: string): string[] {
+    const trimmed = line.trim()
+    const list = CODE_SPAN_LIST.exec(trimmed)
+    if (!list || !AFTER_CODE_SPAN_LIST.test(trimmed.slice(list[0].length))) {
+        return [line]
+    }
+    return [...list[0].matchAll(/`([^`]+)`/g)].map(span => span[1].trim()).filter(Boolean)
+}
+
 export interface AutoRunSettings {
     autoRunSafeCommands: boolean
     allowCommandRun: boolean

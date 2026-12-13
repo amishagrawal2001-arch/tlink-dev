@@ -1,4 +1,4 @@
-import { blockedCommandHint, canAutoRunCommand, checkCommandSafety, cleanModelCommand, intersectAllowlists, matchesAllowedPrefix, quotedAlternation, withoutFilterOptions } from '../src/utils/commandSafety'
+import { blockedCommandHint, canAutoRunCommand, checkCommandSafety, cleanModelCommand, intersectAllowlists, matchesAllowedPrefix, quotedAlternation, splitCodeSpanCommands, withoutFilterOptions } from '../src/utils/commandSafety'
 
 // Mirrors the component's default allowlists (chatTab.component.ts SAFE_COMMAND_PREFIXES).
 const JUNOS = ['show', 'monitor', 'request support information', 'ping', 'traceroute']
@@ -308,6 +308,41 @@ const expectRisk = (command: string, prefixes: string[], risk: 'medium' | 'high'
         expect(verdict.reason).toMatch(reason)
     }
 }
+
+describe('splitCodeSpanCommands — several commands in one suggested line', () => {
+    const LACP = "cli -c 'show lacp statistics interfaces ae1 | no-more'"
+    const ET = "cli -c 'show interfaces et-0/0/0 extensive | match \"Unicast|Multicast|Last flapped\" | no-more'"
+
+    it('splits the card from the report into its two commands, each low risk', () => {
+        const line = `\`${LACP}\` and \`${ET}\`, each run twice about 30 seconds apart`
+        expect(checkCommandSafety(line, [...EVO, 'cli -c']).safe).toBe(false)
+        const parts = splitCodeSpanCommands(line)
+        expect(parts).toEqual([LACP, ET])
+        for (const part of parts) {
+            expect(checkCommandSafety(cleanModelCommand(part), [...EVO, 'cli -c'])).toEqual(expect.objectContaining({ safe: true, risk: 'low' }))
+        }
+    })
+
+    it.each([
+        ['`show lacp interfaces`, `show lacp statistics interfaces`', ['show lacp interfaces', 'show lacp statistics interfaces']],
+        ['`show version` or `show chassis hardware`', ['show version', 'show chassis hardware']],
+        ['`show log messages`, then `show log chassisd`: compare the times', ['show log messages', 'show log chassisd']],
+        ['`a`, and `b` and `c`.', ['a', 'b', 'c']],
+        ['`show route` / `show arp`', ['show route', 'show arp']],
+    ])('%s', (line, expected) => {
+        expect(splitCodeSpanCommands(line)).toEqual(expected)
+    })
+
+    it.each([
+        'show version',
+        '`show version`, to see the release',
+        '`show interfaces terse` and check `ae1`',
+        '`show version` and `show chassis hardware` | grep x',
+        'ls `id` and `whoami`',
+    ])('leaves %s as one line', line => {
+        expect(splitCodeSpanCommands(line)).toEqual([line])
+    })
+})
 
 describe('audit C1a — `cli -c` is unwrapped only when the quoted text is passed through as is', () => {
     it.each([
