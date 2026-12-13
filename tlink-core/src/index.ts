@@ -144,11 +144,13 @@ const PROVIDERS = [
 
 // License server used until the user saves one in Settings › License.
 // TLINK_LICENSE_SERVER_URL overrides it; dev builds (TLINK_DEV) default to a
-// locally running tyllink-be, release builds to the legacy license server.
+// locally running tyllink-be, release builds to the production Tyllink API
+// (the "/dev" stage name is historical: this gateway is production).
+const PRODUCTION_LICENSE_SERVER_URL = 'https://b8yf8qingg.execute-api.us-west-1.amazonaws.com/dev/api/v1'
 const LICENSE_SERVER_URL_OVERRIDE = process.env.TLINK_LICENSE_SERVER_URL?.trim()
 const DEFAULT_LICENSE_SERVER_URL = LICENSE_SERVER_URL_OVERRIDE
     ? LICENSE_SERVER_URL_OVERRIDE
-    : process.env.TLINK_DEV ? 'http://127.0.0.1:8000/api/v1' : 'http://localhost:4000'
+    : process.env.TLINK_DEV ? 'http://127.0.0.1:8000/api/v1' : PRODUCTION_LICENSE_SERVER_URL
 
 /** @hidden */
 @NgModule({
