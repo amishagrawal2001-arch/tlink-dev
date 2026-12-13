@@ -230,6 +230,20 @@ export function announcesNextStep (text: string): boolean {
     return NEXT_STEP.test(sentences[sentences.length - 1] ?? '')
 }
 
+// "Should I run steps 1–3?", "Want me to run these?", "Shall I proceed?".
+const ASKS_TO_RUN = /\b(?:(?:should|shall|can|may) I|(?:do you )?want me to|would you like me to|ok(?:ay)? to)\b[^?]*\b(?:run|execute|check|go ahead|proceed|try)\b[^?]*\?\s*$/i
+
+/**
+ * True when a reply ends by asking permission to run commands. With
+ * auto-run on that question is unneeded: Opus asked "Should I run steps
+ * 1–3?" about read-only commands on a real switch.
+ */
+export function asksToRunCommands (text: string): boolean {
+    const lastLine = text.trim().split(/\n/).pop() ?? ''
+    const sentences = lastLine.split(/(?<=[.!?])\s+/).filter(Boolean)
+    return ASKS_TO_RUN.test(sentences[sentences.length - 1] ?? '')
+}
+
 // Agent tools that run a command on a device.
 const DEVICE_COMMAND_TOOLS = new Set(['run_terminal_command', 'run_on_terminals'])
 

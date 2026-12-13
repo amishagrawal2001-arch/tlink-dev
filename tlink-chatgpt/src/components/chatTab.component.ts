@@ -115,6 +115,7 @@ import {
     AgentTrailHint,
     AgentTrailStep,
     announcesNextStep,
+    asksToRunCommands,
     countDeviceRead,
     describeAgentToolCall,
     describeRunOutcome,
@@ -142,6 +143,7 @@ const AGENT_ANSWER_NUDGE = 'You ended your turn without a reply. Using the tool 
 // Before the last round of a run that used tools: its tool calls could never
 // be answered, so ask for what was found instead of "Checking that next."
 const TOOL_CHOICE_NONE_PROVIDERS: string[] = ['openai', 'groq', 'ollama']
+const AGENT_RUN_LISTED_NUDGE = 'Auto-run is on: allowlisted read-only commands run without asking the user, and the app asks the user about any other command itself. Run the commands you listed now with the tools, then give your answer.'
 const AGENT_NEXT_STEP_NUDGE = 'You said what you would run next but made no tool call, so nothing ran. Make the call now, or give your final answer.'
 const AGENT_TEXT_TOOL_CALL_NUDGE = 'Tools run only when you call them through the tool-calling interface; the tool call you wrote as text was not run. Make the call now, or give your final answer.'
 const AGENT_LAST_ROUND_NUDGE = 'This is your last step: no more tools can run. Using the tool results above, give your findings so far and say what you would check next.'
@@ -4290,10 +4292,11 @@ export class ChatTabComponent extends BaseTabComponent {
         // once for the answer it left out.
         let toolsRan = false
         let askedForAnswer = false
-        // A tool call written as text after prose, or a next step only
-        // announced: asked once to make it properly.
+        // A tool call written as text after prose, a next step only
+        // announced, or permission asked for commands that auto-run: asked
+        // once each to make the call.
         let askedForRealCall = false
-        let askedForNextStep = false
+        const askedToContinue = { nextStep: false, runListed: false }
         const limitNote = `Stopped at the ${maxRounds}-round limit. Raise **Max rounds** in Settings → Agent mode to let it check further.`
 
         for (let round = 1; round <= maxRounds; round++) {
@@ -4410,10 +4413,10 @@ export class ChatTabComponent extends BaseTabComponent {
                     const note = 'The model ended without a final answer; what the tools returned is in the steps above.'
                     return latestAssistantText.length ? `${latestAssistantText}\n\n_${note}_` : note
                 }
-                if (!askedForNextStep && !lastRound && round < maxRounds && announcesNextStep(assistantText)) {
-                    askedForNextStep = true
+                const nudge = !lastRound && round < maxRounds ? this.continueNudge(assistantText, askedToContinue) : undefined
+                if (nudge) {
                     messages.push(reply.assistantMessage(assistantText, []))
-                    wire.appendUserText(messages, AGENT_NEXT_STEP_NUDGE)
+                    wire.appendUserText(messages, nudge)
                     continue
                 }
                 if (latestAssistantText.length) {
@@ -4466,6 +4469,19 @@ export class ChatTabComponent extends BaseTabComponent {
         }
 
         return latestAssistantText.length ? `${latestAssistantText}\n\n_${limitNote}_` : limitNote
+    }
+
+    /** What to tell a model whose reply stops short of running what it named (once each), or undefined. */
+    private continueNudge (text: string, asked: { nextStep: boolean, runListed: boolean }): string | undefined {
+        if (!asked.runListed && this.agentAutoRunsSafeCommands() && asksToRunCommands(text)) {
+            asked.runListed = true
+            return AGENT_RUN_LISTED_NUDGE
+        }
+        if (!asked.nextStep && announcesNextStep(text)) {
+            asked.nextStep = true
+            return AGENT_NEXT_STEP_NUDGE
+        }
+        return undefined
     }
 
     /** Runs one round's tool calls in order, listing each in the trail. */
@@ -6888,6 +6904,17 @@ export class ChatTabComponent extends BaseTabComponent {
             variantLabel: this.getVariantLabel(this.networkForm.variant),
             safePrefixes: this.getAllowlistForVariant(this.networkForm.variant).join(', '),
             inAgentMode: this.agentForm.enabled && this.agentModeSupported,
+            autoRun: this.agentAutoRunsSafeCommands(),
+        })
+    }
+
+    /** Allowlisted (low-risk) agent commands run without a dialog. */
+    private agentAutoRunsSafeCommands (): boolean {
+        return canAutoRunCommand({
+            autoRunSafeCommands: this.agentForm.autoRunSafeCommands,
+            allowCommandRun: this.networkForm.allowCommandRun,
+            dryRunCommandMode: this.networkForm.dryRunCommandMode,
+            risk: 'low',
         })
     }
 

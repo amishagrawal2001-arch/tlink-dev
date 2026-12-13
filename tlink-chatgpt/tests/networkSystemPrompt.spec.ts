@@ -64,8 +64,18 @@ describe('buildNetworkSystemPrompt', () => {
             expect(prompt).toMatch(/CALL run_terminal_command.*instead of asking the user/)
         })
 
-        it('explicitly allows asking only for destructive or autorun-disabled cases', () => {
-            expect(prompt).toContain('Only ask the user when the command would be destructive or when the user has disabled autorun')
+        // Opus, auto-run on: "Should I run steps 1–3?" about read-only commands.
+        it('with auto-run on, says allowlisted commands run without asking, so not to ask', () => {
+            const autoRun = base({ inAgentMode: true, autoRun: true })
+            expect(autoRun).toContain('Auto-run is on')
+            expect(autoRun).toContain('Do not ask permission to run read-only commands')
+            expect(autoRun).toContain('call the tool anyway: the app asks the user to approve it')
+        })
+
+        it('with auto-run off, says each call is approved by the user, so call rather than ask', () => {
+            expect(prompt).toContain('Each command you call is shown to the user to approve before it runs')
+            expect(prompt).not.toContain('Auto-run is on')
+            expect(base({ inAgentMode: false, autoRun: true })).not.toContain('Auto-run is on')
         })
 
         it('tells the model to say so plainly when a tool returns empty / errors', () => {

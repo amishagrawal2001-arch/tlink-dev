@@ -8,6 +8,15 @@ const SECTION_HEADER = /^(suggested commands|commands|next commands)(\s*\([^)]*\
  * scan, dropping every suggestion. Code-fence markers and lead-in lines
  * ending in ":" are never commands.
  */
+/**
+ * A sentence whose first word happens to be a command name: "Uptime and any
+ * reboot around Dec 11" matched the `uptime` prefix and became a card.
+ * Commands are typed in lower case; one quoted in code is judged by the code.
+ */
+function readsAsProse (item: string): boolean {
+    return !item.includes('`') && /^[A-Z][a-z]/.test(item)
+}
+
 export function extractSuggestedCommandLines (content: string, looksLikeCommand: (line: string) => boolean): string[] {
     const lines: string[] = []
     let inSection = false
@@ -33,7 +42,7 @@ export function extractSuggestedCommandLines (content: string, looksLikeCommand:
         if (!item || item.endsWith(':')) {
             continue
         }
-        if (inSection || looksLikeCommand(item)) {
+        if (inSection || !readsAsProse(item) && looksLikeCommand(item)) {
             lines.push(item)
             sectionHasItems = sectionHasItems || inSection
         }
