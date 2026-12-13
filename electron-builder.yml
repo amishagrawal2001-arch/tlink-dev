@@ -46,6 +46,7 @@ extraResources:
   # during Windows packaging) and dead weight on Linux are both avoided.
   - "!fish/mac/**"
   - "!gnmic/mac-*/**"
+  - "!uv/mac-*/**"
   - "!automator-workflows/**"
 - build/certs
 - from: app/node_modules
@@ -83,6 +84,10 @@ mac:
     to: extras/gnmic/mac-x64
   - from: extras/gnmic/mac-arm64
     to: extras/gnmic/mac-arm64
+  - from: extras/uv/mac-x64
+    to: extras/uv/mac-x64
+  - from: extras/uv/mac-arm64
+    to: extras/uv/mac-arm64
   - from: extras/automator-workflows
     to: extras/automator-workflows
   extendInfo:

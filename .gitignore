@@ -63,3 +63,6 @@ extras-ollama/
 # Not committed because they're 15-25MB per platform and reproducibly
 # downloadable + checksum-verified from the openconfig/gnmic releases.
 extras/gnmic/
+# uv / uvx for AI Chat's Python MCP servers — fetched per-platform in CI via
+# scripts/fetch-uv.mjs (pinned version, pinned SHA-256s).
+extras/uv/

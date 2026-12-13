@@ -136,6 +136,10 @@ async function signBundledExtras (appPath) {
         path.join(extrasPath, 'fish', 'mac', 'fish'),
         path.join(extrasPath, 'gnmic', 'mac-arm64', 'gnmic'),
         path.join(extrasPath, 'gnmic', 'mac-x64', 'gnmic'),
+        path.join(extrasPath, 'uv', 'mac-arm64', 'uv'),
+        path.join(extrasPath, 'uv', 'mac-arm64', 'uvx'),
+        path.join(extrasPath, 'uv', 'mac-x64', 'uv'),
+        path.join(extrasPath, 'uv', 'mac-x64', 'uvx'),
     ]
     for (const exe of executables) {
         if (fs.existsSync(exe)) {
