@@ -27,6 +27,24 @@ describe('commandFinished', () => {
     })
 })
 
+// A capture on a QFX printed two NOTE lines, then waited for frames that never
+// came; 2.5 s of quiet was taken as done and the next command typed into it.
+describe('commandFinished — a terminal that was at a prompt', () => {
+    const command = "cli -c 'monitor traffic interface et-0/0/0 matching \"ether proto 0x8809\" count 5 no-resolve'"
+    const capture = `${command}\r\nNOTE: only packets originating from and destined to the RE will be captured\r\nNOTE: use -T to see the VRF of the packet\r\n`
+
+    it('is not finished by quiet alone', () => {
+        expect(commandFinished({ output: capture, command, promptBefore: true, msSinceLastData: 20_000, msSinceStart: 22_000 }, WAIT)).toBe(false)
+        expect(commandFinished({ output: capture, command, msSinceLastData: 2500, msSinceStart: 4000 }, WAIT)).toBe(true)
+    })
+
+    it('finishes once the prompt is back, or at the max wait', () => {
+        const ended = `${capture}5 packets received by filter\r\n[vrf:none] root@qfx-01:~# `
+        expect(commandFinished({ output: ended, command, promptBefore: true, msSinceLastData: 450, msSinceStart: 9000 }, WAIT)).toBe(true)
+        expect(commandFinished({ output: capture, command, promptBefore: true, msSinceLastData: 28_000, msSinceStart: 30_000 }, WAIT)).toBe(true)
+    })
+})
+
 describe('commandFinished — the echoed command line', () => {
     const command = 'show route table inet.0 | no-more'
 
@@ -98,6 +116,16 @@ describe('buildBatchAnalysisPrompt', () => {
         expect(prompt).toContain('(still running when captured — output may be incomplete)')
         expect(prompt).toContain('(no output captured)')
         expect(prompt).not.toContain('show chassis alarms')
+    })
+
+    it('lists commands not sent to a busy terminal, with the reason', () => {
+        const busy = [
+            { command: "cli -c 'monitor traffic interface et-0/0/0 count 5'", output: 'NOTE: use -T to see the VRF of the packet', status: 'timeout' as const },
+            { command: "cli -c 'show lacp interfaces ae1 | no-more'", output: "Not sent: the terminal is still running cli -c 'monitor traffic interface et-0/0/0 count 5'", status: 'skipped' as const },
+        ]
+        const prompt = buildBatchAnalysisPrompt(busy, { maxCharsPerCommand: 8000, maxTotalChars: 16_000, device: 'qfx-01' })
+        expect(prompt).toMatch(/^I ran this command on qfx-01\./)
+        expect(prompt).toContain("Not run:\n- `cli -c 'show lacp interfaces ae1 | no-more'`: Not sent: the terminal is still running cli -c 'monitor traffic")
     })
 
     it('trims each command\'s output to share the total budget, keeping the tail', () => {

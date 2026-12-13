@@ -32,7 +32,7 @@ import { extractSuggestedCommandLines } from '../utils/suggestedCommands'
 import { agentOffCommandReply, isTypedCommand } from '../utils/typedCommand'
 import { appendCapped } from '../utils/outputCapture'
 import { costOf, formatUsd, rateFor } from '../utils/pricing'
-import { BAD_DEVICE_LABEL, detectDeviceInfo, detectDeviceOs, DeviceOs, terminalDeviceOs } from '../utils/deviceDetect'
+import { BAD_DEVICE_LABEL, detectDeviceInfo, detectDeviceOs, DeviceOs, isPromptLine, terminalDeviceOs } from '../utils/deviceDetect'
 import { stepPromptHistory } from '../utils/promptHistory'
 import { buildTerminalAskPrompt, extractLastCommand, readTerminalTail, TerminalAskKind } from '../utils/terminalAsk'
 import { McpServerStatus, McpService } from '../mcp/mcp.service'
@@ -1296,10 +1296,14 @@ export class ChatTabComponent extends BaseTabComponent {
     runAllTotal = 0
     private runAllStopRequested = false
     /** Output of the Run-all command currently executing. */
-    private runAllCapture: { output: string, lastDataAt: number, startedAt: number, command: string } | null = null
+    private runAllCapture: { output: string, lastDataAt: number, startedAt: number, command: string, promptBefore: boolean } | null = null
     private readonly deviceContextByTab = new WeakMap<BaseTerminalTabComponent<any>, { output: string, parsedSummary: string }>()
     /** Terminals the user said may be typed into while full-screen (tmux, screen). */
     private readonly fullScreenTypingAllowed = new WeakSet<BaseTerminalTabComponent<any>>()
+    // Commands the chat sent that were still running when it stopped waiting:
+    // until that terminal is back at a prompt, a new command would be typed
+    // into the old one as input.
+    private readonly commandsStillRunning = new WeakMap<BaseTerminalTabComponent<any>, string>()
     private autoDetectedDeviceLabel = false
     private autoDetectedOsVersion = false
     private terminalOutputReceivedAtLastReply = 0
@@ -5844,8 +5848,12 @@ export class ChatTabComponent extends BaseTabComponent {
 
     /** Send a command and collect what the terminal prints until it finishes. */
     private async captureCommandOutput (tab: BaseTerminalTabComponent<any>, command: string): Promise<{ output: string, status: AgentRunStatus }> {
+        const running = this.terminalBusyWith(tab)
+        if (running !== undefined) {
+            return { output: running, status: 'busy' }
+        }
         const startedAt = Date.now()
-        const capture = { output: '', lastDataAt: startedAt, startedAt, command }
+        const capture = { output: '', lastDataAt: startedAt, startedAt, command, promptBefore: this.atPrompt(tab) }
         const subscription = tab.output$.subscribe(data => {
             const cleaned = this.stripAnsi(data)
             if (cleaned) {
@@ -5863,20 +5871,42 @@ export class ChatTabComponent extends BaseTabComponent {
                 return { output: String((err as Error | undefined)?.message ?? err), status: 'failed' }
             }
             const status = await this.waitForCapture(capture)
+            if (status === 'timeout' || status === 'stopped') {
+                this.commandsStillRunning.set(tab, command)
+            }
             return { output: cleanCapturedOutput(capture.output, command), status }
         } finally {
             subscription.unsubscribe()
         }
     }
 
-    private async waitForCapture (capture: { output: string, lastDataAt: number, startedAt: number, command: string }): Promise<AgentRunStatus> {
+    /** The command the chat sent to `tab` that is still running there, if it isn't back at a prompt. */
+    private terminalBusyWith (tab: BaseTerminalTabComponent<any>): string | undefined {
+        const running = this.commandsStillRunning.get(tab)
+        if (running !== undefined && this.atPrompt(tab)) {
+            this.commandsStillRunning.delete(tab)
+            return undefined
+        }
+        return running
+    }
+
+    /** Whether the terminal's cursor is at a prompt, read from the screen when it's drawn. */
+    private atPrompt (tab: BaseTerminalTabComponent<any>): boolean {
+        const buffer = (tab as any).frontend?.xterm?.buffer?.active
+        if (buffer) {
+            return isPromptLine(buffer.getLine(buffer.baseY + buffer.cursorY)?.translateToString(true) ?? '')
+        }
+        return isPromptLine(this.terminalPromptLine(tab))
+    }
+
+    private async waitForCapture (capture: { output: string, lastDataAt: number, startedAt: number, command: string, promptBefore: boolean }): Promise<AgentRunStatus> {
         for (;;) {
             await this.delay(150)
             if (this.isAgentRunCancelled()) {
                 return 'stopped'
             }
             const now = Date.now()
-            const state = { output: capture.output, msSinceLastData: now - capture.lastDataAt, msSinceStart: now - capture.startedAt, command: capture.command }
+            const state = { output: capture.output, msSinceLastData: now - capture.lastDataAt, msSinceStart: now - capture.startedAt, command: capture.command, promptBefore: capture.promptBefore }
             if (commandFinished(state, RUN_ALL_WAIT)) {
                 return state.msSinceStart < RUN_ALL_WAIT.maxMs ? 'done' : 'timeout'
             }
@@ -7262,9 +7292,9 @@ export class ChatTabComponent extends BaseTabComponent {
         })
         try {
             for (const card of cards) {
-                if (this.runAllStopRequested || this.tabClosed) {
-                    card.status = 'skipped'
-                    results.push({ command: card.command, output: '', status: 'skipped' })
+                const skipped = this.runAllSkipReason(terminal)
+                if (skipped !== undefined) {
+                    this.skipRunAllCard(card, results, skipped)
                     continue
                 }
                 const command = prepare(card)
@@ -7277,7 +7307,7 @@ export class ChatTabComponent extends BaseTabComponent {
                 }
                 card.status = 'running'
                 const startedAt = Date.now()
-                this.runAllCapture = { output: '', lastDataAt: startedAt, startedAt, command }
+                this.runAllCapture = { output: '', lastDataAt: startedAt, startedAt, command, promptBefore: this.atPrompt(terminal) }
                 try {
                     terminal.sendInput(`${command}\r`)
                 } catch (err) {
@@ -7289,7 +7319,7 @@ export class ChatTabComponent extends BaseTabComponent {
                     continue
                 }
                 this.addActivity('command', `Run all: ${command}`, `Terminal: ${terminal.title || 'Terminal'}`)
-                const finished = await this.waitForRunAllCommand()
+                const finished = await this.waitForRunAllCommand(terminal)
                 const output = cleanCapturedOutput(this.runAllCapture.output, command)
                 this.runAllCapture = null
                 const status: BatchCommandStatus = finished ? 'done' : 'timeout'
@@ -7320,8 +7350,28 @@ export class ChatTabComponent extends BaseTabComponent {
         card.outputOpen = !card.outputOpen
     }
 
-    /** Wait for the current Run-all command's output to settle. False on timeout, Stop, or tab close. */
-    private async waitForRunAllCommand (): Promise<boolean> {
+    /** Why the next Run-all command isn't sent ('' once stopped), or undefined to send it. */
+    private runAllSkipReason (terminal: BaseTerminalTabComponent<any>): string | undefined {
+        if (this.runAllStopRequested || this.tabClosed) {
+            return ''
+        }
+        // An earlier command still running: this one would be its input.
+        const running = this.terminalBusyWith(terminal)
+        return running === undefined ? undefined : `Not sent: the terminal is still running ${running}`
+    }
+
+    private skipRunAllCard (card: SuggestedCommand, results: BatchCommandResult[], reason: string): void {
+        card.status = 'skipped'
+        card.output = reason || undefined
+        results.push({ command: card.command, output: reason, status: 'skipped' })
+    }
+
+    /**
+     * Wait for the current Run-all command's output to settle. False on
+     * timeout, Stop, or tab close; the command may then still be running.
+     */
+    private async waitForRunAllCommand (terminal: BaseTerminalTabComponent<any>): Promise<boolean> {
+        const command = this.runAllCapture?.command ?? ''
         while (!this.tabClosed && !this.runAllStopRequested) {
             await this.delay(150)
             const capture = this.runAllCapture
@@ -7329,11 +7379,15 @@ export class ChatTabComponent extends BaseTabComponent {
                 return false
             }
             const now = Date.now()
-            const state = { output: capture.output, msSinceLastData: now - capture.lastDataAt, msSinceStart: now - capture.startedAt, command: capture.command }
+            const state = { output: capture.output, msSinceLastData: now - capture.lastDataAt, msSinceStart: now - capture.startedAt, command: capture.command, promptBefore: capture.promptBefore }
             if (commandFinished(state, RUN_ALL_WAIT)) {
-                return state.msSinceStart < RUN_ALL_WAIT.maxMs
+                if (state.msSinceStart < RUN_ALL_WAIT.maxMs) {
+                    return true
+                }
+                break
             }
         }
+        this.commandsStillRunning.set(terminal, command)
         return false
     }
 

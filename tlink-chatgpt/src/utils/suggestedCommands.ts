@@ -1,14 +1,6 @@
 const SECTION_HEADER = /^(suggested commands|commands|next commands)(\s*\([^)]*\))?\s*:?$/i
 
 /**
- * Pick the lines of a reply that are suggested commands: the items under a
- * "Suggested commands:" header (plain, **bold** or ### heading), plus any
- * other line `looksLikeCommand` accepts. A blank line ends the section only
- * once it has items — a blank right after the header used to end the whole
- * scan, dropping every suggestion. Code-fence markers and lead-in lines
- * ending in ":" are never commands.
- */
-/**
  * A sentence whose first word happens to be a command name: "Uptime and any
  * reboot around Dec 11" matched the `uptime` prefix and became a card.
  * Commands are typed in lower case; one quoted in code is judged by the code.
@@ -17,6 +9,14 @@ function readsAsProse (item: string): boolean {
     return !item.includes('`') && /^[A-Z][a-z]/.test(item)
 }
 
+/**
+ * Pick the lines of a reply that are suggested commands: the items under a
+ * "Suggested commands:" header (plain, **bold** or ### heading), plus any
+ * other line `looksLikeCommand` accepts. A blank line ends the section only
+ * once it has items — a blank right after the header used to end the whole
+ * scan, dropping every suggestion. Code-fence markers and lead-in lines
+ * ending in ":" are never commands.
+ */
 export function extractSuggestedCommandLines (content: string, looksLikeCommand: (line: string) => boolean): string[] {
     const lines: string[] = []
     let inSection = false

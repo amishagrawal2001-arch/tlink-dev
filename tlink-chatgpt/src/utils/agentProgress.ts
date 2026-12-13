@@ -5,7 +5,7 @@
 
 export type AgentPlanStatus = 'pending' | 'in_progress' | 'done'
 export type AgentStepStatus = 'running' | 'done' | 'failed'
-export type AgentRunStatus = 'done' | 'rejected' | 'timeout' | 'failed' | 'stopped' | 'disconnected'
+export type AgentRunStatus = 'done' | 'rejected' | 'timeout' | 'failed' | 'stopped' | 'disconnected' | 'busy'
 
 // How devices refuse a command, at the start of a line: Junos ("syntax error,
 // expecting <command>.", "unknown command."), Cisco/Arista ("% Invalid input
@@ -356,7 +356,10 @@ export function describeRunOutcome (status: AgentRunStatus, output: string): str
         // Nothing interrupts the command: the terminal stays busy, and a next
         // command sent there would be typed into this one.
         case 'timeout':
-            return `still running after 30 s (${lines ? `partial: ${size}` : 'no output yet'}); that terminal is busy until it ends or the user interrupts it`
+            return `still running after 30 s (${lines ? `partial: ${size}` : 'no output yet'}); that terminal is busy until it ends or the user interrupts it (Ctrl+C). Next time, limit a command that doesn't end on its own: \`timeout 20 <command>\` at a shell prompt`
+        // `output` is the command still running there.
+        case 'busy':
+            return `not sent: that terminal is still running an earlier command (${clip(output, 100)}); ask the user to stop it (Ctrl+C) or wait for it to end`
         case 'failed':
             return 'could not send the command'
         case 'stopped':

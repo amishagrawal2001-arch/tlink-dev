@@ -214,7 +214,14 @@ describe('describeRunOutcome', () => {
         expect(describeRunOutcome('timeout', 'partial')).toMatch(/still running after 30 s \(partial: 1 line\)/)
         expect(describeRunOutcome('disconnected', '')).toBe('disconnected')
         expect(describeRunOutcome('stopped', '')).toBe('stopped waiting; the command may still be running there')
-        expect(describeRunOutcome('timeout', '')).toMatch(/terminal is busy until it ends or the user interrupts it$/)
+        expect(describeRunOutcome('timeout', '')).toMatch(/terminal is busy until it ends or the user interrupts it \(Ctrl\+C\)/)
+        expect(describeRunOutcome('timeout', '')).toContain('`timeout 20 <command>`')
+    })
+
+    it('says a command was not sent to a terminal still running an earlier one', () => {
+        const outcome = describeRunOutcome('busy', "cli -c 'monitor traffic interface et-0/0/0 count 5'")
+        expect(outcome).toMatch(/^not sent: that terminal is still running an earlier command \(cli -c 'monitor traffic/)
+        expect(outcome).toContain('Ctrl+C')
     })
 })
 
