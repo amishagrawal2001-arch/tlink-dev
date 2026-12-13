@@ -989,12 +989,19 @@
     .message.assistant.thinking(*ngIf='sending')
         .label Assistant
         .content Thinking...
+    //- Floats at the bottom of the list while the user reads further up.
+    button.jump-to-latest(
+        *ngIf='showJumpToLatest',
+        type='button',
+        (click)='jumpToLatest()',
+        title='Go to the newest message'
+    ) ↓ Jump to latest
 
 .chat-suggestions(*ngIf='suggestedCommands.length')
     .suggestions-header
         .suggestions-title
             span Suggested commands
-            span.hint Read-only commands only. Confirm before running.
+            span.hint Commands that fail the safety check are left out of Run all and ask again before running.
         .suggestions-actions
             //- Run all: runs every runnable card in order, then one analysis.
             ng-container(*ngIf='!runAllInProgress')
@@ -1036,15 +1043,17 @@
                 ) {{ suggestion.outputOpen ? 'Hide output' : 'Output' }}
                 button.btn.btn-outline-secondary.btn-sm(type='button', (click)='copyCommand(suggestion.command)') Copy
                 span.d-inline-block([ngbTooltip]='getRunBlockReason(suggestion)', [disableTooltip]='!getRunBlockReason(suggestion)')
-                    button.btn.btn-outline-primary.btn-sm(
+                    button.btn.btn-sm(
                         type='button',
+                        [class.btn-outline-primary]='suggestion.safe',
+                        [class.btn-outline-danger]='!suggestion.safe',
                         (click)='runSuggestedCommand(suggestion.command, suggestion.safe, undefined, suggestion.risk, suggestion.reason)',
                         [disabled]='!!getRunBlockReason(suggestion)'
-                    ) Run
+                    ) {{ suggestion.safe ? 'Run' : 'Run anyway' }}
             //- Second-row reason — only when the safety check actually
             //- has something to say beyond the default "allowlisted".
-            .suggestion-meta(*ngIf='suggestion.reason || !suggestion.safe')
-                span {{ suggestion.reason || 'Blocked by safety check' }}
+            .suggestion-meta(*ngIf='getSuggestionNote(suggestion)')
+                span {{ getSuggestionNote(suggestion) }}
             //- Run-block hint ("Allow command run is off", "No terminal
             //- selected", …) when the Run button is disabled.
             .suggestion-block(*ngIf='getRunBlockReason(suggestion)') {{ getRunBlockReason(suggestion) }}
