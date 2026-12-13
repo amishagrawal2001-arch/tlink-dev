@@ -72,6 +72,11 @@ describe('buildNetworkSystemPrompt', () => {
             expect(autoRun).toContain('call the tool anyway: the app asks the user to approve it')
         })
 
+        it('says to put a time limit on a command that does not end on its own', () => {
+            expect(prompt).toContain('give it a time limit: `timeout 20 <command>` at a shell prompt')
+            expect(base({ inAgentMode: false })).not.toContain('timeout 20')
+        })
+
         it('with auto-run off, says each call is approved by the user, so call rather than ask', () => {
             expect(prompt).toContain('Each command you call is shown to the user to approve before it runs')
             expect(prompt).not.toContain('Auto-run is on')

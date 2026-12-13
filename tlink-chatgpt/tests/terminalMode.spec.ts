@@ -111,6 +111,13 @@ describe('adaptCommandWithFilters', () => {
             .toEqual({ command: "cli -c 'show lldp neighbors | no-more' | grep ae1", wrapped: true })
     })
 
+    it('keeps a time limit outside cli -c, where the shell runs it', () => {
+        expect(adaptCommandWithFilters('timeout 20 monitor traffic interface et-0/0/0 count 5', 'root@r1:~#', { variant: 'evo' }))
+            .toEqual({ command: "timeout 20 cli -c 'monitor traffic interface et-0/0/0 count 5'", wrapped: true })
+        expect(adaptCommandWithFilters("timeout 20 cli -c 'monitor traffic interface et-0/0/0 count 5'", 'root@r1:~#', { variant: 'evo' }).command)
+            .toBe("timeout 20 cli -c 'monitor traffic interface et-0/0/0 count 5'")
+    })
+
     it('keeps everything inside when the tail is not a safe filter', () => {
         expect(adaptCommandWithFilters('show version | grep Junos | sh', 'root@r1:~#', { variant: 'evo', paginate }))
             .toEqual({ command: "cli -c 'show version | grep Junos | sh | no-more'", wrapped: true })

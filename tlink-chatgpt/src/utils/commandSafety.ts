@@ -509,7 +509,20 @@ function checkFileReads (stages: string[][]): CommandSafetyVerdict | null {
     return null
 }
 
+// `timeout 20 <command>`: a time limit, so a command that doesn't end on its
+// own (a packet capture waiting for frames that never come) can't hold the
+// terminal. Only a duration is allowed; the command is judged on its own.
+const TIME_LIMITED = /^timeout\s+(\d{1,4})([sm]?)\s+(\S.*)$/i
+const MAX_TIME_LIMIT_S = 300
+
 function checkLine (line: string, allowedPrefixes: string[]): CommandSafetyVerdict {
+    const limited = TIME_LIMITED.exec(line)
+    if (limited) {
+        const seconds = Number(limited[1]) * (limited[2].toLowerCase() === 'm' ? 60 : 1)
+        return seconds >= 1 && seconds <= MAX_TIME_LIMIT_S
+            ? checkLine(limited[3], allowedPrefixes)
+            : medium(`A time limit must be 1 to ${MAX_TIME_LIMIT_S} seconds`)
+    }
     // `cli -c '<junos command>'` from a Junos/evo shell: the wrapper passes
     // the quoted text through unchanged, so judge that text as a command.
     const cliWrapped = CLI_WRAPPED.exec(line)
@@ -629,12 +642,13 @@ function checkLine (line: string, allowedPrefixes: string[]): CommandSafetyVerdi
 const COPIED_PROMPT = /^(?:\[[^\]\r\n]+\]|[\w.@:~/-]+)?[>#$%]\s+/
 
 // A markdown code span at the start of a line, followed by nothing, by a
-// description separator ("`show interfaces terse`: up/down summary"), or by
+// description separator ("`show interfaces terse`: up/down summary",
+// "`show lacp statistics interfaces ae1`, to recheck the count"), or by
 // a prose explanation ("`show chassis hardware` to see which ports have
 // optics"). Prose means at least two words, the first all letters, and no
 // shell metacharacters or further code spans, so "`id` --foo" and
 // "`id` foo" stay as written and are blocked as substitution.
-const LEADING_CODE_SPAN = /^`([^`]+)`(?:\s*$|\s*[:—–(]|\s+-\s|\s+[A-Za-z]+\s+[^\s|&;$<>`\\][^|&;$<>`\\]*$)/
+const LEADING_CODE_SPAN = /^`([^`]+)`(?:\s*$|\s*[:—–(,]|\.(?:\s|$)|\s+-\s|\s+[A-Za-z]+\s+[^\s|&;$<>`\\][^|&;$<>`\\]*$)/
 
 /**
  * Tidy a command written by the model before it is checked and sent: take

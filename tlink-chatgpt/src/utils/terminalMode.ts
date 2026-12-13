@@ -162,6 +162,13 @@ export function junosQuotes (command: string): string {
  * pagination bypass to the Junos part.
  */
 export function adaptCommandWithFilters (command: string, promptLine: string, options: { variant: string, paginate?: (junos: string) => string }): { command: string, wrapped: boolean } {
+    // `timeout 20 monitor traffic …` at a Junos shell: the limit is the
+    // shell's, so it stays outside `cli -c`.
+    const limited = /^(timeout\s+\d+[sm]?)\s+(\S.*)$/i.exec(command.trim())
+    if (limited) {
+        const inner = adaptCommandWithFilters(limited[2], promptLine, options)
+        return { command: `${limited[1]} ${inner.command}`, wrapped: inner.wrapped }
+    }
     const { variant } = options
     const isJunos = variant === 'junos' || variant === 'evo'
     const paginate = (junos: string): string => (options.paginate ?? (text => text))(isJunos ? junosQuotes(junos) : junos)

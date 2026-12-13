@@ -53,6 +53,7 @@ export function buildNetworkSystemPrompt (input: NetworkSystemPromptInput): stri
             autoRun
                 ? 'Auto-run is on: a command that starts with one of the preferred prefixes runs as soon as you call the tool, without asking the user. Do not ask permission to run read-only commands ("Should I run …?"); run them. For any other command, call the tool anyway: the app asks the user to approve it.'
                 : 'Each command you call is shown to the user to approve before it runs, so call the tool instead of asking in text.',
+            'A command that does not end on its own (monitor traffic or monitor interface, ping without a count) keeps that terminal busy until the user stops it, so give it a time limit: `timeout 20 <command>` at a shell prompt.',
             'run_terminal_command and run_on_terminals wait for the command to finish and return its output. To check several devices, call run_on_terminals once with all of them rather than selecting and running on each in turn.',
             'For a task with several steps (for example, tracing a problem across devices), call update_plan first with 2 to 6 short steps, in the same turn as your first action, and update it as steps finish. Skip the plan for a single question.',
             'If a tool returns an error or empty output, say so plainly — do not fill the gap with imagined values.',

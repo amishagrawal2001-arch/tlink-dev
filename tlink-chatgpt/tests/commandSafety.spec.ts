@@ -196,7 +196,43 @@ describe('cleanModelCommand — copied prompts and dangling pipes', () => {
     })
 })
 
+describe('checkCommandSafety — a time limit', () => {
+    it('judges `timeout N <command>` by the command, so an allowed one can auto-run', () => {
+        expect(checkCommandSafety("timeout 20 cli -c 'monitor traffic interface et-0/0/0 matching \"ether proto 0x8809\" count 5 no-resolve'", EVO))
+            .toEqual({ safe: true, risk: 'low', reason: 'Allowlisted read-only command' })
+        expect(checkCommandSafety('timeout 2m ping -c 100 10.0.0.1', EVO).risk).toBe('low')
+    })
+
+    it('never makes a command safer than it is alone', () => {
+        expect(checkCommandSafety('timeout 20 rm -rf /var/log', EVO).safe).toBe(false)
+        expect(checkCommandSafety('timeout 20 show version; request system reboot', EVO).risk).toBe('high')
+        expect(checkCommandSafety('timeout 20 $(id)', EVO).risk).toBe('high')
+    })
+
+    it('takes only a duration of 1 to 300 seconds, no options', () => {
+        expect(checkCommandSafety('timeout 900 show version', EVO)).toMatchObject({ safe: false, reason: 'A time limit must be 1 to 300 seconds' })
+        expect(checkCommandSafety('timeout 0 show version', EVO).safe).toBe(false)
+        expect(checkCommandSafety('timeout --foreground 20 show version', EVO).safe).toBe(false)
+        expect(checkCommandSafety('timeout -s KILL 20 show version', EVO).safe).toBe(false)
+    })
+})
+
 describe('cleanModelCommand — markdown code spans with a description', () => {
+    // From an Opus reply: the cards were blocked as command substitution.
+    it.each([
+        ["`cli -c 'show interfaces et-0/0/0 extensive | match \"Unicast|Multicast|Last flapped\" | no-more'`, twice about 30 seconds apart", "cli -c 'show interfaces et-0/0/0 extensive | match \"Unicast|Multicast|Last flapped\" | no-more'"],
+        ["`cli -c 'show lacp statistics interfaces ae1 | no-more'`, to recheck the received count", "cli -c 'show lacp statistics interfaces ae1 | no-more'"],
+        ['`show chassis alarms`.', 'show chassis alarms'],
+        ['`show chassis alarms`. Then compare.', 'show chassis alarms'],
+    ])('unwraps a code span followed by a comma or full stop: %s', (input, expected) => {
+        expect(cleanModelCommand(input)).toBe(expected)
+        expect(checkCommandSafety(cleanModelCommand(input), [...EVO, 'cli -c']).safe).toBe(true)
+    })
+
+    it('keeps a span joined to more text as written', () => {
+        expect(cleanModelCommand('`id`.sh')).toBe('`id`.sh')
+    })
+
     it.each([
         // The four reported cards.
         ['`show interfaces terse`: up/down summary for all interfaces', 'show interfaces terse'],

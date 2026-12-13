@@ -8,6 +8,13 @@ export interface CommandCaptureState {
     msSinceStart: number
     /** The command line sent: its echo doesn't count as the command's output. */
     command?: string
+    /**
+     * The terminal was at a prompt when the command was sent, so the command
+     * has finished only when a prompt is back. Quiet alone isn't enough: a
+     * packet capture prints two header lines and then waits, and was taken
+     * as done, so the next command was typed into it.
+     */
+    promptBefore?: boolean
 }
 
 export interface CommandWaitOptions {
@@ -55,7 +62,7 @@ export function commandFinished (state: CommandCaptureState, options: CommandWai
     if (!output.trim()) {
         return false
     }
-    if (state.msSinceLastData >= options.idleMs) {
+    if (!state.promptBefore && state.msSinceLastData >= options.idleMs) {
         return true
     }
     return state.msSinceLastData >= options.promptSettleMs && isPromptLine(lastNonEmptyLine(output))
@@ -92,7 +99,7 @@ export function buildBatchAnalysisPrompt (results: BatchCommandResult[], options
     const budget = Math.max(200, Math.min(options.maxCharsPerCommand, Math.floor(options.maxTotalChars / Math.max(1, ran.length))))
     const where = options.device ? ` on ${options.device}` : ''
     const parts = [
-        `I ran these ${ran.length} commands${where}. Analyse the output together: summarise what is healthy, flag anything abnormal with the evidence, and suggest read-only next steps if needed.`,
+        `I ran ${ran.length === 1 ? 'this command' : `these ${ran.length} commands`}${where}. Analyse the output together: summarise what is healthy, flag anything abnormal with the evidence, and suggest read-only next steps if needed.`,
     ]
     ran.forEach((result, index) => {
         const note = result.status === 'timeout' ? ' (still running when captured — output may be incomplete)'
@@ -103,5 +110,10 @@ export function buildBatchAnalysisPrompt (results: BatchCommandResult[], options
         }
         parts.push(`### ${index + 1}. \`${result.command}\`${note}\n\`\`\`\n${body || '(no output captured)'}\n\`\`\``)
     })
+    // Skipped with a reason: not sent because the terminal was still busy.
+    const notSent = results.filter(r => r.status === 'skipped' && r.output.trim())
+    if (notSent.length) {
+        parts.push(['Not run:', ...notSent.map(r => `- \`${r.command}\`: ${r.output.trim()}`)].join('\n'))
+    }
     return parts.join('\n\n')
 }
