@@ -8,6 +8,7 @@ import {
     checkPresetFolder,
     describePresetServer,
     describeRuntimeCheck,
+    describeMcpRunProblem,
     explainMcpStartError,
     findGitRoot,
     findMcpPreset,
@@ -438,6 +439,15 @@ describe('MCP start errors in plain words', () => {
         for (const output of ['zsh:1: command not found: uvx', 'bash: uvx: command not found', '\'uvx\' is not recognized as an internal or external command,']) {
             expect(explainMcpStartError(ended(output))).toBe('uvx wasn\'t found: install uv from docs.astral.sh/uv (it includes uvx), then press Test connection.')
         }
+    })
+
+    it('in a chat answer: the reason in words and how to stop it, not "exited with code 127"', () => {
+        const detail = describeMcpRunProblem(ended('zsh:1: command not found: uvx'))
+        expect(detail).toBe('uvx wasn\'t found: install uv from docs.astral.sh/uv (it includes uvx), then ask again. Or turn the server off in Settings → MCP.')
+        expect(detail).not.toContain('Test connection')
+        // An unknown cause: the first line, and where the output is.
+        expect(describeMcpRunProblem('The server connection ended (exited with code 1).\nServer output:\nTraceback (most recent call last):'))
+            .toBe('The server connection ended (exited with code 1). Settings → MCP shows its output.')
     })
 
     it('names another missing program', () => {

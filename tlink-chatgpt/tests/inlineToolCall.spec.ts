@@ -1,4 +1,4 @@
-import { parseWholeReplyToolCall } from '../src/utils/inlineToolCall'
+import { parseWholeReplyToolCall, trailingTextToolCall, writtenToolCallNames } from '../src/utils/inlineToolCall'
 
 const TOOLS = new Set(['list_terminal_targets', 'select_terminal_target', 'get_terminal_output', 'run_terminal_command', 'open_connection', 'disconnect_connection', 'task_complete'])
 
@@ -64,5 +64,44 @@ describe('parseWholeReplyToolCall — Python-style literals', () => {
 
     it('still refuses a call inside prose', () => {
         expect(parseWholeReplyToolCall('I would run {"name": "mcp__web__fetch", "parameters": {"raw": False}}', tools)).toBeNull()
+    })
+})
+
+describe('trailingTextToolCall — a call written after prose (shown as prose, never run)', () => {
+    const CALL = '{"name": "run_terminal_command", "parameters": {"command": "show log messages | last 20"}}'
+
+    it('finds a call written after prose and keeps the prose', () => {
+        expect(trailingTextToolCall('Since the previous command was rejected, let\'s try another one.\n\n' + CALL, TOOLS))
+            .toEqual({ prose: 'Since the previous command was rejected, let\'s try another one.', name: 'run_terminal_command' })
+    })
+
+    it('finds a fenced call after prose', () => {
+        expect(trailingTextToolCall('Checking uptime next:\n```json\n' + CALL + '\n```\n', TOOLS))
+            .toEqual({ prose: 'Checking uptime next:', name: 'run_terminal_command' })
+    })
+
+    it('takes the whole object when the arguments hold braces of their own', () => {
+        const call = '{"name": "run_terminal_command", "parameters": {"command": "cli -c \\"show configuration | display json\\"", "extra": {"a": 1}}}'
+        expect(trailingTextToolCall('Next, the config. ' + call, TOOLS)).toEqual({ prose: 'Next, the config.', name: 'run_terminal_command' })
+    })
+
+    it('ignores JSON that is not a known tool call, or not at the end', () => {
+        expect(trailingTextToolCall('The API returned {"name": "ae1", "status": "down"}', TOOLS)).toBeNull()
+        expect(trailingTextToolCall(CALL + ' and that is what I would run.', TOOLS)).toBeNull()
+        expect(trailingTextToolCall('ae1 is down because LACP is not negotiated.', TOOLS)).toBeNull()
+    })
+})
+
+describe('writtenToolCallNames — calls written as text anywhere in a reply (never run)', () => {
+    it('finds each call in a plan written between sentences', () => {
+        const reply = 'First, alarms:\n\n```\n{"name": "run_terminal_command", "parameters": {"command":"show system alarms | no-more","note":""}}\n```\n\nThis lists active alarms.\n\nNext, the logs:\n\n```\n{"name": "run_terminal_command", "parameters": {"command":"show log messages | match \\"ERROR\\" | last 20"}}\n```\n\nThis shows recent errors.'
+        expect(writtenToolCallNames(reply, TOOLS)).toEqual(['run_terminal_command', 'run_terminal_command'])
+    })
+
+    it('ignores other JSON, braces inside strings, and unbalanced text', () => {
+        expect(writtenToolCallNames('ae1 {"name": "ae1", "mtu": 9192} and {"name": "rm", "parameters": {}}', TOOLS)).toEqual([])
+        expect(writtenToolCallNames('Description: "}{" then {"name": "list_terminal_targets", "parameters": {"x": "{"}}', TOOLS)).toEqual(['list_terminal_targets'])
+        expect(writtenToolCallNames('{"name": "run_terminal_command", "parameters": {', TOOLS)).toEqual([])
+        expect(writtenToolCallNames('no braces at all', TOOLS)).toEqual([])
     })
 })

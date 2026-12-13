@@ -91,6 +91,37 @@ export function describeMcpTool (serverName: string, tool: McpTool, note = ''): 
     return `[MCP server "${serverName}"${note ? `: ${note}` : ''}] ${text || tool.name}`.slice(0, 1024)
 }
 
+function headlineValue (value: unknown): string {
+    if (value === null || typeof value !== 'object') {
+        return String(value)
+    }
+    return Array.isArray(value) ? `[${value.length}]` : '{…}'
+}
+
+/**
+ * One line for a tool result in the steps list. Its first line, except for
+ * JSON, whose first line is a bare "{": the top-level fields instead
+ * ("timezone: America/Los_Angeles, datetime: …").
+ */
+export function mcpResultHeadline (output: string): string {
+    const text = output.trim()
+    if (/^[[{]/.test(text)) {
+        try {
+            const parsed: unknown = JSON.parse(text)
+            if (Array.isArray(parsed)) {
+                const first = parsed.length ? ` — ${mcpResultHeadline(JSON.stringify(parsed[0]))}` : ''
+                return `${parsed.length} item${parsed.length === 1 ? '' : 's'}${first}`
+            }
+            const fields = Object.entries(parsed as Record<string, unknown>).map(([key, value]) => `${key}: ${headlineValue(value)}`)
+            return fields.length ? fields.join(', ') : '{}'
+        } catch {
+            // Cut off or not JSON after all: the start, on one line.
+            return text.slice(0, 300).replace(/\s+/g, ' ')
+        }
+    }
+    return text.split('\n').find(line => line.trim())?.trim() ?? ''
+}
+
 /**
  * A tools/call result as text for the model: text parts as they are, other
  * parts summarised (images aren't passed on), and the structured result

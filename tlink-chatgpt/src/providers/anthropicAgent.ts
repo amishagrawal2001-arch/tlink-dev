@@ -95,7 +95,7 @@ export function toAnthropicMessages (history: { role: string, content: string }[
 }
 
 export function buildAnthropicAgentBody (
-    request: { model: string, maxTokens: number, system: string, stream?: boolean },
+    request: { model: string, maxTokens: number, system: string, stream?: boolean, noToolCalls?: boolean },
     tools: AnthropicToolDefinition[],
     messages: unknown[],
 ): Record<string, unknown> {
@@ -107,6 +107,8 @@ export function buildAnthropicAgentBody (
         ...request.stream ? { stream: true } : {},
         ...request.system ? { system: request.system } : {},
         tools,
+        // The tools stay defined (earlier turns used them); none may be called now.
+        ...request.noToolCalls ? { tool_choice: { type: 'none' } } : {},
         messages,
     }
 }

@@ -188,6 +188,10 @@ describe('buildMcpLoginHint', () => {
         expect(hint.text).toContain('root with the SSH key ~/.ssh/id_ed25519')
         expect(modelNote).toContain('separately from the user\'s terminal sessions')
         expect(modelNote).toContain('A card under your answer')
+        // A password typed in the chat: where it belongs, and no retrying with it.
+        expect(hint.text).toContain('not through your terminal or this chat')
+        expect(modelNote).toContain('belongs in the server\'s own settings (Settings → MCP)')
+        expect(modelNote).toContain('don\'t call the tool again for it')
     })
 
     it('Juniper with a key but no .pub: no commands, and says why', () => {

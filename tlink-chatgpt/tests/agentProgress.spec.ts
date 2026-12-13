@@ -1,15 +1,119 @@
 import {
     AGENT_PLAN_MAX_STEPS,
+    announcesNextStep,
+    countDeviceRead,
     describeAgentToolCall,
     describeRunOutcome,
+    deviceRejection,
     isClosingPlanUpdate,
     normalizeAgentTrail,
     normalizePlanSteps,
     summarizeAgentSteps,
+    targetList,
+    toolArgumentsSignature,
+    toolResultForModel,
     trimMiddle,
+    withNothingReadNote,
 } from '../src/utils/agentProgress'
 
+describe('announcesNextStep', () => {
+    // Endings of real-switch answers from llama3.1:8b, each with no tool call.
+    it('spots a reply that ends by announcing the next command', () => {
+        expect(announcesNextStep('The Junos version is 25.2X100-D20.6-EVO.\n\nTo get the uptime, I\'ll call another command:')).toBe(true)
+        expect(announcesNextStep('5 alarms are active.\n\nTo further investigate, I will check recent errors in the logs using the command "show log messages".')).toBe(true)
+        expect(announcesNextStep('ae1 is down. Let me run show lacp interfaces next.')).toBe(true)
+        expect(announcesNextStep('Next, I\'ll look at the LACP state.')).toBe(true)
+    })
+
+    it('leaves finished answers alone', () => {
+        expect(announcesNextStep('ae1 is down: both members get no LACP PDUs.')).toBe(false)
+        expect(announcesNextStep('Please let me know if you would like me to check the logs.')).toBe(false)
+        expect(announcesNextStep('I would recommend checking the cabling on et-0/0/10.')).toBe(false)
+        expect(announcesNextStep('I will check the logs.\n\nNo errors found; the switch is healthy.')).toBe(false)
+        expect(announcesNextStep('')).toBe(false)
+    })
+})
+
+describe('targetList', () => {
+    it('labels a run on targets sent as one string', () => {
+        expect(describeAgentToolCall('run_on_terminals', { command: 'show version', targets: '["qfx-01"]' })?.text).toBe('Run on 1 terminal:')
+    })
+
+    it('reads targets sent as a list or as one string', () => {
+        expect(targetList(['qfx-01', ' r2 '])).toEqual(['qfx-01', 'r2'])
+        expect(targetList('[la-fake-01]')).toEqual(['la-fake-01'])
+        expect(targetList('["all"]')).toEqual(['all'])
+        expect(targetList('qfx-01')).toEqual(['qfx-01'])
+        expect(targetList('r1, r2')).toEqual(['r1', 'r2'])
+        expect(targetList("['r1', 'r2']")).toEqual(['r1', 'r2'])
+    })
+
+    it('gives an empty list for nothing usable', () => {
+        expect(targetList(undefined)).toEqual([])
+        expect(targetList('')).toEqual([])
+        expect(targetList('[]')).toEqual([])
+        expect(targetList(42)).toEqual([])
+    })
+})
+
+describe('toolArgumentsSignature', () => {
+    // Real switch, llama3.1:8b: the same blocked call resent with its keys swapped.
+    it('gives the same signature whatever order the keys come in', () => {
+        const a = toolArgumentsSignature('{"command":"show lldp neighbors | match -port","targets":["qfx-01"]}')
+        const b = toolArgumentsSignature('{"targets":["qfx-01"],"command":"show lldp neighbors | match -port"}')
+        expect(a).toBe(b)
+        expect(toolArgumentsSignature({ b: 1, a: { d: 2, c: 3 } })).toBe(toolArgumentsSignature({ a: { c: 3, d: 2 }, b: 1 }))
+    })
+
+    it('still tells different calls apart', () => {
+        expect(toolArgumentsSignature('{"command":"show version"}')).not.toBe(toolArgumentsSignature('{"command":"show system uptime"}'))
+        expect(toolArgumentsSignature('not json')).toBe('not json')
+        expect(toolArgumentsSignature(undefined)).toBe('""')
+    })
+})
+
+describe('withNothingReadNote', () => {
+    // llama3.1:8b, real switch: both commands refused, then "The output of
+    // show interface terse is: ge-0/0/1 down …" — never read from it.
+    it('adds a note when device commands were tried and none succeeded', () => {
+        const count = { tried: 0, read: 0 }
+        countDeviceRead(count, 'run_on_terminals', { ok: false, isMcpTool: false })
+        countDeviceRead(count, 'update_plan', { ok: true, isMcpTool: false })
+        countDeviceRead(count, 'run_on_terminals', { ok: false, isMcpTool: false })
+        expect(count).toEqual({ tried: 2, read: 0 })
+        expect(withNothingReadNote('ge-0/0/1 is down.', count)).toMatch(/^ge-0\/0\/1 is down\.\n\n_No command succeeded on a device in this run/)
+    })
+
+    it('adds nothing when something was read or no command was tried', () => {
+        const ran = { tried: 0, read: 0 }
+        countDeviceRead(ran, 'run_terminal_command', { ok: false, isMcpTool: false })
+        countDeviceRead(ran, 'run_terminal_command', { ok: true, isMcpTool: false })
+        expect(withNothingReadNote('ae1 is down.', ran)).toBe('ae1 is down.')
+        const screen = { tried: 0, read: 0 }
+        countDeviceRead(screen, 'run_terminal_command', { ok: false, isMcpTool: false })
+        countDeviceRead(screen, 'get_terminal_output', { ok: true, isMcpTool: false })
+        expect(withNothingReadNote('x', screen)).toBe('x')
+        const mcp = { tried: 0, read: 0 }
+        countDeviceRead(mcp, 'run_terminal_command', { ok: false, isMcpTool: false })
+        countDeviceRead(mcp, 'mcp__juniper__execute_junos_command', { ok: true, isMcpTool: true })
+        expect(withNothingReadNote('x', mcp)).toBe('x')
+        const none = { tried: 0, read: 0 }
+        countDeviceRead(none, 'list_terminal_targets', { ok: true, isMcpTool: false })
+        expect(withNothingReadNote('Hello.', none)).toBe('Hello.')
+    })
+})
+
 describe('normalizePlanSteps', () => {
+    // llama3.1:8b sent the list as one JSON string.
+    it('reads a list sent as JSON text', () => {
+        expect(normalizePlanSteps('[{"step": "Check hardware health", "status": "pending"}, {"step": "Check interface status", "status": "pending"}]')).toEqual([
+            { step: 'Check hardware health', status: 'pending' },
+            { step: 'Check interface status', status: 'pending' },
+        ])
+        expect(normalizePlanSteps('[not json')).toBeNull()
+        expect(normalizePlanSteps('Check things')).toBeNull()
+    })
+
     it('keeps steps and statuses', () => {
         expect(normalizePlanSteps([
             { step: 'Check BGP on core-r1..r3', status: 'done' },
@@ -119,5 +223,58 @@ describe('normalizeAgentTrail', () => {
     it('returns undefined for nothing useful', () => {
         expect(normalizeAgentTrail(undefined)).toBeUndefined()
         expect(normalizeAgentTrail({ plan: [], steps: [] })).toBeUndefined()
+    })
+})
+
+describe('deviceRejection', () => {
+    it('finds how Junos, Cisco/Arista and a shell refuse a command', () => {
+        expect(deviceRejection('                    ^\nsyntax error, expecting <command>.\nshow interface brif')).toBe('syntax error, expecting <command>.')
+        expect(deviceRejection('error: unknown command: bogus')).toBe('error: unknown command: bogus')
+        expect(deviceRejection("show ip bgp summry\n             ^\n% Invalid input detected at '^' marker.")).toBe("% Invalid input detected at '^' marker.")
+        expect(deviceRejection('% Incomplete command.')).toBe('% Incomplete command.')
+        expect(deviceRejection('bash: show: command not found')).toBe('bash: show: command not found')
+        expect(deviceRejection('zsh: command not found: show')).toBe('zsh: command not found: show')
+    })
+
+    it('leaves real output alone, logs that mention an error included', () => {
+        expect(deviceRejection('Hostname: r1\nModel: qfx5230-64cd')).toBeUndefined()
+        expect(deviceRejection("Dec 13 09:58:12  r1 mgd[3120]: UI_CMDLINE_READ_LINE: User 'root', command 'show bogus' syntax error")).toBeUndefined()
+        // Only near the top: the 7th line on is the command's own output.
+        expect(deviceRejection([...Array(7).fill('line'), 'syntax error'].join('\n'))).toBeUndefined()
+    })
+
+    it('says the device rejected it, with its words', () => {
+        expect(describeRunOutcome('rejected', '   ^\nsyntax error, expecting <command>.')).toBe('the device rejected the command: syntax error, expecting <command>.')
+    })
+})
+
+describe('toolResultForModel', () => {
+    const output = 'Local Interface    Parent Interface    System Name\net-0/0/0           ae1                 la-fake-02\net-0/0/2           ae1                 la-fake-02'
+
+    it('moves terminal output out of the JSON, so "\\net-0/0/0" stays "et-0/0/0" on its own line', () => {
+        const text = toolResultForModel({ ok: true, message: 'r1: 3 lines', data: { command: 'show lldp neighbors', results: [{ terminal: 'r1', status: 'done', output }] } })!
+        const [head, ...rest] = text.split('\n\n')
+        expect(JSON.parse(head)).toEqual({ ok: true, message: 'r1: 3 lines', data: { command: 'show lldp neighbors', results: [{ terminal: 'r1', status: 'done', output: '(see "output: r1" below)' }] } })
+        expect(rest.join('\n\n')).toBe(`--- output: r1 ---\n${output}`)
+        expect(text.split('\n')).toContain('et-0/0/0           ae1                 la-fake-02')
+    })
+
+    it('numbers the outputs of several terminals and leaves one-line outputs in place', () => {
+        const text = toolResultForModel({ ok: true, message: '', data: { results: [{ terminal: 'r1', output }, { terminal: 'r2', output: 'one line' }, { terminal: 'r3', output: '' }] } })!
+        const head = JSON.parse(text.split('\n\n')[0])
+        expect(head.data.results.map((r: any) => r.output)).toEqual(['(see "output 1: r1" below)', 'one line', ''])
+        expect(text).toContain(`--- output 1: r1 ---\n${output}`)
+    })
+
+    it('does the same for an MCP result', () => {
+        const text = toolResultForModel({ ok: true, message: 'Done.', data: { server: 'juniper', tool: 'execute_junos_command', output } })!
+        expect(JSON.parse(text.split('\n\n')[0]).data.output).toBe('(see "output" below)')
+        expect(text.endsWith(`--- output ---\n${output}`)).toBe(true)
+    })
+
+    it('leaves results without multi-line output to the plain JSON', () => {
+        expect(toolResultForModel({ ok: false, message: 'Blocked' })).toBeUndefined()
+        expect(toolResultForModel({ ok: true, message: 'x', data: { command: 'show version', results: [{ terminal: 'r1', output: 'one line' }] } })).toBeUndefined()
+        expect(toolResultForModel({ ok: true, message: 'x', data: 'a\nb' })).toBeUndefined()
     })
 })

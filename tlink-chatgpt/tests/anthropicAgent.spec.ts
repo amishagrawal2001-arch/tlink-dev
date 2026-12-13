@@ -44,6 +44,15 @@ describe('toAnthropicMessages', () => {
 })
 
 describe('buildAnthropicAgentBody', () => {
+    it('offers no tool calls on the last round, keeping the tools defined', () => {
+        const tools = [{ name: 'run_terminal_command', description: 'Run', input_schema: { type: 'object', properties: {} } }]
+        const last = buildAnthropicAgentBody({ model: 'claude-opus-5-5', maxTokens: 2048, system: '', noToolCalls: true }, tools, [{ role: 'user', content: 'hi' }])
+        expect(last.tool_choice).toEqual({ type: 'none' })
+        expect(last.tools).toEqual(tools)
+        const usual = buildAnthropicAgentBody({ model: 'claude-opus-5-5', maxTokens: 2048, system: '' }, tools, [{ role: 'user', content: 'hi' }])
+        expect(usual).not.toHaveProperty('tool_choice')
+    })
+
     const tools = [{ name: 't', description: '', input_schema: { type: 'object' } }]
 
     it('raises a low max_tokens to the agent minimum and sends no temperature or thinking', () => {

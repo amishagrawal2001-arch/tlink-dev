@@ -664,34 +664,47 @@ function missingProgram (error: string): string {
 /**
  * A plain-words reason for a stdio server that didn't start, from its error
  * (which ends with the server's last stderr lines), or '' when there's
- * nothing to add.
+ * nothing to add. `then` is the next step after a fix (Settings has a Test
+ * connection button; a chat answer doesn't).
  */
-export function explainMcpStartError (error: string): string {
+export function explainMcpStartError (error: string, then = 'press Test connection'): string {
     const program = missingProgram(error)
     if (program === 'npx' || program === 'node' || program === 'npm') {
-        return `${program} wasn't found: install Node.js from nodejs.org (it includes npx), then press Test connection.`
+        return `${program} wasn't found: install Node.js from nodejs.org (it includes npx), then ${then}.`
     }
     if (program === 'uvx' || program === 'uv') {
-        return `${program} wasn't found: install uv from docs.astral.sh/uv (it includes uvx), then press Test connection.`
+        return `${program} wasn't found: install uv from docs.astral.sh/uv (it includes uvx), then ${then}.`
     }
     if (program) {
         return `${program} wasn't found on this computer. Install it, or put its full path in the command.`
     }
     if (/EBADENGINE|Unsupported engine|requires Node(?:\.js)? (?:version )?>?=?\s*\d+/i.test(error)) {
-        return 'This server needs a newer Node.js: update it from nodejs.org, then press Test connection.'
+        return `This server needs a newer Node.js: update it from nodejs.org, then ${then}.`
     }
     if (/E404|404 Not Found/.test(error) && /npm/i.test(error)) {
         return 'npm couldn\'t find that package or version. Check the name in the command.'
     }
     if (/ENOTFOUND|EAI_AGAIN|ETIMEDOUT|ECONNREFUSED|network/i.test(error) && /npm/i.test(error)) {
-        return 'npm couldn\'t download the server. Check the internet connection (and any proxy), then press Test connection.'
+        return `npm couldn't download the server. Check the internet connection (and any proxy), then ${then}.`
     }
     // uv's wording (its errors start "error:" and list causes).
     if (/No solution found when resolving tool dependencies|was not found in the package registry/.test(error)) {
         return 'uv couldn\'t find that package or version. Check the name in the command.'
     }
     if (/Failed to fetch: https?:|error sending request for url|dns error|tcp connect error/i.test(error)) {
-        return 'uv couldn\'t download the server. Check the internet connection (and any proxy), then press Test connection.'
+        return `uv couldn't download the server. Check the internet connection (and any proxy), then ${then}.`
     }
     return ''
+}
+
+/**
+ * The detail under "MCP server "x" unavailable" in a chat answer: why, in
+ * words when it's a known cause, and what to do. The server is tried again
+ * with every message, so this also says how to stop that.
+ */
+export function describeMcpRunProblem (error: string): string {
+    const explained = explainMcpStartError(error, 'ask again')
+    return explained
+        ? `${explained} Or turn the server off in Settings → MCP.`
+        : `${error.split('\n')[0]} Settings → MCP shows its output.`
 }

@@ -1,4 +1,4 @@
-import { canAutoRunCommand, checkCommandSafety, cleanModelCommand, intersectAllowlists, matchesAllowedPrefix } from '../src/utils/commandSafety'
+import { blockedCommandHint, canAutoRunCommand, checkCommandSafety, cleanModelCommand, intersectAllowlists, matchesAllowedPrefix, quotedAlternation, withoutFilterOptions } from '../src/utils/commandSafety'
 
 // Mirrors the component's default allowlists (chatTab.component.ts SAFE_COMMAND_PREFIXES).
 const JUNOS = ['show', 'monitor', 'request support information', 'ping', 'traceroute']
@@ -549,5 +549,148 @@ describe('intersectAllowlists — detection may only narrow', () => {
         const narrowed = intersectAllowlists(EVO, ONIE)
         expectRisk('cat /etc/hosts', narrowed, 'medium', /allowed command prefixes/)
         expectLow('ip link show', narrowed)
+    })
+})
+
+describe('Junos Evolved troubleshooting as a cloud model writes it (default evo allowlist)', () => {
+    // From real sessions: `\"` inside `cli -c "…"`, and shell filters after it, were blocked as
+    // "Not in allowed command prefixes", so the agent spent rounds rewording read-only commands.
+    it.each([
+        ['cli -c "show version | no-more"'],
+        ['cli -c "show interfaces terse | match \\"^(et|xe|ge|em|re)\\" | except \\"up +up\\" | no-more"'],
+        ['cli -c "show log messages | match \\"LACP|ae1\\" | last 50 | no-more"'],
+        ['cli -c "show interfaces ae1 extensive | match \\"error|drop\\" | no-more"'],
+        ['cli -c "show log messages | match \\"ae1\\" | except \\"rpd\\" | last 20"'],
+        ['cli -c "show interfaces et-0/0/0 | match \\"Link-level|Speed|LACP\\""'],
+        ['cli -c "show interfaces terse | match \\"ae|et-\\""'],
+        ['cli -c \'show interfaces terse | match "^(et|xe)" | except "up +up"\''],
+        ['cli -c "show lacp interfaces ae1 | no-more"'],
+        ['cli -c "show lacp statistics interfaces ae1"'],
+        ['cli -c "show interfaces diagnostics optics et-0/0/0 | no-more"'],
+        ['cli -c "show configuration interfaces ae1 | display set | no-more"'],
+        ['cli -c "show interfaces terse et-0/0/*"'],
+        ['cli -c "show interfaces ae1 | display xml | no-more"'],
+        ['cli -c "show system processes extensive | match rpd"'],
+        ['cli -c "show version" | grep -i junos'],
+        ['cli -c "show interfaces terse" | grep -E "^(et|ae)"'],
+        ['cli -c "show interfaces terse | no-more" | grep ae1'],
+        ['cli -c "show log messages"|tail -50'],
+        ['cli -c "show interfaces terse" | grep ae | wc -l'],
+        ['show interfaces terse | match "^(et|ae)" | except "up +up"'],
+        ['uptime'],
+        ['ip -s link show et-0-0-0'],
+        ['dmesg | tail -50'],
+    ])('%s runs', (command) => {
+        expectLow(command, EVO)
+    })
+
+    it.each([
+        // After the quote: still a shell pipeline.
+        ['cli -c "show version" | sh', 'high'],
+        ['cli -c "show version" | xargs rm -f', 'high'],
+        ['cli -c "show version" | grep x > /tmp/y', 'high'],
+        ['cli -c "show version" || reboot', 'high'],
+        ['cli -c "show version" | grep $(id)', 'high'],
+        ['cli -c "show version" | grep x; rm -rf /tmp/x', 'high'],
+        ['cli -c "show version" | grep root /etc/shadow', 'medium'],
+        // Inside the quotes: still the CLI's commands.
+        ['cli -c "request system reboot" | grep x', 'high'],
+        ['cli -c "show version \\"; request system zeroize; \\""', 'high'],
+        ['cli -c \'show version "; request system zeroize"\'', 'high'],
+        // Text the shell would change before `cli` sees it: not unwrapped.
+        ['cli -c "show \\"$HOME\\""', 'medium'],
+        ['cli -c "show version\\\\"', 'medium'],
+        ['cli -c "show version \\n"', 'medium'],
+    ])('%s stays blocked', (command, risk) => {
+        expectRisk(command, EVO, risk as 'high' | 'medium')
+    })
+})
+
+describe('blockedCommandHint', () => {
+    const evo = ['show', 'monitor', 'ping']
+
+    it('tells the model to split a chained command into separate calls', () => {
+        const chained = checkCommandSafety('cli -c "show version"; cli -c "show system uptime"', evo)
+        expect(blockedCommandHint(chained, evo)).toMatch(/its own call/)
+        const inside = checkCommandSafety('cli -c "show version; show system uptime"', evo)
+        expect(blockedCommandHint(inside, evo)).toMatch(/its own call/)
+    })
+
+    it('names the allowed starts when a command is not allowlisted', () => {
+        const verdict = checkCommandSafety('cli -c "request system reboot"', evo)
+        expect(verdict.safe).toBe(false)
+        const hint = blockedCommandHint(checkCommandSafety('vtysh -c "show ip bgp"', evo), evo)
+        expect(hint).toContain('show, monitor, ping')
+        expect(blockedCommandHint(checkCommandSafety('vtysh -c "show ip bgp"', []), [])).toMatch(/No commands/)
+    })
+
+    it('gives no hint for a dangerous command', () => {
+        expect(blockedCommandHint(checkCommandSafety('show version | sh', evo), evo)).toBeUndefined()
+        expect(blockedCommandHint(checkCommandSafety('show version', evo), evo)).toBeUndefined()
+    })
+
+    // llama3.1:8b on a real QFX5230 sent this twice; Junos says "syntax error".
+    it('gives the command without filter options when they are refused', () => {
+        const command = "show chassis hardware | match -i 'not present'"
+        const verdict = checkCommandSafety(command, evo)
+        expect(verdict.safe).toBe(false)
+        const hint = blockedCommandHint(verdict, evo, command)
+        expect(hint).toContain("Run it without them: show chassis hardware | match 'not present'")
+        expect(blockedCommandHint(verdict, evo)).toMatch(/Send the command without them/)
+    })
+
+    // Real switch, llama3.1:8b: `show system alarm | match Critical|Warning`, sent twice.
+    it('tells the model to quote alternatives in a match pattern', () => {
+        const command = 'show system alarm | match Critical|Warning'
+        const verdict = checkCommandSafety(command, evo)
+        expect(verdict.reason).toMatch(/Unrecognised pipe filter/)
+        expect(blockedCommandHint(verdict, evo, command)).toContain('double quotes: show system alarm | match "Critical|Warning"')
+        expect(blockedCommandHint(checkCommandSafety('show version | frobnicate', evo), evo, 'show version | frobnicate')).toBeUndefined()
+    })
+
+    it('drops a filter that had nothing but options instead of suggesting `| match`', () => {
+        const command = 'show lldp neighbors | match -port'
+        expect(blockedCommandHint(checkCommandSafety(command, evo), evo, command)).toContain('Run it without them: show lldp neighbors')
+        expect(withoutFilterOptions(command)).toBe('show lldp neighbors')
+    })
+
+    it('does not offer a corrected command that would itself be blocked', () => {
+        const command = 'vtysh -c "show ip bgp" | match -i up'
+        const verdict = checkCommandSafety(command, ['show'])
+        expect(blockedCommandHint(verdict, ['show'], command) ?? '').not.toContain('Run it without them')
+    })
+})
+
+describe('quotedAlternation', () => {
+    it('joins bare words after match or except into one quoted pattern', () => {
+        expect(quotedAlternation('show system alarms | match Critical|Warning')).toBe('show system alarms | match "Critical|Warning"')
+        expect(quotedAlternation('show log messages | except debug|info|notice | count')).toBe('show log messages | except "debug|info|notice" | count')
+    })
+
+    it('leaves real filter chains and other commands alone', () => {
+        expect(quotedAlternation('show log messages | match error | count')).toBeNull()
+        expect(quotedAlternation('show log messages | match error | no-more')).toBeNull()
+        expect(quotedAlternation('show version | frobnicate')).toBeNull()
+        expect(quotedAlternation('show log messages | match "a|b"')).toBeNull()
+        expect(quotedAlternation('show log messages | match error | sh')).toBeNull()
+    })
+})
+
+describe('withoutFilterOptions', () => {
+    it('drops options from filters that take none', () => {
+        expect(withoutFilterOptions("show chassis hardware | match -i 'not present'")).toBe("show chassis hardware | match 'not present'")
+        expect(withoutFilterOptions('show log messages | match -i error | except -v debug | count')).toBe('show log messages | match error | except debug | count')
+        expect(withoutFilterOptions('show interfaces terse | match "-i x" | no-more')).toBeNull()
+    })
+
+    it('works inside cli -c, keeping shell filters after it', () => {
+        expect(withoutFilterOptions('cli -c "show lldp neighbors | match -i ae1" | grep -i et-')).toBe("cli -c 'show lldp neighbors | match ae1' | grep -i et-")
+    })
+
+    it('leaves grep, head, tail and the first command alone', () => {
+        expect(withoutFilterOptions('show log messages | grep -i lacp | tail -n 5')).toBeNull()
+        expect(withoutFilterOptions('ls -la /var/log | match x')).toBeNull()
+        expect(withoutFilterOptions('show version')).toBeNull()
+        expect(withoutFilterOptions('show version || match -i x')).toBeNull()
     })
 })
