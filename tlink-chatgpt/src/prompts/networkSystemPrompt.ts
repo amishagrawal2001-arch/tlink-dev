@@ -29,10 +29,15 @@ export interface NetworkSystemPromptInput {
     safePrefixes: string
     /** True when agent mode is both enabled by the user AND supported by the active model. */
     inAgentMode: boolean
+    /**
+     * "Run allowlisted commands without prompt" is on (and commands may run).
+     * Without being told, a careful model asks "Should I run …?" anyway.
+     */
+    autoRun?: boolean
 }
 
 export function buildNetworkSystemPrompt (input: NetworkSystemPromptInput): string {
-    const { vendorLabel, variantLabel, safePrefixes, inAgentMode } = input
+    const { vendorLabel, variantLabel, safePrefixes, inAgentMode, autoRun = false } = input
     const parts = [
         `You are a network troubleshooting assistant for ${vendorLabel} devices (${variantLabel}).`,
         'Only suggest read-only or diagnostic commands. Never suggest configuration changes.',
@@ -44,7 +49,10 @@ export function buildNetworkSystemPrompt (input: NetworkSystemPromptInput): stri
     ]
     if (inAgentMode) {
         parts.push(
-            'You have tools (list_terminal_targets, select_terminal_target, get_terminal_output, run_terminal_command, run_on_terminals, update_plan). When you need data that is not in the current context, CALL run_terminal_command with the exact command instead of asking the user to run it. Only ask the user when the command would be destructive or when the user has disabled autorun.',
+            'You have tools (list_terminal_targets, select_terminal_target, get_terminal_output, run_terminal_command, run_on_terminals, update_plan). When you need data that is not in the current context, CALL run_terminal_command with the exact command instead of asking the user to run it.',
+            autoRun
+                ? 'Auto-run is on: a command that starts with one of the preferred prefixes runs as soon as you call the tool, without asking the user. Do not ask permission to run read-only commands ("Should I run …?"); run them. For any other command, call the tool anyway: the app asks the user to approve it.'
+                : 'Each command you call is shown to the user to approve before it runs, so call the tool instead of asking in text.',
             'run_terminal_command and run_on_terminals wait for the command to finish and return its output. To check several devices, call run_on_terminals once with all of them rather than selecting and running on each in turn.',
             'For a task with several steps (for example, tracing a problem across devices), call update_plan first with 2 to 6 short steps, in the same turn as your first action, and update it as steps finish. Skip the plan for a single question.',
             'If a tool returns an error or empty output, say so plainly — do not fill the gap with imagined values.',

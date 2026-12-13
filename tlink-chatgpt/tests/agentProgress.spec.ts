@@ -1,6 +1,7 @@
 import {
     AGENT_PLAN_MAX_STEPS,
     announcesNextStep,
+    asksToRunCommands,
     countDeviceRead,
     describeAgentToolCall,
     describeRunOutcome,
@@ -15,6 +16,23 @@ import {
     trimMiddle,
     withNothingReadNote,
 } from '../src/utils/agentProgress'
+
+describe('asksToRunCommands', () => {
+    it('spots a reply that ends asking permission to run commands', () => {
+        expect(asksToRunCommands('**On the far end:** check uptime.\n\nShould I run steps 1–3?')).toBe(true)
+        expect(asksToRunCommands('Want me to run these on both switches?')).toBe(true)
+        expect(asksToRunCommands('Do you want me to check the LACP counters next?')).toBe(true)
+        expect(asksToRunCommands('That covers it. Shall I proceed?')).toBe(true)
+    })
+
+    it('leaves other questions and answers alone', () => {
+        expect(asksToRunCommands('Can I help with anything else?')).toBe(false)
+        expect(asksToRunCommands('Would you like me to explain the LACP states?')).toBe(false)
+        expect(asksToRunCommands('Would you like me to open a connection to the far end?')).toBe(false)
+        expect(asksToRunCommands('Should I run steps 1–3? ae1 is down because LACP timed out.')).toBe(false)
+        expect(asksToRunCommands('ae1 is down: LACP timed out on both members.')).toBe(false)
+    })
+})
 
 describe('announcesNextStep', () => {
     // Endings of real-switch answers from llama3.1:8b, each with no tool call.

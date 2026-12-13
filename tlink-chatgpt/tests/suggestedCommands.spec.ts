@@ -4,6 +4,27 @@ import { matchesAllowedPrefix } from '../src/utils/commandSafety'
 const looksLikeCommand = (line: string): boolean => matchesAllowedPrefix(line.replace(/^`+|`+$/g, ''), ['show', 'monitor', 'ping'])
 
 describe('extractSuggestedCommandLines', () => {
+    // From an Opus reply on an EVO switch, whose allowlist has `uptime`.
+    it('does not turn a sentence that starts with a command name into a card', () => {
+        const evo = (line: string): boolean => matchesAllowedPrefix(line.replace(/^`+|`+$/g, ''), ['show', 'monitor', 'uptime', 'cli -c'])
+        const reply = [
+            '**On the far end** (identify it from cabling records):',
+            '',
+            '- Uptime and any reboot or line-card event around **Dec 11 13:14 PST**',
+            '- Config changes at that time',
+            '3. `cli -c \'show interfaces et-0/0/0 | match "Speed|Link-mode|FEC" | no-more\'` confirms the link is running at 400G',
+            '- uptime',
+        ].join('\n')
+        expect(extractSuggestedCommandLines(reply, evo)).toEqual([
+            '`cli -c \'show interfaces et-0/0/0 | match "Speed|Link-mode|FEC" | no-more\'` confirms the link is running at 400G',
+            'uptime',
+        ])
+    })
+
+    it('still takes anything under a Suggested commands header', () => {
+        expect(extractSuggestedCommandLines('Suggested commands:\n- Show version', looksLikeCommand)).toEqual(['Show version'])
+    })
+
     it('keeps items after a blank line that follows the header (the dropped-everything bug)', () => {
         const reply = 'Here is the plan.\n\nSuggested commands:\n\n- show bgp summary\n- show chassis alarms\n\nThat should do it.'
         expect(extractSuggestedCommandLines(reply, looksLikeCommand)).toEqual(['show bgp summary', 'show chassis alarms'])
