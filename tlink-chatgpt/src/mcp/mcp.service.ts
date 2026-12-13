@@ -190,6 +190,11 @@ export class McpService {
         return this.usableServers().length > 0
     }
 
+    /** How many servers a run connects. */
+    get usableServerCount (): number {
+        return this.usableServers().length
+    }
+
     /** Every server a run uses is already connected (a run won't wait on any). */
     get allEnabledConnected (): boolean {
         return this.usableServers().every(server => this.statusOf(server.id).state === 'connected')

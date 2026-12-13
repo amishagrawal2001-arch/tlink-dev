@@ -1,4 +1,4 @@
-import { detectSecrets, redactSecrets, redactSecretsDeep } from '../src/utils/secret-scrubber'
+import { detectSecrets, PASSWORD_KINDS, redactSecrets, redactSecretsDeep } from '../src/utils/secret-scrubber'
 
 const redact = (text: string): string => redactSecrets(text).redacted
 
@@ -171,6 +171,69 @@ describe('secret scrubber — tokens and passwords the audit found missing', () 
         'Password:',
         'ssh -p 2222 admin@10.0.0.1',
         'BUILD_TOKEN=$CI_TOKEN',
+    ])('leaves %p alone', (text) => {
+        expect(detectSecrets(text)).toEqual([])
+    })
+})
+
+describe('secret scrubber — passwords typed in a chat message', () => {
+    // [label, message, password that must disappear, text that must remain]
+    it.each([
+        ['user login/password pair', 'user login/password, root/Lab2pass9', 'Lab2pass9', 'user login/password, root/'],
+        ['user and password are', 'user and password are root:Lab2pass9', 'Lab2pass9', 'root:'],
+        ['user/pass mid-sentence', 'log in with user/pass netops/S3cret!x please', 'S3cret!x', 'please'],
+        ['a weak pair still counts after the cue', 'user/pass: admin/admin', '/admin', 'user/pass: admin/'],
+        ['credentials:', 'credentials: root/Lab2pass9', 'Lab2pass9', 'credentials: root/'],
+        ['password for root is', 'the password for root is Lab2pass9', 'Lab2pass9', 'the password for root is'],
+        ['password:', 'password: hunter2', 'hunter2', 'password:'],
+        ['pwd', 'pwd Lab2pass9', 'Lab2pass9', 'pwd'],
+        ['with password', 'login as root with password Lab2pass9 then show version', 'Lab2pass9', 'then show version'],
+        ['quoted, even a word', 'try password "admin" on it', '"admin"', 'on it'],
+        ['a value that contains the word', 'password MyPassword1!', 'MyPassword1!', 'password'],
+        ['password- (dash after the word)', 'Use following password- Lab2pass9', 'Lab2pass9', 'Use following password-'],
+        ['pass:', 'pass: Lab2pass9', 'Lab2pass9', 'pass:'],
+        ['pass- with a space', 'Use following pass- Lab2pass9', 'Lab2pass9', 'Use following pass-'],
+        ['pw is', 'the root pw is Lab2pass9', 'Lab2pass9', 'the root pw is'],
+        ['pw for root:', 'pw for root: Lab2pass9', 'Lab2pass9', 'pw for root:'],
+        ['user <name> pass <value>', 'user root pass Lab2pass9', 'Lab2pass9', 'user root pass'],
+        ['login <name> pw <value>', 'login admin, pw Lab2pass9 then show version', 'Lab2pass9', 'then show version'],
+    ])('%s', (_label, text, secret, keep) => {
+        const out = redact(text)
+        expect(out).not.toContain(secret)
+        expect(out).toContain(keep)
+        expect(out).toContain('[REDACTED:PASSWORD]')
+        expect(detectSecrets(text).some(match => PASSWORD_KINDS.has(match.kind))).toBe(true)
+    })
+
+    it.each([
+        'the default password is admin',
+        'The password policy requires 12 characters.',
+        'how do I reset the root password on ge-0/0/0?',
+        'user/password auth on ge-0/0/0 fails',
+        'credentials are in /etc/foo',
+        'Password:\nLast login: Mon Dec  8 10:00:00',
+        'authentication-order [ password radius ];',
+        'pwd /var/tmp',
+        'password is <your-password>',
+        'password is required',
+        'password reset link at https://example.com/reset',
+        'Password for root@qfx-01:',
+        'Password authentication failed for user root',
+        'passwd: password updated successfully',
+        'PasswordAuthentication yes',
+        'set system root-authentication plain-text-password',
+        'user root, password ••••••',
+        'show interfaces pw-ether1 terse',
+        'pw-class PW1 encapsulation mpls',
+        'PASS: test_foo1',
+        'PASS tests/secretScrubber.spec.ts (3.2 s)',
+        'set interfaces ps0 unit 1 pass-through',
+        'pass the output to grep',
+        'pass-fail ratio was 9/10',
+        'the test should pass: it_works_2',
+        'How can I securely enter pass from the app',
+        'user root passes the check',
+        'login root password prompt',
     ])('leaves %p alone', (text) => {
         expect(detectSecrets(text)).toEqual([])
     })

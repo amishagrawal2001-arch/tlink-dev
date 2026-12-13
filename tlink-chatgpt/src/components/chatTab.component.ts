@@ -22,10 +22,10 @@ import * as os from 'os'
 import * as path from 'path'
 import { AppService, BaseTabComponent, isEncryptedSecret, NotificationsService, openSecret, PartialProfile, PlatformService, Profile, ProfilesService, readableSecret, SplitTabComponent } from 'tlink-core'
 import { isSafeChatLinkHref, renderChatMarkdown } from '../utils/markdown.utils'
-import { canAutoRunCommand, checkCommandSafety as checkCommandSafetyForPrefixes, cleanModelCommand, CommandSafetyVerdict, intersectAllowlists, matchesAllowedPrefix, RISK_ORDER } from '../utils/commandSafety'
-import { parseWholeReplyToolCall } from '../utils/inlineToolCall'
+import { blockedCommandHint, canAutoRunCommand, checkCommandSafety as checkCommandSafetyForPrefixes, cleanModelCommand, CommandSafetyVerdict, intersectAllowlists, matchesAllowedPrefix, RISK_ORDER } from '../utils/commandSafety'
+import { parseWholeReplyToolCall, trailingTextToolCall, writtenToolCallNames } from '../utils/inlineToolCall'
 import { interpretRawCompletion } from '../utils/rawCompletion'
-import { adaptCommandForPrompt, currentPromptLine, FULL_SCREEN_NOT_SENT, isShellPrompt, showsFullScreenProgram } from '../utils/terminalMode'
+import { adaptCommandWithFilters, currentPromptLine, FULL_SCREEN_NOT_SENT, isShellPrompt, showsFullScreenProgram } from '../utils/terminalMode'
 import { describeTerminal, matchTerminalTarget } from '../utils/terminalTargetMatch'
 import { INSECURE_KEY_TRANSPORT_MESSAGE, requestSendsKeyInsecurely } from '../utils/keyTransport'
 import { extractSuggestedCommandLines } from '../utils/suggestedCommands'
@@ -37,9 +37,9 @@ import { stepPromptHistory } from '../utils/promptHistory'
 import { buildTerminalAskPrompt, extractLastCommand, readTerminalTail, TerminalAskKind } from '../utils/terminalAsk'
 import { McpServerStatus, McpService } from '../mcp/mcp.service'
 import { formatKeyValueLines, importMcpServersJson, isMcpServerSetUp, isMcpToolOffered, parseKeyValueLines, toggleOfferedTool } from '../mcp/config'
-import { coerceMcpArgs, formatMcpResult, isMcpToolName } from '../mcp/tools'
+import { coerceMcpArgs, formatMcpResult, isMcpToolName, mcpResultHeadline } from '../mcp/tools'
 import { buildMcpLoginHint, findMcpLoginFailures, isJunosMcpServer, junosTypedLines, readJunosDeviceLogin } from '../mcp/loginHints'
-import { checkPresetFolder, describePresetServer, describeRuntimeCheck, explainMcpStartError, findMcpPreset, findSamePresetServer, FolderCheck, MCP_PRESETS, McpPreset, mcpPresetCommand, mcpServerFromPreset, presetAlreadyAdded, presetDataFile, presetErrorNote, presetRuntime, presetTryAsking, resolvePresetFolder } from '../mcp/presets'
+import { checkPresetFolder, describeMcpRunProblem, describePresetServer, describeRuntimeCheck, explainMcpStartError, findMcpPreset, findSamePresetServer, FolderCheck, MCP_PRESETS, McpPreset, mcpPresetCommand, mcpServerFromPreset, presetAlreadyAdded, presetDataFile, presetErrorNote, presetRuntime, presetTryAsking, resolvePresetFolder } from '../mcp/presets'
 import { bundledUvDir, pathHasProgram } from '../mcp/bundledUv'
 import { findProgramVersion, forgetLoginPath, resolveLoginPath } from '../mcp/transports'
 import { systemCaBundle } from '../mcp/caBundle'
@@ -52,7 +52,7 @@ import { addUsage, describeStreamEnd, readEventStream as readChatEventStream, St
 import { createRequestTimers, describeTimeout } from '../providers/requestTimers'
 import { classifyModelRejection } from '../providers/modelRejection'
 import { applySamplingParams } from '../providers/openaiParams'
-import { detectSecrets, mapStringsDeep, redactSecrets, summarizeMatches, SecretMatch } from '../utils/secret-scrubber'
+import { detectSecrets, mapStringsDeep, PASSWORD_KINDS, redactSecrets, summarizeMatches, SecretMatch } from '../utils/secret-scrubber'
 import { PasswordStorageService, SSHProfile } from 'tlink-ssh'
 import { BaseTerminalTabComponent } from 'tlink-terminal'
 import { Subscription } from 'rxjs'
@@ -114,14 +114,23 @@ import {
     AgentTrail,
     AgentTrailHint,
     AgentTrailStep,
+    announcesNextStep,
+    countDeviceRead,
     describeAgentToolCall,
     describeRunOutcome,
+    DEVICE_REJECTED_HINT,
+    DeviceReadCount,
+    deviceRejection,
     isClosingPlanUpdate,
     normalizeAgentTrail,
     normalizePlanSteps,
     stepDetail,
     summarizeAgentSteps,
+    targetList,
+    toolArgumentsSignature,
+    toolResultForModel,
     trimMiddle,
+    withNothingReadNote,
 } from '../utils/agentProgress'
 import { createGeminiProvider } from '../providers/gemini'
 import { createTabbyProvider, DEFAULT_TABBY_BASE_URL } from '../providers/tabby'
@@ -130,6 +139,12 @@ import { buildNetworkSystemPrompt } from '../prompts/networkSystemPrompt'
 const DEFAULT_OPENAI_MODEL = 'gpt-4o-mini'
 /** Sent once when the model ends its turn with no text after tool results. */
 const AGENT_ANSWER_NUDGE = 'You ended your turn without a reply. Using the tool results above, give your final answer now.'
+// Before the last round of a run that used tools: its tool calls could never
+// be answered, so ask for what was found instead of "Checking that next."
+const TOOL_CHOICE_NONE_PROVIDERS: string[] = ['openai', 'groq', 'ollama']
+const AGENT_NEXT_STEP_NUDGE = 'You said what you would run next but made no tool call, so nothing ran. Make the call now, or give your final answer.'
+const AGENT_TEXT_TOOL_CALL_NUDGE = 'Tools run only when you call them through the tool-calling interface; the tool call you wrote as text was not run. Make the call now, or give your final answer.'
+const AGENT_LAST_ROUND_NUDGE = 'This is your last step: no more tools can run. Using the tool results above, give your findings so far and say what you would check next.'
 const DEFAULT_GROQ_MODEL = 'llama-3.3-70b-versatile'
 const DEFAULT_ANTHROPIC_MODEL = 'claude-sonnet-5-5'
 const DEFAULT_GEMINI_MODEL = 'gemini-1.5-pro'
@@ -280,7 +295,8 @@ interface AgentWire {
     recoverInlineToolCalls: boolean
     /** Rounds are requested as streams (text shows as it's written). */
     streaming: boolean
-    buildBody: (messages: Record<string, any>[]) => Record<string, any>
+    /** `lastRound`: no tool may be called (the run's round limit). */
+    buildBody: (messages: Record<string, any>[], options?: { lastRound?: boolean }) => Record<string, any>
     /** Rebuilds a streamed round into the non-streamed reply shape. */
     createAssembler: () => StreamAssembler
     /** Reads a reply in the non-streamed shape; null when it isn't one. */
@@ -293,6 +309,7 @@ interface AgentWire {
 interface AgentRunProgress {
     trail: AgentTrail
     onTrail?: (trail: AgentTrail) => void
+    deviceReads: DeviceReadCount
 }
 
 interface AgentToolExecutionResult {
@@ -1025,10 +1042,6 @@ function conversationTitle (text: string): string {
 }
 
 /** Tool-call arguments as comparable text (OpenAI sends a JSON string, Anthropic an object). */
-function toolArgumentsSignature (args: unknown): string {
-    return typeof args === 'string' ? args : JSON.stringify(args ?? '')
-}
-
 /** Parsed JSON, or undefined when the text isn't JSON. */
 function parseJsonPayload (text: string): any {
     try {
@@ -4239,9 +4252,19 @@ export class ChatTabComponent extends BaseTabComponent {
         onStreamChunk?: (content: string) => void,
         onTrail?: (trail: AgentTrail) => void,
     ): Promise<string | null> {
+        const progress: AgentRunProgress = { trail: { plan: [], steps: [] }, onTrail, deviceReads: { tried: 0, read: 0 } }
+        const answer = await this.runAgentRounds(settings, progress, onStreamChunk)
+        return answer === null ? null : withNothingReadNote(answer, progress.deviceReads)
+    }
+
+    /** The agent loop: model rounds and their tool calls, until an answer or a limit. */
+    private async runAgentRounds (
+        settings: EffectiveChatSettings,
+        progress: AgentRunProgress,
+        onStreamChunk?: (content: string) => void,
+    ): Promise<string | null> {
         const redactor = this.getRedactor(settings)
         const systemPrompt = this.buildEffectiveSystemPrompt(settings.systemPrompt, redactor)
-        const progress: AgentRunProgress = { trail: { plan: [], steps: [] }, onTrail }
         // The enabled MCP servers' tools join this run's (connecting them first).
         const mcpProblems = this.mcp.hasEnabledServers ? await this.connectMcpServers(progress) : []
         if (this.isAgentRunCancelled()) {
@@ -4253,9 +4276,9 @@ export class ChatTabComponent extends BaseTabComponent {
         const { messages } = wire
         const { maxRounds } = this.normalizeAgentSettings(this.agentForm)
         for (const problem of mcpProblems) {
-            progress.trail.steps.push({ text: `MCP server "${problem.server}" unavailable`, status: 'failed', detail: stepDetail(problem.error.split('\n')[0]) })
+            progress.trail.steps.push({ text: `MCP server "${problem.server}" unavailable`, status: 'failed', detail: stepDetail(describeMcpRunProblem(problem.error)) })
         }
-        onTrail?.(progress.trail)
+        progress.onTrail?.(progress.trail)
 
         let latestAssistantText = ''
         // Guard against a confused model emitting the same tool call
@@ -4267,6 +4290,11 @@ export class ChatTabComponent extends BaseTabComponent {
         // once for the answer it left out.
         let toolsRan = false
         let askedForAnswer = false
+        // A tool call written as text after prose, or a next step only
+        // announced: asked once to make it properly.
+        let askedForRealCall = false
+        let askedForNextStep = false
+        const limitNote = `Stopped at the ${maxRounds}-round limit. Raise **Max rounds** in Settings → Agent mode to let it check further.`
 
         for (let round = 1; round <= maxRounds; round++) {
             // Stop between rounds. Pressing Stop only cancels the
@@ -4276,11 +4304,18 @@ export class ChatTabComponent extends BaseTabComponent {
                 return latestAssistantText.length ? latestAssistantText : null
             }
 
+            // The round limit: ask for the findings so far, and offer no
+            // tool calls (a model may ignore the request; the API won't).
+            const lastRound = round === maxRounds && toolsRan
+            if (lastRound) {
+                wire.appendUserText(messages, AGENT_LAST_ROUND_NUDGE)
+            }
+
             const assembler = wire.createAssembler()
             const payloadText = await this.fetchPayload(wire.endpoint, {
                 method: 'POST',
                 headers: wire.headers,
-                body: JSON.stringify(wire.buildBody(messages)),
+                body: JSON.stringify(wire.buildBody(messages, { lastRound })),
             }, {
                 provider: settings.provider,
                 model: settings.model,
@@ -4304,6 +4339,7 @@ export class ChatTabComponent extends BaseTabComponent {
             }
             let assistantText = reply.text
             let toolCalls = reply.toolCalls
+            let writtenCall: { prose: string, name: string } | null = null
 
             // Small-model fallback: models below ~7B (qwen2.5-coder:3b was
             // the trigger case) sometimes "describe" a tool call by
@@ -4320,6 +4356,18 @@ export class ChatTabComponent extends BaseTabComponent {
                     assistantText = ''
                     // The JSON was already streamed to the screen.
                     onStreamChunk?.(latestAssistantText)
+                } else {
+                    // Calls written as text in prose: never run (they could be
+                    // quoted output); asked below to make them properly. One
+                    // at the end is cut from what's shown.
+                    const known = this.agentToolNameSet()
+                    writtenCall = trailingTextToolCall(assistantText, known)
+                    if (writtenCall) {
+                        assistantText = writtenCall.prose
+                    } else {
+                        const names = writtenToolCallNames(assistantText, known)
+                        writtenCall = names.length ? { prose: assistantText, name: names[0] } : null
+                    }
                 }
             }
 
@@ -4338,6 +4386,17 @@ export class ChatTabComponent extends BaseTabComponent {
                 return latestAssistantText.length ? `${latestAssistantText}\n\n_${stopNotice}_` : stopNotice
             }
 
+            if (!toolCalls.length && writtenCall) {
+                if (!askedForRealCall && round < maxRounds) {
+                    askedForRealCall = true
+                    messages.push(reply.assistantMessage(assistantText, []))
+                    wire.appendUserText(messages, AGENT_TEXT_TOOL_CALL_NUDGE)
+                    continue
+                }
+                const note = `The model wrote a ${writtenCall.name} call as text instead of making it, so it wasn't run.`
+                return latestAssistantText.length ? `${latestAssistantText}\n\n_${note}_` : note
+            }
+
             if (!toolCalls.length) {
                 // After tool results, a reply with no text (Claude can end
                 // its turn that way) isn't an answer: the text so far is an
@@ -4351,8 +4410,14 @@ export class ChatTabComponent extends BaseTabComponent {
                     const note = 'The model ended without a final answer; what the tools returned is in the steps above.'
                     return latestAssistantText.length ? `${latestAssistantText}\n\n_${note}_` : note
                 }
+                if (!askedForNextStep && !lastRound && round < maxRounds && announcesNextStep(assistantText)) {
+                    askedForNextStep = true
+                    messages.push(reply.assistantMessage(assistantText, []))
+                    wire.appendUserText(messages, AGENT_NEXT_STEP_NUDGE)
+                    continue
+                }
                 if (latestAssistantText.length) {
-                    return latestAssistantText
+                    return lastRound ? `${latestAssistantText}\n\n_${limitNote}_` : latestAssistantText
                 }
                 return this.handleRawResponse(payloadText)
             }
@@ -4376,7 +4441,7 @@ export class ChatTabComponent extends BaseTabComponent {
             const toolNames = toolCalls.map((call: any) => String(call?.function?.name ?? ''))
             const acting = toolNames.filter(name => name !== 'update_plan' && name !== 'task_complete')
             if (round === maxRounds && acting.length) {
-                const note = `Agent stopped after ${maxRounds} rounds, before running ${[...new Set(acting)].join(', ')}. Raise **Max rounds** in Settings → Agent mode to let it go further.`
+                const note = `Stopped at the ${maxRounds}-round limit, before running ${[...new Set(acting)].join(', ')}. Raise **Max rounds** in Settings → Agent mode to let it check further.`
                 return latestAssistantText.length ? `${latestAssistantText}\n\n_${note}_` : note
             }
 
@@ -4400,7 +4465,6 @@ export class ChatTabComponent extends BaseTabComponent {
             }
         }
 
-        const limitNote = `Agent stopped after ${maxRounds} rounds. Raise **Max rounds** in Settings → Agent mode to let it go further.`
         return latestAssistantText.length ? `${latestAssistantText}\n\n_${limitNote}_` : limitNote
     }
 
@@ -4434,6 +4498,7 @@ export class ChatTabComponent extends BaseTabComponent {
                 step.status = result.ok ? 'done' : 'failed'
                 step.detail = stepDetail(result.message)
             }
+            countDeviceRead(progress.deviceReads, toolName, { ok: result.ok, isMcpTool: isMcpToolName(toolName) })
             const { trailHints, ...forModel } = result
             for (const hint of trailHints ?? []) {
                 addTrailHint(progress.trail, hint)
@@ -4493,7 +4558,7 @@ export class ChatTabComponent extends BaseTabComponent {
             messages: this.buildOpenAiMessages(systemPrompt, redactor).map(message => ({ ...message })),
             recoverInlineToolCalls: true,
             streaming,
-            buildBody: messages => {
+            buildBody: (messages, options) => {
                 const body: Record<string, any> = {
                     model: settings.model,
                     stream: streaming,
@@ -4501,7 +4566,9 @@ export class ChatTabComponent extends BaseTabComponent {
                     ...streaming ? { stream_options: { include_usage: true } } : {},
                     messages,
                     tools,
-                    tool_choice: 'auto',
+                    // "none" only where it's known to be accepted; elsewhere the
+                    // last-round note asks, and a call made anyway isn't run.
+                    tool_choice: options?.lastRound && TOOL_CHOICE_NONE_PROVIDERS.includes(settings.provider) ? 'none' : 'auto',
                 }
                 applySamplingParams(body, settings)
                 applyReasoningEffort(body, settings)
@@ -4521,7 +4588,8 @@ export class ChatTabComponent extends BaseTabComponent {
                     text: this.extractOpenAiMessageContent(message).trim(),
                     toolCalls: Array.isArray(message?.tool_calls) ? message.tool_calls : [],
                     stopNotice: openAiStopNotice(typeof choice?.finish_reason === 'string' ? choice.finish_reason : ''),
-                    assistantMessage: (text, toolCalls) => ({ role: 'assistant', content: text, tool_calls: toolCalls }),
+                    // No empty tool_calls: OpenAI rejects `[]`.
+                    assistantMessage: (text, toolCalls) => ({ role: 'assistant', content: text, ...toolCalls.length ? { tool_calls: toolCalls } : {} }),
                 }
             },
             toolResultMessages: results => results.map(result => ({
@@ -4551,7 +4619,7 @@ export class ChatTabComponent extends BaseTabComponent {
             messages: toAnthropicMessages(this.buildOpenAiMessages('', redactor)),
             recoverInlineToolCalls: false,
             streaming: true,
-            buildBody: messages => buildAnthropicAgentBody({ model: settings.model, maxTokens, system: systemPrompt, stream: true }, tools, messages),
+            buildBody: (messages, options) => buildAnthropicAgentBody({ model: settings.model, maxTokens, system: systemPrompt, stream: true, noToolCalls: options?.lastRound }, tools, messages),
             createAssembler: createAnthropicStreamAssembler,
             parseRound: payload => {
                 const reply = parseAnthropicAgentReply(payload)
@@ -4628,8 +4696,12 @@ export class ChatTabComponent extends BaseTabComponent {
      * Synthesize a tool_call from a reply that is nothing but a tool-call
      * JSON object (see parseWholeReplyToolCall). Returns null otherwise.
      */
+    private agentToolNameSet (): Set<string> {
+        return new Set([...ChatTabComponent.KNOWN_AGENT_TOOLS, ...this.mcp.toolNames()])
+    }
+
     private recoverInlineToolCall (text: string): any | null {
-        const call = parseWholeReplyToolCall(text, new Set([...ChatTabComponent.KNOWN_AGENT_TOOLS, ...this.mcp.toolNames()]))
+        const call = parseWholeReplyToolCall(text, this.agentToolNameSet())
         if (!call) {
             return null
         }
@@ -4708,7 +4780,8 @@ export class ChatTabComponent extends BaseTabComponent {
         try {
             const problems = await Promise.race([this.mcp.prepare(), stopped]) ?? []
             if (step) {
-                step.status = problems.length ? 'failed' : 'done'
+                // Failed only if none connected: each server that didn't gets its own step.
+                step.status = problems.length && problems.length >= this.mcp.usableServerCount ? 'failed' : 'done'
                 progress.onTrail?.(progress.trail)
             }
             return problems
@@ -4749,7 +4822,7 @@ export class ChatTabComponent extends BaseTabComponent {
         try {
             const result = await this.mcp.callTool(server.id, { tool: tool.name, args, shouldCancel: () => this.isAgentRunCancelled() })
             const output = formatMcpResult(result)
-            const firstLine = output.split('\n').find(line => line.trim())?.trim() ?? ''
+            const firstLine = mcpResultHeadline(output)
             const login = this.mcpLoginHints(server, output, !!result.isError, args)
             const pathNote = result.isError ? presetErrorNote(server, { output, args, tool: tool.name }) : ''
             const notes = pathNote ? [...login.notes, pathNote] : login.notes
@@ -5493,9 +5566,7 @@ export class ChatTabComponent extends BaseTabComponent {
         if (!command.length) {
             return { ok: false, message: 'command is required.' }
         }
-        const lookups: string[] = Array.isArray(args.targets)
-            ? args.targets.map((value: unknown) => String(value ?? '').trim()).filter(Boolean)
-            : []
+        const lookups = targetList(args.targets)
         if (!lookups.length) {
             return { ok: false, message: 'targets is required: terminal ids, titles or hosts, or ["all"].' }
         }
@@ -5555,12 +5626,13 @@ export class ChatTabComponent extends BaseTabComponent {
         if (blocked.length) {
             const [first] = blocked
             const reason = first.safety.reason || 'Command blocked by safety checks.'
+            const hint = blockedCommandHint(first.safety, this.allowlistForTerminal(first.variant), command)
             return {
                 ok: false,
                 message: targets.length > 1
                     ? `Blocked on ${blocked.map(item => `${item.target.title} (${this.getVariantLabel(item.variant)})`).join(', ')}: ${reason}`
                     : reason,
-                data: { command, risk: first.safety.risk },
+                data: { command, risk: first.safety.risk, ...hint ? { hint } : {} },
             }
         }
         const safety = checked.reduce((worst, item) => RISK_ORDER[item.safety.risk] > RISK_ORDER[worst.risk] ? item.safety : worst, checked[0].safety)
@@ -5611,16 +5683,24 @@ export class ChatTabComponent extends BaseTabComponent {
                 ...await this.captureCommandOutput(run.target.tab, run.sent),
             }
         }))
+        // It ran, but the device didn't take it: a failed step, and ok: false
+        // so the model fixes the command instead of reading the error as data.
+        for (const item of captured) {
+            if (item.status === 'done' && deviceRejection(item.output)) {
+                item.status = 'rejected'
+            }
+        }
         const perTerminal = Math.floor((AGENT_TOOL_RESULT_MAX_CHARS - 1500) / Math.max(1, targets.length))
         const results = [
             ...captured.map(item => ({ terminal: item.terminal, deviceType: item.deviceType, sent: item.sent, status: item.status, output: trimMiddle(item.output, perTerminal) })),
             ...offline.map(target => ({ terminal: target.title, sent: '', status: 'disconnected' as AgentRunStatus, output: '' })),
         ]
         const ran = captured.some(item => item.status === 'done' || item.status === 'timeout')
+        const rejected = captured.some(item => item.status === 'rejected')
         return {
             ok: ran,
             message: results.map(item => `${item.terminal}: ${describeRunOutcome(item.status, item.output)}`).join('; '),
-            data: { command, results },
+            data: { command, results, ...rejected ? { hint: DEVICE_REJECTED_HINT } : {} },
         }
     }
 
@@ -5653,7 +5733,7 @@ export class ChatTabComponent extends BaseTabComponent {
     /** Pagination bypass, plus `cli -c` when that terminal sits at a Junos shell. */
     private prepareCommandFor (tab: BaseTerminalTabComponent<any>, command: string, variant = this.variantForTerminal(tab)): string {
         const prompt = this.terminalPromptLine(tab)
-        const adapted = adaptCommandForPrompt(this.applyPaginationBypass(command, variant), prompt, variant)
+        const adapted = adaptCommandWithFilters(command, prompt, { variant, paginate: junos => this.applyPaginationBypass(junos, variant) })
         if (adapted.wrapped) {
             this.addActivity('info', 'Terminal is at a shell prompt — sent via Junos CLI', `${prompt} → ${adapted.command}`)
         }
@@ -5858,6 +5938,11 @@ export class ChatTabComponent extends BaseTabComponent {
                     summary: obj?.summary ?? '',
                 })
             }
+        }
+        // Command and MCP output as plain text after the JSON, when it fits.
+        const plain = toolResultForModel(result, stringify)
+        if (plain !== undefined && plain.length <= AGENT_TOOL_RESULT_MAX_CHARS) {
+            return plain
         }
         const text = stringify(result)
         if (text.length <= AGENT_TOOL_RESULT_MAX_CHARS) {
@@ -7608,6 +7693,11 @@ export class ChatTabComponent extends BaseTabComponent {
                 '',
                 ...previewLines,
                 '',
+                // Someone typing a device password for the AI to log in with
+                // is the usual case; say where it actually goes.
+                ...matches.some(match => PASSWORD_KINDS.has(match.kind))
+                    ? ['If this is a login: MCP servers log in with their own settings (Settings → MCP), never with a password typed here.', '']
+                    : [],
                 'Redact them before sending?',
             ].join('\n'),
             buttons: ['Redact & send', 'Send as-is', 'Cancel'],
@@ -9712,7 +9802,7 @@ export class ChatTabComponent extends BaseTabComponent {
      */
     private adaptToTerminalPrompt (command: string): string {
         const prompt = currentPromptLine(this.terminalOutput)
-        const adapted = adaptCommandForPrompt(command, prompt, this.networkForm.variant)
+        const adapted = adaptCommandWithFilters(command, prompt, { variant: this.networkForm.variant })
         if (adapted.wrapped) {
             this.addActivity('info', 'Terminal is at a shell prompt — sent via Junos CLI', `${prompt} → ${adapted.command}`)
         }

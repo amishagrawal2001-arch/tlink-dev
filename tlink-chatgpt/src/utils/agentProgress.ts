@@ -5,7 +5,67 @@
 
 export type AgentPlanStatus = 'pending' | 'in_progress' | 'done'
 export type AgentStepStatus = 'running' | 'done' | 'failed'
-export type AgentRunStatus = 'done' | 'timeout' | 'failed' | 'stopped' | 'disconnected'
+export type AgentRunStatus = 'done' | 'rejected' | 'timeout' | 'failed' | 'stopped' | 'disconnected'
+
+// How devices refuse a command, at the start of a line: Junos ("syntax error,
+// expecting <command>.", "unknown command."), Cisco/Arista ("% Invalid input
+// detected at '^' marker."), a shell ("bash: show: command not found", zsh
+// "zsh: command not found: show"). A log line that mentions one starts with
+// its timestamp, so doesn't match.
+const REJECTION_LINE = /^(?:error:\s*)?(?:syntax error\b|unknown command\b)|^%\s*(?:invalid input|invalid command|incomplete command|ambiguous command|unknown command)\b|^\S+: (?:[^:]+: )?command not found$|^\S+: command not found: \S+$/i
+const REJECTION_SCAN_LINES = 6
+
+/** The device's own "I don't know that command" line near the top, or undefined. */
+export function deviceRejection (output: string): string | undefined {
+    const lines = output.split(/\r?\n/).map(line => line.trim()).filter(Boolean).slice(0, REJECTION_SCAN_LINES)
+    return lines.find(line => REJECTION_LINE.test(line))
+}
+
+/**
+ * For the model, next to a command the device rejected: small models read the
+ * error as a finding ("LACP is not healthy") and then stop.
+ */
+export const DEVICE_REJECTED_HINT = 'The device did not accept this command: the syntax is wrong for this device or software version. That says nothing about the device\'s health. Correct the command (a shorter or different form) and run it again.'
+
+/**
+ * A tool result for the model with its multi-line outputs moved out of the
+ * JSON: escaped, "…Name\net-0/0/0" reads to a small model as "net-0/0/0".
+ * The JSON keeps ok/message/status; each output follows as plain text.
+ */
+export function toolResultForModel (result: unknown, stringify: (value: unknown) => string = JSON.stringify): string | undefined {
+    const data = (result as { data?: unknown } | null)?.data as Record<string, unknown> | undefined
+    if (!data || typeof data !== 'object' || Array.isArray(data)) {
+        return undefined
+    }
+    const sections: string[] = []
+    const moveOut = (output: unknown, label: string): unknown => {
+        if (typeof output !== 'string' || !output.includes('\n')) {
+            return output
+        }
+        sections.push(`--- ${label} ---\n${output}`)
+        return `(see "${label}" below)`
+    }
+    const outData: Record<string, unknown> = { ...data }
+    const rows = data.results
+    if (Array.isArray(rows)) {
+        outData.results = rows.map((item: unknown, index: number) => {
+            if (!item || typeof item !== 'object') {
+                return item
+            }
+            const row = item as Record<string, unknown>
+            const name = typeof row.terminal === 'string' && row.terminal ? row.terminal : `result ${index + 1}`
+            const label = rows.length > 1 ? `output ${index + 1}: ${name}` : `output: ${name}`
+            return { ...row, output: moveOut(row.output, label) }
+        })
+    }
+    if ('output' in data) {
+        outData.output = moveOut(data.output, 'output')
+    }
+    if (!sections.length) {
+        return undefined
+    }
+    return [stringify({ ...(result as object), data: outData }), ...sections].join('\n\n')
+}
 
 export interface AgentPlanStep {
     step: string
@@ -71,12 +131,40 @@ function planStatus (value: unknown): AgentPlanStatus {
     return 'pending'
 }
 
+/** A list sent as JSON text (`"steps": "[{…}]"`, as small models do), parsed; anything else unchanged. */
+function listFromText (raw: unknown): unknown {
+    if (typeof raw !== 'string' || !raw.trim().startsWith('[')) {
+        return raw
+    }
+    try {
+        return JSON.parse(raw)
+    } catch {
+        return raw
+    }
+}
+
+/**
+ * run_on_terminals' `targets` as a list of names. Small models also send one
+ * string: `"qfx-01"`, `"[la-fake-01]"` (seen), `"r1, r2"`, `'["all"]'`.
+ */
+export function targetList (raw: unknown): string[] {
+    let items: unknown[] = []
+    if (Array.isArray(raw)) {
+        items = raw
+    } else if (typeof raw === 'string') {
+        const parsed = listFromText(raw)
+        items = Array.isArray(parsed) ? parsed : raw.trim().replace(/^\[|\]$/g, '').split(',')
+    }
+    return items.map(item => String(item ?? '').trim().replace(/^["']|["']$/g, '').trim()).filter(Boolean)
+}
+
 /**
  * The update_plan tool's `steps` argument as a plan, or null when it holds
- * no usable step. Accepts plain strings and loose status spellings, since
- * small local models vary.
+ * no usable step. Accepts plain strings, loose status spellings and the list
+ * as JSON text, since small local models vary.
  */
-export function normalizePlanSteps (raw: unknown): AgentPlanStep[] | null {
+export function normalizePlanSteps (input: unknown): AgentPlanStep[] | null {
+    const raw = listFromText(input)
     if (!Array.isArray(raw)) {
         return null
     }
@@ -101,6 +189,82 @@ function stringArg (args: Record<string, unknown>, ...keys: string[]): string {
     return ''
 }
 
+function sortedKeys (value: unknown): unknown {
+    if (Array.isArray(value)) {
+        return value.map(sortedKeys)
+    }
+    if (isRecord(value)) {
+        return Object.fromEntries(Object.keys(value).sort().map(key => [key, sortedKeys(value[key])]))
+    }
+    return value
+}
+
+/**
+ * A tool call's arguments as a comparable string: the same call with its
+ * keys in another order (`{command, targets}` / `{targets, command}`, as a
+ * small model resent it) gives the same signature.
+ */
+export function toolArgumentsSignature (args: unknown): string {
+    let value = args
+    if (typeof args === 'string') {
+        try {
+            value = JSON.parse(args)
+        } catch {
+            return args
+        }
+    }
+    return JSON.stringify(sortedKeys(value ?? ''))
+}
+
+// "I will check …", "Let me run …", "Next, I'll look at …", but not "Let me know …".
+const NEXT_STEP = /\b(?:I(?:'ll|’ll| will| am going to|'m going to)|let me(?! know)|next,? I)\b[^.!?]*\b(?:check|run|call|look|try|get|query|execute|issue|verify|pull)\b/i
+
+/**
+ * True when a reply ends by saying what it will run next ("To get the
+ * uptime, I'll call another command:"). Without a tool call that is where
+ * the run would stop: llama3.1:8b did this on a real switch.
+ */
+export function announcesNextStep (text: string): boolean {
+    const lastLine = text.trim().split(/\n/).pop() ?? ''
+    const sentences = lastLine.split(/(?<=[.!?])\s+/).filter(Boolean)
+    return NEXT_STEP.test(sentences[sentences.length - 1] ?? '')
+}
+
+// Agent tools that run a command on a device.
+const DEVICE_COMMAND_TOOLS = new Set(['run_terminal_command', 'run_on_terminals'])
+
+// Not "made up": a model can also quote a terminal's earlier screen, sent along as context.
+export const NOTHING_READ_NOTE = 'No command succeeded on a device in this run, so any device output shown above isn\'t from this run.'
+
+/** Device commands the agent tried in one run, and tool calls that read something from a device. */
+export interface DeviceReadCount {
+    tried: number
+    read: number
+}
+
+/**
+ * Counts one tool call. A device command counts as tried; one that
+ * succeeded, a terminal screen read or an MCP tool's result counts as read.
+ */
+export function countDeviceRead (count: DeviceReadCount, toolName: string, outcome: { ok: boolean, isMcpTool: boolean }): void {
+    const { ok, isMcpTool } = outcome
+    if (DEVICE_COMMAND_TOOLS.has(toolName)) {
+        count.tried++
+    }
+    if (ok && (DEVICE_COMMAND_TOOLS.has(toolName) || toolName === 'get_terminal_output' || isMcpTool)) {
+        count.read++
+    }
+}
+
+/**
+ * The answer with a note when device commands were tried and nothing was
+ * read from a device: a small model then may write output it never got
+ * (seen on a real switch), whatever the prompt says.
+ */
+export function withNothingReadNote (answer: string, count: DeviceReadCount): string {
+    return count.tried > 0 && count.read === 0 ? `${answer}\n\n_${NOTHING_READ_NOTE}_` : answer
+}
+
 /** How a tool call is listed in the trail; null for calls that aren't shown. */
 export function describeAgentToolCall (name: string, args: Record<string, unknown>): { text: string, code?: string } | null {
     const command = clip(stringArg(args, 'command'), STEP_CODE_MAX_CHARS)
@@ -117,7 +281,7 @@ export function describeAgentToolCall (name: string, args: Record<string, unknow
         case 'run_terminal_command':
             return { text: 'Run', code: command }
         case 'run_on_terminals': {
-            const targets = Array.isArray(args.targets) ? args.targets.filter((t): t is string => typeof t === 'string') : []
+            const targets = targetList(args.targets)
             const all = targets.length === 1 && /^(all|\*)$/i.test(targets[0].trim())
             const where = all ? 'all terminals' : `${targets.length} terminal${targets.length === 1 ? '' : 's'}`
             return { text: `Run on ${where}:`, code: command }
@@ -173,6 +337,8 @@ export function describeRunOutcome (status: AgentRunStatus, output: string): str
     switch (status) {
         case 'done':
             return size
+        case 'rejected':
+            return `the device rejected the command: ${clip(deviceRejection(output) ?? 'error', 120)}`
         // Nothing interrupts the command: the terminal stays busy, and a next
         // command sent there would be typed into this one.
         case 'timeout':

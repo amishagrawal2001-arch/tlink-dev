@@ -1,6 +1,6 @@
 import { dedupeNames, formatKeyValueLines, importMcpServersJson, isMcpServerSetUp, mcpCommandFingerprint, normalizeMcpServers, parseKeyValueLines, quoteShellArg } from '../src/mcp/config'
 import { SseParser } from '../src/mcp/sse'
-import { coerceMcpArgs, describeMcpTool, formatMcpResult, isMcpToolName, mcpServerSlug, mcpToolName, toParametersSchema } from '../src/mcp/tools'
+import { coerceMcpArgs, describeMcpTool, formatMcpResult, isMcpToolName, mcpResultHeadline, mcpServerSlug, mcpToolName, toParametersSchema } from '../src/mcp/tools'
 import { describeAgentToolCall } from '../src/utils/agentProgress'
 
 describe('MCP tool names', () => {
@@ -161,5 +161,22 @@ describe('mcpCommandFingerprint', () => {
         expect(mcpCommandFingerprint({ command: 'npx other', env: { A: '1', B: '2' } })).not.toBe(base)
         expect(mcpCommandFingerprint({ command: 'npx server', env: { A: '1', B: '2', NODE_OPTIONS: '--require x' } })).not.toBe(base)
         expect(mcpCommandFingerprint({ command: 'npx server', env: { A: '1', B: '3' } })).not.toBe(base)
+    })
+})
+
+describe('mcpResultHeadline', () => {
+    it('lists the top-level fields of a JSON result instead of its bare "{" line', () => {
+        const time = JSON.stringify({ timezone: 'America/Los_Angeles', datetime: '2026-12-13T10:42:10-08:00', is_dst: false, extra: { a: 1 }, list: [1, 2] }, null, 2)
+        expect(mcpResultHeadline(time)).toBe('timezone: America/Los_Angeles, datetime: 2026-12-13T10:42:10-08:00, is_dst: false, extra: {…}, list: [2]')
+    })
+
+    it('counts a JSON list and shows its first item', () => {
+        expect(mcpResultHeadline(JSON.stringify([{ name: 'r1' }, { name: 'r2' }], null, 2))).toBe('2 items — name: r1')
+        expect(mcpResultHeadline('[]')).toBe('0 items')
+    })
+
+    it('keeps the first line of text, and the start of cut-off JSON on one line', () => {
+        expect(mcpResultHeadline('\nHostname: r1\nModel: mx204')).toBe('Hostname: r1')
+        expect(mcpResultHeadline('{\n  "a": 1,\n  "b": ')).toBe('{ "a": 1, "b":')
     })
 })

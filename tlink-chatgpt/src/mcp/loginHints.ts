@@ -272,7 +272,7 @@ function tildePath (file: string, home: string): string {
 /** The card's text, and what the model is told the server logged in with. */
 function describeRefusal ({ server, device, junos, login, home }: { server: string, device: string, junos: boolean, login: JunosDeviceLogin | null, home: string }): { text: string, credentials: string } {
     const refused = `${device} refused the "${server}" MCP server's login.`
-    const own = 'The server logs in on its own, not through your terminal'
+    const own = 'The server logs in on its own, not through your terminal or this chat'
     if (junos && login?.auth === 'ssh_key' && login.keyPath) {
         const key = tildePath(login.keyPath, home)
         return {
@@ -322,5 +322,7 @@ export function buildMcpLoginHint ({ server, failure, junos, login, home = os.ho
         + 'The server logs in with its own credentials, separately from the user\'s terminal sessions, which may work fine. '
         + 'Tell the user the device refused the server\'s credentials, without guessing at other causes'
         + (hint.commands ? '. A card under your answer has the lines that add the server\'s SSH key to the device.' : '.')
+        + ' A password the user types in this chat never reaches the server, and you can\'t pass one to it: if they offer one, '
+        + 'say it belongs in the server\'s own settings (Settings → MCP), and don\'t call the tool again for it.'
     return { hint, modelNote }
 }

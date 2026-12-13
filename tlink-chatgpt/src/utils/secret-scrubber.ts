@@ -46,6 +46,10 @@ export type SecretKind =
     | 'kube_credential'
     | 'docker_auth'
     | 'cli_password'
+    | 'typed_password'
+
+/** Kinds that are passwords someone typed or pasted (the send warning says where those belong). */
+export const PASSWORD_KINDS: ReadonlySet<SecretKind> = new Set<SecretKind>(['typed_password', 'cli_password', 'device_password', 'url_password'])
 
 export interface SecretMatch {
     kind: SecretKind
@@ -64,7 +68,31 @@ interface PatternDef {
     // Redact only capture group 1 (the secret value), keeping the keyword
     // around it so the model still sees e.g. `enable secret [REDACTED:…]`.
     valueOnly?: boolean
+    // A second look at the value, for patterns whose keyword alone isn't
+    // enough (prose like "the password policy requires…").
+    accept?: (value: string) => boolean
 }
+
+/** Not a stand-in: `<password>`, `$PASS`, `****`, `your-password`, an already-masked value. */
+function notPlaceholder (value: string): boolean {
+    return !/^(?:[<[{($%*•/~]|\.{3}|https?:)|redacted|example|placeholder|^(?:your|my|the)?[-_]?(?:pass(?:word|wd)?|secret|pwd)$|^x{3,}$/i.test(value)
+}
+
+/**
+ * Looks like a password rather than a word: at least two of lower case,
+ * upper case, digits and symbols ("Lab2pass9", "hunter2"), so "the password
+ * policy requires" or "the default password is admin" stay as they are.
+ */
+function looksLikePassword (value: string): boolean {
+    if (value.length < 4 || value.length > 128 || !notPlaceholder(value)) {
+        return false
+    }
+    return [/[a-z]/, /[A-Z]/, /\d/, /[^A-Za-z0-9]/].filter(kind => kind.test(value)).length >= 2
+}
+
+// The keyword for a password in prose, and an optional "for root" after it.
+// The lookahead keeps "for <name>" whole: never a value cut out of "qfx-01".
+const PASSWORD_WORD = String.raw`\b(?:password|passwd|pwd|passcode|passphrase)\b(?:[ \t]+(?:for|of)[ \t]+[^\s,;:]+(?=[\s,;:]|$))?[ \t]*`
 
 const PATTERNS: PatternDef[] = [
     // AWS access key: AKIA + 16 uppercase alnum (also AGPA, AIDA, etc. for other IAM types)
@@ -130,18 +158,51 @@ const PATTERNS: PatternDef[] = [
     { kind: 'cli_password', label: 'Password', pattern: /\bcurl\b[^\n]*?\s(?:-u|--user)[ \t]*["']?[^\s:"']*:([^\s"']+)/g, valueOnly: true },
     // sshpass's own options only, so a later `ssh -p 2222` is left alone.
     { kind: 'cli_password', label: 'Password', pattern: /\bsshpass(?:\s+-[fdP][ \t]*\S+|\s+-[evhV])*\s+-p[ \t]*["']?([^\s"']+)/g, valueOnly: true },
+    // ---- Passwords typed in a chat message ----
+    // A user/password pair after a cue: "user login/password, root/Lab2pass9",
+    // "username/password: admin/admin", "user and password are root:x".
+    {
+        kind: 'typed_password',
+        label: 'Password',
+        pattern: /\b(?:user(?:name)?|login)(?:[ \t]*(?:\/|,|and|&)?[ \t]*(?:user(?:name)?|login))?[ \t]*(?:\/|,|and|&)[ \t]*pass(?:word|wd)?\b[ \t]*[:=,-]*[ \t]*(?:(?:is|are)[ \t]+)?[^\s/:,;]+[ \t]*[/:][ \t]*([^\s,;]+)/gi,
+        valueOnly: true,
+        accept: notPlaceholder,
+    },
+    // "credentials: root/Lab2pass9" (no spaces around the slash, so
+    // "credentials are in /etc/x" stays).
+    { kind: 'typed_password', label: 'Password', pattern: /\b(?:creds|credentials)\b[ \t]*[:=-]?[ \t]*(?:(?:is|are)[ \t]+)?[^\s/:,;]+[/:]([^\s,;/]+)/gi, valueOnly: true, accept: looksLikePassword },
+    // "the password for root is Lab2pass9", "password: x", "pwd Lab2pass9".
+    { kind: 'typed_password', label: 'Password', pattern: new RegExp(PASSWORD_WORD + String.raw`(?:(?:is|was|=|:|-)[ \t]*)?["'“‘]?([^\s"'“”‘’,;]{4,})`, 'gi'), valueOnly: true, accept: looksLikePassword },
+    // In quotes it's meant literally, word or not: password is "admin".
+    { kind: 'typed_password', label: 'Password', pattern: new RegExp(PASSWORD_WORD + String.raw`(?:(?:is|was|=|:)[ \t]*)?["“‘']([^"”’'\n]{3,64})["”’']`, 'gi'), valueOnly: true, accept: notPlaceholder },
+    // Short forms need a separator: "pass: x", "pw is x", "pass- x". A dash
+    // only with a space after it, so pseudowire names ("pw-ether1") stay; and
+    // not upper-case PASS, so test output ("PASS: test_foo1") stays; nor the
+    // verb ("should pass: it_works_2"). No slash in the value: "user/pass:
+    // admin/admin" is the pair pattern's, which keeps the user name.
+    { kind: 'typed_password', label: 'Password', pattern: /(?<!\b(?:should|will|would|could|must|can|did|does|to|not)[ \t]+)\b(?:[Pp]ass|[Pp][Ww])\b(?:[ \t]+(?:for|of)[ \t]+[^\s,;:]+(?=[\s,;:]|$))?[ \t]*(?:[:=]|-[ \t]|\b(?:is|was)\b)[ \t]*["'“‘]?([^\s"'“”‘’,;/]{4,})/g, valueOnly: true, accept: looksLikePassword },
+    // "user root pass Lab2pass9", "login admin pw Lab2pass9".
+    { kind: 'typed_password', label: 'Password', pattern: /\b(?:user(?:name)?|login)\b[ \t]*[:=]?[ \t]*[^\s,;:/]+,?[ \t]+(?:pass(?:word|wd)?|pw|pwd)\b[ \t]*[:=]?[ \t]*["'“‘]?([^\s"'“”‘’,;]{4,})/gi, valueOnly: true, accept: looksLikePassword },
     // ---- Network-device secrets (show configuration / show running-config output) ----
     // crypt-style hashes and encrypted secrets: Junos $9$ and $1$/$5$/$6$,
     // Cisco type 5/8/9, EOS sha512 — whole token is the secret.
     { kind: 'device_secret_hash', label: 'Encrypted password / device secret', pattern: /\$(?:1|2[aby]?|5|6|8|9|y)\$[A-Za-z0-9./+=$-]{6,}/g },
     // Cisco type 7 (reversible): `password 7 0822455D0A16`, `key 7 …`.
     { kind: 'cisco_type7', label: 'Cisco type 7 password', pattern: /\b(?:password|secret|key)\s+7\s+([0-9A-Fa-f]{4,})\b/gi, valueOnly: true },
-    // Config-line passwords: `enable password x`, `username u privilege 15 secret x`,
-    // a bare `password x` / `secret "x"` line. Skips a type digit and hash-algorithm word.
+    // Config-line passwords: `enable password x`, `username u privilege 15 secret x`.
+    // Skips a type digit and hash-algorithm word.
     {
         kind: 'device_password',
         label: 'Device password',
-        pattern: /^[ \t]*(?:enable\s+(?:password|secret)|username\s+\S+(?:\s+privilege\s+\d+)?\s+(?:password|secret)|password|secret)\s+(?:\d\s+)?(?:sha512\s+|sha256\s+|md5\s+)?(\S+)/gim,
+        pattern: /^[ \t]*(?:enable\s+(?:password|secret)|username\s+\S+(?:\s+privilege\s+\d+)?\s+(?:password|secret))\s+(?:\d\s+)?(?:sha512\s+|sha256\s+|md5\s+)?(\S+)/gim,
+        valueOnly: true,
+    },
+    // A bare `password x` / `secret "x"` line, the value last on it as in a
+    // config, so a sentence like "password is required for …" isn't one.
+    {
+        kind: 'device_password',
+        label: 'Device password',
+        pattern: /^[ \t]*(?:password|secret)[ \t]+(?:\d[ \t]+)?(?:sha512[ \t]+|sha256[ \t]+|md5[ \t]+)?(\S+)[ \t;]*$/gim,
         valueOnly: true,
     },
     { kind: 'device_password', label: 'Device password', pattern: /\bneighbor\s+\S+\s+password\s+(?:\d\s+)?(\S+)/gi, valueOnly: true },
@@ -197,6 +258,7 @@ function kindToToken (kind: SecretKind): string {
         case 'kube_credential': return 'KUBE_CREDENTIAL'
         case 'docker_auth': return 'DOCKER_AUTH'
         case 'cli_password': return 'PASSWORD'
+        case 'typed_password': return 'PASSWORD'
     }
 }
 
@@ -217,8 +279,11 @@ export function detectSecrets (text: string): SecretMatch[] {
             if (def.valueOnly && !value) {
                 continue
             }
-            const start = value ? m.index + m[0].lastIndexOf(value) : m.index
             const raw = value ?? m[0]
+            if (def.accept && !def.accept(raw)) {
+                continue
+            }
+            const start = value ? m.index + m[0].lastIndexOf(value) : m.index
             matches.push({
                 kind: def.kind,
                 label: def.label,

@@ -83,3 +83,77 @@ export function parseWholeReplyToolCall (text: string, knownTools: ReadonlySet<s
     }
     return { name, args: rawArgs as Record<string, unknown> }
 }
+
+// How far back from the end a written tool call may start.
+const TRAILING_CALL_MAX_CHARS = 4000
+
+/**
+ * A tool call written as text at the END of a reply, after some prose:
+ * "Let me check the logs. {"name": "run_terminal_command", ...}". It is
+ * never run (the JSON could be quoted device output); the caller shows the
+ * prose and asks the model to make the call properly.
+ */
+export function trailingTextToolCall (text: string, knownTools: ReadonlySet<string>): { prose: string, name: string } | null {
+    const trimmed = text.trimEnd()
+    const fenced = /```(?:json)?\s*\{[\s\S]*\}\s*```$/i.exec(trimmed)
+    if (fenced) {
+        const call = parseWholeReplyToolCall(fenced[0], knownTools)
+        return call ? { prose: trimmed.slice(0, fenced.index).trim(), name: call.name } : null
+    }
+    if (!trimmed.endsWith('}')) {
+        return null
+    }
+    const from = Math.max(0, trimmed.length - TRAILING_CALL_MAX_CHARS)
+    for (let start = trimmed.indexOf('{', from); start !== -1; start = trimmed.indexOf('{', start + 1)) {
+        const call = parseWholeReplyToolCall(trimmed.slice(start), knownTools)
+        if (call) {
+            return { prose: trimmed.slice(0, start).trim(), name: call.name }
+        }
+    }
+    return null
+}
+
+// How much of a reply to search for tool calls written as text.
+const WRITTEN_CALL_SCAN_CHARS = 20000
+
+/** The JSON object that starts at `start` (a `{`), by brace depth outside strings, or null. */
+function objectAt (text: string, start: number): string | null {
+    let depth = 0
+    let inString = false
+    for (let i = start; i < text.length; i++) {
+        const char = text[i]
+        if (inString) {
+            if (char === '\\') {
+                i++
+            } else if (char === '"') {
+                inString = false
+            }
+        } else if (char === '"') {
+            inString = true
+        } else if (char === '{') {
+            depth++
+        } else if (char === '}' && --depth === 0) {
+            return text.slice(start, i + 1)
+        }
+    }
+    return null
+}
+
+/**
+ * Names of tool calls written as text anywhere in a reply, e.g. a plan with
+ * each call in a code block between sentences. Only ever used to ask the
+ * model to make the calls properly; nothing found here is run.
+ */
+export function writtenToolCallNames (text: string, knownTools: ReadonlySet<string>): string[] {
+    const body = text.slice(0, WRITTEN_CALL_SCAN_CHARS)
+    const names: string[] = []
+    for (let start = body.indexOf('{'); start !== -1; start = body.indexOf('{', start + 1)) {
+        const object = objectAt(body, start)
+        const call = object ? parseWholeReplyToolCall(object, knownTools) : null
+        if (call && object) {
+            names.push(call.name)
+            start += object.length - 1
+        }
+    }
+    return names
+}

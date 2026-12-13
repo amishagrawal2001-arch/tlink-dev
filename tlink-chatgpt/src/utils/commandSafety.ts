@@ -6,6 +6,12 @@ export interface CommandSafetyVerdict {
     reason?: string
 }
 
+const CHAINED = 'Chains several commands (; && || &)'
+const CLI_SEVERAL = 'Runs several CLI commands (;)'
+const NOT_ALLOWED = 'Not in allowed command prefixes'
+const FILTER_NO_OPTIONS = 'output filters take no options'
+const UNKNOWN_FILTER = 'Unrecognised pipe filter'
+
 const CONFIG_START = /^(configure|conf|config|edit|set|delete|deactivate|activate|commit|rollback|save|load|clear|write|copy|restart|start\s+shell|file\s+(delete|copy|rename))\b/
 
 const DISRUPTIVE_WORDS = /\b(reboot|reload|shutdown|poweroff|power-off|halt|zeroize|upgrade|format|erase|mkfs|wipe)\b/
@@ -81,9 +87,20 @@ const SENSITIVE_PATH = new RegExp([
 ].join('|'))
 
 // `cli -c '<junos command>'` from a Junos/evo shell, in a form whose quoted
-// text reaches the CLI unchanged: one single-quoted string, or a double-quoted
-// one without `"`, `\`, `$`, backticks or `!`, and nothing after it.
-const CLI_WRAPPED = /^cli\s+-c\s+('[^']*'|"[^"\\$`!]*")$/i
+// text reaches the CLI as written: one single-quoted string, or a
+// double-quoted one without `$`, backticks, `!` or any backslash but `\"`
+// (the shell passes that on as `"`). Shell filters may follow it
+// (`cli -c "show version" | grep Junos`); they're judged as a pipeline.
+const CLI_WRAPPED = /^cli\s+-c\s+('[^']*'|"(?:[^"\\$`!]|\\")*")(\s*\|.*)?$/i
+
+// Stands for the CLI's output when judging the shell filters after `cli -c '…'`.
+const CLI_OUTPUT = 'cli-output'
+
+/** The text `cli` receives from `cli -c '…'` / `cli -c "…"` (CLI_WRAPPED's first group). */
+function unwrapCliText (quoted: string): string {
+    const text = quoted.slice(1, -1)
+    return (quoted.startsWith('"') ? text.replace(/\\"/g, '"') : text).trim()
+}
 
 // Typed into a terminal, a C0 control character is a keystroke: Ctrl-U
 // erases what was typed before it, so only the text after it runs. DEL and
@@ -371,7 +388,7 @@ function checkFilterArguments (words: string[]): CommandSafetyVerdict | null {
     }
     const option = args.find(arg => /^[-+]./.test(arg))
     if (option) {
-        return medium(`\`${verb} ${option}\`: output filters take no options`)
+        return medium(`\`${verb} ${option}\`: ${FILTER_NO_OPTIONS}`)
     }
     if (verb === 'compare' && args.length > 2) {
         return medium('`| compare` takes `rollback <n>` or one file')
@@ -497,7 +514,18 @@ function checkLine (line: string, allowedPrefixes: string[]): CommandSafetyVerdi
     // the quoted text through unchanged, so judge that text as a command.
     const cliWrapped = CLI_WRAPPED.exec(line)
     if (cliWrapped) {
-        return checkLine(cliWrapped[1].slice(1, -1).trim(), allowedPrefixes)
+        const cliText = unwrapCliText(cliWrapped[1])
+        // The CLI runs `a; b` as two commands, quotes or not.
+        if (cliText.includes(';')) {
+            return high(CLI_SEVERAL)
+        }
+        const inner = checkLine(cliText, allowedPrefixes)
+        if (!cliWrapped[2] || !inner.safe) {
+            return inner
+        }
+        // `| grep …` after it runs in the shell, on the CLI's output.
+        const filters = checkLine(`${CLI_OUTPUT} ${cliWrapped[2].trim()}`, [...allowedPrefixes, CLI_OUTPUT])
+        return filters.safe ? inner : filters
     }
 
     // The shell expands $( ), ${ } and backticks even inside double quotes.
@@ -510,7 +538,7 @@ function checkLine (line: string, allowedPrefixes: string[]): CommandSafetyVerdi
         return medium('Unbalanced quotes')
     }
     if (/;|&&|\|\||&/.test(scan.outside)) {
-        return high('Chains several commands (; && || &)')
+        return high(CHAINED)
     }
     if (/[<>]/.test(scan.outside)) {
         return high('Contains < or > (a redirect or an unfilled placeholder)')
@@ -589,7 +617,7 @@ function checkLine (line: string, allowedPrefixes: string[]): CommandSafetyVerdi
     }
 
     if (!matchesAllowedPrefix(first, allowedPrefixes)) {
-        return medium('Not in allowed command prefixes')
+        return medium(NOT_ALLOWED)
     }
     return { safe: true, risk: 'low', reason: 'Allowlisted read-only command' }
 }
@@ -680,4 +708,128 @@ export function checkCommandSafety (command: string, allowedPrefixes: string[]):
         return { safe: false, risk: worst.verdict.risk, reason: `Line ${worst.line}: ${worst.verdict.reason}` }
     }
     return { safe: true, risk: 'medium', reason: `Sends ${lines.length} commands; each passed the allowlist` }
+}
+
+// One pipe stage's words, quoted parts kept as written.
+const STAGE_WORD = /(?:[^\s"']+|"[^"]*"|'[^']*')+/g
+
+/** A pipeline's stages, split on `|` outside quotes; null if it has `||` or an open quote. */
+function splitStages (line: string): string[] | null {
+    const stages: string[] = []
+    let quote = ''
+    let start = 0
+    for (let i = 0; i < line.length; i++) {
+        const ch = line[i]
+        if (quote) {
+            quote = ch === quote ? '' : quote
+        } else if (ch === '"' || ch === '\'') {
+            quote = ch
+        } else if (ch === '|') {
+            if (line[i + 1] === '|') {
+                return null
+            }
+            stages.push(line.slice(start, i).trim())
+            start = i + 1
+        }
+    }
+    if (quote) {
+        return null
+    }
+    stages.push(line.slice(start).trim())
+    return stages
+}
+
+/** `show x | match -i y` → `show x | match y`: options dropped from the filters that take none. */
+function dropFilterOptions (line: string): string | null {
+    const stages = splitStages(line)
+    if (!stages || stages.length < 2) {
+        return null
+    }
+    const out = stages.map((stage, index) => {
+        const words = stage.match(STAGE_WORD) ?? []
+        const verb = (words[0] ?? '').toLowerCase()
+        if (!index || !SAFE_PIPE_FILTERS.has(verb) || verb === 'find' || OPTION_ONLY_FILTERS.has(verb) || GREP_FILTERS.has(verb)) {
+            return stage
+        }
+        const kept = words.filter((word, i) => !i || !/^[-+]./.test(word))
+        if (kept.length === words.length) {
+            return stage
+        }
+        // Nothing but options (`| match -port`): drop the filter, not leave `| match`.
+        return kept.length === 1 && words.length > 1 ? '' : kept.join(' ')
+    })
+    return out.some((stage, index) => stage !== stages[index]) ? out.filter(Boolean).join(' | ') : null
+}
+
+// Filters whose argument is a pattern that can list alternatives with `|`.
+const ALTERNATION_FILTERS = new Set(['match', 'except'])
+
+/** `show x | match A|B` → `show x | match "A|B"`; null when the command isn't that mistake. */
+export function quotedAlternation (command: string): string | null {
+    const stages = splitStages(command.trim())
+    if (!stages) {
+        return null
+    }
+    for (let i = 1; i < stages.length - 1; i++) {
+        const [verb, pattern, ...extra] = stages[i].split(/\s+/)
+        if (!ALTERNATION_FILTERS.has(verb.toLowerCase()) || !pattern || extra.length || !/^[\w.:/-]+$/.test(pattern)) {
+            continue
+        }
+        let end = i + 1
+        while (end < stages.length && /^[\w.:/-]+$/.test(stages[end]) && !SAFE_PIPE_FILTERS.has(stages[end].toLowerCase()) && !WRITING_PIPE_TARGETS.has(stages[end].toLowerCase())) {
+            end++
+        }
+        if (end > i + 1) {
+            const alternatives = [pattern, ...stages.slice(i + 1, end)].join('|')
+            return [...stages.slice(0, i), `${verb} "${alternatives}"`, ...stages.slice(end)].join(' | ')
+        }
+    }
+    return null
+}
+
+/**
+ * The command with the options removed from output filters that take none
+ * (`| match -i x` → `| match x`), inside `cli -c '…'` too; null if there is
+ * nothing to remove.
+ */
+export function withoutFilterOptions (command: string): string | null {
+    const line = command.trim()
+    const wrapped = CLI_WRAPPED.exec(line)
+    if (!wrapped) {
+        return dropFilterOptions(line)
+    }
+    const inner = dropFilterOptions(unwrapCliText(wrapped[1]))
+    const tail = wrapped[2] ? wrapped[2] : ''
+    return inner && !inner.includes('\'') ? `cli -c '${inner}'${tail}` : null
+}
+
+/**
+ * What a model should do instead of a blocked command, or undefined. The
+ * model isn't told the allowlist up front; without this it guesses.
+ */
+export function blockedCommandHint (verdict: CommandSafetyVerdict, allowedPrefixes: string[], command = ''): string | undefined {
+    // A small model resends `| match -i x` as it is unless told the fix.
+    if (verdict.reason?.endsWith(FILTER_NO_OPTIONS)) {
+        const fixed = withoutFilterOptions(command)
+        return fixed && checkCommandSafety(fixed, allowedPrefixes).safe
+            ? `Output filters take no options here (Junos \`match\` already ignores case). Run it without them: ${fixed}`
+            : 'Output filters take no options here (Junos `match` already ignores case). Send the command without them.'
+    }
+    // `| match Critical|Warning`: the second word reads as another filter.
+    if (verdict.reason?.startsWith(UNKNOWN_FILTER)) {
+        const fixed = quotedAlternation(command)
+        if (fixed && checkCommandSafety(fixed, allowedPrefixes).safe) {
+            return `To match any of several words, put the pattern in double quotes: ${fixed}`
+        }
+    }
+    if (verdict.reason === CHAINED || verdict.reason === CLI_SEVERAL) {
+        return 'Send each command as its own call; several calls in one turn run in order.'
+    }
+    if (verdict.reason === NOT_ALLOWED) {
+        const list = allowedPrefixes.map(prefix => prefix.trim()).filter(Boolean)
+        return list.length
+            ? `Commands run here only if they start with one of: ${list.join(', ')} (inside cli -c "…" too). Use one of those, or give the user the command to run themselves.`
+            : 'No commands are allowed to run here. Give the user the command to run themselves.'
+    }
+    return undefined
 }

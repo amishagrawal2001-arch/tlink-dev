@@ -47,6 +47,134 @@ export function adaptCommandForPrompt (command: string, promptLine: string, vari
     return unchanged
 }
 
+// Read-only Unix filters that may follow a Junos command at the shell
+// (`show lldp neighbors | grep ae1`): they run on cli's output, outside the
+// quotes. Not sort (-o writes a file), awk or sed (they can run or write).
+const SHELL_FILTER_NAME = /^(?:grep|egrep|fgrep|head|tail|wc|cut|tr|uniq)\b/
+
+/** One filter after the Junos command that is safe to run in the shell. */
+function isSafeShellFilter (segment: string): boolean {
+    if (!SHELL_FILTER_NAME.test(segment)) {
+        return false
+    }
+    // `tail -f` / `-F` / `--follow` would never end.
+    if (/^tail\b.*\s(?:-[A-Za-z]*[fF]|--follow\b)/.test(segment)) {
+        return false
+    }
+    // Quoted text is the filter's pattern: single quotes expand nothing,
+    // double quotes are fine without $, ` or \. Outside quotes, no
+    // redirection, substitution, chaining or escapes.
+    const unquoted = segment.replace(/'[^']*'/g, '').replace(/"[^"$`\\]*"/g, '')
+    return !/[;&<>$`()\\"']/.test(unquoted)
+}
+
+/** `command` split at each `|` outside quotes (a `||` is never a split). */
+function pipeSegments (command: string): string[] | null {
+    const segments: string[] = []
+    let quote = ''
+    let start = 0
+    for (let i = 0; i < command.length; i++) {
+        const char = command[i]
+        if (quote) {
+            if (char === quote) {
+                quote = ''
+            }
+        } else if (char === '"' || char === '\'') {
+            quote = char
+        } else if (char === '|') {
+            if (command[i + 1] === '|' || command[i - 1] === '|') {
+                return null
+            }
+            segments.push(command.slice(start, i).trim())
+            start = i + 1
+        }
+    }
+    segments.push(command.slice(start).trim())
+    return quote ? null : segments
+}
+
+/**
+ * The Junos part of a command and the read-only shell filters after it:
+ * `show lldp neighbors | match ae | grep et-0` → `show lldp neighbors | match ae`
+ * and `| grep et-0`. Without such a tail (or with anything else in it), the
+ * whole command is the Junos part.
+ */
+export function splitShellFilters (command: string): { junos: string, shell: string } {
+    const segments = pipeSegments(command.trim())
+    const whole = { junos: command, shell: '' }
+    if (!segments) {
+        return whole
+    }
+    const first = segments.findIndex((segment, index) => index > 0 && isSafeShellFilter(segment))
+    if (first < 1 || !segments.slice(first).every(isSafeShellFilter)) {
+        return whole
+    }
+    return { junos: segments.slice(0, first).join(' | '), shell: segments.slice(first).map(segment => `| ${segment}`).join(' ') }
+}
+
+/**
+ * A Junos CLI command with its single-quoted text in double quotes. The CLI
+ * doesn't take `'` as a quote (checked on a QFX5230, 25.2X100-EVO):
+ * `match 'input errors'` is a syntax error, and `match 'error'` silently
+ * matches nothing, which reads as "no errors". Only text without `"`, `$`,
+ * backticks, `\` or `!` is requoted, so a shell (and the safety check)
+ * reads the command the same either way; anything else is left as it is.
+ */
+export function junosQuotes (command: string): string {
+    // `cli -c "show x | match 'y'"`, written by the model: requote inside,
+    // then wrap in single quotes, which the shell passes on unchanged.
+    const wrapped = /^(\s*cli\s+-c\s+)"([^"\\$`!]*)"(\s*(?:\|.*)?)$/i.exec(command)
+    if (wrapped) {
+        const inner = junosQuotes(wrapped[2])
+        return inner !== wrapped[2] && !inner.includes('\'') ? `${wrapped[1]}'${inner}'${wrapped[3]}` : command
+    }
+    if (!JUNOS_CLI_ONLY.test(command.trim())) {
+        return command
+    }
+    let out = ''
+    for (let i = 0; i < command.length; i++) {
+        const char = command[i]
+        if (char === '"') {
+            const end = command.indexOf('"', i + 1)
+            if (end < 0) {
+                return command
+            }
+            out += command.slice(i, end + 1)
+            i = end
+        } else if (char === '\'') {
+            const end = command.indexOf('\'', i + 1)
+            const text = end < 0 ? '' : command.slice(i + 1, end)
+            if (end < 0 || /["$`\\!]/.test(text)) {
+                return command
+            }
+            out += `"${text}"`
+            i = end
+        } else {
+            out += char
+        }
+    }
+    return out
+}
+
+/**
+ * adaptCommandForPrompt, with read-only shell filters kept outside `cli -c`:
+ * `cli -c 'show lldp neighbors | no-more' | grep ae1`. `paginate` adds the
+ * pagination bypass to the Junos part.
+ */
+export function adaptCommandWithFilters (command: string, promptLine: string, options: { variant: string, paginate?: (junos: string) => string }): { command: string, wrapped: boolean } {
+    const { variant } = options
+    const isJunos = variant === 'junos' || variant === 'evo'
+    const paginate = (junos: string): string => (options.paginate ?? (text => text))(isJunos ? junosQuotes(junos) : junos)
+    const { junos, shell } = splitShellFilters(command)
+    if (shell) {
+        const inner = adaptCommandForPrompt(paginate(junos), promptLine, variant)
+        if (inner.wrapped) {
+            return { command: `${inner.command} ${shell}`, wrapped: true }
+        }
+    }
+    return adaptCommandForPrompt(paginate(command), promptLine, variant)
+}
+
 /**
  * True when the terminal is showing a full-screen program: an editor (vim,
  * nano), a pager (less, man), a monitor (top, htop), or tmux / screen, which
