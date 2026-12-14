@@ -1354,12 +1354,22 @@ svg[width='14'] { width: 14px; height: 14px; flex-shrink: 0; }
         color: var(--chat-error-fg);
     }
 
-    // A field that only contains a checkbox gets its uppercase top label
-    // hidden — the checkbox's own inline label is self-describing, and
-    // the redundant uppercase row was forcing the inline label to wrap
-    // because the grid cell was narrower than the two titles combined.
-    .field:has(> .form-check) > label.form-label {
-        display: none;
+    // On/off options: a full-width group (uppercase heading, then one
+    // row per option). Each row is the box + its text, with the note
+    // indented by the box width + gap so it lines up under the text.
+    .option-group {
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+
+        > .form-label {
+            margin-bottom: -2px;
+        }
+    }
+
+    .option > .form-text {
+        margin-top: 2px;
+        padding-left: 22px;
     }
 
     // Flat check rows: a thin 14px tick box + 13px label. No double
@@ -1370,14 +1380,28 @@ svg[width='14'] { width: 14px; height: 14px; flex-shrink: 0; }
         align-items: flex-start;
         gap: 8px;
         line-height: 1.3;
+        // Bootstrap's .form-check keeps 1.5em of left padding for a box
+        // floated into it with a negative margin. This box is a flex item
+        // instead, so that padding pushed it ~27px right of its note.
+        padding-left: 0;
+        min-height: 0;
+        margin-bottom: 0;
+        cursor: pointer;
     }
 
     .form-check-input {
+        // flex: none keeps the box 14px; beside a two-line label the
+        // flex row was squeezing it to 11–13px wide.
+        flex: none;
+        float: none;
         width: 14px;
         height: 14px;
         margin: 2px 0 0;
         border: 1px solid color-mix(in srgb, var(--chat-fg) 28%, transparent);
-        background: var(--chat-bg);
+        // background-color, not the background shorthand: the shorthand
+        // also cleared Bootstrap's tick image, so a ticked box was a
+        // plain blue square.
+        background-color: var(--chat-bg);
         box-shadow: none;
         border-radius: 3px;
         accent-color: var(--chat-accent, #0b5fff);
