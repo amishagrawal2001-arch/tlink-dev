@@ -2115,6 +2115,8 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
         this.chatUndo = removed.length ? { text: 'Conversation cleared.', removed, suggestedCommands: this.suggestedCommands } : null
         this.messages = []
         this.suggestedCommands = []
+        // Finished configuration cards go with the conversation; one waiting or counting down stays.
+        this.configChanges = this.configChanges.filter(change => CONFIG_OPEN_STATUSES.includes(change.status))
         this.scheduleChatHistoryPersist()
         this.scrollToBottom()
     }

@@ -197,6 +197,22 @@ describe('reading Junos output', () => {
         expect(commitResult('error: commit failed: (statements constraint check failed)\n')).toEqual({ ok: false, messages: 'error: commit failed: (statements constraint check failed)' })
     })
 
+    it('reads commits on a device with two Routing Engines (commit synchronize)', () => {
+        const confirmed = [
+            '{master:0}[edit]', 'admin@qfx-01# commit confirmed 5 comment "tlink-ai: test"',
+            're0: ', 'configuration check succeeds',
+            're1: ', 'commit confirmed will be automatically rolled back in 5 minutes unless confirmed', 'commit complete',
+            're0: ', 'commit confirmed will be automatically rolled back in 5 minutes unless confirmed', 'commit complete',
+            '', '# commit confirmed will be rolled back in 5 minutes', '{master:0}[edit]', 'admin@qfx-01# ',
+        ].join('\n')
+        expect(commitConfirmedResult(confirmed)).toEqual({ ok: true, minutes: 5 })
+        const failed = ['re0: ', 'configuration check succeeds', 're1: ', 'error: remote lock-configuration failed on re1', 'error: commit failed'].join('\n')
+        expect(commitConfirmedResult(failed).ok).toBe(false)
+        expect(commitResult(failed).ok).toBe(false)
+        const diff = ['{master:0}[edit]', 'admin@qfx-01# show | compare | no-more', '[edit interfaces et-0/0/1 unit 0]', '+    family inet address 192.0.2.5/31;', '', '{master:0}[edit]', 'admin@qfx-01# '].join('\n')
+        expect(extractCompare(diff)).toBe('[edit interfaces et-0/0/1 unit 0]\n+    family inet address 192.0.2.5/31;')
+    })
+
     it('tells shell, CLI and configuration-mode prompts apart', () => {
         expect(junosPromptKind('[vrf:none] root@qfx-01:~#', true)).toBe('shell')
         expect(junosPromptKind('admin@qfx-01>', false)).toBe('cli')
