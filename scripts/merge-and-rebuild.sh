@@ -37,10 +37,14 @@ fail ()    { printf '\033[31mStopped:\033[0m %s\n' "$*" >&2; exit 1; }
 confirm () { [ "$YES" = 1 ] && return 0; read -r -p "$1 [y/N] " answer; [ "$answer" = y ] || [ "$answer" = Y ]; }
 
 # --- Preconditions -----------------------------------------------------------
-branch="$(git symbolic-ref --short -q HEAD || true)"
-[ "$branch" = main ] || fail "this checkout is on '${branch:-a detached commit}', not main. Switch with: git switch main"
-git diff --quiet && git diff --cached --quiet \
-    || fail "this checkout has uncommitted changes (see git status). Commit or discard them first."
+checkout_ready () {  # on main with nothing uncommitted; $1 (optional) says what to do after fixing it
+    local branch
+    branch="$(git symbolic-ref --short -q HEAD || true)"
+    [ "$branch" = main ] || fail "this checkout is on '${branch:-a detached commit}', not main. Switch with: git switch main${1:+, then $1}"
+    git diff --quiet && git diff --cached --quiet \
+        || fail "this checkout has uncommitted changes (see git status). Commit or discard them first${1:+, then $1}."
+}
+checkout_ready
 
 # --- 1. Merge the pull request ----------------------------------------------
 checks_in () {  # names of the PR's checks in a state: pass, fail, pending, skipping
@@ -96,6 +100,9 @@ $(echo "$failing" | sed 's/^/    /')"
 fi
 
 # --- 2. Update this checkout -------------------------------------------------
+# Waiting for CI can take a while, and another terminal or tool may have
+# switched this checkout to another branch meanwhile: check again.
+[ -z "$PR" ] || checkout_ready "run this script again without the PR number (PR #$PR is already merged)"
 before="$(git rev-parse HEAD)"
 git fetch -q origin main
 [ -z "$(git log --oneline origin/main..HEAD)" ] \
