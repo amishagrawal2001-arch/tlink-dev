@@ -529,16 +529,16 @@
                         )
                             option(*ngFor='let option of agentIntentOptions', [value]='option.id') {{ option.label }}
                         .form-text(*ngIf='profileForm.provider === "tlink-agentic"') Sent as routing hint to Tlink Agentic.
-                    .field.full
-                        label.form-label Auto-run safe commands
-                        .form-check
-                            input.form-check-input(
-                                type='checkbox',
-                                [(ngModel)]='agentForm.autoRunSafeCommands',
-                                (change)='onAgentSettingsChange()'
-                            )
-                            label.form-check-label Run allowlisted commands without prompt
-                        .form-text Leave off to require confirmation for each command.
+                    .field.full.option-group
+                        .option
+                            label.form-check
+                                input.form-check-input(
+                                    type='checkbox',
+                                    [(ngModel)]='agentForm.autoRunSafeCommands',
+                                    (change)='onAgentSettingsChange()'
+                                )
+                                span.form-check-label Run allowlisted commands without prompt
+                            .form-text Leave off to require confirmation for each command.
         .settings-card(*ngIf="activeSettingsTab === 'context'")
             //- Enable moved out of the fields grid and up next to the
                 section title as a switch — one control, one label, instead
@@ -598,39 +598,47 @@
                         |
                         code &#123;model&#125;
                         |  — resolved from the fields above.
-                .field
-                    label.form-label Include raw output in prompt
-                    .form-check
-                        input.form-check-input(type='checkbox', [(ngModel)]='networkForm.includeLastOutput')
-                        label.form-check-label Attach recent terminal output
-                    .form-text Parsed facts remain included. Captured: {{ terminalOutput.length }} chars
-                .field
-                    label.form-label Suggested commands
-                    .form-check
-                        input.form-check-input(type='checkbox', [(ngModel)]='networkForm.allowCommandRun')
-                        label.form-check-label Allow Run from suggestion cards
-                    .form-check
-                        input.form-check-input(type='checkbox', [(ngModel)]='networkForm.requireConfirmation')
-                        label.form-check-label Require confirmation before running
-                    .form-text Uncheck to send low-risk suggestion-card commands straight to the terminal. Agent commands follow the agent's "Run allowlisted commands without prompt" setting.
-                .field
-                    label.form-label Dry-run mode
-                    .form-check
-                        input.form-check-input(type='checkbox', [(ngModel)]='networkForm.dryRunCommandMode')
-                        label.form-check-label Copy command only, do not run
-                    .form-text Useful for reviewing suggested commands safely.
-                .field
-                    label.form-label Auto-troubleshoot after command
-                    .form-check
-                        input.form-check-input(type='checkbox', [(ngModel)]='networkForm.autoTroubleshootAfterCommand')
-                        label.form-check-label Analyze command output automatically
-                    .form-text Uses the latest terminal output to generate next steps.
-                .field
-                    label.form-label Redact sensitive data
-                    .form-check
-                        input.form-check-input(type='checkbox', [(ngModel)]='networkForm.redactSensitiveData')
-                        label.form-check-label Mask IPs/hostnames for cloud providers
-                    .form-text Applies to remote base URLs; local endpoints are untouched.
+                //- The six on/off options, one per row in three small groups.
+                    They used to be five grid cells paired two per row, so a
+                    tall cell (two boxes + a long note) left a gap beside a
+                    short one and every note sat under the wrong column.
+                    Each row is a label wrapping its box, so the text toggles
+                    it too, with the note indented to line up with the text.
+                .field.full.option-group
+                    .form-label Terminal output
+                    .option
+                        label.form-check
+                            input.form-check-input(type='checkbox', [(ngModel)]='networkForm.includeLastOutput')
+                            span.form-check-label Attach recent terminal output
+                        .form-text Parsed facts remain included. Captured: {{ terminalOutput.length }} chars
+                    .option
+                        label.form-check
+                            input.form-check-input(type='checkbox', [(ngModel)]='networkForm.autoTroubleshootAfterCommand')
+                            span.form-check-label Analyze command output automatically
+                        .form-text Uses the latest terminal output to generate next steps.
+                .field.full.option-group
+                    .form-label Suggested commands
+                    .option
+                        label.form-check
+                            input.form-check-input(type='checkbox', [(ngModel)]='networkForm.allowCommandRun')
+                            span.form-check-label Allow Run from suggestion cards
+                    .option
+                        label.form-check
+                            input.form-check-input(type='checkbox', [(ngModel)]='networkForm.requireConfirmation')
+                            span.form-check-label Require confirmation before running
+                        .form-text Uncheck to send low-risk suggestion-card commands straight to the terminal. Agent commands follow the agent's "Run allowlisted commands without prompt" setting.
+                    .option
+                        label.form-check
+                            input.form-check-input(type='checkbox', [(ngModel)]='networkForm.dryRunCommandMode')
+                            span.form-check-label Copy command only, do not run
+                        .form-text Useful for reviewing suggested commands safely.
+                .field.full.option-group
+                    .form-label Privacy
+                    .option
+                        label.form-check
+                            input.form-check-input(type='checkbox', [(ngModel)]='networkForm.redactSensitiveData')
+                            span.form-check-label Mask IPs/hostnames for cloud providers
+                        .form-text Applies to remote base URLs; local endpoints are untouched.
                 .field.full
                     label.form-label Redaction preview
                     .terminal-actions
