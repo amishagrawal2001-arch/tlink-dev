@@ -164,6 +164,14 @@ describe('normalizePlanSteps', () => {
 })
 
 describe('describeAgentToolCall', () => {
+    it('shows configuration changes with their first line and what keeping or undoing runs', () => {
+        expect(describeAgentToolCall('propose_config_change', { lines: ['delete interfaces et-0/0/1 unit 0 family ethernet-switching', 'set interfaces et-0/0/1 unit 0 family inet address 192.0.2.1/31'], target: 'qfx-01' }))
+            .toEqual({ text: 'Change configuration on qfx-01:', code: expect.stringMatching(/^delete interfaces et-0\/0\/1 unit 0 .*\(\+1 more\)$/) })
+        expect(describeAgentToolCall('propose_config_change', { lines: ['set system host-name qfx-01'] })).toEqual({ text: 'Change configuration:', code: 'set system host-name qfx-01' })
+        expect(describeAgentToolCall('confirm_config_change', {})).toEqual({ text: 'Keep configuration change:', code: 'commit' })
+        expect(describeAgentToolCall('rollback_config_change', { target: 'qfx-01' })).toEqual({ text: 'Roll back configuration change on qfx-01:', code: 'rollback 1; commit' })
+    })
+
     it('labels runs with the command as code', () => {
         expect(describeAgentToolCall('run_terminal_command', { command: 'show bgp summary' })).toEqual({ text: 'Run', code: 'show bgp summary' })
         expect(describeAgentToolCall('run_on_terminals', { command: 'show bgp summary', targets: ['r1', 'r2', 'r3'] })).toEqual({ text: 'Run on 3 terminals:', code: 'show bgp summary' })

@@ -839,6 +839,11 @@ export function withoutFilterOptions (command: string): string | null {
     return inner && !inner.includes('\'') ? `cli -c '${inner}'${tail}` : null
 }
 
+/** The command was blocked for starting with a configuration keyword (configure, set, commit…). */
+export function isConfigKeywordVerdict (verdict: CommandSafetyVerdict): boolean {
+    return verdict.reason === CONFIG_KEYWORD
+}
+
 /**
  * What a model should do instead of a blocked command, or undefined. The
  * model isn't told the allowlist up front; without this it guesses.

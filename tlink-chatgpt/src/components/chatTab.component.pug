@@ -539,6 +539,25 @@
                                 )
                                 span.form-check-label Run allowlisted commands without prompt
                             .form-text Leave off to require confirmation for each command.
+                        .option
+                            label.form-check
+                                input.form-check-input(
+                                    type='checkbox',
+                                    [(ngModel)]='agentForm.allowConfigChanges',
+                                    (change)='onAgentSettingsChange()'
+                                )
+                                span.form-check-label Allow configuration changes (Junos)
+                            .form-text The agent can change a device's configuration. You approve each change's diff; it's committed with commit confirmed, and the device undoes it by itself unless the agent or you confirm it.
+                    .field(*ngIf='agentForm.allowConfigChanges')
+                        label.form-label Undo unless confirmed within (minutes)
+                        input.form-control(
+                            type='number',
+                            min='1',
+                            [max]='commitConfirmMaxMinutes',
+                            [(ngModel)]='agentForm.commitConfirmMinutes',
+                            (change)='onAgentSettingsChange()'
+                        )
+                        .form-text Time for the agent's checks before Junos rolls the change back.
         .settings-card(*ngIf="activeSettingsTab === 'context'")
             //- Enable moved out of the fields grid and up next to the
                 section title as a switch — one control, one label, instead
@@ -1018,6 +1037,39 @@
 .chat-undo(*ngIf='chatUndo as undo', role='status')
     span {{ undo.text }}
     button.btn.btn-sm.btn-link(type='button', (click)='undoChatRemoval()', [disabled]='sending || runAllInProgress') Undo
+
+//- Configuration changes the agent proposed: the diff to approve, then
+    the commit confirmed countdown with Keep / Roll back.
+.config-changes(*ngIf='visibleConfigChanges.length')
+    .config-change(*ngFor='let change of visibleConfigChanges', [ngClass]='"config-" + change.status')
+        .config-change-head
+            span.config-change-title Configuration change · {{ change.terminal }}
+            span.config-change-stats(*ngIf='change.stats') {{ change.stats }}
+            span.config-change-status {{ configStatusLabel(change) }}
+            button.btn.btn-link.btn-sm.config-change-dismiss(
+                *ngIf='configChangeFinished(change)',
+                type='button',
+                (click)='dismissConfigChange(change)',
+                title='Remove this card',
+                aria-label='Remove this card'
+            ) ×
+        .config-change-summary(*ngIf='change.summary') {{ change.summary }}
+        .config-diff(*ngIf='change.diffLines.length')
+            div(*ngFor='let line of change.diffLines', [ngClass]='line.kind') {{ line.text }}
+        details.config-lines(*ngIf='!change.diffLines.length')
+            summary {{ change.lines.length }} statement{{ change.lines.length === 1 ? '' : 's' }}
+            .config-diff
+                div(*ngFor='let line of change.lines') {{ line }}
+        .config-check(*ngIf='change.checkMessages') {{ change.checkMessages }}
+        .config-change-note(*ngIf='change.note') {{ change.note }}
+        .config-change-actions(*ngIf='change.status === "awaiting-approval"')
+            span.config-change-hint commit check passed. If it isn't confirmed within {{ change.minutes }} min, the device rolls it back by itself.
+            button.btn.btn-outline-secondary.btn-sm(type='button', (click)='answerConfigChange(change, false)') Cancel
+            button.btn.btn-primary.btn-sm(type='button', (click)='answerConfigChange(change, true)') Approve and commit
+        .config-change-actions(*ngIf='change.status === "pending-confirm"')
+            span.config-change-hint Rolls back by itself in {{ change.remaining }} unless confirmed.
+            button.btn.btn-outline-danger.btn-sm(type='button', (click)='rollbackConfigChangeNow(change)') Roll back now
+            button.btn.btn-outline-primary.btn-sm(type='button', (click)='keepConfigChange(change)') Keep change
 
 .chat-suggestions(*ngIf='suggestedCommands.length')
     .suggestions-header
