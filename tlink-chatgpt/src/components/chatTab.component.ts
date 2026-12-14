@@ -1104,7 +1104,10 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
     @HostBinding('style.--chat-bg') chatBg = 'var(--body-bg)'
     @HostBinding('style.--chat-fg') chatFg = 'var(--theme-fg)'
     @HostBinding('style.--chat-muted') chatMuted = 'var(--theme-fg-more)'
-    @HostBinding('style.--chat-border') chatBorder = 'var(--theme-bg-more-2)'
+    // A tint of the text colour, so borders show on any surface. It was
+    // --theme-bg-more-2, the same colour as the panels and cards it framed,
+    // so pills, chips, pickers and cards lost their outline in both themes.
+    @HostBinding('style.--chat-border') chatBorder = 'color-mix(in srgb, var(--chat-fg) 18%, transparent)'
     @HostBinding('style.--chat-header-bg') chatHeaderBg = 'var(--theme-bg-more)'
     @HostBinding('style.--chat-header-fg') chatHeaderFg = 'var(--chat-fg)'
     @HostBinding('style.--chat-panel-bg') chatPanelBg = 'var(--theme-bg-more-2)'

@@ -1151,9 +1151,9 @@ svg[width='14'] { width: 14px; height: 14px; flex-shrink: 0; }
             height: 0;
         }
 
-        // The off track is a tint of the text colour, not --chat-border:
-        // --chat-border is the drawer's own colour, so an off switch (and,
-        // in the light theme, its white knob) disappeared into the drawer.
+        // The off track is a stronger tint of the text colour than
+        // --chat-border, so an off switch (and, in the light theme, its
+        // white knob) stands out from the drawer.
         .inline-switch-slider {
             position: absolute;
             inset: 0;
@@ -1431,8 +1431,8 @@ svg[width='14'] { width: 14px; height: 14px; flex-shrink: 0; }
     // profile row and the inline Test connection button. Replaces the
     // Bootstrap outline-primary / outline-danger buttons, which looked
     // heavier than the sketch intended and competed with the primary
-    // Save action for visual weight. Border uses a fg-tint, not
-    // --chat-border, because the latter aliases to the drawer surface.
+    // Save action for visual weight. Border uses a fg tint a little
+    // stronger than --chat-border.
     .btn-ghost,
     .btn-ghost-danger {
         background: transparent;
