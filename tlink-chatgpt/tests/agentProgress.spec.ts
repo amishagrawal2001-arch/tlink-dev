@@ -208,6 +208,13 @@ describe('trimMiddle', () => {
 })
 
 describe('describeRunOutcome', () => {
+    it('says an unanswered command means a dropped connection, not a running command', () => {
+        const outcome = describeRunOutcome('no-response', '')
+        expect(outcome).toMatch(/^no response: nothing came back/)
+        expect(outcome).toContain('reconnect it')
+        expect(outcome).toContain('(the command is not running)')
+    })
+
     it('summarizes each status', () => {
         expect(describeRunOutcome('done', 'a\nb\nc')).toBe('3 lines')
         expect(describeRunOutcome('done', '')).toBe('no output')

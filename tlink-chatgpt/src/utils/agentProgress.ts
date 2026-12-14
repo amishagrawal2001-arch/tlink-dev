@@ -5,7 +5,7 @@
 
 export type AgentPlanStatus = 'pending' | 'in_progress' | 'done'
 export type AgentStepStatus = 'running' | 'done' | 'failed'
-export type AgentRunStatus = 'done' | 'rejected' | 'timeout' | 'failed' | 'stopped' | 'disconnected' | 'busy'
+export type AgentRunStatus = 'done' | 'rejected' | 'timeout' | 'failed' | 'stopped' | 'disconnected' | 'busy' | 'no-response'
 
 // How devices refuse a command, at the start of a line: Junos ("syntax error,
 // expecting <command>.", "unknown command."), Cisco/Arista ("% Invalid input
@@ -360,6 +360,9 @@ export function describeRunOutcome (status: AgentRunStatus, output: string): str
         // `output` is the command still running there.
         case 'busy':
             return `not sent: that terminal is still running an earlier command (${clip(output, 100)}); ask the user to stop it (Ctrl+C) or wait for it to end`
+        // Not even the echo came back: the session isn't answering.
+        case 'no-response':
+            return 'no response: nothing came back from that terminal within 8 s, not even the echo of the command, so its connection has probably dropped (the command is not running); ask the user to press Enter in that tab or reconnect it'
         case 'failed':
             return 'could not send the command'
         case 'stopped':

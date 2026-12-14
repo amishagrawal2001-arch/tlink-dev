@@ -1034,7 +1034,7 @@
                 ) {{ suggestion.risk | uppercase }}
                 code {{ suggestion.command }}
                 span.run-status(*ngIf='suggestion.status', [ngClass]='"run-status-" + suggestion.status')
-                    | {{ suggestion.status === 'running' ? 'running…' : suggestion.status === 'timeout' ? 'incomplete' : suggestion.status }}
+                    | {{ suggestion.status === 'running' ? (suggestion.elapsedS >= 2 ? 'running… ' + suggestion.elapsedS + ' s' : 'running…') : suggestion.status === 'timeout' ? 'incomplete' : suggestion.status === 'no-response' ? 'no response' : suggestion.status }}
             .suggestion-actions
                 button.btn.btn-link.btn-sm.output-toggle(
                     *ngIf='suggestion.output',

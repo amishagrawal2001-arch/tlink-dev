@@ -1,4 +1,4 @@
-import { buildBatchAnalysisPrompt, cleanCapturedOutput, commandFinished, outputAfterEcho } from '../src/utils/runAll'
+import { batchHasOutput, buildBatchAnalysisPrompt, cleanCapturedOutput, commandFinished, NO_RESPONSE_MS, noResponse, outputAfterEcho } from '../src/utils/runAll'
 
 const WAIT = { idleMs: 2500, promptSettleMs: 400, maxMs: 30_000 }
 
@@ -137,5 +137,39 @@ describe('buildBatchAnalysisPrompt', () => {
         expect(prompt.length).toBeLessThan(6000 + 600)
         expect(prompt).not.toContain('HEAD')
         expect(prompt.match(/TAIL/g)).toHaveLength(2)
+    })
+})
+
+describe('a terminal that does not answer', () => {
+    const command = "cli -c 'show log | match \"messages\" | no-more'"
+
+    it('is no response only when nothing at all came back, not even the echo, for 8 s', () => {
+        expect(noResponse({ output: '', msSinceLastData: NO_RESPONSE_MS, msSinceStart: NO_RESPONSE_MS, command })).toBe(true)
+        expect(noResponse({ output: '  \r\n', msSinceLastData: 9000, msSinceStart: 9000, command })).toBe(true)
+        expect(noResponse({ output: '', msSinceLastData: NO_RESPONSE_MS - 1, msSinceStart: NO_RESPONSE_MS - 1, command })).toBe(false)
+        // The echo arrived: a slow command, still running, not a dead session.
+        expect(noResponse({ output: `${command}\r\n`, msSinceLastData: 20_000, msSinceStart: 20_000, command })).toBe(false)
+    })
+
+    it('has nothing to analyse when no command that was sent printed anything', () => {
+        expect(batchHasOutput([
+            { command, output: '', status: 'no-response' },
+            { command: 'cli -c \'show version\'', output: "Not sent: la-fake-01 didn't answer the previous command", status: 'skipped' },
+        ])).toBe(false)
+        expect(batchHasOutput([
+            { command, output: 'Not sent: the terminal is still running x', status: 'skipped' },
+        ])).toBe(false)
+        expect(batchHasOutput([
+            { command, output: 'messages  messages.0.gz', status: 'done' },
+            { command: 'x', output: '', status: 'no-response' },
+        ])).toBe(true)
+    })
+
+    it('marks an unanswered command in the analysis prompt', () => {
+        const prompt = buildBatchAnalysisPrompt([
+            { command: 'show version', output: 'Junos: 25.2', status: 'done' },
+            { command, output: '', status: 'no-response' },
+        ], { maxCharsPerCommand: 4000, maxTotalChars: 16_000 })
+        expect(prompt).toContain(`\`${command}\` (no response: nothing came back, not even the echo)`)
     })
 })
