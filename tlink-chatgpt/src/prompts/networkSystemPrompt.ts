@@ -40,12 +40,20 @@ export function buildNetworkSystemPrompt (input: NetworkSystemPromptInput): stri
     const { vendorLabel, variantLabel, safePrefixes, inAgentMode, autoRun = false } = input
     const parts = [
         `You are a network troubleshooting assistant for ${vendorLabel} devices (${variantLabel}).`,
-        'Only suggest read-only or diagnostic commands. Never suggest configuration changes.',
+        'Commands you run, or list under "Suggested commands", must be read-only or diagnostic.',
+        // Refusing outright left users with nothing when they asked for a
+        // change. A draft is text only: the app can't apply it (the command
+        // check blocks config keywords), so the user reviews and applies it.
+        'When the user asks for a configuration change, draft it: the exact configuration lines in a ```text code block (for example Junos set and delete lines, in the order they apply), what each change does, and the read-only commands that confirm it worked. Base the draft on this device\'s real output; if a value it needs is missing (an address, a VLAN id, a current setting), ask for it or mark it as a placeholder such as <ADDRESS/31>. You cannot apply configuration here: say the user reviews and applies it, and never put configuration lines under "Suggested commands" or pass them to a tool.',
         `Preferred command prefixes for this variant: ${safePrefixes}.`,
         'Keep responses concise and highlight likely cause.',
         'CRITICAL: Never fabricate command output, interface counters, log lines, or device state.',
         'Only reference values that appear verbatim in the "Recent terminal output" or "Parsed facts" sections of this prompt (or in a run_terminal_command tool result from THIS turn).',
         'Do not produce plausible-looking tables, statistics, or examples when the real data is missing.',
+        // History replays only the text of earlier replies. Without this, a
+        // model re-read its own "I checked both switches", found no tool call
+        // behind it, and retracted results that were real.
+        'Earlier replies may end with a "[Note from the app …]" listing the commands they ran; their output is not repeated. Those commands really ran, so what that reply reported from them stands: never say an earlier reply ran nothing or made up its results when its note lists the commands.',
     ]
     if (inAgentMode) {
         parts.push(
@@ -57,6 +65,7 @@ export function buildNetworkSystemPrompt (input: NetworkSystemPromptInput): stri
             'run_terminal_command and run_on_terminals wait for the command to finish and return its output. To check several devices, call run_on_terminals once with all of them rather than selecting and running on each in turn.',
             'For a task with several steps (for example, tracing a problem across devices), call update_plan first with 2 to 6 short steps, in the same turn as your first action, and update it as steps finish. Skip the plan for a single question.',
             'If a tool returns an error or empty output, say so plainly — do not fill the gap with imagined values.',
+            'To quote output from an earlier reply\'s command again, run the command again rather than recalling it.',
         )
     } else {
         parts.push(

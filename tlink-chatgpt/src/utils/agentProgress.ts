@@ -375,6 +375,45 @@ export function describeRunOutcome (status: AgentRunStatus, output: string): str
 }
 
 /** Header for the collapsible step list. */
+/** Most tool uses listed per reply in toolUseLines; the rest are counted. */
+export const TOOL_USE_MAX_LINES = 15
+
+/**
+ * What a finished reply did with its tools, one line each: the commands it
+ * ran (where, and how much came back) and the MCP tools it called. Steps
+ * that only list or select terminals are left out.
+ */
+export function toolUseLines (trail: AgentTrail | undefined): string[] {
+    const used = (trail?.steps ?? []).filter(step => Boolean(step.code) || step.text.startsWith('MCP '))
+    const lines = used.slice(0, TOOL_USE_MAX_LINES).map(step => {
+        const what = step.code ? `${step.text.replace(/:$/, '')} \`${step.code}\`` : step.text
+        const outcome = step.status === 'failed' ? `failed${step.detail ? `: ${step.detail}` : ''}` : step.detail ?? ''
+        return outcome ? `${what} → ${outcome}` : what
+    })
+    if (used.length > TOOL_USE_MAX_LINES) {
+        lines.push(`…and ${used.length - TOOL_USE_MAX_LINES} more`)
+    }
+    return lines
+}
+
+/**
+ * Added to an earlier reply when the conversation is sent again. Only the
+ * reply's text is replayed, not its tool calls; seeing "I checked the
+ * switches" with no command behind it, a model concluded it had made the
+ * results up and retracted findings that were real.
+ */
+export function toolUseHistoryNote (trail: AgentTrail | undefined): string {
+    const lines = toolUseLines(trail)
+    if (!lines.length) {
+        return ''
+    }
+    return [
+        '[Note from the app, not part of the reply: tools this reply used. Their output is not repeated here.',
+        ...lines.map(line => `- ${line}`),
+        ']',
+    ].join('\n')
+}
+
 export function summarizeAgentSteps (trail: AgentTrail, running: boolean): string {
     const total = trail.steps.length
     const failed = trail.steps.filter(step => step.status === 'failed').length

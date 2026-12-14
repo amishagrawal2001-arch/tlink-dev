@@ -45,7 +45,8 @@ import { findProgramVersion, forgetLoginPath, resolveLoginPath } from '../mcp/tr
 import { systemCaBundle } from '../mcp/caBundle'
 import { McpServerConfig, McpTool, RemovedMcpServer } from '../mcp/types'
 import { ConversationMeta, ConversationSnapshot, ConversationStore, deferredSwitchAction, deviceConversationKey, GENERAL_DEVICE_KEY, mergeConversationMessages, messageIds } from '../utils/conversationStore'
-import { BatchCommandResult, BatchCommandStatus, batchHasOutput, buildBatchAnalysisPrompt, cleanCapturedOutput, commandFinished, noResponse } from '../utils/runAll'
+import { BatchCommandResult, BatchCommandStatus, batchHasOutput, batchRejectedByShell, buildBatchAnalysisPrompt, cleanCapturedOutput, commandFinished, describeRunTarget, noResponse, shellRejectedCommand } from '../utils/runAll'
+import { stripTerminalControls, TerminalTextCleaner } from '../utils/terminalText'
 import { RemovedItem, removeItems, restoreItems } from '../utils/removeUndo'
 import { assistantConfigPaths, SharedProviderConfig, sharedProviderConfig } from '../utils/sharedProviderConfig'
 import { applyReasoningEffort, normalizeReasoningEffort, REASONING_EFFORT_LEVELS, supportsReasoningEffort } from '../providers/reasoning'
@@ -131,6 +132,8 @@ import {
     targetList,
     toolArgumentsSignature,
     toolResultForModel,
+    toolUseHistoryNote,
+    toolUseLines,
     trimMiddle,
     withNothingReadNote,
 } from '../utils/agentProgress'
@@ -214,6 +217,8 @@ interface ChatMessage {
     provider?: string
     /** Agent runs: the plan and the tool calls made for this answer. */
     agentTrail?: AgentTrail
+    /** An error that resending the prompt can't fix: no Retry button. */
+    noRetry?: boolean
 }
 
 interface ChatProfile {
@@ -3222,6 +3227,7 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
             ...(typeof message.provider === 'string' ? { provider: message.provider } : {}),
             ...(usage ? { usage } : {}),
             ...agentTrail ? { agentTrail } : {},
+            ...message.role === 'error' && message.noRetry === true ? { noRetry: true } : {},
         }
     }
 
@@ -3257,6 +3263,7 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
             ...(message.provider ? { provider: message.provider } : {}),
             ...(message.usage ? { usage: message.usage } : {}),
             ...message.agentTrail ? { agentTrail: message.agentTrail } : {},
+            ...message.noRetry ? { noRetry: true } : {},
         }
     }
 
@@ -4045,12 +4052,19 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
     }
 
     private getConversationHistory (): ChatMessage[] {
-        return this.messages.filter(message => {
-            if (message.role !== 'user' && message.role !== 'assistant') {
-                return false
-            }
-            return message.content.trim().length > 0
-        })
+        return this.messages
+            .filter(message => {
+                if (message.role !== 'user' && message.role !== 'assistant') {
+                    return false
+                }
+                return message.content.trim().length > 0
+            })
+            .map(message => {
+                // Only a reply's text is replayed, so say which commands
+                // were behind it; see toolUseHistoryNote.
+                const note = message.role === 'assistant' ? toolUseHistoryNote(message.agentTrail) : ''
+                return note ? { ...message, content: `${message.content}\n\n${note}` } : message
+            })
     }
 
     private buildOpenAiMessages (
@@ -5963,8 +5977,10 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
         }
         const startedAt = Date.now()
         const capture = { output: '', lastDataAt: startedAt, startedAt, command, promptBefore: this.atPrompt(tab) }
+        // Keeps a control sequence split across two chunks out of the text.
+        const cleaner = new TerminalTextCleaner()
         const subscription = tab.output$.subscribe(data => {
-            const cleaned = this.stripAnsi(data)
+            const cleaned = cleaner.push(data)
             if (cleaned) {
                 capture.output = appendCapped(capture.output, cleaned, COMMAND_OUTPUT_MAX_CHARS)
                 capture.lastDataAt = Date.now()
@@ -6640,7 +6656,7 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
     private appendMessage (
         role: ChatMessage['role'],
         content: string,
-        options?: { parseCommands?: boolean, persist?: boolean, trust?: MessageTrust },
+        options?: { parseCommands?: boolean, persist?: boolean, trust?: MessageTrust, noRetry?: boolean },
     ): string {
         const id = generateId()
         const entry: ChatMessage = {
@@ -6649,6 +6665,7 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
             label: role === 'user' ? 'You' : role === 'assistant' ? 'Assistant' : 'Error',
             content,
             ...(options?.trust ? { trust: options.trust } : {}),
+            ...(options?.noRetry ? { noRetry: true } : {}),
         }
         this.messages = [...this.messages, entry]
         if (role === 'assistant' && (options?.parseCommands ?? true) && content.trim().length) {
@@ -7002,7 +7019,7 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
     }
 
     private stripAnsi (value: string): string {
-        return value.replace(/\x1b\[[0-9;]*[a-zA-Z]/g, '')
+        return stripTerminalControls(value)
     }
 
     /**
@@ -7443,8 +7460,9 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
         this.addActivity('command', `Run all: ${cards.length} commands`, `Terminal: ${terminal.title || 'Terminal'}`)
         // Capture from the terminal the commands go to, not whichever one is
         // active — focusing another terminal mid-run must not break it.
+        const cleaner = new TerminalTextCleaner()
         const captureSubscription = terminal.output$.subscribe(data => {
-            const cleaned = this.stripAnsi(data)
+            const cleaned = cleaner.push(data)
             if (cleaned && this.runAllCapture) {
                 this.runAllCapture.output = appendCapped(this.runAllCapture.output, cleaned, COMMAND_OUTPUT_MAX_CHARS)
                 this.runAllCapture.lastDataAt = Date.now()
@@ -7483,7 +7501,8 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
                 const output = cleanCapturedOutput(this.runAllCapture.output, command)
                 this.runAllCapture = null
                 card.output = status === 'no-response' ? `Nothing came back from ${terminal.title || 'the terminal'}, not even the echo of the command.` : output
-                card.status = status
+                // Shown as failed: a shell on this computer rejected a device command.
+                card.status = status === 'done' && shellRejectedCommand(command, output) ? 'failed' : status
                 results.push({ command, output, status })
                 this.runAllDone += 1
             }
@@ -7494,7 +7513,7 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
         }
         this.runAllAnalysisPending = true
         try {
-            await this.analyzeRunAllResults(results, terminal.title || 'the terminal')
+            await this.analyzeRunAllResults(results, terminal.title || 'the terminal', describeRunTarget(terminal.title || ''))
         } finally {
             this.runAllAnalysisPending = false
         }
@@ -7559,9 +7578,15 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
         return 'timeout'
     }
 
-    private async analyzeRunAllResults (results: BatchCommandResult[], terminal: string): Promise<void> {
+    private async analyzeRunAllResults (results: BatchCommandResult[], terminal: string, where: string): Promise<void> {
         if (this.runAllStopRequested || this.tabClosed) {
             this.addActivity('info', 'Run all stopped; no analysis sent.')
+            return
+        }
+        // Device commands typed into this computer's shell: say so here
+        // rather than paying for a model reply that says the same.
+        if (batchRejectedByShell(results)) {
+            this.reportRunAllInShell(results, terminal)
             return
         }
         // Nothing to analyse: say why here, instead of asking the model.
@@ -7585,8 +7610,18 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
         await this.sendPrompt(buildBatchAnalysisPrompt(results, {
             maxCharsPerCommand: COMMAND_OUTPUT_MAX_CHARS,
             maxTotalChars: RUN_ALL_ANALYSIS_MAX_CHARS,
-            device: this.networkForm.deviceLabel.trim() || undefined,
+            where,
         }))
+    }
+
+    private reportRunAllInShell (results: BatchCommandResult[], terminal: string): void {
+        const sent = results.filter(result => result.status !== 'skipped' && result.status !== 'failed')
+        const firstLine = sent[0]?.output.split('\n').find(line => line.trim())?.trim() ?? ''
+        const message = `${sent.length === 1 ? 'The command' : `None of the ${sent.length} commands`} reached a device: ${terminal} is a shell on this computer, and it ${sent.length === 1 ? 'doesn\'t know it' : 'doesn\'t know them'}${firstLine ? ` (${firstLine})` : ''}. Pick the device's terminal in the header, then run ${sent.length === 1 ? 'it' : 'them'} again.`
+        this.addActivity('info', 'Run all: commands went to a local shell', message)
+        // Resending the question wouldn't help: the terminal was wrong.
+        this.appendMessage('error', message, { noRetry: true })
+        this.notifications.error(message)
     }
 
     private reportRunAllWithoutOutput (results: BatchCommandResult[], terminal: string): void {
@@ -9928,6 +9963,10 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
                     ? `## Assistant (${message.model})`
                     : '## Assistant'
                 lines.push(header, '', message.content, '')
+                const tools = toolUseLines(message.agentTrail)
+                if (tools.length) {
+                    lines.push('<details><summary>Tools used</summary>', '', ...tools.map(line => `- ${line}`), '', '</details>', '')
+                }
                 const stats = this.formatMessageUsage(message)
                 if (stats) { lines.push(`_${stats}_`, '') }
             } else {

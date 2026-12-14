@@ -13,6 +13,9 @@ import {
     targetList,
     toolArgumentsSignature,
     toolResultForModel,
+    TOOL_USE_MAX_LINES,
+    toolUseHistoryNote,
+    toolUseLines,
     trimMiddle,
     withNothingReadNote,
 } from '../src/utils/agentProgress'
@@ -308,5 +311,47 @@ describe('toolResultForModel', () => {
         expect(toolResultForModel({ ok: false, message: 'Blocked' })).toBeUndefined()
         expect(toolResultForModel({ ok: true, message: 'x', data: { command: 'show version', results: [{ terminal: 'r1', output: 'one line' }] } })).toBeUndefined()
         expect(toolResultForModel({ ok: true, message: 'x', data: 'a\nb' })).toBeUndefined()
+    })
+})
+
+describe('toolUseLines / toolUseHistoryNote', () => {
+    const trail = {
+        plan: [],
+        steps: [
+            { text: 'List terminals', status: 'done' as const, detail: 'Found 3 terminal target(s).' },
+            { text: 'MCP juniper: get_router_list', status: 'done' as const, detail: 'qfx-01: {…}' },
+            { text: 'Run on 2 terminals:', code: 'show interfaces terse | match "et-0/0/2:[01]"', status: 'done' as const, detail: 'root@qfx-01: 8 lines; qfx-02: 8 lines' },
+            { text: 'Run', code: 'show arp no-resolve', status: 'done' as const, detail: '~/work: 2 lines' },
+            { text: 'Run on 1 terminal:', code: 'show vlans M3; show vlans M4', status: 'failed' as const, detail: 'Chains several commands (; && || &)' },
+        ],
+    }
+
+    it('lists the commands run and MCP tools called, with where and what came back', () => {
+        expect(toolUseLines(trail)).toEqual([
+            'MCP juniper: get_router_list → qfx-01: {…}',
+            'Run on 2 terminals `show interfaces terse | match "et-0/0/2:[01]"` → root@qfx-01: 8 lines; qfx-02: 8 lines',
+            'Run `show arp no-resolve` → ~/work: 2 lines',
+            'Run on 1 terminal `show vlans M3; show vlans M4` → failed: Chains several commands (; && || &)',
+        ])
+    })
+
+    it('is empty for a reply that used no tools', () => {
+        expect(toolUseLines(undefined)).toEqual([])
+        expect(toolUseLines({ plan: [], steps: [{ text: 'Read terminal output', status: 'done' }] })).toEqual([])
+        expect(toolUseHistoryNote({ plan: [], steps: [] })).toBe('')
+    })
+
+    it('caps a long list and counts the rest', () => {
+        const many = { plan: [], steps: Array.from({ length: TOOL_USE_MAX_LINES + 4 }, (_, i) => ({ text: 'Run', code: `show route ${i}`, status: 'done' as const })) }
+        const lines = toolUseLines(many)
+        expect(lines).toHaveLength(TOOL_USE_MAX_LINES + 1)
+        expect(lines[lines.length - 1]).toBe('…and 4 more')
+    })
+
+    it('wraps the lines in a note that says it comes from the app', () => {
+        const note = toolUseHistoryNote(trail)
+        expect(note.startsWith('[Note from the app, not part of the reply: tools this reply used.')).toBe(true)
+        expect(note).toContain('\n- Run `show arp no-resolve` → ~/work: 2 lines\n')
+        expect(note.endsWith(']')).toBe(true)
     })
 })

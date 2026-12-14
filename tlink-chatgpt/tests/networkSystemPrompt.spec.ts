@@ -22,9 +22,15 @@ describe('buildNetworkSystemPrompt', () => {
             expect(out).toContain('Preferred command prefixes for this variant: show, display, ping.')
         })
 
-        it('includes the read-only / diagnostic constraint', () => {
-            expect(base()).toContain('Only suggest read-only or diagnostic commands')
-            expect(base()).toContain('Never suggest configuration changes')
+        it('keeps commands read-only but lets the model draft configuration as text, in BOTH modes', () => {
+            for (const inAgentMode of [true, false]) {
+                const out = base({ inAgentMode })
+                expect(out).toContain('must be read-only or diagnostic')
+                expect(out).toContain('When the user asks for a configuration change, draft it')
+                expect(out).toContain('```text code block')
+                expect(out).toContain('You cannot apply configuration here')
+                expect(out).not.toContain('Never suggest configuration changes')
+            }
         })
 
         it('includes the anti-fabrication rules in BOTH modes', () => {
@@ -36,6 +42,13 @@ describe('buildNetworkSystemPrompt', () => {
             for (const clause of expected) {
                 expect(base({ inAgentMode: true })).toContain(clause)
                 expect(base({ inAgentMode: false })).toContain(clause)
+            }
+        })
+
+        it('says the app notes on earlier replies list commands that really ran, in BOTH modes', () => {
+            for (const inAgentMode of [true, false]) {
+                expect(base({ inAgentMode })).toContain('Earlier replies may end with a "[Note from the app')
+                expect(base({ inAgentMode })).toContain('never say an earlier reply ran nothing or made up its results')
             }
         })
 

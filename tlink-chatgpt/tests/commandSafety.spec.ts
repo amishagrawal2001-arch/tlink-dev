@@ -687,6 +687,14 @@ describe('blockedCommandHint', () => {
         expect(blockedCommandHint(inside, evo)).toMatch(/its own call/)
     })
 
+    it('tells the model to hand configuration to the user as text', () => {
+        for (const command of ['configure private', 'set interfaces et-0/0/24 unit 0 family inet address 192.0.2.1/31', 'delete vlans v100']) {
+            const verdict = checkCommandSafety(command, evo)
+            expect(verdict.safe).toBe(false)
+            expect(blockedCommandHint(verdict, evo)).toMatch(/text code block to review and apply/)
+        }
+    })
+
     it('names the allowed starts when a command is not allowlisted', () => {
         const verdict = checkCommandSafety('cli -c "request system reboot"', evo)
         expect(verdict.safe).toBe(false)

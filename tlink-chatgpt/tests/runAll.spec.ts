@@ -1,4 +1,4 @@
-import { batchHasOutput, buildBatchAnalysisPrompt, cleanCapturedOutput, commandFinished, NO_RESPONSE_MS, noResponse, outputAfterEcho } from '../src/utils/runAll'
+import { batchHasOutput, batchRejectedByShell, buildBatchAnalysisPrompt, cleanCapturedOutput, commandFinished, describeRunTarget, NO_RESPONSE_MS, noResponse, outputAfterEcho, shellRejectedCommand } from '../src/utils/runAll'
 
 const WAIT = { idleMs: 2500, promptSettleMs: 400, maxMs: 30_000 }
 
@@ -109,8 +109,8 @@ describe('buildBatchAnalysisPrompt', () => {
     ]
 
     it('puts every command that ran into one prompt, skipping skipped ones', () => {
-        const prompt = buildBatchAnalysisPrompt(results, { maxCharsPerCommand: 8000, maxTotalChars: 16_000, device: 'la-q5130-05' })
-        expect(prompt).toMatch(/^I ran these 3 commands on la-q5130-05\./)
+        const prompt = buildBatchAnalysisPrompt(results, { maxCharsPerCommand: 8000, maxTotalChars: 16_000, where: describeRunTarget('qfx-02') })
+        expect(prompt).toMatch(/^I ran these 3 commands on qfx-02\./)
         expect(prompt).toContain('### 1. `cli -c "show interfaces descriptions | no-more"`')
         expect(prompt).toContain('Laser rx power : -40.00 dBm')
         expect(prompt).toContain('(still running when captured — output may be incomplete)')
@@ -123,7 +123,7 @@ describe('buildBatchAnalysisPrompt', () => {
             { command: "cli -c 'monitor traffic interface et-0/0/0 count 5'", output: 'NOTE: use -T to see the VRF of the packet', status: 'timeout' as const },
             { command: "cli -c 'show lacp interfaces ae1 | no-more'", output: "Not sent: the terminal is still running cli -c 'monitor traffic interface et-0/0/0 count 5'", status: 'skipped' as const },
         ]
-        const prompt = buildBatchAnalysisPrompt(busy, { maxCharsPerCommand: 8000, maxTotalChars: 16_000, device: 'qfx-01' })
+        const prompt = buildBatchAnalysisPrompt(busy, { maxCharsPerCommand: 8000, maxTotalChars: 16_000, where: 'on qfx-01' })
         expect(prompt).toMatch(/^I ran this command on qfx-01\./)
         expect(prompt).toContain("Not run:\n- `cli -c 'show lacp interfaces ae1 | no-more'`: Not sent: the terminal is still running cli -c 'monitor traffic")
     })
@@ -171,5 +171,57 @@ describe('a terminal that does not answer', () => {
             { command, output: '', status: 'no-response' },
         ], { maxCharsPerCommand: 4000, maxTotalChars: 16_000 })
         expect(prompt).toContain(`\`${command}\` (no response: nothing came back, not even the echo)`)
+    })
+})
+
+describe('shellRejectedCommand', () => {
+    it('recognises the "unknown command" messages of common shells', () => {
+        expect(shellRejectedCommand('show arp no-resolve | no-more', 'fish: Unknown command: show')).toBe(true)
+        expect(shellRejectedCommand('show arp', "fish: Unknown command: 'show'")).toBe(true)
+        expect(shellRejectedCommand('show arp', 'zsh: command not found: show')).toBe(true)
+        expect(shellRejectedCommand('show arp', '-bash: show: command not found')).toBe(true)
+        expect(shellRejectedCommand('show arp', 'bash: line 1: show: command not found')).toBe(true)
+        expect(shellRejectedCommand('show arp', 'sh: 1: show: not found')).toBe(true)
+        expect(shellRejectedCommand('show arp', "'show' is not recognized as an internal or external command,")).toBe(true)
+        expect(shellRejectedCommand('show arp', "show : The term 'show' is not recognized as the name of a cmdlet, function")).toBe(true)
+    })
+
+    it('needs the message to name the command that was sent', () => {
+        expect(shellRejectedCommand('show arp', 'zsh: command not found: ping6')).toBe(false)
+        expect(shellRejectedCommand('ping 192.0.2.1 count 5', 'fish: Unknown command: show')).toBe(false)
+    })
+
+    it('ignores device output that only mentions "not found"', () => {
+        expect(shellRejectedCommand('show route 192.0.2.1', 'error: route not found')).toBe(false)
+        expect(shellRejectedCommand('show interfaces et-0/0/9', 'error: device et-0/0/9 not found')).toBe(false)
+        expect(shellRejectedCommand('show arp', '')).toBe(false)
+    })
+})
+
+describe('batchRejectedByShell', () => {
+    const rejected = (command: string) => ({ command, output: 'fish: Unknown command: show', status: 'done' as const })
+
+    it('is true when every command that was sent was rejected by the shell', () => {
+        expect(batchRejectedByShell([rejected('show arp'), rejected('show vlans M3')])).toBe(true)
+        expect(batchRejectedByShell([rejected('show arp'), { command: 'show lldp neighbors', output: 'Not sent: busy', status: 'skipped' }])).toBe(true)
+    })
+
+    it('is false when any command reached something that answered it', () => {
+        expect(batchRejectedByShell([rejected('show arp'), { command: 'show version', output: 'Junos: 23.4R2', status: 'done' }])).toBe(false)
+        expect(batchRejectedByShell([{ command: 'show arp', output: 'fish: Unknown command: show', status: 'skipped' }])).toBe(false)
+        expect(batchRejectedByShell([])).toBe(false)
+    })
+
+    it('marks a rejected command in the analysis prompt', () => {
+        const prompt = buildBatchAnalysisPrompt([rejected('show arp'), { command: 'show version', output: 'Junos: 23.4R2', status: 'done' }], { maxCharsPerCommand: 8000, maxTotalChars: 16_000 })
+        expect(prompt).toContain('### 1. `show arp` (the shell did not recognise this command: it did not run on a device)')
+        expect(prompt).toContain('### 2. `show version`\n')
+    })
+})
+
+describe('describeRunTarget', () => {
+    it('names the terminal the commands were typed into', () => {
+        expect(describeRunTarget('root@qfx-01:22')).toBe('on root@qfx-01:22')
+        expect(describeRunTarget('  ')).toBe('on the terminal')
     })
 })
