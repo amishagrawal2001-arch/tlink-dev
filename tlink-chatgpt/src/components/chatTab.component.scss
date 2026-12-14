@@ -2333,6 +2333,28 @@ svg[width='14'] { width: 14px; height: 14px; flex-shrink: 0; }
     }
 }
 
+// One line under the messages after Delete or Clear: "Message deleted. Undo".
+.chat-undo {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 18px;
+    border-top: 1px solid var(--chat-border);
+    background: var(--chat-bg);
+    color: var(--chat-muted);
+    font-size: 12px;
+
+    .btn-link {
+        padding: 0 4px;
+        font-size: 12px;
+        font-weight: 600;
+        // The accent alone was dim on the dark background; mixing in the
+        // text colour lifts it there and deepens it on light.
+        color: color-mix(in srgb, var(--chat-accent) 50%, var(--chat-fg));
+    }
+}
+
 .chat-suggestions {
     border-top: none;
     padding: 10px 18px;
@@ -2695,6 +2717,13 @@ svg[width='14'] { width: 14px; height: 14px; flex-shrink: 0; }
             border-color: var(--chat-fg);
             background: rgba(0, 0, 0, 0.08);
             opacity: 1;
+        }
+
+        // Only the first button is pushed right; the rest sit beside it.
+        // With margin-left: auto on each, Regenerate / Copy / Delete were
+        // spread out across the bubble.
+        .message-copy + .message-copy {
+            margin-left: 0;
         }
 
         .content {

@@ -46,6 +46,7 @@ import { systemCaBundle } from '../mcp/caBundle'
 import { McpServerConfig, McpTool, RemovedMcpServer } from '../mcp/types'
 import { ConversationMeta, ConversationSnapshot, ConversationStore, deferredSwitchAction, deviceConversationKey, GENERAL_DEVICE_KEY, mergeConversationMessages, messageIds } from '../utils/conversationStore'
 import { BatchCommandResult, BatchCommandStatus, batchHasOutput, buildBatchAnalysisPrompt, cleanCapturedOutput, commandFinished, noResponse } from '../utils/runAll'
+import { RemovedItem, removeItems, restoreItems } from '../utils/removeUndo'
 import { assistantConfigPaths, SharedProviderConfig, sharedProviderConfig } from '../utils/sharedProviderConfig'
 import { applyReasoningEffort, normalizeReasoningEffort, REASONING_EFFORT_LEVELS, supportsReasoningEffort } from '../providers/reasoning'
 import { addUsage, describeStreamEnd, readEventStream as readChatEventStream, StreamUsage, usageFromPayload } from '../providers/eventStream'
@@ -1230,6 +1231,12 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
     lastTerminalTitle = ''
     suggestedCommands: SuggestedCommand[] = []
     suggestedCommandsCollapsed = false
+    /**
+     * What Delete (one message) or Clear (all of them) took out last, for
+     * the Undo line under the messages. Kept until the next message is
+     * sent, the next Delete or Clear, or another conversation is opened.
+     */
+    chatUndo: { text: string, removed: RemovedItem<ChatMessage>[], suggestedCommands: SuggestedCommand[] } | null = null
     terminalOutput = ''
     runbookPacks: RunbookPack[] = []
     quickActions: QuickAction[] = []
@@ -2021,8 +2028,39 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
     }
 
     clear (): void {
+        const { removed } = removeItems(this.messages, this.messages)
+        this.chatUndo = removed.length ? { text: 'Conversation cleared.', removed, suggestedCommands: this.suggestedCommands } : null
         this.messages = []
         this.suggestedCommands = []
+        this.scheduleChatHistoryPersist()
+        this.scrollToBottom()
+    }
+
+    /** Delete one message: it leaves the chat and what the AI is sent from now on. Undo puts it back. */
+    deleteMessage (message: ChatMessage): void {
+        if (this.sending || this.runAllInProgress) {
+            return
+        }
+        const { kept, removed } = removeItems(this.messages, [message])
+        if (!removed.length) {
+            return
+        }
+        this.messages = kept
+        this.chatUndo = { text: 'Message deleted.', removed, suggestedCommands: [] }
+        this.scheduleChatHistoryPersist()
+    }
+
+    /** Put back what the last Delete or Clear took out, where it was. */
+    undoChatRemoval (): void {
+        const undo = this.chatUndo
+        if (!undo || this.sending || this.runAllInProgress) {
+            return
+        }
+        this.chatUndo = null
+        this.messages = restoreItems(this.messages, undo.removed, message => message.id)
+        if (undo.suggestedCommands.length && !this.suggestedCommands.length) {
+            this.suggestedCommands = undo.suggestedCommands
+        }
         this.scheduleChatHistoryPersist()
         this.scrollToBottom()
     }
@@ -3025,6 +3063,7 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
             this.currentConversation = stored.meta
         }
         const raw = stored?.messages ?? []
+        this.chatUndo = null
         // Not saved yet (a new conversation): no other window can have saved it.
         this.conversationBase = { updatedAt: stored?.meta.updatedAt ?? -1, messageIds: messageIds(raw) }
         this.messages = raw
@@ -7971,6 +8010,8 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
 
     private async sendPrompt (prompt: string): Promise<void> {
         this.clearPendingCommandAnalysis()
+        // Undo only reaches back to before this message.
+        this.chatUndo = null
         // Include what another window added to this conversation.
         this.syncConversationFromStore()
 

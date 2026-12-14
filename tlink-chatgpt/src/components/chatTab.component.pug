@@ -944,6 +944,15 @@
                 (click)='copyMessage(message)',
                 title='Copy message text to the clipboard'
             ) Copy
+            //- Delete — takes this message out of the chat and out of
+            //- what the AI is sent from now on. The Undo line under the
+            //- messages puts it back. Hidden while a reply is coming.
+            button.message-copy.message-delete(
+                *ngIf='!sending && !runAllInProgress',
+                type='button',
+                (click)='deleteMessage(message)',
+                title="Delete this message. The AI won't see it in later replies."
+            ) Delete
         //- Agent runs: the plan and each tool call, live while it works.
         .agent-trail(*ngIf='message.agentTrail && (message.agentTrail.plan.length || message.agentTrail.steps.length)')
             ul.agent-plan(*ngIf='message.agentTrail.plan.length')
@@ -996,6 +1005,11 @@
         (click)='jumpToLatest()',
         title='Go to the newest message'
     ) ↓ Jump to latest
+
+//- After Delete or Clear: say what went, and put it back.
+.chat-undo(*ngIf='chatUndo as undo', role='status')
+    span {{ undo.text }}
+    button.btn.btn-sm.btn-link(type='button', (click)='undoChatRemoval()', [disabled]='sending || runAllInProgress') Undo
 
 .chat-suggestions(*ngIf='suggestedCommands.length')
     .suggestions-header
