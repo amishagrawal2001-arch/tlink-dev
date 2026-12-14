@@ -123,7 +123,12 @@ body {
     background: var(--body-bg);
     --bs-border-color: var(--theme-bg-more-2);
     --bs-form-control-bg: var(--theme-bg-more-2);
-    --bs-emphasis-color: var(--theme-fg-less-2);
+    // Bootstrap paints tooltips with this as the background and the page
+    // background as the text. --theme-fg-less-2 is the text colour for the
+    // mid-dark --theme-bg-less-2 surface, so on light themes the contrast
+    // step makes it near-white and tooltips came out white on white. The
+    // theme's own text colour contrasts with the page in light and dark.
+    --bs-emphasis-color: var(--theme-fg);
 }
 
 .list-group {
