@@ -87,7 +87,7 @@
                 [ngbTooltip]='"Select target terminal (Ctrl+Alt+T)"',
                 aria-label='Select target terminal'
             )
-                option(*ngIf='!terminalTargets.length', [value]='') No terminal tabs available
+                option(*ngIf='!terminalTargets.length', value='') No terminal tabs available
                 option(*ngFor='let target of terminalTargets', [value]='target.id') {{ target.title }}
         button.btn.btn-icon(type='button', (click)='toggleSettings()',
             [title]='(showSettings ? "Hide settings" : "Open settings") + " (Ctrl/Cmd+Shift+,)"',
