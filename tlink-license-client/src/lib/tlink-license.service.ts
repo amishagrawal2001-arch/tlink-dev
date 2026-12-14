@@ -362,6 +362,8 @@ export class TlinkLicenseService implements OnDestroy {
     private static readonly FETCH_TIMEOUT_DEACTIVATE_MS = 5_000
     /** Health probe used by testServerConnection — short so UI feedback is fast. */
     private static readonly FETCH_TIMEOUT_HEALTH_MS = 5_000
+    /** A problem report can carry up to ~240 KB of diagnostics. */
+    private static readonly FETCH_TIMEOUT_REPORT_MS = 20_000
 
     // label + url + init + timeout: every license call passes all four.
     // eslint-disable-next-line @typescript-eslint/max-params
@@ -403,6 +405,7 @@ export class TlinkLicenseService implements OnDestroy {
             return {
                 ok: res.ok,
                 status: res.status,
+                headers: res.headers,
                 json: async () => body,
                 text: async () => bodyText,
             }
@@ -551,6 +554,51 @@ export class TlinkLicenseService implements OnDestroy {
     /** Build the URL for the server health probe: `${apiRoot}/health`. */
     healthEndpoint (overrideBase?: string): string {
         return `${this.apiRootFromBase(overrideBase ?? this.serverUrl)}/health`
+    }
+
+    /** Where "Report a problem" sends reports: `${apiRoot}/support/reports`. */
+    supportReportsEndpoint (): string {
+        return `${this.apiRootFromBase(this.serverUrl)}/support/reports`
+    }
+
+    /**
+     * Send a problem report to the Tyllink server (private to Tyllink, unlike
+     * a GitHub issue). Signed in, it carries the access token so the server
+     * can tie it to the account; otherwise it goes anonymously, which the
+     * server accepts too: people on a trial or a broken license report
+     * problems as well.
+     *
+     * Throws an Error with `.status` (HTTP status), `.retryAfter` (seconds,
+     * for 429) and `.detail` (the server's message) on an HTTP error, or with
+     * `.code` TIMEOUT / NETWORK when the server can't be reached.
+     */
+    async submitProblemReport (payload: object): Promise<{ id: string, receivedAt: string | null }> {
+        if (this.proxy) {return this.proxy.submitProblemReport(payload)}
+        const headers: Record<string, string> = { 'Content-Type': 'application/json' }
+        if (this.accessToken && !this.isAccessExpired()) {
+            headers.Authorization = `Bearer ${this.accessToken}`
+        }
+        const res = await this.loggedFetch('support/reports', this.supportReportsEndpoint(), {
+            method: 'POST',
+            headers,
+            body: JSON.stringify(payload),
+        }, TlinkLicenseService.FETCH_TIMEOUT_REPORT_MS)
+        const body = await res.json().catch(() => null)
+        if (!res.ok) {
+            const detail = typeof body?.detail === 'string'
+                ? body.detail
+                : typeof body?.message === 'string' ? body.message : null
+            const err = new Error(detail ?? `The server answered ${res.status}`)
+            ;(err as any).status = res.status
+            ;(err as any).detail = detail
+            const retryAfter = Number(res.headers?.get?.('retry-after') ?? body?.retry_after)
+            ;(err as any).retryAfter = Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter : null
+            throw err
+        }
+        return {
+            id: String(body?.id ?? ''),
+            receivedAt: typeof body?.received_at === 'string' ? body.received_at : null,
+        }
     }
 
     // ─── Bootstrap (call from app startup) ────────────────────────────────

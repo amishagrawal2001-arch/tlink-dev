@@ -995,6 +995,17 @@ export class Application {
                 role: 'help',
                 submenu: [
                     {
+                        label: 'Report a Problem…',
+                        click: async () => {
+                            if (!this.hasWindows()) {
+                                await this.newWindow()
+                            }
+                            const target = this.windows.find(window => window.isFocused()) ?? this.windows[0]
+                            target.send('host:report-problem')
+                        },
+                    },
+                    { type: 'separator' },
+                    {
                         label: 'Website',
                         click () {
                             shell.openExternal('https://eugeny.github.io/tlink')

@@ -31,6 +31,8 @@ import { WelcomeTabComponent } from './components/welcomeTab.component'
 import { TransfersMenuComponent } from './components/transfersMenu.component'
 import { ProfileIconComponent } from './components/profileIcon.component'
 import { ShareSessionModalComponent } from './components/shareSessionModal.component'
+import { ReportProblemModalComponent } from './components/reportProblemModal.component'
+import { installRecentErrorCapture, recentErrors } from './utils/problemReport'
 
 import { AutofocusDirective } from './directives/autofocus.directive'
 import { AlwaysVisibleTypeaheadDirective } from './directives/alwaysVisibleTypeahead.directive'
@@ -61,6 +63,12 @@ import { CodeEditorTabComponent } from './components/codeEditorTab.component'
 // import { CodeEditorRecoveryProvider } from './codeEditorRecoveryProvider' // Tlink Studio - deactivated
 import { TlinkLicenseModule } from '../../tlink-license-client/src/lib/tlink-license.module'
 import { OFFLINE_PUBLIC_KEY } from './offline-public-key'
+
+// Keep this window's recent errors and warnings for "Report a problem"
+// (shown to the user, and only sent if they choose to).
+if (typeof window !== 'undefined') {
+    installRecentErrorCapture(recentErrors, console, window)
+}
 
 export function TranslateMessageFormatCompilerFactory (): TranslateMessageFormatCompiler {
     return new TranslateMessageFormatCompiler()
@@ -208,6 +216,7 @@ const DEFAULT_LICENSE_SERVER_URL = LICENSE_SERVER_URL_OVERRIDE
         WelcomeTabComponent,
         TransfersMenuComponent,
         ShareSessionModalComponent,
+        ReportProblemModalComponent,
         BookmarksPanelComponent,
         BookmarkEditModalComponent,
         DropZoneDirective,
@@ -314,6 +323,9 @@ export default class AppModule { // eslint-disable-line @typescript-eslint/no-ex
         })
         hostApp.openRecordingRequest$.subscribe(() => {
             commands.run('terminal:open-recording', {})
+        })
+        hostApp.reportProblemRequest$.subscribe(() => {
+            commands.run('core:report-problem', {})
         })
 
         ngbTooltipConfig.openDelay = 750

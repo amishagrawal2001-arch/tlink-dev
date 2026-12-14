@@ -1,5 +1,5 @@
 /* eslint-disable @typescript-eslint/explicit-module-boundary-types */
-import { Injectable } from '@angular/core'
+import { Injectable, Injector } from '@angular/core'
 import { TranslateService } from '@ngx-translate/core'
 
 import { HostAppService, Platform } from './api/hostApp'
@@ -8,6 +8,7 @@ import { ProfilesService } from './services/profiles.service'
 import { ConfigService } from './services/config.service'
 import { CommandProvider, Command, CommandLocation } from './api/commands'
 import { BookmarksService } from './services/bookmarks.service'
+import { HomeBaseService } from './services/homeBase.service'
 import { SidePanelService } from './services/sidePanel.service'
 import { BookmarksPanelComponent } from './components/bookmarksPanel.component'
 // import { CodeEditorTabComponent } from './components/codeEditorTab.component' // Tlink Studio - deactivated
@@ -15,13 +16,17 @@ import { BookmarksPanelComponent } from './components/bookmarksPanel.component'
 /** @hidden */
 @Injectable({ providedIn: 'root' })
 export class CoreCommandProvider extends CommandProvider {
+    // eslint-disable-next-line @typescript-eslint/max-params -- Angular dependency injection
     constructor (
         private hostApp: HostAppService,
-        // @ts-ignore Tlink Studio deactivated – keep for DI stability
-        private _app: AppService,
+        // Tlink Studio is deactivated; AppService stays injected for DI stability.
+        _app: AppService,
         private profilesService: ProfilesService,
         private translate: TranslateService,
         private config: ConfigService,
+        // HomeBaseService is looked up when the command runs: creating it
+        // here, at startup, reads the config before it has loaded.
+        private injector: Injector,
     ) {
         super()
     }
@@ -50,6 +55,12 @@ export class CoreCommandProvider extends CommandProvider {
                 label: this.translate.instant('Switch color scheme'),
                 icon: require('./icons/color-scheme.svg'),
                 run: async () => this.cycleColorSchemeMode(),
+            },
+            {
+                id: 'core:report-problem',
+                label: this.translate.instant('Report a problem'),
+                icon: 'fas fa-bug',
+                run: async () => this.injector.get(HomeBaseService).reportBug(),
             },
             // Tlink Studio - deactivated
             // {
@@ -83,7 +94,7 @@ export class CoreCommandProvider extends CommandProvider {
     }
 
     private cycleColorSchemeMode (): void {
-        const order: Array<'auto'|'dark'|'light'> = ['auto', 'dark', 'light']
+        const order: ('auto'|'dark'|'light')[] = ['auto', 'dark', 'light']
         const current = this.config.store.appearance.colorSchemeMode as 'auto'|'dark'|'light'|undefined
         const currentIndex = Math.max(0, order.indexOf(current ?? 'dark'))
         const next = order[(currentIndex + 1) % order.length]

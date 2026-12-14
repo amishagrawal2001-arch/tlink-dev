@@ -1,0 +1,87 @@
+.modal-header
+    h5.modal-title(translate) Report a problem
+    button.btn.btn-sm.btn-link.p-0.close-x(
+        type='button',
+        (click)='close()',
+        aria-label='Close',
+    )
+        i.fas.fa-times
+
+.modal-body((keydown)='onKeyDown($event)')
+    ng-container(*ngIf='state !== "sent"')
+        p.intro(translate) Your report goes privately to the NexTerm team at Tyllink. Nothing is posted publicly.
+
+        .mb-3
+            label.form-label(for='report-description', translate) What happened?
+            textarea.form-control#report-description(
+                [(ngModel)]='description',
+                [maxlength]='maxLength',
+                [disabled]='state === "sending"',
+                rows='5',
+                autofocus,
+                placeholder='What were you doing, what did you expect, and what happened instead?',
+            )
+
+        .mb-3
+            label.form-label(for='report-email', translate) Email for replies (optional)
+            input.form-control#report-email(
+                type='email',
+                [(ngModel)]='email',
+                [class.is-invalid]='!emailValid',
+                [disabled]='state === "sending"',
+                placeholder='you@example.com',
+            )
+            .invalid-feedback(translate) That doesn't look like an email address.
+
+        .diagnostics
+            .d-flex.align-items-center
+                checkbox(
+                    [(ngModel)]='includeDiagnostics',
+                    [disabled]='state === "sending"',
+                    text='Include diagnostics',
+                )
+                button.btn.btn-link.btn-sm.ms-auto.p-0(
+                    type='button',
+                    (click)='showDiagnostics = !showDiagnostics',
+                    [attr.aria-expanded]='showDiagnostics',
+                )
+                    | {{ showDiagnostics ? 'Hide what\'s sent' : 'Show what\'s sent' }}
+            small.text-muted.d-block.mt-1(*ngIf='includeDiagnostics')
+                | App and system versions, license status and device ID, and the errors this session logged (passwords and keys removed).
+            small.text-muted.d-block.mt-1(*ngIf='!includeDiagnostics')
+                | Only the app version and system go with your words.
+            pre.diagnostics-preview.mt-2(*ngIf='showDiagnostics') {{ diagnosticsText }}
+
+        .alert.alert-danger.mt-3.mb-0(*ngIf='state === "failed"', role='alert')
+            div {{ errorMessage }}
+            small.d-block.mt-1(translate) Nothing was lost: try again, or copy the report and send it to us another way.
+
+    .sent(*ngIf='state === "sent"', role='status')
+        i.fas.fa-check-circle
+        div
+            div(translate) Report sent. Thank you.
+            div(*ngIf='reportId')
+                span.text-muted Report ID:&nbsp;
+                strong.selectable {{ reportId }}
+                button.btn.btn-link.btn-sm.p-0.ms-2(type='button', (click)='copyReportId()')
+                    | {{ copied === 'id' ? 'Copied' : 'Copy' }}
+
+.modal-footer
+    ng-container(*ngIf='state === "sent"')
+        button.btn.btn-primary((click)='close()', translate) Close
+    ng-container(*ngIf='state !== "sent"')
+        button.btn.btn-secondary.me-auto(
+            *ngIf='state === "failed"',
+            type='button',
+            (click)='copyReport()',
+        )
+            i.fas.fa-copy.me-2
+            | {{ copied === 'report' ? 'Copied' : 'Copy report' }}
+        button.btn.btn-secondary((click)='close()', [disabled]='state === "sending"', translate) Cancel
+        button.btn.btn-primary(
+            (click)='send()',
+            [disabled]='!canSend',
+            [title]='sendShortcut',
+        )
+            i.fas.fa-spinner.fa-spin.me-2(*ngIf='state === "sending"')
+            | {{ state === 'sending' ? 'Sending…' : (state === 'failed' ? 'Try again' : 'Send report') }}

@@ -31,6 +31,7 @@ export abstract class HostAppService {
     protected toggleBookmarksRequest = new Subject<void>()
     protected toggleRecordingRequest = new Subject<void>()
     protected openRecordingRequest = new Subject<void>()
+    protected reportProblemRequest = new Subject<void>()
     protected configChangeBroadcast = new Subject<void>()
     protected logger: Logger
 
@@ -101,6 +102,10 @@ export abstract class HostAppService {
      * Fired when Command Palette is selected from the menu
      */
     get commandPaletteRequest$ (): Observable<void> { return this.commandPaletteRequest }
+    /**
+     * Fired when Help → Report a Problem… is selected from the menu
+     */
+    get reportProblemRequest$ (): Observable<void> { return this.reportProblemRequest }
     /**
      * Fired when Toggle Bookmarks is selected from the menu
      */

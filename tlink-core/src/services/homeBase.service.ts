@@ -1,8 +1,10 @@
-import { Injectable, Inject } from '@angular/core'
+import { Injectable } from '@angular/core'
+import { NgbModal, NgbModalRef } from '@ng-bootstrap/ng-bootstrap'
 import * as mixpanel from 'mixpanel'
 import { v4 as uuidv4 } from 'uuid'
 import { ConfigService } from './config.service'
-import { PlatformService, BOOTSTRAP_DATA, BootstrapData, HostAppService } from '../api'
+import { PlatformService } from '../api/platform'
+import { ReportProblemModalComponent } from '../components/reportProblemModal.component'
 
 /** This app's repository: the same one the updater and the help wiki use. */
 const PROJECT_REPO_URL = 'https://github.com/amishagrawal2001-arch/tlink-dev'
@@ -21,14 +23,14 @@ const ANALYTICS_TOKEN: string|null = null
 export class HomeBaseService {
     appVersion: string
     mixpanel: any
+    private reportDialog: NgbModalRef | null = null
 
     /** @hidden */
     // eslint-disable-next-line @typescript-eslint/max-params -- Angular dependency injection
     private constructor (
         private config: ConfigService,
         private platform: PlatformService,
-        private hostApp: HostAppService,
-        @Inject(BOOTSTRAP_DATA) private bootstrapData: BootstrapData,
+        private ngbModal: NgbModal,
     ) {
         this.appVersion = platform.getAppVersion()
 
@@ -46,13 +48,22 @@ export class HomeBaseService {
         this.platform.openExternal('https://translate.tlink.sh/project/tlink')
     }
 
+    /**
+     * "Report a problem": a dialog that sends the report privately to the
+     * Tyllink server. (It used to open a pre-filled issue on the public
+     * GitHub repository, which needed a GitHub account and made every
+     * report public.)
+     */
     reportBug (): void {
-        let body = `Version: ${this.appVersion}\n`
-        body += `Platform: ${this.hostApp.platform} ${process.arch} ${this.platform.getOSRelease()}\n`
-        const plugins = this.bootstrapData.installedPlugins.filter(x => !x.isBuiltin).map(x => x.name)
-        body += `Plugins: ${plugins.join(', ') || 'none'}\n`
-        body += `Frontend: ${this.config.store.terminal?.frontend}\n\n`
-        this.platform.openExternal(`${PROJECT_REPO_URL}/issues/new?body=${encodeURIComponent(body)}`)
+        if (this.reportDialog) {
+            return
+        }
+        const dialog = this.ngbModal.open(ReportProblemModalComponent, { backdrop: 'static', scrollable: true })
+        this.reportDialog = dialog
+        const forget = () => {
+            this.reportDialog = null
+        }
+        dialog.result.then(forget, forget)
     }
 
     /** Whether there's an analytics project to send to (see ANALYTICS_TOKEN). */
