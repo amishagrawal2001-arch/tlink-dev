@@ -108,29 +108,63 @@ a { color: #5da9f6; text-decoration: none; }
 a:hover { text-decoration: underline; }
 .back-top { font-size: 11px; opacity: 0.3; margin-top: 12px; }
 .back-top:hover { opacity: 0.7; }
+ul { margin: 5px 0 5px 22px; font-size: 13px; line-height: 1.7; }
+li { margin: 2px 0; }
+td { vertical-align: top; }
+[hidden] { display: none !important; }
+/* Search */
+.search-box { padding: 0 12px 8px; }
+.search-box input {
+    width: 100%;
+    background: rgba(255,255,255,0.06);
+    border: 1px solid rgba(255,255,255,0.14);
+    border-radius: 6px;
+    color: #e0e0e0;
+    font: inherit;
+    font-size: 12px;
+    padding: 6px 8px;
+    outline: none;
+}
+.search-box input::placeholder { color: rgba(255,255,255,0.4); }
+.search-box input:focus { border-color: #3b82f6; }
+.search-status { font-size: 11px; color: rgba(255,255,255,0.5); padding: 0 16px 6px; }
+.search-results a { white-space: normal; }
+.search-results .r-title { display: block; color: #a5c7ff; font-size: 11px; font-weight: 600; }
+.search-results .r-snippet { display: block; font-size: 11px; font-weight: 400; color: rgba(255,255,255,0.55); line-height: 1.45; }
+.search-results .r-snippet b { color: #e0e0e0; }
+.search-results a.selected { background: rgba(59,130,246,0.14); border-left-color: #3b82f6; }
+mark { background: rgba(250,204,21,0.3); color: inherit; border-radius: 2px; padding: 0 1px; }
+mark.current { background: #facc15; color: #1a1a2e; }
 </style>
 </head>
 <body>
 
 <nav class="sidebar">
     <h3>User Guide</h3>
+    <div class="search-box">
+        <input type="search" id="guide-search" placeholder="Search the guide" aria-label="Search the guide" autocomplete="off" spellcheck="false">
+    </div>
+    <div class="search-status" id="search-status" role="status" aria-live="polite" hidden></div>
+    <div class="search-results" id="search-results" hidden></div>
+    <div id="guide-nav">
     <a href="#getting-started">Getting Started</a>
-    <a href="#tabs">Tab Management</a>
+    <a href="#tabs">Tabs and Panes</a>
     <a href="#ssh">SSH</a>
     <a href="#sftp">SFTP</a>
     <a href="#rdp">RDP</a>
     <a href="#telnet">Telnet</a>
     <a href="#serial">Serial</a>
     <a href="#api-client">API Client</a>
-    <a href="#studio">Tlink Studio (Editor)</a>
+    <a href="#telemetry">Telemetry &amp; Dashboards</a>
     <a href="#terminal">Terminal Settings</a>
     <a href="#highlighting">Output Highlighting</a>
     <a href="#shortcuts">Keyboard Shortcuts</a>
     <a href="#ai">AI Chat</a>
     <a href="#agent">AI Chat agent mode</a>
     <a href="#tabby">Self-hosted AI</a>
-    <a href="#sharing">Session Sharing &amp; WebSocket</a>
+    <a href="#sharing">Session Sharing</a>
     <a href="#license">License</a>
+    </div>
 </nav>
 
 <div class="content">
@@ -140,267 +174,455 @@ a:hover { text-decoration: underline; }
 
 <h2 id="getting-started">Getting Started</h2>
 <div class="section">
-<p>Click the <kbd>+</kbd> button in the tab bar to open a new connection. Use the <b>Session Manager</b> panel (right sidebar) to browse saved profiles.</p>
-<p>Quick-connect: type <code>user@hostname</code> in the command palette (<kbd>Cmd+Shift+P</kbd>).</p>
-<p>The left dock bar provides quick access to: <b>API Client</b>, <b>Help</b>, and <b>Settings</b>.</p>
-</div>
+<h3>Open a connection</h3>
+<p>Click <kbd>+</kbd> (<b>New connection</b>) in the tab bar. The list has AI Chat and the API Client, and shows your saved profiles as you type. Type an address such as <code>admin@192.0.2.10</code> and pick <b>Quick connect</b> for SSH, Telnet or another protocol to connect without saving a profile. <kbd>Cmd+E</kbd> (<kbd>Ctrl+Shift+E</kbd> on Windows and Linux) opens the same list. The button next to it (<b>New terminal</b>) opens a shell on this computer.</p>
 
-<h2 id="tabs">Tab Management</h2>
+<h3>Profiles</h3>
+<p>Saved connections live in <b>Settings &rarr; Profiles &amp; connections</b>, also opened by <b>Profiles &amp; connections</b> in the left dock. <b>New &rarr; New profile</b> asks for a template (<b>SSH connection</b>, <b>Telnet session</b>, <b>Serial connection</b>, <b>RDP connection</b>&hellip;); <b>New &rarr; New profile Group</b> makes a folder. Every connection profile also has:</p>
+<table>
+<tr><td><b>When a session ends</b></td><td><b>Auto</b>, <b>Keep</b> (the tab stays open), <b>Reconnect</b> or <b>Close</b>.</td></tr>
+<tr><td><b>Clear terminal after connection</b></td><td>Clears the connection messages once the session opens.</td></tr>
+<tr><td><b>Session logging</b></td><td>Saves everything the session prints to a file: <b>Log directory</b>, <b>Log filename template</b> (it can use <code>{profile}</code>, <code>{host}</code>, <code>{user}</code>, <code>{date}</code>, <code>{time}</code>, <code>{timestamp}</code>) and <b>Append to existing file</b>.</td></tr>
+</table>
+
+<h3>Left dock</h3>
+<p>Drag the buttons to reorder or group them.</p>
+<table>
+<tr><td><b>Start session sharing server</b>, <b>Share all open sessions</b>, <b>Open shared session link</b></td><td>See <a href="#sharing">Session Sharing</a>.</td></tr>
+<tr><td><b>Profiles &amp; connections</b></td><td>Opens the profiles page in Settings.</td></tr>
+<tr><td><b>Session manager</b>, <b>Remote desktop</b></td><td>Open or close those panels on the right.</td></tr>
+<tr><td><b>Open SFTP</b></td><td>Pick an SSH profile and open its files (see <a href="#sftp">SFTP</a>).</td></tr>
+<tr><td><b>AI Chat</b></td><td>See <a href="#ai">AI Chat</a>.</td></tr>
+<tr><td><b>Open Self-hosted AI</b></td><td>See <a href="#tabby">Self-hosted AI</a>.</td></tr>
+<tr><td><b>API Client</b>, <b>Help &amp; User Guide</b>, <b>Settings</b></td><td>At the bottom of the dock. Help opens this guide.</td></tr>
+</table>
+
+<h3>Right panel</h3>
+<p>The tabs on the right edge open side panels; drag them to reorder.</p>
+<table>
+<tr><td><b>Session Manager</b></td><td>Your saved profiles, in their groups.</td></tr>
+<tr><td><b>Active Connections</b></td><td>The sessions open now.</td></tr>
+<tr><td><b>Built-in Connections</b></td><td>Profiles NexTerm made for you: local shells, detected serial ports, hosts imported from <code>~/.ssh/config</code>.</td></tr>
+<tr><td><b>Remote Desktop</b></td><td>Your RDP profiles.</td></tr>
+<tr><td><b>Bookmarks</b></td><td>Saved commands. Click one to run it in the active terminal (<kbd>Ctrl+Shift+B</kbd> opens the panel).</td></tr>
+<tr><td><b>Color Templates</b></td><td>Color schemes to apply to the active tab's profile.</td></tr>
+<tr><td><b>Dashboards</b></td><td>See <a href="#telemetry">Telemetry &amp; Dashboards</a>.</td></tr>
+</table>
+
+<h3>Bottom bar</h3>
+<table>
+<tr><td><b>Split active session</b></td><td><b>Split right</b>, <b>Split down</b>, <b>Split left</b>, <b>Split up</b>, and <b>Equalize pane sizes</b>.</td></tr>
+<tr><td><b>Command window</b></td><td>A panel that sends commands to several sessions at once.</td></tr>
+<tr><td><b>Button bar</b></td><td>Shows or hides your own command buttons in terminal tabs (see <a href="#terminal">Terminal Settings</a>).</td></tr>
+<tr><td><b>Tools</b> (wrench)</td><td><b>API Client</b>, <b>gNMI</b>, <b>Prometheus</b>, <b>Telegraf endpoint</b>.</td></tr>
+<tr><td>On the right</td><td><b>Switch color scheme</b>; the Self-hosted AI status dot; <b>API Client</b>; <b>Dashboards</b>; and a gift icon when an update is ready to install.</td></tr>
+</table>
+<p>The license badge (for example <b>Trial: 12d</b>) sits next to these; see <a href="#license">License</a>.</p>
+
+<h3>Command palette</h3>
+<p><kbd>Ctrl+P</kbd> searches your open tabs, recent and saved profiles, and commands. <kbd>Cmd+Shift+P</kbd> (<kbd>Ctrl+Shift+P</kbd>) lists commands only.</p>
+
+<h3>Other settings</h3>
+<table>
+<tr><td><b>Appearance</b>, <b>Window</b></td><td>Font, cursor, background, tab position and size, window frame and opacity.</td></tr>
+<tr><td><b>Workspaces</b></td><td>Save the open tabs and layout to reopen later.</td></tr>
+<tr><td><b>Backup &amp; Restore</b></td><td><b>Create Backup Now</b>, <b>Import Backup</b>, and automatic backups (off by default).</td></tr>
+<tr><td><b>Vault</b></td><td>Keeps passwords and keys behind a master passphrase; <b>Encrypt config file</b>.</td></tr>
+<tr><td><b>Config sync</b></td><td>Keeps your settings the same on several computers.</td></tr>
+<tr><td><b>Hotkeys</b></td><td>Change any keyboard shortcut.</td></tr>
+<tr><td><b>Config file</b></td><td>The settings as YAML, for direct edits (<b>Save and apply</b>).</td></tr>
+</table>
+<p>The search box at the top of Settings finds a page by name.</p>
+</div>
+<a href="#" class="back-top">&uarr; Back to top</a>
+
+<h2 id="tabs">Tabs and Panes</h2>
 <div class="section">
+<p>Keys are for macOS; the Windows and Linux key follows after a slash.</p>
 <table>
 <tr><th>Action</th><th>How</th></tr>
-<tr><td>New tab</td><td>Click <kbd>+</kbd> or <kbd>Cmd+T</kbd></td></tr>
-<tr><td>Close tab</td><td>Click <kbd>&times;</kbd>, middle-click, or right-click &rarr; Close</td></tr>
-<tr><td>Close other tabs</td><td>Right-click tab &rarr; Close Other Tabs</td></tr>
-<tr><td>Close tabs to the right</td><td>Right-click tab &rarr; Close Tabs to the Right</td></tr>
-<tr><td>Rename tab</td><td>Double-click tab name</td></tr>
-<tr><td>Tab color</td><td>Right-click tab &rarr; Color</td></tr>
-<tr><td>Reorder tabs</td><td>Drag tabs left/right</td></tr>
-<tr><td>Duplicate tab</td><td>Right-click tab &rarr; Duplicate</td></tr>
-<tr><td>Split right</td><td><kbd>Cmd+Shift+D</kbd></td></tr>
-<tr><td>Split bottom</td><td><kbd>Cmd+D</kbd></td></tr>
-<tr><td>Navigate panes</td><td><kbd>Cmd+Option+Arrow</kbd></td></tr>
+<tr><td>New connection</td><td><kbd>+</kbd> in the tab bar</td></tr>
+<tr><td>New local terminal</td><td><kbd>Cmd+T</kbd> / <kbd>Ctrl+Shift+T</kbd></td></tr>
+<tr><td>Close tab</td><td>&times;, middle-click, right-click &rarr; <b>Close</b>, or <kbd>Cmd+W</kbd> / <kbd>Ctrl+Shift+W</kbd></td></tr>
+<tr><td>Reopen a closed tab</td><td><kbd>Cmd+Shift+T</kbd> / <kbd>Ctrl+Shift+Z</kbd></td></tr>
+<tr><td>Close other tabs</td><td>Right-click &rarr; <b>Close Other Tabs</b>, <b>Close Tabs to the Right</b> or <b>Close tabs to the left</b></td></tr>
+<tr><td>Rename</td><td>Double-click the tab, right-click &rarr; <b>Rename</b>, or <kbd>Cmd+R</kbd> / <kbd>Ctrl+Shift+R</kbd></td></tr>
+<tr><td>Color, duplicate</td><td>Right-click &rarr; <b>Color</b> or <b>Duplicate</b></td></tr>
+<tr><td>Reorder</td><td>Drag the tab, or <kbd>Cmd+Shift+&larr;/&rarr;</kbd> / <kbd>Ctrl+Shift+PgUp/PgDn</kbd></td></tr>
+<tr><td>Split</td><td>Bottom bar &rarr; <b>Split active session</b>; <b>Split right</b> is also <kbd>Cmd+Shift+D</kbd> / <kbd>Ctrl+Shift+S</kbd></td></tr>
+<tr><td>Move between panes</td><td><kbd>Cmd+Option+Arrow</kbd> / <kbd>Ctrl+Alt+Arrow</kbd></td></tr>
+<tr><td>Maximize a pane</td><td><kbd>Cmd+Option+Enter</kbd> / <kbd>Ctrl+Alt+Enter</kbd></td></tr>
+<tr><td>Close a pane</td><td><kbd>Cmd+Shift+W</kbd> (no default key on Windows and Linux)</td></tr>
+<tr><td>Type into all panes</td><td><kbd>Cmd+Shift+I</kbd> / <kbd>Ctrl+Shift+I</kbd>; into every tab: <kbd>Cmd+Option+Shift+I</kbd> / <kbd>Ctrl+Alt+Shift+I</kbd></td></tr>
+<tr><td>Panes to tabs and back</td><td>Split a tab's panes into separate tabs: <kbd>Cmd+Shift+.</kbd> / <kbd>Ctrl+Shift+.</kbd>; combine all tabs into this one: <kbd>Cmd+Shift+,</kbd> / <kbd>Ctrl+Shift+,</kbd></td></tr>
 </table>
 </div>
 <a href="#" class="back-top">&uarr; Back to top</a>
 
 <h2 id="ssh">SSH</h2>
 <div class="section">
-<h3>Creating a Connection</h3>
-<p>Go to <b>Settings &rarr; Profiles &amp; connections &rarr; +</b> &rarr; select SSH. Enter host, port, username, and auth method.</p>
-<p>The <b>Test Connection</b> button verifies connection without opening a tab.</p>
-
-<h3>Connection Progress</h3>
-<p>The terminal shows 4-phase progress:</p>
-<p><span class="badge badge-blue">1/4</span> Connect &rarr; <span class="badge badge-blue">2/4</span> Key Exchange &rarr; <span class="badge badge-blue">3/4</span> Auth &rarr; <span class="badge badge-green">4/4</span> Ready</p>
-
-<h3>Connection Health</h3>
+<h3>Create a connection</h3>
+<p><b>Settings &rarr; Profiles &amp; connections &rarr; New &rarr; New profile &rarr; SSH connection</b>. Enter the <b>Host</b>, the <b>Port</b> (22) and the <b>Username</b> (leave it empty to be asked each time), then pick the <b>Authentication method</b>:</p>
 <table>
-<tr><td><span class="badge badge-green">&bull;</span> Green</td><td>Connected and healthy</td></tr>
-<tr><td><span class="badge badge-orange">&bull;</span> Yellow</td><td>Connected but stale (no recent data)</td></tr>
-<tr><td><span class="badge badge-red">&bull;</span> Red</td><td>Disconnected</td></tr>
+<tr><td><b>Auto</b></td><td>Tries the methods in turn. The order is on the profile's <b>Advanced</b> tab, under <b>Authentication Order</b> (shown only with Auto).</td></tr>
+<tr><td><b>Password</b></td><td><b>Set password</b> saves it, encrypted. Otherwise you're asked when connecting, with a box to remember it.</td></tr>
+<tr><td><b>Key</b></td><td>The private keys you add with <b>Add a private key</b>.</td></tr>
+<tr><td><b>Agent</b></td><td>The keys in your running SSH agent.</td></tr>
+<tr><td><b>Interactive</b></td><td>You answer the server's own questions, such as a one-time code.</td></tr>
+</table>
+<p><b>Connection</b> on the General tab sets how the host is reached: <b>Direct</b>, <b>Proxy command</b>, <b>Jump host</b> (through another saved SSH profile), <b>SOCKS proxy</b> or <b>HTTP proxy</b>.</p>
+<p><b>Test Connection</b> appears once the host is filled in. It checks the connection and the login without opening a tab. It can't test through a jump host, or a login that asks you questions.</p>
+
+<h3>Connection progress</h3>
+<p>While connecting, the terminal shows each step:</p>
+<p><span class="badge badge-blue">1/4</span> Connecting &rarr; <span class="badge badge-blue">2/4</span> Key exchange &rarr; <span class="badge badge-blue">3/4</span> Authenticating &rarr; <span class="badge badge-green">4/4</span> Session ready</p>
+<p>The steps are cleared when the session opens, because <b>Clear terminal after connection</b> is on by default for SSH profiles.</p>
+
+<h3>The tab's toolbar</h3>
+<p>Move the pointer to the top of an SSH tab to show its toolbar; the pin keeps it showing. It has the session's duration and traffic, and:</p>
+<table>
+<tr><td><span class="badge badge-green">&bull;</span> <span class="badge badge-orange">&bull;</span> <span class="badge badge-red">&bull;</span></td><td>Health. Green: connected and output is arriving. Yellow: connected, but nothing has been printed for a while (about 15 seconds with the default keep-alive), so an idle session turns yellow too. Red: disconnected.</td></tr>
+<tr><td><b>Session log directory</b>, <b>Session log file</b></td><td>Shown when the profile has session logging on.</td></tr>
+<tr><td><b>Reconnect</b></td><td>Connects again.</td></tr>
+<tr><td><b>SFTP</b> (folder tree)</td><td>Opens the file browser (see <a href="#sftp">SFTP</a>).</td></tr>
+<tr><td><b>Ports</b> (plug)</td><td>Port forwarding (below).</td></tr>
+<tr><td><b>Network snippets</b> (lightning bolt)</td><td>Common commands for the device's vendor (detected from the session). The one you pick is typed at the prompt, without Enter, so you can check it first.</td></tr>
+<tr><td><b>Help</b></td><td>Help for this kind of tab.</td></tr>
 </table>
 
-<h3>Auth Methods</h3>
-<p>Supported: Password, Public Key, SSH Agent, Keyboard Interactive.</p>
-<p>Set priority order in profile &rarr; Advanced &rarr; Authentication Order.</p>
+<h3>Port forwarding</h3>
+<p><b>Ports</b> opens <b>Forwarded ports</b>: <b>Local</b>, <b>Remote</b>, or <b>Dynamic</b> (a SOCKS proxy). Forwards that should start with every connection go on the profile's <b>Ports</b> tab.</p>
 
-<h3>Port Forwarding</h3>
-<p>Click the <b>plug icon</b> in the SSH toolbar. Supports local, remote, and dynamic (SOCKS5) forwarding.</p>
+<h3>Host keys</h3>
+<p>Connecting to a host whose key isn't known yet shows <b>Host key verification</b>: <b>Accept and remember key</b>, <b>Accept just this once</b>, or <b>Disconnect</b>. <b>Settings &rarr; SSH</b> has <b>Verify host keys when connecting</b> and the <b>Known hosts</b> list, where you can remove a key.</p>
+
+<h3>More settings</h3>
+<p>The profile's <b>Advanced</b> tab has X11 and agent forwarding, <b>Skip MoTD/banner</b>, <b>Reuse session for multiple tabs</b>, and the keep-alive and timeout values. The <b>Ciphers</b> tab picks the algorithms, for older devices. <b>Settings &rarr; SSH &rarr; Auto-import from ~/.ssh/config</b> adds the hosts from your SSH config; they're listed under <b>Built-in Connections</b> in the right panel.</p>
 </div>
 <a href="#" class="back-top">&uarr; Back to top</a>
 
 <h2 id="sftp">SFTP</h2>
 <div class="section">
-<p>Click the <b>folder icon</b> in the SSH toolbar to open the SFTP panel.</p>
+<p>A file browser for an SSH connection. To open it:</p>
+<ul>
+<li>Click <b>SFTP</b> (the folder-tree icon) in the SSH tab's toolbar.</li>
+<li>Right-click the tab &rarr; <b>Open SFTP panel</b>.</li>
+<li>Click <b>Open SFTP</b> in the left dock and pick a saved SSH profile.</li>
+<li>Click <b>Open SFTP</b> on a profile in <b>Settings &rarr; Profiles &amp; connections</b>.</li>
+</ul>
 <table>
 <tr><th>Action</th><th>How</th></tr>
-<tr><td>Upload files</td><td>Click Upload or drag &amp; drop</td></tr>
-<tr><td>Download file</td><td>Double-click a file</td></tr>
-<tr><td>Bookmark path</td><td>Click &star; to save, dropdown to navigate</td></tr>
-<tr><td>Create directory</td><td>Click <kbd>+</kbd> folder button</td></tr>
-<tr><td>Filter files</td><td>Click Filter and type</td></tr>
+<tr><td>Download a file</td><td>Click it, then choose where to save it.</td></tr>
+<tr><td>Upload</td><td><b>Upload files</b>, <b>Upload folder</b>, or drag files onto the panel. If a file already exists, you're asked whether to replace it.</td></tr>
+<tr><td>Edit a file</td><td>Right-click &rarr; <b>Edit locally</b> opens it in your computer's text editor; each save uploads it again.</td></tr>
+<tr><td>Create a directory</td><td><b>Create directory</b> (<kbd>+</kbd>), or from the right-click menu.</td></tr>
+<tr><td>Other actions</td><td>Right-click: <b>Download directory</b>, <b>Delete</b>, <b>Copy full path</b>.</td></tr>
+<tr><td>Move around</td><td>Click the path to type one; <b>Go up</b> opens the parent directory.</td></tr>
+<tr><td>Bookmarks</td><td>The star bookmarks the current directory; <b>Bookmarks</b> lists them. Each SSH profile has its own.</td></tr>
+<tr><td>Filter</td><td><b>Filter</b>, then type; <kbd>Esc</kbd> clears it.</td></tr>
 </table>
-<p>Transfer progress shows inline with speed and cancel button.</p>
-</div>
-<a href="#" class="back-top">&uarr; Back to top</a>
-
-<h2 id="api-client">API Client</h2>
-<div class="section">
-<p>Click the <b>globe icon</b> in the left dock bar or tab bar toolbar.</p>
-<h3>Making Requests</h3>
-<p>1. Select HTTP method (GET, POST, PUT, DELETE, etc.)</p>
-<p>2. Enter the URL</p>
-<p>3. Add headers, body, or auth as needed</p>
-<p>4. Click <b>Send</b> or press <kbd>Enter</kbd></p>
-<p>Response appears on the right with status, timing, formatted JSON, and headers.</p>
-
-<h3>Collections</h3>
-<p>Save requests for reuse: Collections tab &rarr; Create collection &rarr; click save icon.</p>
-<p>Click a saved request to load it back. All fields (URL, headers, body, auth) are preserved.</p>
-</div>
-<a href="#" class="back-top">&uarr; Back to top</a>
-
-<h2 id="studio">Tlink Studio (Code Editor)</h2>
-<div class="section">
-<p>A Monaco-powered code editor tab that opens alongside your terminals. Click the <b>file-pen icon</b> in the left dock (labeled <b>Tlink Studio</b>) to open it.</p>
-
-<h3>What it does</h3>
-<table>
-<tr><td><b>Open local files</b></td><td>File &rarr; Open, drag &amp; drop onto the tab, or <kbd>Cmd+O</kbd></td></tr>
-<tr><td><b>Open remote files</b></td><td>In an SFTP panel, double-click a text file &mdash; opens a Studio tab over the remote path and saves back over SFTP</td></tr>
-<tr><td><b>Multi-tab editing</b></td><td>Each open file is its own sub-tab inside the Studio window; <kbd>Cmd+W</kbd> closes the current file, not the whole Studio tab</td></tr>
-<tr><td><b>Syntax highlighting</b></td><td>Auto-detected from file extension; 50+ languages out of the box</td></tr>
-<tr><td><b>Find / Replace</b></td><td><kbd>Cmd+F</kbd> / <kbd>Cmd+Option+F</kbd>, regex mode supported</td></tr>
-<tr><td><b>Multiple cursors</b></td><td><kbd>Cmd+Click</kbd> to add a cursor; <kbd>Cmd+D</kbd> to select next occurrence</td></tr>
-</table>
-
-<h3>Save behavior</h3>
-<p><kbd>Cmd+S</kbd> saves. For remote files, the save round-trips over the same SFTP session you opened from &mdash; if the SSH connection has dropped, Studio prompts to reconnect before writing. Unsaved files show a dot on the tab; closing prompts to save.</p>
-
-<h3>AI in the editor</h3>
-<p>When the AI Assistant is configured (<b>Settings &rarr; AI Assistant</b>), Studio surfaces inline explain / fix actions from the right-click menu &mdash; selects code, sends it to the configured provider, returns suggestions inline. Works with any AI provider, not just cloud ones &mdash; Ollama / vLLM / Self-hosted AI all route through the same path.</p>
-
-<h3>Limits</h3>
-<p>Studio isn't a full IDE &mdash; no language-server integration, no debugger, no project tree. Studio is for quick edits without tab-switching to a full editor.</p>
+<p>Each transfer shows its progress and speed, with &times; to cancel it.</p>
 </div>
 <a href="#" class="back-top">&uarr; Back to top</a>
 
 <h2 id="rdp">RDP (Remote Desktop)</h2>
 <div class="section">
-<p>Connect to Windows / Linux-XRDP desktops from a tab. NexTerm bundles <b>FreeRDP</b> on macOS &mdash; no extra install needed. Falls back to Microsoft Remote Desktop if FreeRDP is unavailable.</p>
+<p>Connect to Windows desktops, or to Linux desktops that run xrdp.</p>
 
 <h3>Create a profile</h3>
-<p><b>Settings &rarr; Profiles &amp; connections &rarr; + &rarr; RDP</b>. Fill in host, port (default <code>3389</code>), username, password or credential.</p>
+<p><b>New &rarr; New profile &rarr; RDP connection</b>: the host, the port (<code>3389</code>), <b>Username</b>, <b>Domain</b> (optional) and <b>Password</b>. Leave the password empty to use the one saved with <b>Save to Keychain</b>; <b>Clear Saved</b> removes it. <b>Test Connection</b> checks that the computer answers on that port. <b>Export Profile</b> and <b>Import Profile</b> move a profile between computers.</p>
 
-<h3>Common options</h3>
+<h3>Which client</h3>
+<p>The <b>RDP Client</b> setting decides where the desktop appears:</p>
 <table>
-<tr><th>Field</th><th>What it does</th></tr>
-<tr><td>Domain</td><td>AD domain for <code>DOMAIN\user</code> logins</td></tr>
-<tr><td>Resolution</td><td>Fixed (e.g. 1920&times;1080) or auto-fit to window</td></tr>
-<tr><td>Color depth</td><td>16 / 24 / 32 bit &mdash; lower for slow links</td></tr>
-<tr><td>Audio redirection</td><td>Play remote audio on local speakers</td></tr>
-<tr><td>Clipboard / drive share</td><td>Cross-session clipboard; mount a local path as <code>\\tsclient\&lt;name&gt;</code></td></tr>
-<tr><td>Gateway</td><td>RD Gateway hostname if you go through one</td></tr>
+<tr><td><b>FreeRDP (External, NLA/TLS support)</b></td><td>The default on macOS, where it's built in. The desktop opens in its own window, which you can resize, and the tab closes. Works with computers that require Network Level Authentication (NLA). On Windows and Linux, install FreeRDP yourself to use it.</td></tr>
+<tr><td><b>node-rdpjs (Embedded, SSL-only)</b></td><td>The default on Windows and Linux. The desktop is drawn inside the tab, and your keys go to it while the tab has focus. Only for computers that accept SSL without NLA. It ignores the color depth, clipboard, drive and audio options. If the connection fails, NexTerm tries FreeRDP instead.</td></tr>
+<tr><td><b>System RDP Client (Microsoft Remote Desktop)</b></td><td>Opens the connection in the computer's own Remote Desktop app.</td></tr>
+</table>
+
+<h3>Options</h3>
+<table>
+<tr><td><b>Display</b></td><td><b>Width</b> and <b>Height</b> (1920 &times; 1080), and <b>Color Depth</b> (8 to 32 bit; lower is faster on slow links).</td></tr>
+<tr><td><b>Features</b></td><td><b>Enable Clipboard Sharing</b>; <b>Enable Drive Mapping</b> (all your local drives become available on the remote computer); <b>Enable Audio Redirection</b> (not with FreeRDP on macOS); printers, wallpaper, themes and font smoothing.</td></tr>
+<tr><td><b>Security</b></td><td><b>Enable Network Level Authentication (NLA)</b>, <b>Enable TLS Encryption</b>, and <b>Ignore Certificate Errors</b> (only for computers you trust).</td></tr>
+<tr><td><b>Performance</b></td><td>Compression, bitmap caching and session logging.</td></tr>
+<tr><td><b>Advanced</b></td><td><b>Custom FreeRDP Parameters</b>: any other FreeRDP option, such as a Remote Desktop Gateway.</td></tr>
 </table>
 
 <h3>During a session</h3>
-<p>Keyboard shortcuts are sent to the remote host while the RDP tab has focus. The <b>Send Ctrl+Alt+Del</b> button is in the tab toolbar. Drag the tab to split-view to work alongside a terminal.</p>
+<p>The tab's toolbar shows the status, <code>user@host:port</code>, and <b>Connect</b> or <b>Disconnect</b>. If the connection drops, the tab offers <b>Reconnect</b> or <b>Close Tab</b>. <b>When a session ends</b> is set to <b>Reconnect</b> by default for RDP profiles.</p>
+<p>The <b>Remote Desktop</b> panel on the right, also opened by <b>Remote desktop</b> in the left dock, lists your RDP profiles; double-click one to connect.</p>
 </div>
 <a href="#" class="back-top">&uarr; Back to top</a>
 
 <h2 id="telnet">Telnet</h2>
 <div class="section">
-<p>Legacy plain-text connections for gear that still speaks Telnet (switches, routers, console servers, old print servers). <b>No encryption</b> &mdash; use only on trusted networks.</p>
+<p>Plain-text connections for devices that still use Telnet, such as switches, routers and console servers. <b>Nothing is encrypted</b>, passwords included: use it only on networks you trust.</p>
 
 <h3>Create a profile</h3>
-<p><b>Settings &rarr; Profiles &amp; connections &rarr; + &rarr; Telnet</b>. Enter host and port (default <code>23</code>). Optional: auto-send login string after a banner pattern matches.</p>
+<p><b>New &rarr; New profile &rarr; Telnet session</b>: the host and port (<code>23</code>). For a device that expects a plain TCP connection, use <b>Raw socket connection</b> instead.</p>
 
 <h3>Auto-login</h3>
-<p>For devices that prompt for user / password on raw Telnet, add an <b>Expect / Send</b> pair under Advanced:</p>
+<p>The profile's <b>Login scripts</b> tab answers prompts for you. Add a line with <b>New item</b>: when the output shows the <b>Expect</b> text, NexTerm types the <b>Send</b> text and presses Enter.</p>
 <table>
 <tr><th>Expect</th><th>Send</th></tr>
-<tr><td><code>Username:</code></td><td><code>admin\n</code></td></tr>
-<tr><td><code>Password:</code></td><td><code>{password}\n</code></td></tr>
+<tr><td><code>Username:</code></td><td><code>admin</code></td></tr>
+<tr><td><code>Password:</code></td><td>your password</td></tr>
 </table>
-<p><code>{password}</code> pulls from the profile's saved password field; never embed the literal password in the Send string.</p>
+<p>The cog on each line switches between <b>Exact match</b> and <b>Regex</b>. <b>Optional</b> lets the script go on to the next line when that prompt doesn't appear. Send texts are saved encrypted, and only this computer can read them; a script saved on another computer (through config sync or a backup) is skipped with a notice. SSH and serial profiles have the same tab.</p>
 
-<h3>Encoding / line mode</h3>
-<p>Advanced &rarr; <b>Character encoding</b>: pick UTF-8, Latin-1, GBK, or Shift-JIS for old regional consoles. <b>Line mode</b> toggles between raw-byte and line-buffered behavior &mdash; flip if your device echoes double characters or drops input.</p>
+<h3>Echo and line endings</h3>
+<p>The General tab sets how typing and output are handled:</p>
+<table>
+<tr><td><b>Input mode</b></td><td><b>Normal</b> (sent as you type), <b>Local echo</b> (the Telnet default: NexTerm shows what you type), <b>Line by line</b> (sent when you press Enter) or <b>Hexadecimal</b>. If every character appears twice, choose Normal.</td></tr>
+<tr><td><b>Output mode</b></td><td><b>Normal</b>, or <b>Hexadecimal</b> to show a hex dump.</td></tr>
+<tr><td><b>Input newlines</b>, <b>Output newlines</b></td><td>Change line endings, for example <b>Force CRLF</b>, the Telnet default for output.</td></tr>
+</table>
 </div>
 <a href="#" class="back-top">&uarr; Back to top</a>
 
 <h2 id="serial">Serial</h2>
 <div class="section">
-<p>Connect to anything on a USB-serial adapter: network-gear console ports, microcontrollers, bench instruments. Uses the OS's serial drivers directly &mdash; no extra software.</p>
+<p>Connect to anything on a serial port or USB-serial adapter: console ports on network gear, microcontrollers, lab instruments. NexTerm uses your operating system's serial drivers.</p>
 
 <h3>Create a profile</h3>
-<p><b>Settings &rarr; Profiles &amp; connections &rarr; + &rarr; Serial</b>. Pick a port from the dropdown (refreshes on plug/unplug) and set:</p>
+<p>The ports NexTerm finds are already listed as <b>Serial: &lt;name&gt;</b> under <b>Built-in Connections</b> in the right panel. For your own settings: <b>New &rarr; New profile &rarr; Serial connection</b>.</p>
 <table>
-<tr><th>Field</th><th>Typical value</th></tr>
-<tr><td>Baud rate</td><td>9600 (routers/switches), 115200 (MCUs, most modern consoles), 57600 (older gear)</td></tr>
-<tr><td>Data bits</td><td>8 (almost always)</td></tr>
-<tr><td>Parity</td><td>None (almost always); Even/Odd for some legacy devices</td></tr>
-<tr><td>Stop bits</td><td>1</td></tr>
-<tr><td>Flow control</td><td>None; set to Hardware (RTS/CTS) if the device requires it</td></tr>
+<tr><th>Field</th><th>Tab</th><th>Typical value</th></tr>
+<tr><td><b>Device</b></td><td>General</td><td>The port. The suggestions are the ports found when the profile editor opened.</td></tr>
+<tr><td><b>Baud rate</b></td><td>General</td><td>9600 for most network-gear consoles, 115200 for most others. Leave it empty to be asked when connecting.</td></tr>
+<tr><td><b>Data bits</b></td><td>Advanced</td><td>8</td></tr>
+<tr><td><b>Stop bits</b></td><td>Advanced</td><td>1</td></tr>
+<tr><td><b>Parity</b></td><td>Advanced</td><td>None. Even or Odd for some older devices; Mark and Space are on Windows only.</td></tr>
+<tr><td><b>RTS / CTS</b>, <b>XON</b>, <b>XOFF</b>, <b>Xany</b></td><td>Advanced</td><td>Flow control: leave them off unless the device needs them.</td></tr>
+<tr><td><b>Slow feed</b></td><td>Advanced</td><td>Sends one byte at a time, for devices that drop fast input.</td></tr>
 </table>
+<p>While connected, <b>Change baud rate</b> in the tab's toolbar changes the speed without reconnecting.</p>
 
 <h3>Finding the port</h3>
 <p><b>macOS / Linux:</b> <code>ls /dev/tty.* /dev/ttyUSB* /dev/ttyACM*</code>. Typical names: <code>/dev/tty.usbserial-XXXX</code>, <code>/dev/ttyUSB0</code>, <code>/dev/ttyACM0</code>.</p>
-<p><b>Windows:</b> Device Manager &rarr; Ports (COM &amp; LPT). Use <code>COM3</code>, <code>COM4</code>, etc.</p>
+<p><b>Windows:</b> Device Manager &rarr; Ports (COM &amp; LPT). Use <code>COM3</code>, <code>COM4</code>, and so on.</p>
 
 <h3>Troubleshooting</h3>
 <table>
-<tr><td>Port not in dropdown</td><td>macOS may need the FTDI / CH340 / Silicon Labs driver for the adapter. Unplug / replug and hit refresh.</td></tr>
-<tr><td>Permission denied</td><td>Linux: add your user to the <code>dialout</code> group (<code>sudo usermod -aG dialout $USER</code>, then log out / in).</td></tr>
-<tr><td>Garbled output</td><td>Wrong baud rate or encoding. Try 115200 first; try 9600 second.</td></tr>
-<tr><td>No response to keystrokes</td><td>Flow control mismatch. Flip to Hardware or None.</td></tr>
+<tr><td>Port not suggested</td><td>Install the adapter's driver if your system needs one (FTDI, CH340, Silicon Labs), plug it in again, then close and reopen the profile editor. You can also type the port's name.</td></tr>
+<tr><td>Permission denied</td><td>Linux: add your user to the <code>dialout</code> group (<code>sudo usermod -aG dialout $USER</code>, then log out and in).</td></tr>
+<tr><td>Garbled output</td><td>Wrong baud rate. Try 9600, then 115200.</td></tr>
+<tr><td>No response to keys</td><td>Flow control. Turn RTS / CTS and XON / XOFF off, or on if the device needs them.</td></tr>
 </table>
+</div>
+<a href="#" class="back-top">&uarr; Back to top</a>
+
+<h2 id="api-client">API Client</h2>
+<div class="section">
+<p>An HTTP client for trying out device and service APIs. Open it with the <b>globe icon</b> in the left dock, or <b>Tools</b> (the wrench in the bottom bar) &rarr; <b>API Client</b>.</p>
+
+<h3>Send a request</h3>
+<p>Pick the method (GET, POST, PUT, DELETE, PATCH, HEAD or OPTIONS), enter the URL, and click <b>Send</b>. <kbd>Enter</kbd> in the URL field, or <kbd>Cmd+Enter</kbd> anywhere in the tab, sends too.</p>
+<p>The response appears on the right with its status, time and size, as <b>Body</b>, <b>Preview</b> (for images), <b>Headers</b> or <b>Raw</b>. <b>Find in response</b> (<kbd>Cmd+F</kbd>), copy and <b>Save as file</b> are above it.</p>
+
+<h3>The request tabs</h3>
+<table>
+<tr><td><b>Headers</b>, <b>Body</b>, <b>Auth</b></td><td>Body: JSON, text, a form (with files), GraphQL or a binary file. Auth: Bearer, Basic, API Key, OAuth 2.0 (<b>Get new token</b>) or AWS SigV4.</td></tr>
+<tr><td><b>Tests</b></td><td>Checks on the response (the status, a header, text in the body, a JSON path); the results show with the response.</td></tr>
+<tr><td><b>Pre</b>, <b>Post</b></td><td>Scripts that run before the request is sent and after the response arrives.</td></tr>
+<tr><td><b>Extract</b></td><td>Copies values from the response into the active environment.</td></tr>
+<tr><td><b>Net</b></td><td>Cookies, an HTTP proxy, <b>Ignore TLS certificate errors</b>, and a client certificate, key or custom CA.</td></tr>
+<tr><td><b>Coll</b></td><td>Collections (below).</td></tr>
+<tr><td><b>Cookies</b></td><td>The cookie jar.</td></tr>
+<tr><td><b>Hist</b></td><td>The requests you've sent; click one to load it again.</td></tr>
+<tr><td><b>Env</b></td><td>Environments: sets of variables you use as <code>{{name}}</code> in the URL, headers and body. Pick the active one with the button next to the method.</td></tr>
+</table>
+
+<h3>Collections</h3>
+<p>On the <b>Coll</b> tab, type a name under <b>New collection name...</b> and press <kbd>Enter</kbd>. The <kbd>+</kbd> on a collection (<b>Save current request here</b>) saves the open request into it under a name you choose. Each collection can have folders, and saved requests can be renamed and reordered. Click a saved request to load it.</p>
+
+<h3>More</h3>
+<p>The &vellip; menu has <b>Import cURL…</b>, <b>Import Postman v2.1…</b> and <b>Import OpenAPI 3.x…</b>; <b>Copy as cURL</b>, fetch, axios, Python or Go; and <b>Enable realtime (WS/SSE)</b> for WebSocket and server-sent events. Press <kbd>?</kbd> for a quick reference.</p>
+</div>
+<a href="#" class="back-top">&uarr; Back to top</a>
+
+<h2 id="telemetry">Telemetry &amp; Dashboards</h2>
+<div class="section">
+<p>Stream live data from network devices, and show it on dashboards.</p>
+
+<h3>gNMI</h3>
+<p><b>Tools &rarr; gNMI</b> starts a new gNMI target profile; you can also create one under Profiles &amp; connections. Its tabs:</p>
+<table>
+<tr><td><b>Target</b></td><td>Host, port, vendor (Arista EOS, Cisco IOS-XR, Juniper Junos, Nokia SR Linux, Nokia SR OS or Other), encoding, and <b>Test Connection</b>.</td></tr>
+<tr><td><b>Auth</b></td><td>Username and password.</td></tr>
+<tr><td><b>Security</b></td><td>TLS, mutual TLS, TLS without checking the certificate, or no TLS, with the certificate files.</td></tr>
+</table>
+<p>The gNMI tab has three parts:</p>
+<ul>
+<li><b>RPC</b> builds a request: <b>Subscribe</b> in STREAM, ONCE or POLL mode, sampled or <b>ON_CHANGE</b>, with paths from <b>Add path</b> and its catalog. <b>Get</b> reads a path once; <b>Capabilities</b> shows what the device supports.</li>
+<li><b>LIVE STREAM</b> shows the updates as <b>Wire</b> (raw), <b>Latest</b> (one row per path) or <b>Graphical</b> (charts), with a filter, pause, and JSONL or CSV export.</li>
+<li><b>SUBSCRIPTIONS</b> lists the running subscriptions. Star one to save it, pause or remove it, <b>Save all</b>, or make a <b>Report</b>. Saved subscriptions marked <b>Auto</b> start when the tab opens.</li>
+</ul>
+
+<h3>Prometheus, Telegraf, InfluxDB and SNMP</h3>
+<p><b>Tools &rarr; Prometheus</b> or <b>Telegraf endpoint</b> starts a Collector profile. Its <b>Data source</b>:</p>
+<ul>
+<li><b>Prometheus / Telegraf (HTTP scrape)</b> reads a <code>/metrics</code> page.</li>
+<li><b>InfluxDB line protocol (Telegraf push)</b> listens for Telegraf to send to NexTerm.</li>
+<li><b>SNMP v2c (poll an agent)</b> polls a device.</li>
+<li><b>Mock (built-in generator)</b> makes up data, for trying things out.</li>
+</ul>
+<p>Its tab has the same Wire, Latest and Graphical views.</p>
+
+<h3>Dashboards</h3>
+<p>The <b>Dashboards</b> panel is on the right; there's also a <b>Dashboards</b> button in the bottom bar. Set up a gNMI or Collector connection first, then click <b>Add</b>:</p>
+<ul>
+<li><b>Add tile</b>: a title, the type (value, sparkline or chart), the source (gNMI or Collector), the profile, and the metric path. <b>Suggest</b> lists the paths it knows.</li>
+<li><b>Add threshold</b>: when the latest value crosses it, the tile lights up in its <b>Severity</b> (info, warning or critical). With <b>Notify</b> on, you also get a system notification, at most once per <b>Cooldown</b>.</li>
+<li>Click a dashboard in the panel to open it. Its <b>&hellip;</b> menu has Open, Edit, Duplicate, Rename and Delete.</li>
+<li>In a dashboard tab, <b>Rearrange</b> lets you move tiles and resize them (<b>Narrower</b>, <b>Wider</b>, <b>Shorter</b>, <b>Taller</b>).</li>
+<li><b>Export&hellip;</b> in the dashboard editor saves a dashboard to a file; <b>Import</b> in the panel opens one.</li>
+</ul>
 </div>
 <a href="#" class="back-top">&uarr; Back to top</a>
 
 <h2 id="terminal">Terminal Settings</h2>
 <div class="section">
-<h3>Color Scheme</h3>
-<p><b>Settings &rarr; Color scheme</b> &mdash; Choose from 190+ built-in themes including Dracula, Nord, One Dark, Catppuccin, GitHub, and more.</p>
-<p>Click <b>Edit</b> to customize foreground, background, cursor, and all 16 ANSI colors.</p>
-<p>Toggle dark/light mode using the switch in the bottom-right corner.</p>
+<h3>Color scheme</h3>
+<p><b>Settings &rarr; Color scheme</b> has 190+ schemes, including Dracula, Nord, One Dark, Catppuccin and GitHub, with separate <b>Dark mode</b> and <b>Light mode</b> tabs. <b>Edit</b> changes the foreground, background, cursor, selection and all 16 ANSI colors.</p>
+<p><b>Switch color scheme</b> in the bottom bar (or <kbd>Cmd+Shift+L</kbd> / <kbd>Ctrl+Shift+L</kbd>) cycles between <b>From system</b>, <b>Always dark</b> and <b>Always light</b>. To give one profile its own scheme, use the <b>Color Templates</b> panel on the right.</p>
 
-<h3>Button Bar</h3>
-<p><b>Settings &rarr; Terminal &rarr; Button bar</b> &mdash; Create custom command buttons above the terminal for quick access to frequent commands.</p>
+<h3>Button bar</h3>
+<p><b>Settings &rarr; Terminal &rarr; Button bar</b>: turn on <b>Show button bar</b> and add buttons for commands you use often. Each button has a label, a color, the command, and what it does: <b>Send String</b> (types the command into the session), <b>Push Script (Device)</b> (sends a script to the device) or <b>Run Script (Local)</b> (runs it on this computer). The <b>Button bar</b> icon in the bottom bar shows or hides it.</p>
 </div>
 <a href="#" class="back-top">&uarr; Back to top</a>
 
 <h2 id="highlighting">Output Highlighting</h2>
 <div class="section">
-<p><b>Settings &rarr; Terminal &rarr; Output keyword highlighting</b></p>
-<p>Automatically colors keywords in terminal output:</p>
+<p><b>Settings &rarr; Terminal &rarr; Output keyword highlighting</b> (on by default) colors words in terminal output:</p>
 <table>
-<tr><td><span style="color:#22c55e;font-weight:700;">UP</span>, <span style="color:#22c55e;font-weight:700;">OK</span></td><td>Green</td></tr>
-<tr><td><span style="color:#ef4444;font-weight:700;">DOWN</span>, <span style="color:#ef4444;font-weight:700;">ERROR</span></td><td>Red</td></tr>
-<tr><td><span style="color:#f59e0b;font-weight:700;">WARNING</span></td><td>Yellow</td></tr>
-<tr><td><span style="color:#5da9f6;font-weight:700;">IP addresses</span>, <span style="color:#5da9f6;font-weight:700;">interfaces</span></td><td>Blue</td></tr>
+<tr><td><span style="color:#33d17a;font-weight:700;">OK</span>, <span style="color:#33d17a;font-weight:700;">UP</span></td><td>Green</td></tr>
+<tr><td><span style="color:#ed333b;font-weight:700;">DOWN</span>, <span style="color:#ed333b;font-weight:700;">ERROR</span>, <span style="color:#ed333b;font-weight:700;">FAIL</span>, <span style="color:#ed333b;font-weight:700;">FAILED</span></td><td>Red</td></tr>
+<tr><td><span style="color:#f6d32d;font-weight:700;">WARN</span>, <span style="color:#f6d32d;font-weight:700;">WARNING</span></td><td>Yellow</td></tr>
+<tr><td><span style="color:#f59e0b;font-weight:700;">Errors: 5</span>, <span style="color:#f59e0b;font-weight:700;">Drops: 3</span></td><td>Orange: interface counters that aren't zero</td></tr>
+<tr><td><span style="color:#62a0ea;font-weight:700;">IPv4 and IPv6 addresses</span>, <span style="color:#62a0ea;font-weight:700;">et-0/0/1</span></td><td>Blue: addresses, and interface names such as <code>et-</code>, <code>xe-</code>, <code>ge-</code></td></tr>
 </table>
-<p>Add custom rules with regex patterns and any color. Click the color swatch to change.</p>
+<p>Add your own rules below it: a regular expression, its flags, and any color (click the swatch). Output that a program already colors is left as it is. The built-in rules can't be removed; to stop highlighting, turn the setting off.</p>
 </div>
 <a href="#" class="back-top">&uarr; Back to top</a>
 
 <h2 id="shortcuts">Keyboard Shortcuts</h2>
 <div class="section">
 <table>
-<tr><th>Shortcut</th><th>Action</th></tr>
-<tr><td><kbd>Cmd+T</kbd></td><td>New terminal tab</td></tr>
-<tr><td><kbd>Cmd+W</kbd></td><td>Close current tab</td></tr>
-<tr><td><kbd>Cmd+1-9</kbd></td><td>Switch to tab 1-9</td></tr>
-<tr><td><kbd>Cmd+Shift+&larr;&rarr;</kbd></td><td>Previous/next tab</td></tr>
-<tr><td><kbd>Cmd+D</kbd></td><td>Split bottom</td></tr>
-<tr><td><kbd>Cmd+Shift+D</kbd></td><td>Split right</td></tr>
-<tr><td><kbd>Cmd+Option+Arrow</kbd></td><td>Navigate between panes</td></tr>
-<tr><td><kbd>Cmd+,</kbd></td><td>Open settings</td></tr>
-<tr><td><kbd>Cmd+Shift+P</kbd></td><td>Command palette</td></tr>
-<tr><td><kbd>Cmd+C</kbd></td><td>Copy</td></tr>
-<tr><td><kbd>Cmd+V</kbd></td><td>Paste</td></tr>
+<tr><th>Action</th><th>macOS</th><th>Windows / Linux</th></tr>
+<tr><td>Command palette (tabs, profiles, commands)</td><td><kbd>Ctrl+P</kbd></td><td><kbd>Ctrl+P</kbd></td></tr>
+<tr><td>Commands only</td><td><kbd>Cmd+Shift+P</kbd></td><td><kbd>Ctrl+Shift+P</kbd></td></tr>
+<tr><td>Connect to a profile or address</td><td><kbd>Cmd+E</kbd></td><td><kbd>Ctrl+Shift+E</kbd></td></tr>
+<tr><td>New local terminal</td><td><kbd>Cmd+T</kbd></td><td><kbd>Ctrl+Shift+T</kbd></td></tr>
+<tr><td>New window</td><td><kbd>Cmd+N</kbd></td><td><kbd>Ctrl+Shift+N</kbd></td></tr>
+<tr><td>Close tab</td><td><kbd>Cmd+W</kbd></td><td><kbd>Ctrl+Shift+W</kbd></td></tr>
+<tr><td>Reopen closed tab</td><td><kbd>Cmd+Shift+T</kbd></td><td><kbd>Ctrl+Shift+Z</kbd></td></tr>
+<tr><td>Go to tab 1&ndash;9</td><td><kbd>Cmd+1</kbd>&hellip;<kbd>Cmd+9</kbd></td><td><kbd>Alt+1</kbd>&hellip;<kbd>Alt+9</kbd></td></tr>
+<tr><td>Next / previous tab</td><td><kbd>Ctrl+Tab</kbd> / <kbd>Ctrl+Shift+Tab</kbd></td><td><kbd>Ctrl+Tab</kbd> / <kbd>Ctrl+Shift+Tab</kbd>, or <kbd>Ctrl+Shift+&rarr;/&larr;</kbd></td></tr>
+<tr><td>Move tab left / right</td><td><kbd>Cmd+Shift+&larr;/&rarr;</kbd></td><td><kbd>Ctrl+Shift+PgUp/PgDn</kbd></td></tr>
+<tr><td>Split right</td><td><kbd>Cmd+Shift+D</kbd></td><td><kbd>Ctrl+Shift+S</kbd></td></tr>
+<tr><td>Move between panes</td><td><kbd>Cmd+Option+Arrow</kbd></td><td><kbd>Ctrl+Alt+Arrow</kbd></td></tr>
+<tr><td>Copy / paste</td><td><kbd>Cmd+C</kbd> / <kbd>Cmd+V</kbd></td><td><kbd>Ctrl+Shift+C</kbd> / <kbd>Ctrl+Shift+V</kbd></td></tr>
+<tr><td>Search the terminal</td><td><kbd>Cmd+F</kbd></td><td><kbd>Ctrl+Shift+F</kbd></td></tr>
+<tr><td>Clear the terminal</td><td><kbd>Cmd+K</kbd></td><td>(no default)</td></tr>
+<tr><td>Zoom in / out / reset</td><td><kbd>Cmd+=</kbd> / <kbd>Cmd+-</kbd> / <kbd>Cmd+0</kbd></td><td><kbd>Ctrl+=</kbd> / <kbd>Ctrl+-</kbd> / <kbd>Ctrl+0</kbd></td></tr>
+<tr><td>Settings</td><td><kbd>Cmd+,</kbd></td><td><kbd>Ctrl+,</kbd></td></tr>
+<tr><td>Switch color scheme</td><td><kbd>Cmd+Shift+L</kbd></td><td><kbd>Ctrl+Shift+L</kbd></td></tr>
+<tr><td>Bookmarks panel</td><td><kbd>Ctrl+Shift+B</kbd></td><td><kbd>Ctrl+Shift+B</kbd></td></tr>
+<tr><td>Full screen</td><td><kbd>Ctrl+Cmd+F</kbd></td><td><kbd>F11</kbd></td></tr>
+<tr><td>Show / hide NexTerm (from any app)</td><td><kbd>Ctrl+Space</kbd></td><td><kbd>Ctrl+Space</kbd></td></tr>
+<tr><td>AI Chat</td><td><kbd>Cmd+Shift+A</kbd></td><td><kbd>Ctrl+Shift+O</kbd></td></tr>
+<tr><td>AI: suggest a command / explain</td><td><kbd>Cmd+Shift+G</kbd> / <kbd>Cmd+Shift+X</kbd></td><td><kbd>Ctrl+Shift+G</kbd> / <kbd>Ctrl+Shift+X</kbd></td></tr>
 </table>
-<p>Customize shortcuts in <b>Settings &rarr; Hotkeys</b>.</p>
+<p>Change any of them in <b>Settings &rarr; Hotkeys</b>. A key used as a shortcut doesn't reach the shell: for example, <kbd>Ctrl+P</kbd> opens the command palette instead of recalling the previous shell command. Remove or change the shortcut if you need the key in the shell. <kbd>Ctrl+Space</kbd> works in every app, so it may clash with the macOS shortcut for switching input languages.</p>
 </div>
 <a href="#" class="back-top">&uarr; Back to top</a>
 
 <h2 id="ai">AI Chat</h2>
 <div class="section">
 <p><b>AI Chat</b> is the app's AI assistant. Open it from the <b>AI Chat</b> icon in the left dock, the <b>AI Chat</b> profile, or its shortcut (<kbd>Cmd+Shift+A</kbd> on macOS, <kbd>Ctrl+Shift+O</kbd> on Windows/Linux). One AI Chat tab serves the whole window; it follows the terminal you're working in.</p>
-<p><b>Providers:</b> each AI Chat profile picks a provider and model &mdash; OpenAI, Anthropic, Google Gemini, Groq, any OpenAI-compatible server (vLLM, LM Studio&hellip;), local Ollama, Self-hosted AI, or Tlink Agentic. Open the chat's settings (gear icon) to add or edit profiles. A new profile starts from what you set for that provider under <b>Settings &rarr; AI Assistant &rarr; Providers</b>.</p>
-<p><b>Conversations per device:</b> each terminal's device (its SSH host, or its profile) keeps its own conversation history. Switching terminals shows that device's latest conversation; the picker in the header lists older ones.</p>
+<p><b>Providers:</b> each AI Chat profile picks a provider and model &mdash; OpenAI, Anthropic, Google Gemini, Groq, any OpenAI-compatible server (vLLM, LM Studio&hellip;), Ollama (local), Self-hosted AI, or Tlink Agentic. A new profile starts from what you set for that provider under <b>Settings &rarr; AI Assistant &rarr; Providers</b>.</p>
+<p><b>Conversations per device:</b> each terminal's device (its SSH host, or its profile) keeps its own conversation history. Switching terminals shows that device's latest conversation; the picker in the header lists older ones, and <kbd>+</kbd> starts a new one.</p>
 <p><b>From the terminal:</b> <kbd>Cmd/Ctrl+Shift+G</kbd> suggests a command for the current terminal; <kbd>Cmd/Ctrl+Shift+X</kbd> explains the selected text or the last command. Shortcuts can be changed in <b>Settings &rarr; Hotkeys</b>.</p>
-<p><b>Commands it suggests</b> appear as buttons you can run in the chosen terminal, one at a time or with <b>Run all</b>; Run all captures each command's output and asks the AI to analyse them together.</p>
+
+<h3>The chat window</h3>
+<table>
+<tr><td><b>Header</b></td><td>The profile and model, a status pill (online and response time), the <b>Agent</b> switch, the conversation picker, <kbd>+</kbd> (new conversation), search (filters the messages), the target terminal, the gear (settings, <kbd>Cmd/Ctrl+Shift+,</kbd>) and the trash can (<b>Clear conversation</b>).</td></tr>
+<tr><td><b>Each message</b></td><td><b>Copy</b> on every message; <b>Regenerate</b> on the last answer (drops it and asks again); <b>Retry</b> on an error; <b>Delete</b> takes one message out of the chat and out of what the AI sees from then on.</td></tr>
+<tr><td><b>Undo</b></td><td>After <b>Delete</b> or <b>Clear conversation</b>, a line under the messages says what went, with <b>Undo</b> to put it back. It stays until you send the next message or open another conversation.</td></tr>
+<tr><td><b>Under the input</b></td><td>Quick-question buttons (edit them in settings &rarr; <b>Shortcuts</b>); <b>Last cmd</b>, <b>Output</b> (the last ~80 lines) and <b>Selection</b> attach that part of the active terminal; <b>Export chat</b> copies the chat as Markdown; a session cost estimate.</td></tr>
+<tr><td><b>Typing</b></td><td><kbd>Enter</kbd> sends, <kbd>Shift+Enter</kbd> adds a line, <kbd>&uarr;</kbd>/<kbd>&darr;</kbd> recall earlier prompts. <b>Stop</b> appears while an answer is coming.</td></tr>
+<tr><td><b>Long chats</b></td><td>A chat opens at its newest message; <b>Jump to latest</b> appears when you scroll up.</td></tr>
+</table>
+
+<h3>Suggested commands</h3>
+<p>Commands in an answer appear as cards under the chat. <b>Run</b> sends one to the target terminal; <b>Run all</b> runs the low-risk ones one after another, captures each one's output, and asks the AI to analyze them together.</p>
+<ul>
+<li>A card shows <b>running&hellip; N s</b> while it waits, then <b>done</b>, <b>failed</b> or <b>incomplete</b>. If nothing comes back within 8 seconds, not even the command's echo, it says <b>no response</b>: the terminal's connection has probably dropped. Press <kbd>Enter</kbd> in that tab or reconnect it; the rest of Run all is skipped.</li>
+<li>AI Chat doesn't type into a terminal that is still running a command. For a command that never ends on its own (a capture, a <code>monitor</code>), ask for it with a time limit, for example <code>timeout 20 &lt;command&gt;</code> (1&ndash;300 seconds).</li>
+<li>A command that fails the safety check (not on the device type's allowlist, or risky) shows a red <b>Run anyway</b>, which asks you first. It is never part of Run all and never runs on its own.</li>
+</ul>
+
+<h3>Chat settings</h3>
+<p>The gear opens four tabs:</p>
+<table>
+<tr><td><b>Provider</b></td><td>The profile: provider, API key (<b>Test connection</b> checks it), model, base URL, temperature, max tokens. <b>Agent mode</b> with <b>Max rounds</b>, <b>Agent intent</b> and <b>Run allowlisted commands without prompt</b>.</td></tr>
+<tr><td><b>Context</b></td><td><b>Network Context</b>: facts about the device attached to every prompt &mdash; <b>Vendor</b>, <b>Variant</b>, <b>Device label</b>, <b>OS version</b>, <b>Site</b>, <b>Role</b> and a <b>System prompt</b> (it can use <code>{device}</code>, <code>{osVersion}</code>, <code>{variant}</code>, <code>{vendor}</code>, <code>{site}</code>, <code>{role}</code>, <code>{profile}</code>, <code>{model}</code>). Then the run options (below), <b>Redaction preview</b>, the <b>Target terminal</b>, and the <b>Command allowlist (per variant)</b>: one command start per line; empty uses the built-in list.</td></tr>
+<tr><td><b>Shortcuts</b></td><td><b>Quick questions</b>: a label and a prompt for each button under the input.</td></tr>
+<tr><td><b>MCP</b></td><td>Add-on tools for agent mode (see below).</td></tr>
+</table>
+<p>The options on the Context tab:</p>
+<table>
+<tr><td><b>Attach recent terminal output</b></td><td>Sends the terminal's recent output with your question (facts parsed from it are sent either way).</td></tr>
+<tr><td><b>Analyze command output automatically</b></td><td>After a command runs, the AI looks at its output and suggests next steps.</td></tr>
+<tr><td><b>Allow Run from suggestion cards</b></td><td>Must be on for AI Chat to run anything: cards, Run all and agent mode. Off, commands are only suggested.</td></tr>
+<tr><td><b>Require confirmation before running</b></td><td>Asks before a card's command runs; off, low-risk card commands go straight to the terminal. Agent commands follow <b>Run allowlisted commands without prompt</b> on the Provider tab instead.</td></tr>
+<tr><td><b>Copy command only, do not run</b></td><td>Dry run: commands are copied to the clipboard instead of run, and the agent's MCP tools aren't called.</td></tr>
+<tr><td><b>Mask IPs/hostnames for cloud providers</b></td><td>Replaces IP addresses and hostnames before anything goes to a cloud provider; local providers get the text as is. <b>Redaction preview</b> shows exactly what would be sent.</td></tr>
+</table>
+
+<h3>Passwords and keys</h3>
+<p>Before a message goes to a cloud provider, AI Chat looks for passwords, API keys, tokens, private keys, SNMP communities and similar. If it finds any in what you typed, it asks: <b>Redact &amp; send</b>, <b>Send as-is</b> or <b>Cancel</b>. Terminal output, earlier messages and tool results sent to a cloud provider are cleaned the same way without asking. Providers on this computer (<code>localhost</code>) are trusted and skip it. MCP servers log in with their own settings, never with a password typed into the chat.</p>
 </div>
 <a href="#" class="back-top">&uarr; Back to top</a>
 
 <h2 id="agent">AI Chat agent mode</h2>
 <div class="section">
-<p>With <b>Agent mode</b> on (chat settings &rarr; Agent), the AI can act on your terminals instead of only suggesting commands: it plans, runs read-only commands, reads their output and reports back. It works with providers that support tool calls (Anthropic, OpenAI and OpenAI-compatible models, Ollama models such as <code>qwen2.5-coder</code> or <code>llama3.1</code>).</p>
+<p>With <b>Agent mode</b> on (the <b>Agent</b> switch in the header, or settings &rarr; Provider), the AI can act on your terminals instead of only suggesting commands: it plans, runs read-only commands, reads their output and reports back. It works with OpenAI, OpenAI-compatible servers, Groq, Anthropic, Tlink Agentic and Ollama (with a model that supports tool calls, such as <code>qwen2.5-coder</code> or <code>llama3.1</code>); not with Google Gemini or Self-hosted AI.</p>
 
 <h3>What it can do</h3>
 <table>
 <tr><th>Tool</th><th>What it does</th></tr>
 <tr><td><code>list_terminal_targets</code>, <code>select_terminal_target</code></td><td>See the open terminals and pick one.</td></tr>
 <tr><td><code>run_terminal_command</code>, <code>run_on_terminals</code></td><td>Run a command in one terminal, or the same command in several, and read the output.</td></tr>
-<tr><td><code>get_terminal_output</code></td><td>Read a terminal's recent output.</td></tr>
+<tr><td><code>get_terminal_output</code></td><td>Read a terminal's recent output (or what its screen shows).</td></tr>
 <tr><td><code>open_connection</code>, <code>disconnect_connection</code></td><td>Open or close an SSH / Telnet / serial session (you confirm closing).</td></tr>
 <tr><td><code>update_plan</code>, <code>task_complete</code></td><td>Show its plan as steps, and finish with a summary.</td></tr>
-<tr><td>MCP tools</td><td>Tools from MCP servers you add in chat settings &rarr; MCP (asks before each call unless you choose <i>Always allow</i>).</td></tr>
+<tr><td>MCP tools</td><td>Tools from MCP servers you add under settings &rarr; MCP.</td></tr>
 </table>
 
 <h3>Safety</h3>
 <ul>
-<li><b>Allow command run</b> must be on for the AI to run anything; with it off, commands are only suggested.</li>
-<li><b>Dry-run mode</b> shows what would run without running it.</li>
-<li>Commands are checked against the device type's allowlist (Junos, EVO, IOS, IOS XE, IOS XR, NX-OS, EOS, ONIE&hellip;). The type is detected per terminal from its own banner, <code>show version</code> or prompt, falling back to the chat's <b>Device type</b> setting. Anything that isn't low risk asks for your confirmation first.</li>
-<li><b>Redact sensitive data</b> masks passwords, keys, IP addresses and hostnames before anything is sent to a cloud provider; <b>Redaction preview</b> shows exactly what would be sent.</li>
+<li><b>Allow Run from suggestion cards</b> (settings &rarr; Context) must be on for the agent to run anything.</li>
+<li>Commands are checked against the device type's allowlist (Junos, EVO, IOS, IOS XE, IOS XR, NX-OS, EOS, ONIE&hellip;). The type is detected per terminal from its own banner, <code>show version</code> or prompt, falling back to the chat's <b>Variant</b> setting.</li>
+<li>With <b>Run allowlisted commands without prompt</b> on, low-risk commands run straight away; everything else, and every command with it off, asks you first. Commands that fail the safety check are refused.</li>
+<li><b>Copy command only, do not run</b> makes the agent copy commands instead of running them.</li>
 <li><b>Stop</b> cancels the run between steps; commands already sent to a device have already run.</li>
 </ul>
 
+<h3>MCP servers</h3>
+<p>MCP servers are add-ons that give the agent extra tools, such as reading the files in a folder. Settings &rarr; <b>MCP</b>:</p>
+<ul>
+<li><b>Add a ready-made server</b> picks one from a list: <b>Files in a folder</b> (read-only by default), <b>Git history of a folder</b>, <b>Read web pages</b>, <b>Notes the AI remembers</b>, <b>Time zones</b>, and <b>Test tools (Everything)</b>. The page says what each needs: Node.js for some; the Python ones use <code>uv</code>, which is built into this app.</li>
+<li><b>Add your own server</b> (a command, or a URL), or <b>Paste JSON config&hellip;</b> from another app's MCP settings.</li>
+<li>Each tool call asks first; <b>Always allow this tool</b> skips the question for that tool from then on.</li>
+<li><b>Remove</b> has an <b>Undo</b>, and <b>Recently removed</b> keeps the last 5 removed servers, with their settings, to <b>Restore</b> later (also after a restart).</li>
+<li>A server without a command or URL shows <b>Not set up</b> and is skipped. If a device refuses an MCP server's login, the chat shows what to fix, with the key commands to copy.</li>
+</ul>
+
 <h3>Limits</h3>
-<p><b>Max rounds</b> (chat settings &rarr; Agent) caps how many steps one request can take. A command that's still running when its output is captured is reported as still running; the agent is told the terminal may be busy.</p>
+<p><b>Max rounds</b> (settings &rarr; Provider) caps how many steps one request can take. Small local models work best with few tools: keep the MCP servers you turn on to the ones you need.</p>
 </div>
 <a href="#" class="back-top">&uarr; Back to top</a>
 
@@ -408,7 +630,7 @@ a:hover { text-decoration: underline; }
 <div class="section">
 <p><b>Self-hosted AI</b> is your own AI server, an open-source coding assistant with an OpenAI-compatible API, running on this computer or on a server you run. NexTerm uses it like any other AI provider, and <b>Settings &rarr; Self-hosted AI</b> installs it, starts and stops it, and signs in to it.</p>
 
-<p><b>Why use it:</b> your prompts and code never leave your machine or private server. A good fit when your organisation doesn't allow sending code to cloud AI services.</p>
+<p><b>Why use it:</b> your prompts and code never leave your machine or private server. A good fit when your organization doesn't allow sending code to cloud AI services.</p>
 
 <h3>Install and start the server</h3>
 <p>Open <b>Settings &rarr; Self-hosted AI</b>:</p>
@@ -453,42 +675,264 @@ a:hover { text-decoration: underline; }
 </div>
 <a href="#" class="back-top">&uarr; Back to top</a>
 
-<h2 id="sharing">Session Sharing &amp; WebSocket</h2>
+<h2 id="sharing">Session Sharing</h2>
 <div class="section">
-<p>Three related left-dock items let you share terminal sessions with a teammate or let NexTerm accept inbound connections from other tools:</p>
+<p>Show a live terminal to someone using NexTerm on another computer. They either watch it (<b>Read-only</b>) or can type into it too (<b>Interactive</b>). Sharing runs through a small server inside NexTerm on your computer. The other person connects to it directly, so they must be able to reach your computer over the network (the same office network, or a VPN).</p>
 
-<h3>Share All Sessions</h3>
-<p>The <b>share-nodes icon</b> in the left dock. Click it to expose every currently-open terminal tab over a shared-session link. NexTerm opens a local relay, then pops up a URL you can send to another NexTerm user.</p>
-<p>The receiver pastes the link into their own <b>Open Shared Session Link</b> dock item (see below) and instantly sees your tabs in read-only form (or read-write if you granted it). Useful for pairing without screen-sharing the whole desktop.</p>
-<p>Click the icon a second time to stop sharing; all generated links expire immediately.</p>
+<h3>Start session sharing server</h3>
+<p>The <b>plug icon</b> in the left dock (<b>Start session sharing server</b>) starts the server. While it runs, the icon becomes a power button and its tooltip says <b>Session sharing server running on port &hellip; (click to stop)</b>; click it again to stop the server. Stopping it ends every share.</p>
+<p>You don't have to start it first: sharing a session while the server is off asks <b>Start Server</b>. The server picks a free port each time it starts, and it stops when NexTerm quits.</p>
 
-<h3>Open Shared Session Link</h3>
-<p>The <b>link icon</b>. Paste a share URL that a teammate sent you. NexTerm connects to the relay and adds their live sessions as tabs in your workspace. You see their tabs alongside your own; closing the linked tab disconnects you without affecting them.</p>
-<p>Permissions are controlled by the sender &mdash; if they shared read-only, your keystrokes are dropped. If they granted read-write, you share the input buffer (both of you type into the same stream).</p>
-
-<h3>WebSocket Server</h3>
-<p>The <b>plug icon</b>. Toggles a local WebSocket endpoint that other tools &mdash; scripts, browser extensions, another NexTerm instance &mdash; can connect to for programmatic access to terminal sessions.</p>
-<p>Icon states:</p>
+<h3>Share session (one tab)</h3>
+<p>Right-click a terminal tab &rarr; <b>Share session</b>, then pick a mode:</p>
 <table>
-<tr><td><i class="far" style="color:#888">plug</i></td><td>Server off</td></tr>
-<tr><td><i style="color:#22c55e">power-off</i></td><td>Server running &mdash; click to stop</td></tr>
-<tr><td><i style="color:#f59e0b">spinner</i></td><td>Starting / stopping</td></tr>
+<tr><td><b>Read-only</b></td><td>Viewers can only see the terminal output.</td></tr>
+<tr><td><b>Interactive</b></td><td>Viewers can also send input to the terminal.</td></tr>
 </table>
-<p>Default port is printed in the toast when the server comes up. Configure authentication (token-based) and allowed origins under <b>Settings &rarr; WebSocket</b>. The Copilot / VS Code Agent and IntelliJ Bridge both optionally use this transport under the hood.</p>
+<p>The link is copied to the clipboard and shown in <b>Share Terminal Session</b>, with a <b>Copy</b> button and the mode. Send it to the other person.</p>
+<p>While a tab is shared, its right-click menu has:</p>
+<table>
+<tr><td><b>Copy share link</b></td><td>Copies the link again.</td></tr>
+<tr><td><b>View sharing details</b></td><td>The link, the mode, and how many viewers are connected.</td></tr>
+<tr><td><b>Stop sharing</b></td><td>Ends this share; its link stops working.</td></tr>
+</table>
+
+<h3>Share all open sessions</h3>
+<p>The <b>share icon</b> in the left dock (<b>Share all open sessions</b>), or the same item in a terminal tab's right-click menu, shares every open terminal (up to 32) at once, in one mode, with one link. The other person gets a tab for each session. A session that was already shared stays shared as it was (same link, same mode), so its viewers aren't cut off.</p>
+
+<h3>Open shared session link</h3>
+<p>The <b>link icon</b> in the left dock (<b>Open shared session link</b>) asks for the link; if one is on the clipboard, it's filled in. Links start with <code>tlink://share/</code>. Clicking such a link in another app, such as email or chat, also opens it in NexTerm.</p>
+<ul>
+<li>Each shared session opens as a tab named <b>Shared &hellip; (Read-only)</b> or <b>(Interactive)</b>; a link to several sessions opens a tab for each. Opening a link that's already open switches to its tab.</li>
+<li>If the connection drops, the tab says so: right-click it &rarr; <b>Reconnect shared session</b>, or open the same link again.</li>
+<li>Closing the tab disconnects only you; the shared terminal keeps running.</li>
+</ul>
 
 <h3>Safety</h3>
-<p>Shared session links are unauthenticated past the URL &mdash; anyone with the link gets the permissions it was issued with. Treat them like share-tokens: send through a private channel, and stop sharing when you're done pairing.</p>
-<p>The WebSocket server binds to <code>127.0.0.1</code> by default. Only change that if you know what you're doing (firewall, auth config, the works).</p>
+<p>Anyone who has the link and can reach your computer can watch the session, and with <b>Interactive</b> type into it as you. Send links privately, use <b>Read-only</b> unless they need to type, and <b>Stop sharing</b> (or stop the server) when you're done.</p>
+<p>The server listens on all of the computer's network connections, and the link uses this computer's network address. Don't run it on a network you don't trust, such as public Wi-Fi.</p>
 </div>
 <a href="#" class="back-top">&uarr; Back to top</a>
 
 <h2 id="license">License</h2>
 <div class="section">
-<p>NexTerm requires a license. On first launch, click <b>Start Free Trial</b> for 30 days, or enter a license key.</p>
-<p>Manage in <b>Settings &rarr; License Management</b>.</p>
-<p>When the license expires, the app requires activation before use.</p>
+<p>A 30-day trial starts by itself the first time NexTerm opens. Until a paid license is active, <b>Sign in to activate</b> appears each time NexTerm starts; close it with &times; to keep using the trial.</p>
+<h3>Activate</h3>
+<ul>
+<li><b>Sign in</b> with your account's email and password.</li>
+<li><b>Have an activation code?</b> is for computers that can't reach the license server. Copy <b>Your device fingerprint</b>, send it to your administrator, paste the code they send back, and click <b>Activate</b>.</li>
+<li><b>Get a license</b> opens the NexTerm website.</li>
+</ul>
+<p>The badge in the bottom bar (for example <b>Trial: 12d</b>) shows the license; its menu signs in or out of this device and opens <b>License settings&hellip;</b>. <b>Settings &rarr; License</b> shows the status, the days left, this device's fingerprint, and offline activation.</p>
+<h3>When it ends</h3>
+<p>When the trial or license ends, tabs that are already open stay, but read-only, and Settings still works. New sessions can't be opened until you sign in again: click <b>Reactivate</b> in the bottom bar. If the license server can't be reached, NexTerm keeps working for 48 hours on the license it last saw.</p>
+</div>
+<a href="#" class="back-top">&uarr; Back to top</a>
 </div>
 
-</div>
+<script>
+// Search: type in the box at the top of the sidebar. Every paragraph, list
+// item, table row and heading that contains all the words you typed is
+// listed; the words are highlighted in the guide. Enter / Down goes to the
+// next result, Shift+Enter / Up to the previous one, Esc clears.
+// Cmd+F (Ctrl+F) or / puts the cursor in the box.
+(function () {
+    var input = document.getElementById('guide-search')
+    var nav = document.getElementById('guide-nav')
+    var resultsEl = document.getElementById('search-results')
+    var statusEl = document.getElementById('search-status')
+    var content = document.querySelector('.content')
+    var isMac = /Mac/.test(navigator.platform)
+    input.placeholder = 'Search the guide (' + (isMac ? '⌘F' : 'Ctrl+F') + ')'
+
+    var MAX_RESULTS = 100
+    var blocks = []
+    var section = ''
+    var sub = ''
+    content.querySelectorAll('h2, h3, p, li, tr').forEach(function (el) {
+        // A table row's cells are joined with a dot, so its snippet reads as separate cells.
+        var raw = el.tagName === 'TR'
+            ? Array.prototype.map.call(el.cells, function (c) { return c.textContent }).join(' \u00b7 ')
+            : el.textContent
+        var text = raw.replace(/\s+/g, ' ').trim()
+        if (el.tagName === 'H2') { section = text; sub = '' }
+        else if (el.tagName === 'H3') { sub = text }
+        if (!section || !text) { return }
+        if (el.tagName === 'TR' && el.querySelector('th')) { return }
+        blocks.push({ el: el, section: section, sub: el.tagName === 'H2' ? '' : sub, text: text, lower: text.toLowerCase() })
+    })
+
+    var results = []
+    var current = -1
+    var marks = []
+
+    function escapeRegExp (s) { return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') }
+
+    function clearMarks () {
+        marks.forEach(function (m) {
+            var parent = m.parentNode
+            if (!parent) { return }
+            parent.replaceChild(document.createTextNode(m.textContent), m)
+            parent.normalize()
+        })
+        marks = []
+    }
+
+    // Wrap each match in the element's text in <mark>. Returns the marks.
+    function highlight (el, re) {
+        var found = []
+        var walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, null)
+        var nodes = []
+        while (walker.nextNode()) { nodes.push(walker.currentNode) }
+        nodes.forEach(function (node) {
+            var text = node.nodeValue
+            re.lastIndex = 0
+            if (!re.test(text)) { return }
+            re.lastIndex = 0
+            var frag = document.createDocumentFragment()
+            var last = 0
+            var m
+            while ((m = re.exec(text))) {
+                if (m.index > last) { frag.appendChild(document.createTextNode(text.slice(last, m.index))) }
+                var mark = document.createElement('mark')
+                mark.textContent = m[0]
+                frag.appendChild(mark)
+                found.push(mark)
+                last = m.index + m[0].length
+            }
+            if (last < text.length) { frag.appendChild(document.createTextNode(text.slice(last))) }
+            node.parentNode.replaceChild(frag, node)
+        })
+        return found
+    }
+
+    // A short piece of the text around the first match, matches in bold.
+    function snippet (text, terms, re) {
+        var lower = text.toLowerCase()
+        var at = lower.indexOf(terms[0])
+        var start = Math.max(0, at - 40)
+        var end = Math.min(text.length, start + 110)
+        var piece = (start > 0 ? '…' : '') + text.slice(start, end) + (end < text.length ? '…' : '')
+        var span = document.createElement('span')
+        span.className = 'r-snippet'
+        var last = 0
+        var m
+        re.lastIndex = 0
+        while ((m = re.exec(piece))) {
+            span.appendChild(document.createTextNode(piece.slice(last, m.index)))
+            var b = document.createElement('b')
+            b.textContent = m[0]
+            span.appendChild(b)
+            last = m.index + m[0].length
+        }
+        span.appendChild(document.createTextNode(piece.slice(last)))
+        return span
+    }
+
+    function run () {
+        clearMarks()
+        resultsEl.textContent = ''
+        results = []
+        current = -1
+        var query = input.value.trim()
+        if (!query) {
+            nav.hidden = false
+            resultsEl.hidden = true
+            statusEl.hidden = true
+            return
+        }
+        var terms = query.toLowerCase().split(/\s+/).filter(Boolean)
+        var re = new RegExp(terms.map(escapeRegExp).join('|'), 'gi')
+        results = blocks.filter(function (b) {
+            return terms.every(function (t) { return b.lower.indexOf(t) !== -1 })
+        })
+        // Several words: the places that have them as one phrase come first.
+        if (terms.length > 1) {
+            var phrase = terms.join(' ')
+            var exact = results.filter(function (b) { return b.lower.indexOf(phrase) !== -1 })
+            if (exact.length) {
+                results = exact.concat(results.filter(function (b) { return exact.indexOf(b) === -1 }))
+            }
+        }
+        nav.hidden = true
+        resultsEl.hidden = false
+        statusEl.hidden = false
+        if (!results.length) {
+            statusEl.textContent = 'No matches for “' + query + '”'
+            return
+        }
+        statusEl.textContent = results.length + (results.length === 1 ? ' result' : ' results') +
+            (results.length > MAX_RESULTS ? ' (first ' + MAX_RESULTS + ' listed)' : '') + ' · Enter for next'
+        results.forEach(function (r, i) {
+            r.marks = highlight(r.el, re)
+            marks = marks.concat(r.marks)
+            if (i >= MAX_RESULTS) { return }
+            var a = document.createElement('a')
+            a.href = '#'
+            var title = document.createElement('span')
+            title.className = 'r-title'
+            title.textContent = r.sub ? r.section + ' › ' + r.sub : r.section
+            a.appendChild(title)
+            if (r.el.tagName !== 'H2' && r.el.tagName !== 'H3') { a.appendChild(snippet(r.text, terms, re)) }
+            a.addEventListener('click', function (e) { e.preventDefault(); go(i) })
+            r.link = a
+            resultsEl.appendChild(a)
+        })
+    }
+
+    function go (i) {
+        if (!results.length) { return }
+        current = (i + results.length) % results.length
+        results.forEach(function (r, j) {
+            if (r.link) { r.link.classList.toggle('selected', j === current) }
+            r.marks.forEach(function (m) { m.classList.remove('current') })
+        })
+        var r = results[current]
+        if (r.marks[0]) { r.marks[0].classList.add('current') }
+        r.el.scrollIntoView({ block: 'center' })
+        if (r.link) { r.link.scrollIntoView({ block: 'nearest' }) }
+    }
+
+    // Searching waits until typing pauses; Enter right after typing runs it at once.
+    var timer = null
+    function runNow () {
+        if (timer) {
+            clearTimeout(timer)
+            timer = null
+            run()
+        }
+    }
+    input.addEventListener('input', function () {
+        clearTimeout(timer)
+        timer = setTimeout(runNow, 120)
+    })
+    input.addEventListener('keydown', function (e) {
+        if (e.key === 'Enter' || e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+            runNow()
+            e.preventDefault()
+            var back = e.key === 'ArrowUp' || (e.key === 'Enter' && e.shiftKey)
+            go(current === -1 ? (back ? results.length - 1 : 0) : current + (back ? -1 : 1))
+        } else if (e.key === 'Escape') {
+            if (input.value) {
+                input.value = ''
+                run()
+            } else {
+                input.blur()
+            }
+        }
+    })
+    document.addEventListener('keydown', function (e) {
+        var mod = isMac ? e.metaKey : e.ctrlKey
+        if (mod && !e.altKey && (e.key === 'f' || e.key === 'F')) {
+            e.preventDefault()
+            input.focus()
+            input.select()
+        } else if (e.key === '/' && document.activeElement !== input) {
+            e.preventDefault()
+            input.focus()
+        }
+    })
+})()
+</script>
 </body>
 </html>
