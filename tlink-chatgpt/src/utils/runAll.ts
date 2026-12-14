@@ -1,6 +1,6 @@
 import { isPromptLine } from './deviceDetect'
 
-export type BatchCommandStatus = 'running' | 'done' | 'timeout' | 'failed' | 'skipped'
+export type BatchCommandStatus = 'running' | 'done' | 'timeout' | 'failed' | 'skipped' | 'no-response'
 
 export interface CommandCaptureState {
     output: string
@@ -15,6 +15,19 @@ export interface CommandCaptureState {
      * as done, so the next command was typed into it.
      */
     promptBefore?: boolean
+}
+
+/**
+ * A shell echoes a typed command at once, even over a slow link. When
+ * nothing at all comes back for this long, not even the echo, the session
+ * isn't answering (a dropped connection, a sleeping laptop): waiting the
+ * full time only leaves the user staring at "running…".
+ */
+export const NO_RESPONSE_MS = 8000
+
+/** Nothing at all has come back since the command was sent, for NO_RESPONSE_MS. */
+export function noResponse (state: CommandCaptureState): boolean {
+    return state.msSinceStart >= NO_RESPONSE_MS && !state.output.trim()
 }
 
 export interface CommandWaitOptions {
@@ -94,6 +107,11 @@ export interface BatchCommandResult {
  * per command (each of which re-sent the full context). Per-command output
  * is trimmed to fit `maxTotalChars`, keeping each command's tail.
  */
+/** Whether any command that was sent printed something: otherwise there is nothing to analyse. */
+export function batchHasOutput (results: BatchCommandResult[]): boolean {
+    return results.some(result => result.status !== 'skipped' && result.output.trim())
+}
+
 export function buildBatchAnalysisPrompt (results: BatchCommandResult[], options: { maxCharsPerCommand: number, maxTotalChars: number, device?: string }): string {
     const ran = results.filter(r => r.status !== 'skipped')
     const budget = Math.max(200, Math.min(options.maxCharsPerCommand, Math.floor(options.maxTotalChars / Math.max(1, ran.length))))
@@ -103,7 +121,8 @@ export function buildBatchAnalysisPrompt (results: BatchCommandResult[], options
     ]
     ran.forEach((result, index) => {
         const note = result.status === 'timeout' ? ' (still running when captured — output may be incomplete)'
-            : result.status === 'failed' ? ' (could not be sent)' : ''
+            : result.status === 'failed' ? ' (could not be sent)'
+                : result.status === 'no-response' ? ' (no response: nothing came back, not even the echo)' : ''
         let body = result.output.trim()
         if (body.length > budget) {
             body = `…\n${body.slice(-budget)}`

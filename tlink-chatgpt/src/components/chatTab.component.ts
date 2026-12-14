@@ -45,7 +45,7 @@ import { findProgramVersion, forgetLoginPath, resolveLoginPath } from '../mcp/tr
 import { systemCaBundle } from '../mcp/caBundle'
 import { McpServerConfig, McpTool, RemovedMcpServer } from '../mcp/types'
 import { ConversationMeta, ConversationSnapshot, ConversationStore, deferredSwitchAction, deviceConversationKey, GENERAL_DEVICE_KEY, mergeConversationMessages, messageIds } from '../utils/conversationStore'
-import { BatchCommandResult, BatchCommandStatus, buildBatchAnalysisPrompt, cleanCapturedOutput, commandFinished } from '../utils/runAll'
+import { BatchCommandResult, BatchCommandStatus, batchHasOutput, buildBatchAnalysisPrompt, cleanCapturedOutput, commandFinished, noResponse } from '../utils/runAll'
 import { assistantConfigPaths, SharedProviderConfig, sharedProviderConfig } from '../utils/sharedProviderConfig'
 import { applyReasoningEffort, normalizeReasoningEffort, REASONING_EFFORT_LEVELS, supportsReasoningEffort } from '../providers/reasoning'
 import { addUsage, describeStreamEnd, readEventStream as readChatEventStream, StreamUsage, usageFromPayload } from '../providers/eventStream'
@@ -55,7 +55,7 @@ import { applySamplingParams } from '../providers/openaiParams'
 import { detectSecrets, mapStringsDeep, PASSWORD_KINDS, redactSecrets, summarizeMatches, SecretMatch } from '../utils/secret-scrubber'
 import { PasswordStorageService, SSHProfile } from 'tlink-ssh'
 import { BaseTerminalTabComponent } from 'tlink-terminal'
-import { Subscription } from 'rxjs'
+import { Subscription, take } from 'rxjs'
 import {
     buildTargetMatcher as buildIntentTargetMatcher,
     cleanConnectionTarget as cleanIntentConnectionTarget,
@@ -374,6 +374,8 @@ interface SuggestedCommand {
     reason?: string
     /** Set by Run all. */
     status?: BatchCommandStatus
+    /** Seconds Run all has been waiting on this command (shown while it runs). */
+    elapsedS?: number
     /** Output captured by Run all (echo and trailing prompt removed). */
     output?: string
     outputOpen?: boolean
@@ -1303,6 +1305,8 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
     runAllDone = 0
     runAllTotal = 0
     private runAllStopRequested = false
+    /** A Run-all command got no response: the rest aren't sent to that terminal. */
+    private runAllUnanswered = false
     /** Output of the Run-all command currently executing. */
     private runAllCapture: { output: string, lastDataAt: number, startedAt: number, command: string, promptBefore: boolean } | null = null
     private readonly deviceContextByTab = new WeakMap<BaseTerminalTabComponent<any>, { output: string, parsedSummary: string }>()
@@ -5590,10 +5594,23 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
         // silent — ask for 10k, get 6k with no notice.
         const clamped = Number.isFinite(requestedMax) && requestedMax > maxChars
         const output = this.terminalOutput.slice(-maxChars).trim()
+        // Nothing captured since the chat started following this terminal
+        // (after a restart, say) isn't a blank screen: read what it shows.
+        const screen = output.length || !this.activeTerminal ? '' : this.terminalScreenText(this.activeTerminal, maxChars)
+        if (screen) {
+            return {
+                ok: true,
+                message: 'No new output since AI Chat started following this terminal, so this is what its screen shows now.',
+                data: {
+                    output: screen,
+                    parsedSummary: this.parsedSummary.trim(),
+                },
+            }
+        }
         if (!output.length) {
             return {
                 ok: true,
-                message: 'No terminal output captured yet.',
+                message: 'No terminal output captured yet, and nothing is on its screen.',
                 data: {
                     output: '',
                     parsedSummary: this.parsedSummary.trim(),
@@ -5922,12 +5939,44 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
             }
             const status = await this.waitForCapture(capture)
             if (status === 'timeout' || status === 'stopped') {
-                this.commandsStillRunning.set(tab, command)
+                this.markStillRunning(tab, command)
             }
             return { output: cleanCapturedOutput(capture.output, command), status }
         } finally {
             subscription.unsubscribe()
         }
+    }
+
+    /**
+     * Remember that `command` is still running in `tab` until a prompt is
+     * back or the user types there (Ctrl+C, Enter…): a prompt this app
+     * doesn't recognise must not lock the terminal for good.
+     */
+    private markStillRunning (tab: BaseTerminalTabComponent<any>, command: string): void {
+        this.commandsStillRunning.set(tab, command)
+        try {
+            tab.input$.pipe(take(1)).subscribe(() => {
+                if (this.commandsStillRunning.get(tab) === command) {
+                    this.commandsStillRunning.delete(tab)
+                }
+            })
+        } catch {
+            // No screen yet (input$ throws): the prompt check still clears it.
+        }
+    }
+
+    /** The last lines on `tab`'s screen, up to its cursor ('' when it isn't drawn). */
+    private terminalScreenText (tab: BaseTerminalTabComponent<any>, maxChars: number): string {
+        const buffer = (tab as any).frontend?.xterm?.buffer?.active
+        if (!buffer) {
+            return ''
+        }
+        const end = buffer.baseY + buffer.cursorY
+        const lines: string[] = []
+        for (let i = Math.max(0, end - 60); i <= end; i++) {
+            lines.push(buffer.getLine(i)?.translateToString(true) ?? '')
+        }
+        return lines.join('\n').trim().slice(-maxChars)
     }
 
     /** The command the chat sent to `tab` that is still running there, if it isn't back at a prompt. */
@@ -5957,6 +6006,9 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
             }
             const now = Date.now()
             const state = { output: capture.output, msSinceLastData: now - capture.lastDataAt, msSinceStart: now - capture.startedAt, command: capture.command, promptBefore: capture.promptBefore }
+            if (noResponse(state)) {
+                return 'no-response'
+            }
             if (commandFinished(state, RUN_ALL_WAIT)) {
                 return state.msSinceStart < RUN_ALL_WAIT.maxMs ? 'done' : 'timeout'
             }
@@ -7337,6 +7389,7 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
         this.clearPendingCommandAnalysis()
         this.runAllInProgress = true
         this.runAllStopRequested = false
+        this.runAllUnanswered = false
         this.runAllDone = 0
         this.runAllTotal = cards.length
         for (const card of cards) {
@@ -7384,11 +7437,10 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
                     continue
                 }
                 this.addActivity('command', `Run all: ${command}`, `Terminal: ${terminal.title || 'Terminal'}`)
-                const finished = await this.waitForRunAllCommand(terminal)
+                const status = await this.waitForRunAllCommand(terminal, card)
                 const output = cleanCapturedOutput(this.runAllCapture.output, command)
                 this.runAllCapture = null
-                const status: BatchCommandStatus = finished ? 'done' : 'timeout'
-                card.output = output
+                card.output = status === 'no-response' ? `Nothing came back from ${terminal.title || 'the terminal'}, not even the echo of the command.` : output
                 card.status = status
                 results.push({ command, output, status })
                 this.runAllDone += 1
@@ -7400,7 +7452,7 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
         }
         this.runAllAnalysisPending = true
         try {
-            await this.analyzeRunAllResults(results)
+            await this.analyzeRunAllResults(results, terminal.title || 'the terminal')
         } finally {
             this.runAllAnalysisPending = false
         }
@@ -7420,6 +7472,9 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
         if (this.runAllStopRequested || this.tabClosed) {
             return ''
         }
+        if (this.runAllUnanswered) {
+            return `Not sent: ${terminal.title || 'the terminal'} didn't answer the previous command`
+        }
         // An earlier command still running: this one would be its input.
         const running = this.terminalBusyWith(terminal)
         return running === undefined ? undefined : `Not sent: the terminal is still running ${running}`
@@ -7435,37 +7490,44 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
      * Wait for the current Run-all command's output to settle. False on
      * timeout, Stop, or tab close; the command may then still be running.
      */
-    private async waitForRunAllCommand (terminal: BaseTerminalTabComponent<any>): Promise<boolean> {
+    private async waitForRunAllCommand (terminal: BaseTerminalTabComponent<any>, card: SuggestedCommand): Promise<BatchCommandStatus> {
         const command = this.runAllCapture?.command ?? ''
         while (!this.tabClosed && !this.runAllStopRequested) {
             await this.delay(150)
             const capture = this.runAllCapture
             if (!capture) {
-                return false
+                return 'timeout'
             }
             const now = Date.now()
             const state = { output: capture.output, msSinceLastData: now - capture.lastDataAt, msSinceStart: now - capture.startedAt, command: capture.command, promptBefore: capture.promptBefore }
+            card.elapsedS = Math.floor(state.msSinceStart / 1000)
+            // Nothing reached a shell, so nothing is running there: don't lock the terminal.
+            if (noResponse(state)) {
+                this.runAllUnanswered = true
+                return 'no-response'
+            }
             if (commandFinished(state, RUN_ALL_WAIT)) {
                 if (state.msSinceStart < RUN_ALL_WAIT.maxMs) {
-                    return true
+                    return 'done'
                 }
                 break
             }
         }
-        this.commandsStillRunning.set(terminal, command)
-        return false
+        this.markStillRunning(terminal, command)
+        return 'timeout'
     }
 
-    private async analyzeRunAllResults (results: BatchCommandResult[]): Promise<void> {
+    private async analyzeRunAllResults (results: BatchCommandResult[], terminal: string): Promise<void> {
         if (this.runAllStopRequested || this.tabClosed) {
             this.addActivity('info', 'Run all stopped; no analysis sent.')
             return
         }
-        if (!this.networkForm.autoTroubleshootAfterCommand) {
+        // Nothing to analyse: say why here, instead of asking the model.
+        if (!batchHasOutput(results)) {
+            this.reportRunAllWithoutOutput(results, terminal)
             return
         }
-        if (!results.some(result => result.output.trim())) {
-            this.addActivity('info', 'Run all captured no output; skipping analysis.')
+        if (!this.networkForm.autoTroubleshootAfterCommand) {
             return
         }
         // A reply may still be streaming; wait for it before sending.
@@ -7483,6 +7545,17 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
             maxTotalChars: RUN_ALL_ANALYSIS_MAX_CHARS,
             device: this.networkForm.deviceLabel.trim() || undefined,
         }))
+    }
+
+    private reportRunAllWithoutOutput (results: BatchCommandResult[], terminal: string): void {
+        const busy = results.find(result => result.status === 'skipped' && result.output.trim().startsWith('Not sent: the terminal is still running'))
+        const message = results.some(result => result.status === 'no-response')
+            ? `Nothing came back from ${terminal}, not even the echo of the command. Its connection has probably dropped: press Enter in that tab, or reconnect it, then run again.`
+            : busy
+                ? `Nothing was sent: ${busy.output.trim().replace(/^Not sent: /, '')}. Press Ctrl+C in that tab (or wait for it to end), then run again.`
+                : 'Run all captured no output, so there is nothing to analyse.'
+        this.addActivity('info', 'Run all: nothing to analyse', message)
+        this.notifications.notice(message)
     }
 
     async runQuickAction (action: QuickAction): Promise<void> {

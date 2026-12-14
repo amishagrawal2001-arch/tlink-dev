@@ -2498,7 +2498,8 @@ svg[width='14'] { width: 14px; height: 14px; flex-shrink: 0; }
             color: #9a6500;
             border-color: rgba(154, 101, 0, 0.4);
         }
-        .run-status-failed {
+        .run-status-failed,
+        .run-status-no-response {
             color: var(--chat-error-fg);
             border-color: rgba(187, 42, 42, 0.45);
         }
