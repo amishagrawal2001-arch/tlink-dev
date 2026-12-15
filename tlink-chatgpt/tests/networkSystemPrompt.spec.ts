@@ -161,6 +161,9 @@ describe('buildNetworkSystemPrompt', () => {
         it('with the config tools, tells the agent to use them, with the rollback minutes', () => {
             const out = base({ inAgentMode: true, configChanges: { minutes: 7 } })
             expect(out).toContain('make it with propose_config_change')
+            expect(out).toContain('Junos, Arista EOS or Cisco IOS / IOS XE')
+            expect(out).toContain('without configure terminal, end or write memory')
+            expect(out).toContain('For other devices (NX-OS, IOS XR), draft the lines')
             expect(out).toContain('after 7 minutes unless confirmed')
             expect(out).toContain('confirm_config_change')
             expect(out).toContain('rollback_config_change')
