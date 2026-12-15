@@ -23,8 +23,8 @@ import * as path from 'path'
 import { AppService, BaseTabComponent, isEncryptedSecret, NotificationsService, openSecret, PartialProfile, PlatformService, Profile, ProfilesService, readableSecret, SplitTabComponent } from 'tlink-core'
 import { isSafeChatLinkHref, renderChatMarkdown } from '../utils/markdown.utils'
 import { blockedCommandHint, canAutoRunCommand, checkCommandSafety as checkCommandSafetyForPrefixes, cleanModelCommand, CommandSafetyVerdict, intersectAllowlists, isConfigKeywordVerdict, matchesAllowedPrefix, RISK_ORDER, splitCodeSpanCommands } from '../utils/commandSafety'
-import { checkCliConfigLines, cliErrors, cliPromptKind, cliWarnings, ConfigPlatform, configDiff, configPlatformFor, eosSessionName, eosStageCommands, eosTimer, extractUnifiedDiff, IOS_ARCHIVE_COMMAND, IOS_LAST_CHANGE_COMMAND, IOS_TIMER_STATUS_COMMAND, iosArchiveReady, iosLastChange, iosRevertCommand, iosTimerPending, indentCliLines, RUNNING_CONFIG_COMMAND, runningConfigLines, savedToStartup, selfUndoName } from '../utils/cliConfig'
-import { checkConfigLines, clampConfirmMinutes, cliCommand, COMMIT_CONFIRM_DEFAULT_MINUTES, COMMIT_CONFIRM_MAX_MINUTES, COMMIT_HISTORY_COMMAND, commitCheckResult, commitComment, commitConfirmedResult, commitResult, CONFIG_COMPARE_COMMAND, CONFIG_MAX_LINES, CONFIG_TOOL_NAMES, configStepCommands, ConfigStep, diffStats, extractCompare, junosPromptKind, latestCommit, loadErrors, loadSection, sessionError, stageCommands, stagePath } from '../utils/junosConfig'
+import { checkCliConfigLines, cliErrors, cliPromptKind, cliWarnings, ConfigPlatform, configDiff, configPlatformFor, EOS_DIFF_COMMAND, eosSessionName, eosStageCommands, eosTimer, extractUnifiedDiff, IOS_ARCHIVE_COMMAND, IOS_LAST_CHANGE_COMMAND, IOS_TIMER_STATUS_COMMAND, iosArchiveReady, iosLastChange, iosRevertCommand, iosTimerPending, indentCliLines, RUNNING_CONFIG_COMMAND, runningConfigLines, savedToStartup, selfUndoName } from '../utils/cliConfig'
+import { checkConfigLines, clampConfirmMinutes, cliCommand, COMMIT_CONFIRM_DEFAULT_MINUTES, COMMIT_CONFIRM_MAX_MINUTES, commitCheckResult, commitComment, commitConfirmedResult, commitResult, CONFIG_COMPARE_COMMAND, CONFIG_MAX_LINES, CONFIG_TOOL_NAMES, configStepCommands, ConfigStep, diffStats, extractCompare, junosPromptKind, loadErrors, loadSection, sessionError, stageCommands, stagePath } from '../utils/junosConfig'
 import { parseWholeReplyToolCall, trailingTextToolCall, writtenToolCallNames } from '../utils/inlineToolCall'
 import { interpretRawCompletion } from '../utils/rawCompletion'
 import { adaptCommandWithFilters, currentPromptLine, FULL_SCREEN_NOT_SENT, isShellPrompt, showsFullScreenProgram } from '../utils/terminalMode'
@@ -344,7 +344,7 @@ interface ConfigChange {
     terminal: string
     /** Junos (commit confirmed), EOS (a session with commit timer) or IOS (revert timer). */
     platform: ConfigPlatform
-    /** Junos at a shell prompt: each step is one `cli -c`. Otherwise typed at the CLI. */
+    /** Junos at a shell prompt: the app starts `cli` for the change (confirm / rollback are one `cli -c`). Otherwise typed at the CLI. */
     mode: 'shell' | 'cli'
     lines: string[]
     summary: string
@@ -358,11 +358,15 @@ interface ConfigChange {
     deadline?: number
     /** Time left before Junos rolls it back, as m:ss. */
     remaining?: string
-    /** The newest commit before the preview, to notice someone else's commit. */
+    /** IOS: the newest change before the preview, to notice someone else's. */
     commitBefore?: string
+    /** Junos and EOS: the session with the lines loaded is open, waiting for the approval. */
+    held?: boolean
+    /** The card shows only its first line (unset: finished cards do). */
+    collapsed?: boolean
     /** The staged `load set` file, at a shell prompt. */
     path?: string
-    /** EOS: the session that holds the committed change. */
+    /** EOS: the session that holds the change. */
     session?: string
     /** IOS: the running configuration before the change, for the diff. */
     before?: string[]
@@ -584,6 +588,8 @@ const LOCAL_TARGET_EXTRACTOR_TIMEOUT_MS = 15_000
 // Run all: a command is done when output has been idle 2.5 s, or 0.4 s after
 // it ends at a prompt; 30 s at most per command.
 const RUN_ALL_WAIT = { idleMs: 2500, promptSettleMs: 400, maxMs: 30_000 }
+// A reply at least this long that repeats its last tool call is taken as the answer.
+const REPEAT_ANSWER_MIN_CHARS = 400
 // A commit on Junos Evolved can take a minute; nothing prints until it ends.
 const CONFIG_STEP_WAIT: CommandWaitOptions = { idleMs: 2500, promptSettleMs: 400, maxMs: 180_000 }
 // IOS: the whole running configuration is read before and after a change.
@@ -1468,6 +1474,8 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
     /** Bumped on every Stop; lets a local intent detect Stop during its extractor call. */
     private stopRequestCount = 0
     private tabClosed = false
+    /** The configuration change panel shows only its bar; it opens again when a change needs the user. */
+    configPanelFolded = false
     private lastAgentCompatibilityWarningForProvider = ''
 
     constructor (
@@ -4668,6 +4676,10 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
                 .map((c: any) => `${c?.function?.name ?? ''}:${toolArgumentsSignature(c?.function?.arguments)}`)
                 .join('|')
             if (callSignature && callSignature === lastToolCallSignature) {
+                // A full answer with a stray repeat of its last check: the answer is the reply.
+                if (assistantText.trim().length >= REPEAT_ANSWER_MIN_CHARS) {
+                    return latestAssistantText
+                }
                 const stuckMsg = `Agent stopped: model repeated the same tool call (${toolCalls[0]?.function?.name}). Rephrase or try a different approach.`
                 return latestAssistantText.length ? `${latestAssistantText}\n\n_${stuckMsg}_` : stuckMsg
             }
@@ -5998,6 +6010,10 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
             return this.failConfigChange(change, `Stopped: ${thrown instanceof Error ? thrown.message : String(thrown)}`)
         } finally {
             change.approve = undefined
+            await this.releaseHeldSession(change)
+            if (change.platform === 'junos') {
+                await this.leaveJunosSession(change)
+            }
             if (change.path) {
                 await this.removeStagedConfig(change)
             }
@@ -6076,8 +6092,10 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
             }
         }
         change.status = 'awaiting-approval'
+        this.configPanelFolded = false
         this.notifications.notice(`Review the configuration change for ${where} in AI Chat.`)
         if (!await this.awaitConfigApproval(change)) {
+            await this.releaseHeldSession(change)
             change.status = 'cancelled'
             change.note = `You cancelled it; nothing was ${change.platform === 'ios' ? 'changed' : 'committed'}.`
             return { ok: false, message: `The user declined the change on ${where}; nothing was ${change.platform === 'ios' ? 'changed' : 'committed'}. Ask what they want changed instead.`, data: { mode: 'declined' } }
@@ -6090,6 +6108,7 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
             return outcome.result
         }
         change.status = 'pending-confirm'
+        this.configPanelFolded = false
         this.startConfigCountdown(change)
         await this.removeStagedConfig(change)
         const at = new Date(change.deadline ?? Date.now()).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
@@ -6109,14 +6128,19 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
         change.deadline = startedAt + minutes * 60_000
     }
 
-    /** Junos: commit confirmed, after checking nobody committed since the preview. */
+    /**
+     * Junos: commit confirmed in the session the preview opened. It held the
+     * lock, so the device commits exactly the diff the user approved.
+     */
     private async commitJunosChange (change: ConfigChange): Promise<ConfigCommitOutcome> {
         const where = change.terminal
-        const head = await this.configCommitHead(change)
-        if (head !== change.commitBefore) {
-            return { kind: 'done', result: this.failConfigChange(change, `Someone committed on ${where} after the preview (${head || 'unknown commit'}), so nothing was committed. Propose the change again to see the new diff.`) }
+        if (await this.junosPromptAt(change) !== 'config') {
+            await this.releaseHeldSession(change)
+            return { kind: 'done', result: this.failConfigChange(change, `${where} left configuration mode while the change waited for approval, so nothing was committed. Propose it again.`) }
         }
+        change.held = false
         const commit = await this.runConfigStep(change, 'commit')
+        await this.leaveJunosSession(change)
         if (!commit.ok) {
             return { kind: 'done', result: this.failConfigChange(change, commit.error) }
         }
@@ -6125,14 +6149,7 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
             change.checkMessages = result.messages
             return { kind: 'done', result: this.failConfigChange(change, `The commit failed on ${where}; nothing was changed. ${result.messages.split('\n').pop() ?? ''}`.trim()) }
         }
-        change.status = 'pending-confirm'
         this.setConfigDeadline(change, result.minutes)
-        // The device committed what it loaded; it must be the diff the user approved.
-        const committed = extractCompare(commit.output)
-        if (committed && normalizeDiff(committed) !== normalizeDiff(change.diff)) {
-            const undo = await this.undoConfigChange(change, 'the committed diff differed from the approved one')
-            return { kind: 'done', result: { ok: false, message: `The committed change on ${where} differed from the one the user approved, so it was ${undo.ok ? 'rolled back' : 'left to roll back by itself'}. Propose it again.` } }
-        }
         return { kind: 'pending' }
     }
 
@@ -6175,39 +6192,54 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
         return index => index === 0 ? [] : ['end', `configure session ${session} abort`]
     }
 
-    /** EOS: type the lines in a configuration session, read its diff, and abort it. Nothing is committed. */
+    /**
+     * EOS: type the lines in a configuration session and read its diff. The
+     * session stays open for the approval; nothing is committed.
+     */
     private async previewEosChange (change: ConfigChange): Promise<{ ok: true, checkOk: boolean } | { ok: false, error: string }> {
         await this.configCommand(change, 'terminal length 0')
-        const session = eosSessionName(change.id, 'preview')
+        const session = eosSessionName(change.id)
         const staged = await this.runCliCommands(change, eosStageCommands(session, change.lines), this.eosCleanup(session))
         if (!staged.ok) {
             return { ok: false, error: `${staged.error} Nothing was committed.` }
         }
+        change.session = session
+        change.held = true
         this.setConfigDiff(change, extractUnifiedDiff(staged.outputs[staged.outputs.length - 1]))
         change.checkMessages = staged.warnings.length ? `Warnings from EOS:\n${staged.warnings.join('\n')}` : ''
-        await this.configCommand(change, 'abort')
+        if (!change.diff) {
+            await this.releaseHeldSession(change)
+        }
         return { ok: true, checkOk: true }
     }
 
-    /** EOS: the lines again in a new session; commit timer once its diff is the approved one. */
+    /**
+     * EOS: commit timer in the session the preview opened, once its diff is
+     * still the approved one (a session commit replaces the running
+     * configuration, so a change made meanwhile would be lost).
+     */
     private async commitEosChange (change: ConfigChange): Promise<ConfigCommitOutcome> {
         const where = change.terminal
-        const session = eosSessionName(change.id, 'commit')
-        const staged = await this.runCliCommands(change, eosStageCommands(session, change.lines), this.eosCleanup(session))
-        if (!staged.ok) {
-            return { kind: 'done', result: this.failConfigChange(change, `${staged.error} Nothing was committed.`) }
+        const fail = async (error: string): Promise<ConfigCommitOutcome> => {
+            await this.releaseHeldSession(change)
+            return { kind: 'done', result: this.failConfigChange(change, error) }
         }
-        const diff = extractUnifiedDiff(staged.outputs[staged.outputs.length - 1])
-        if (normalizeDiff(diff) !== normalizeDiff(change.diff)) {
-            await this.configCommand(change, 'abort')
-            return { kind: 'done', result: this.failConfigChange(change, `The configuration on ${where} changed after the preview, so nothing was committed. Propose the change again to see the new diff.`) }
+        if (cliPromptKind(await this.promptOnScreen(change.tab)) !== 'config') {
+            return fail(`${where} left the configuration session while the change waited for approval, so nothing was committed. Propose it again.`)
+        }
+        const check = await this.runCliCommands(change, [EOS_DIFF_COMMAND])
+        if (!check.ok) {
+            return fail(`${check.error} Nothing was committed.`)
+        }
+        if (normalizeDiff(extractUnifiedDiff(check.outputs[0])) !== normalizeDiff(change.diff)) {
+            return fail(`The configuration on ${where} changed after the preview, so nothing was committed. Propose the change again to see the new diff.`)
         }
         const startedAt = Date.now()
+        change.held = false
         const commit = await this.runCliCommands(change, [`commit timer ${eosTimer(change.minutes)}`], () => ['abort'])
         if (!commit.ok) {
             return { kind: 'done', result: this.failConfigChange(change, `The commit failed on ${where}; nothing was changed. ${commit.error}`) }
         }
-        change.session = session
         this.setConfigDeadline(change, change.minutes, startedAt)
         return { kind: 'pending' }
     }
@@ -6311,9 +6343,12 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
         return { ok: false, message: error, ...change.diff ? { data: { diff: change.diff } } : {} }
     }
 
-    /** Load the lines in a private session: the diff, and whether commit check passes. Nothing is committed. */
+    /**
+     * Junos: load the lines once in an exclusive session, read the diff and
+     * commit check. With a diff that passes, the session stays open for the
+     * approval; nothing is committed.
+     */
     private async previewConfigChange (change: ConfigChange): Promise<{ ok: true, checkOk: boolean } | { ok: false, error: string }> {
-        change.commitBefore = await this.configCommitHead(change)
         if (change.mode === 'shell') {
             change.path = stagePath(change.id)
             for (const command of stageCommands(change.path, change.lines)) {
@@ -6322,29 +6357,24 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
                     return { ok: false, error: `Couldn't write the change to ${change.path} on ${change.terminal}: ${trimMiddle(staged.output || staged.status, 200)}` }
                 }
             }
-            const compare = await this.runConfigStep(change, 'compare')
-            if (!compare.ok) {
-                return compare
+            // A `cli -c` session ends with its command: start the CLI, so the
+            // session can stay open while the user reviews the diff.
+            const cli = await this.captureCommandOutput(change.tab, 'cli', { wait: CONFIG_STEP_WAIT, cancelled: () => this.tabClosed })
+            if (cli.status !== 'done' || await this.junosPromptAt(change) !== 'cli') {
+                return { ok: false, error: `Couldn't start the Junos CLI (cli) on ${change.terminal}: ${trimMiddle(cli.output || cli.status, 200)}` }
             }
-            this.setConfigDiff(change, extractCompare(compare.output))
-            if (!change.diff) {
-                return { ok: true, checkOk: true }
-            }
-            const check = await this.runConfigStep(change, 'check')
-            if (!check.ok) {
-                return check
-            }
-            const result = commitCheckResult(check.output)
-            change.checkMessages = result.messages
-            return { ok: true, checkOk: result.ok }
         }
-        const preview = await this.runConfigStep(change, 'preview')
-        if (!preview.ok) {
-            return preview
+        const open = await this.runConfigStep(change, 'open')
+        if (!open.ok) {
+            return open
         }
-        this.setConfigDiff(change, extractCompare(preview.outputs[preview.commands.indexOf(CONFIG_COMPARE_COMMAND)] ?? ''))
-        const result = commitCheckResult(preview.outputs[preview.commands.indexOf('commit check')] ?? '')
+        change.held = true
+        this.setConfigDiff(change, extractCompare(open.outputs[open.commands.indexOf(CONFIG_COMPARE_COMMAND)] ?? ''))
+        const result = commitCheckResult(open.outputs[open.commands.indexOf('commit check')] ?? '')
         change.checkMessages = change.diff ? result.messages : ''
+        if (!change.diff || !result.ok) {
+            await this.releaseHeldSession(change)
+        }
         return { ok: true, checkOk: result.ok }
     }
 
@@ -6356,27 +6386,22 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
     }
 
     /**
-     * One step of a change: at a shell prompt one `cli -c`, at the Junos CLI
-     * typed a command at a time, stopping (and leaving configuration mode
-     * without committing) at the first error.
+     * One Junos step. confirm and rollback at a shell prompt are one `cli -c`;
+     * everything else is typed at the Junos CLI a command at a time, stopping
+     * (and leaving configuration mode without committing) at the first error.
      */
     private async runConfigStep (change: ConfigChange, step: ConfigStep): Promise<{ ok: true, output: string, outputs: string[], commands: string[] } | { ok: false, error: string }> {
         const comment = commitComment(change.summary, step === 'confirm' ? 'confirmed' : step === 'rollback' ? 'rolled back' : '')
         const commands = configStepCommands(step, change.mode === 'shell' ? { path: change.path, minutes: change.minutes, comment } : { lines: change.lines, minutes: change.minutes, comment })
         const wait = { wait: CONFIG_STEP_WAIT, cancelled: () => this.tabClosed }
-        if (change.mode === 'shell') {
+        if (change.mode === 'shell' && (step === 'confirm' || step === 'rollback')) {
             const run = await this.captureCommandOutput(change.tab, cliCommand(commands), wait)
             if (run.status !== 'done') {
                 return { ok: false, error: `${change.terminal}: ${configRunProblem(run.status, run.output)} (${step}).` }
             }
             const refused = sessionError(run.output)
             if (refused) {
-                return { ok: false, error: `${change.terminal} refused a private configuration session: ${refused}` }
-            }
-            // Only what `load set` printed: commit check errors come later.
-            const errors = step === 'compare' || step === 'check' || step === 'commit' ? loadErrors(loadSection(run.output)) : []
-            if (errors.length) {
-                return { ok: false, error: `${change.terminal} rejected the lines: ${errors.slice(0, 3).join('; ')}` }
+                return { ok: false, error: `${change.terminal} refused a configuration session: ${refused}` }
             }
             return { ok: true, output: run.output, outputs: [run.output], commands: [cliCommand(commands)] }
         }
@@ -6387,17 +6412,17 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
             if (run.status !== 'done') {
                 return { ok: false, error: `${change.terminal}: ${configRunProblem(run.status, run.output)} at "${command}"; it may still be in configuration mode.` }
             }
-            if (index === 0) {
+            if (index === 0 && command === 'configure exclusive') {
                 const refused = sessionError(run.output)
                 if (refused) {
-                    return { ok: false, error: `${change.terminal} refused a private configuration session: ${refused}` }
+                    return { ok: false, error: `${change.terminal} refused a configuration session: ${refused}` }
                 }
             }
-            const isStatement = index > 0 && change.lines.includes(command)
-            const errors = isStatement ? loadErrors(run.output) : []
+            const isLoad = index > 0 && (command.startsWith('load set ') || change.lines.includes(command))
+            const errors = isLoad ? loadErrors(command.startsWith('load set ') ? loadSection(run.output) : run.output) : []
             if (errors.length) {
                 await this.leaveConfigMode(change)
-                return { ok: false, error: `${change.terminal} rejected "${command}": ${errors[0]}` }
+                return { ok: false, error: `${change.terminal} rejected ${command.startsWith('load set ') ? 'the lines' : `"${command}"`}: ${errors.slice(0, 3).join('; ')}` }
             }
             // A failed commit leaves the edits in the session: throw them
             // away before leaving, so exit doesn't stop to ask.
@@ -6409,10 +6434,84 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
         return { ok: true, output: outputs.join('\n'), outputs, commands }
     }
 
-    /** Throw the private session's edits away and return to operational mode. */
+    /** Throw the session's edits away and return to operational mode, when the terminal is in configuration mode. */
     private async leaveConfigMode (change: ConfigChange): Promise<void> {
-        for (const command of ['rollback 0', 'exit']) {
+        if (await this.junosPromptAt(change) !== 'config') {
+            return
+        }
+        for (const command of configStepCommands('discard', {})) {
             await this.captureCommandOutput(change.tab, command, { wait: CONFIG_STEP_WAIT, cancelled: () => this.tabClosed })
+        }
+    }
+
+    /**
+     * Junos: back to where the change started, nothing left loaded: out of
+     * configuration mode, and out of the CLI the app started at a shell prompt.
+     * Goes by the prompt on screen, so `exit` never logs the user out. When AI
+     * Chat is closing, the keys are sent without waiting for the device.
+     */
+    private async leaveJunosSession (change: ConfigChange): Promise<void> {
+        if (!change.tab.session?.open) {
+            return
+        }
+        if (this.tabClosed) {
+            const at = await this.junosPromptAt(change)
+            const keys = [...at === 'config' ? configStepCommands('discard', {}) : [], ...change.mode === 'shell' && (at === 'config' || at === 'cli') ? ['exit'] : []]
+            this.sendKeysToTab(change.tab, keys)
+            return
+        }
+        await this.leaveConfigMode(change)
+        if (change.mode === 'shell' && await this.junosPromptAt(change) === 'cli') {
+            await this.captureCommandOutput(change.tab, 'exit', { wait: CONFIG_STEP_WAIT, cancelled: () => this.tabClosed })
+        }
+    }
+
+    /** Where a Junos terminal is now, from its prompt. */
+    private async junosPromptAt (change: ConfigChange): Promise<'shell' | 'cli' | 'config' | 'unknown'> {
+        const line = await this.promptOnScreen(change.tab)
+        return junosPromptKind(line, isShellPrompt(line))
+    }
+
+    /** The prompt line on `tab`'s screen; when none is drawn (a tab never shown), press Enter and read it. */
+    private async promptOnScreen (tab: BaseTerminalTabComponent<any>): Promise<string> {
+        const buffer = (tab as any).frontend?.xterm?.buffer?.active
+        const line = buffer?.getLine(buffer.baseY + buffer.cursorY)?.translateToString(true)
+        if (typeof line === 'string' && line.trim()) {
+            return line.trim()
+        }
+        return this.tabClosed ? '' : (await this.probePromptLine(tab)).trim()
+    }
+
+    /** Type lines into `tab` without waiting for the device (AI Chat is closing). */
+    private sendKeysToTab (tab: BaseTerminalTabComponent<any>, keys: string[]): void {
+        if (!keys.length) {
+            return
+        }
+        try {
+            tab.sendInput(keys.map(key => `${key}\r`).join(''))
+        } catch {
+            // The terminal is gone too; the device drops the session with it.
+        }
+    }
+
+    /**
+     * Close the session a preview left open for the approval, throwing the
+     * lines away (Junos rollback 0 and exit; EOS abort).
+     */
+    private async releaseHeldSession (change: ConfigChange): Promise<void> {
+        if (!change.held) {
+            return
+        }
+        change.held = false
+        if (!change.tab.session?.open) {
+            return
+        }
+        if (change.platform !== 'eos') {
+            await this.leaveJunosSession(change)
+        } else if (this.tabClosed) {
+            this.sendKeysToTab(change.tab, ['abort'])
+        } else {
+            await this.configCommand(change, 'abort')
         }
     }
 
@@ -6438,13 +6537,6 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
             subscription.unsubscribe()
         }
         return currentPromptLine(text)
-    }
-
-    /** The newest commit on the device (`show system commit`), to notice commits by others. */
-    private async configCommitHead (change: ConfigChange): Promise<string> {
-        const command = change.mode === 'shell' ? cliCommand([COMMIT_HISTORY_COMMAND]) : COMMIT_HISTORY_COMMAND
-        const run = await this.captureCommandOutput(change.tab, command, { wait: CONFIG_STEP_WAIT, cancelled: () => this.tabClosed })
-        return latestCommit(run.output)
     }
 
     private async removeStagedConfig (change: ConfigChange): Promise<void> {
@@ -6474,9 +6566,9 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
         })
     }
 
-    /** The card's Approve / Cancel. */
+    /** The card's Approve / Cancel. After Stop, Approve counts as Cancel. */
     answerConfigChange (change: ConfigChange, approved: boolean): void {
-        change.approve?.(approved)
+        change.approve?.(approved && !this.isAgentRunCancelled())
     }
 
     private startConfigCountdown (change: ConfigChange): void {
@@ -6630,6 +6722,33 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
         return this.configChanges
     }
 
+    /** A card shows only its first line: as the user set it, else once it's finished. */
+    configCardCollapsed (change: ConfigChange): boolean {
+        return change.collapsed ?? this.configChangeFinished(change)
+    }
+
+    toggleConfigCard (change: ConfigChange): void {
+        change.collapsed = !this.configCardCollapsed(change)
+    }
+
+    get finishedConfigChangeCount (): number {
+        return this.configChanges.filter(change => this.configChangeFinished(change)).length
+    }
+
+    clearFinishedConfigChanges (): void {
+        this.configChanges = this.configChanges.filter(change => !this.configChangeFinished(change))
+    }
+
+    /** The panel bar's count by status: "1 waiting for your approval · 2 not committed". */
+    get configPanelTally (): string {
+        const counts = new Map<string, number>()
+        for (const change of this.configChanges) {
+            const label = CONFIG_STATUS_LABELS[change.status].toLowerCase()
+            counts.set(label, (counts.get(label) ?? 0) + 1)
+        }
+        return [...counts].map(([label, count]) => `${count} ${label}`).join(' · ')
+    }
+
     /** The lines as the card lists them (IOS and EOS: indented under their section). */
     configLinesShown (change: ConfigChange): string[] {
         return change.platform === 'junos' ? change.lines : indentCliLines(change.lines)
@@ -6641,14 +6760,14 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
 
     /** The line next to Approve: how the change was checked, and that it undoes itself. */
     configApprovalHint (change: ConfigChange): string {
-        const undo = `If it isn't confirmed within ${change.minutes} min, the device rolls it back by itself.`
+        const undo = `Once committed, it rolls back by itself unless confirmed within ${change.minutes} min.`
         switch (change.platform) {
             case 'eos':
-                return `EOS accepted every line in a configuration session. ${undo}`
+                return `EOS accepted every line in a configuration session, open until you approve or cancel; nothing is committed yet. ${undo}`
             case 'ios':
-                return `IOS has no preview: it applies these lines in order, and undoes the change at once if it rejects one. ${undo}`
+                return `IOS has no preview: it applies these lines in order, and undoes the change at once if it rejects one. If it isn't confirmed within ${change.minutes} min, the device rolls it back by itself.`
             default:
-                return `commit check passed. ${undo}`
+                return `commit check passed. Loaded but not committed; the configuration stays locked until you approve or cancel. ${undo}`
         }
     }
 

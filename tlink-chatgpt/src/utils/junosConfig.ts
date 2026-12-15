@@ -3,18 +3,23 @@
 // sends, building what is typed into the terminal, and reading Junos's
 // answers. chatTab.component.ts runs the steps and shows the approval card.
 //
-// Every change runs in its own `configure private` session:
-//   preview  load the lines, `show | compare`, `commit check`, `rollback 0`
-//   commit   (after the user approves the diff) load again, `show | compare`,
-//            `commit confirmed N`: Junos undoes it by itself after N minutes
-//            unless it's confirmed, so a change that cuts the session off
-//            comes back on its own
+// Every change runs in an exclusive session (`configure exclusive`): Junos
+// refuses `commit confirmed` in a private one ("commit confirmed not supported
+// for private configuration"), and the lock keeps anyone else from committing
+// while the user reviews the diff. The lines are loaded once:
+//   open     load the lines, `show | compare`, `commit check`; the session
+//            stays open, nothing committed, while the user reviews the diff
+//   commit   (approved) `commit confirmed N`, then leave configuration mode:
+//            Junos undoes it by itself after N minutes unless it's confirmed,
+//            so a change that cuts the session off comes back on its own
+//   discard  (cancelled, no change, or the check failed) `rollback 0`, leave
 //   confirm  `commit`, which keeps it
 //   rollback `rollback 1` + `commit`, before the N minutes are up
 //
-// At a shell prompt (root on Junos OS or Evolved) each step is one
-// `cli -c '…'` and the lines go in a temp file for `load set`; at the Junos
-// CLI the same steps are typed one per line.
+// open, commit and discard are typed at the Junos CLI one command at a time.
+// At a shell prompt (root on Junos OS or Evolved) the lines go in a temp file
+// for `load set`, and the app starts `cli` for them, because a `cli -c '…'`
+// session ends with its command; confirm and rollback there are one `cli -c`.
 
 /** The agent's tools for configuration changes. */
 export const CONFIG_TOOL_NAMES = ['propose_config_change', 'confirm_config_change', 'rollback_config_change'] as const
@@ -164,28 +169,23 @@ export function stageCommands (path: string, lines: string[]): string[] {
 /** The diff command, as the steps send it. */
 export const CONFIG_COMPARE_COMMAND = 'show | compare | no-more'
 
-// preview: diff and commit check in one session, for the Junos CLI, where each
-// command's output comes back on its own. compare + check: the same as two
-// `cli -c` sessions, whose output would otherwise run together.
-export type ConfigStep = 'preview' | 'compare' | 'check' | 'commit' | 'confirm' | 'rollback'
+export type ConfigStep = 'open' | 'commit' | 'discard' | 'confirm' | 'rollback'
 
-/** The Junos CLI commands of one step, in order (the session opens and closes itself). */
+/** The Junos CLI commands of one step, in order. open leaves the session open; commit and discard close it. */
 export function configStepCommands (step: ConfigStep, options: { lines?: string[], path?: string, minutes?: number, comment?: string }): string[] {
     const load = options.path ? [`load set ${options.path}`] : options.lines ?? []
     const comment = `comment "${options.comment ?? 'tlink-ai'}"`
     switch (step) {
-        case 'preview':
-            return ['configure private', ...load, CONFIG_COMPARE_COMMAND, 'commit check', 'rollback 0', 'exit']
-        case 'compare':
-            return ['configure private', ...load, CONFIG_COMPARE_COMMAND, 'rollback 0', 'exit']
-        case 'check':
-            return ['configure private', ...load, 'commit check', 'rollback 0', 'exit']
+        case 'open':
+            return ['configure exclusive', ...load, CONFIG_COMPARE_COMMAND, 'commit check']
         case 'commit':
-            return ['configure private', ...load, CONFIG_COMPARE_COMMAND, `commit confirmed ${clampConfirmMinutes(options.minutes)} ${comment}`, 'exit']
+            return [`commit confirmed ${clampConfirmMinutes(options.minutes)} ${comment}`, 'exit']
+        case 'discard':
+            return ['rollback 0', 'exit']
         case 'confirm':
-            return ['configure private', `commit ${comment}`, 'exit']
+            return ['configure exclusive', `commit ${comment}`, 'exit']
         case 'rollback':
-            return ['configure private', 'rollback 1', CONFIG_COMPARE_COMMAND, `commit ${comment}`, 'exit']
+            return ['configure exclusive', 'rollback 1', CONFIG_COMPARE_COMMAND, `commit ${comment}`, 'exit']
     }
 }
 
@@ -194,22 +194,13 @@ export function cliCommand (commands: string[]): string {
     return `cli -c ${shellQuote(commands.join('; '))}`
 }
 
-/** Read-only: the newest commit, to see whether someone committed since the preview. */
-export const COMMIT_HISTORY_COMMAND = 'show system commit | no-more'
-
-/** The newest commit (`0   2026-12-15 03:10:11 PST by admin via cli`) without its index, or ''. */
-export function latestCommit (output: string): string {
-    const line = output.split(/\r?\n/).find(text => /^\s*0\s+\d{4}-\d\d-\d\d\s/.test(text))
-    return line ? line.trim().replace(/^0\s+/, '').replace(/\s+/g, ' ') : ''
-}
-
 /** Text after a configuration-mode prompt that Junos prints between commands. */
 const NOISE = /^(\[edit\]|warning: uncommitted changes will be discarded on exit|Entering configuration mode|Exiting configuration mode|The configuration has been changed but not committed|load complete|\{master:\d+\}(\[edit\])?|\{(backup|linecard):\d+\})$/
 
-/** Junos refused to open the private session (someone else's uncommitted edits, a lock). */
+/** Junos refused to open the session (someone else's uncommitted edits, a lock). */
 export function sessionError (output: string): string | undefined {
     const lines = output.split(/\r?\n/).map(line => line.trim())
-    const index = lines.findIndex(line => /^error: (shared configuration database modified|configuration database locked|.*exclusive|.*private)/i.test(line))
+    const index = lines.findIndex(line => /^error: (shared configuration database modified|configuration database (locked|modified)|.*exclusive)/i.test(line))
     if (index < 0) {
         return undefined
     }

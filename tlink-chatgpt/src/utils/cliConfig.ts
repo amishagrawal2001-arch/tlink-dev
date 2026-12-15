@@ -3,11 +3,12 @@
 // Junos's). chatTab.component.ts types the steps at the device's privileged
 // prompt (`switch#`), one command at a time, and shows the approval card.
 //
-// EOS runs every change in a configuration session:
+// EOS runs every change in one configuration session:
 //   preview  configure session, the lines, end, configure session again,
-//            show session-config diffs, abort
-//   commit   the same in a new session, then (when the diff is still the
-//            approved one) commit timer hh:mm:ss: EOS undoes it by itself when
+//            show session-config diffs; the session stays open while the user
+//            reviews the diff (abort when they cancel)
+//   commit   show session-config diffs again and, when it is still the
+//            approved one, commit timer hh:mm:ss: EOS undoes it by itself when
 //            the time is up unless it's confirmed
 //   confirm  configure session <name> commit, then write memory
 //   rollback configure session <name> abort
@@ -191,10 +192,9 @@ export function cliWarnings (output: string): string[] {
 
 // ---- EOS ----
 
-/** The session's name; preview and commit use different ones (a session can't be reused). */
-export function eosSessionName (id: string, step: 'preview' | 'commit'): string {
-    const clean = id.replace(/[^a-z0-9]/gi, '').slice(0, 12) || 'change'
-    return step === 'preview' ? `tlink-ai-chk-${clean}` : `tlink-ai-${clean}`
+/** The change's session name. */
+export function eosSessionName (id: string): string {
+    return `tlink-ai-${id.replace(/[^a-z0-9]/gi, '').slice(0, 12) || 'change'}`
 }
 
 export const EOS_DIFF_COMMAND = 'show session-config diffs'

@@ -159,9 +159,8 @@ describe('cliErrors / cliWarnings', () => {
 
 describe('EOS steps', () => {
     it('names sessions per step', () => {
-        expect(eosSessionName('ab12CD34ef56gh', 'commit')).toBe('tlink-ai-ab12CD34ef56')
-        expect(eosSessionName('ab12', 'preview')).toBe('tlink-ai-chk-ab12')
-        expect(eosSessionName('--', 'commit')).toBe('tlink-ai-change')
+        expect(eosSessionName('ab12CD34ef56gh')).toBe('tlink-ai-ab12CD34ef56')
+        expect(eosSessionName('--')).toBe('tlink-ai-change')
     })
 
     it('writes the commit timer as hh:mm:ss', () => {

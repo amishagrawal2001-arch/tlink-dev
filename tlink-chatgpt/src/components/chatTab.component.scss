@@ -2380,17 +2380,72 @@ svg[width='14'] { width: 14px; height: 14px; flex-shrink: 0; }
 }
 
 // Configuration change cards: the diff to approve, then the commit
-// confirmed countdown. Above the suggestions, below the messages.
+// confirmed countdown. Above the suggestions, below the messages. Finished
+// cards fold to one line, and the panel folds to its bar, so the messages
+// keep most of the height.
 .config-changes {
     flex-shrink: 0;
     display: flex;
     flex-direction: column;
-    gap: 8px;
-    padding: 10px 18px;
-    max-height: 45vh;
+    gap: 6px;
+    padding: 0 18px 8px;
+    max-height: 38vh;
     overflow-y: auto;
     border-top: 1px solid var(--chat-border);
     background: var(--chat-panel-bg);
+
+    &.folded {
+        padding-bottom: 0;
+    }
+
+    .config-changes-bar {
+        position: sticky;
+        top: 0;
+        z-index: 1;
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 4px 0;
+        background: var(--chat-panel-bg);
+        font-size: 12px;
+        color: var(--chat-muted);
+    }
+
+    .config-changes-toggle, .config-change-fold {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 0;
+        border: 0;
+        font-size: 12px;
+        color: var(--chat-fg);
+        text-decoration: none;
+        text-align: left;
+    }
+
+    .config-changes-toggle {
+        font-weight: 600;
+    }
+
+    .config-changes-tally {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    .config-changes-clear {
+        margin-left: auto;
+        padding: 0;
+        font-size: 12px;
+        text-decoration: none;
+    }
+
+    .config-chevron {
+        display: inline-block;
+        width: 10px;
+        color: var(--chat-muted);
+    }
 
     .config-change {
         display: flex;
@@ -2412,6 +2467,17 @@ svg[width='14'] { width: 14px; height: 14px; flex-shrink: 0; }
         }
         &.config-failed, &.config-rolled-back, &.config-expired, &.config-cancelled {
             border-left-color: var(--chat-error-fg);
+        }
+
+        &.collapsed {
+            gap: 2px;
+            padding: 5px 10px;
+
+            .config-change-summary {
+                overflow: hidden;
+                text-overflow: ellipsis;
+                white-space: nowrap;
+            }
         }
     }
 
@@ -2458,7 +2524,7 @@ svg[width='14'] { width: 14px; height: 14px; flex-shrink: 0; }
     .config-diff, .config-check {
         margin: 0;
         padding: 6px 8px;
-        max-height: 220px;
+        max-height: 180px;
         overflow: auto;
         font-family: var(--chat-mono, 'Source Code Pro', monospace);
         font-size: 12px;
