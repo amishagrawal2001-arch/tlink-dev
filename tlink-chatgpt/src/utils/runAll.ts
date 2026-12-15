@@ -102,6 +102,50 @@ export interface BatchCommandResult {
     status: BatchCommandStatus
 }
 
+function escapeRegExp (text: string): string {
+    return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+/**
+ * The terminal is a computer's shell, and it rejected the command's first
+ * word as unknown: a device command (`show …`) typed into a local shell
+ * instead of the device's terminal. Covers fish, zsh, bash/sh, cmd.exe and
+ * PowerShell messages.
+ */
+export function shellRejectedCommand (command: string, output: string): boolean {
+    const word = command.trim().split(/\s+/)[0] ?? ''
+    if (!word || !output.trim()) {
+        return false
+    }
+    const w = escapeRegExp(word)
+    return [
+        new RegExp(`fish: Unknown command:? ['"]?${w}['"]?`),
+        new RegExp(`(?:^|\\n|\\s)(?:-?(?:ba|z|k|da|)sh:\\s*(?:\\d+:\\s*)?)?(?:line \\d+:\\s*)?${w}: (?:command )?not found`),
+        new RegExp(`zsh: command not found: ${w}\\b`),
+        new RegExp(`'${w}' is not recognized as an internal or external command`),
+        new RegExp(`The term '${w}' is not recognized as (?:the|a) name of a cmdlet`),
+    ].some(pattern => pattern.test(output))
+}
+
+/**
+ * Every command that was sent was rejected by a computer's shell: nothing
+ * reached a device, so there is nothing for the model to analyse.
+ */
+export function batchRejectedByShell (results: BatchCommandResult[]): boolean {
+    const sent = results.filter(result => result.status !== 'skipped' && result.status !== 'failed')
+    return sent.length > 0 && sent.every(result => shellRejectedCommand(result.command, result.output))
+}
+
+/**
+ * Where a Run-all batch ran, for the analysis prompt: the terminal it was
+ * typed into, not the Network Context "Device label", which can name another
+ * device. (A local tab isn't called a local shell here: the user may have
+ * typed ssh in it; commands a shell rejects are caught by batchRejectedByShell.)
+ */
+export function describeRunTarget (title: string): string {
+    return `on ${title.trim() || 'the terminal'}`
+}
+
 /**
  * One analysis prompt for a whole Run-all batch, instead of one model call
  * per command (each of which re-sent the full context). Per-command output
@@ -112,17 +156,18 @@ export function batchHasOutput (results: BatchCommandResult[]): boolean {
     return results.some(result => result.status !== 'skipped' && result.output.trim())
 }
 
-export function buildBatchAnalysisPrompt (results: BatchCommandResult[], options: { maxCharsPerCommand: number, maxTotalChars: number, device?: string }): string {
+export function buildBatchAnalysisPrompt (results: BatchCommandResult[], options: { maxCharsPerCommand: number, maxTotalChars: number, where?: string }): string {
     const ran = results.filter(r => r.status !== 'skipped')
     const budget = Math.max(200, Math.min(options.maxCharsPerCommand, Math.floor(options.maxTotalChars / Math.max(1, ran.length))))
-    const where = options.device ? ` on ${options.device}` : ''
+    const where = options.where ? ` ${options.where}` : ''
     const parts = [
         `I ran ${ran.length === 1 ? 'this command' : `these ${ran.length} commands`}${where}. Analyse the output together: summarise what is healthy, flag anything abnormal with the evidence, and suggest read-only next steps if needed.`,
     ]
     ran.forEach((result, index) => {
         const note = result.status === 'timeout' ? ' (still running when captured — output may be incomplete)'
             : result.status === 'failed' ? ' (could not be sent)'
-                : result.status === 'no-response' ? ' (no response: nothing came back, not even the echo)' : ''
+                : result.status === 'no-response' ? ' (no response: nothing came back, not even the echo)'
+                    : shellRejectedCommand(result.command, result.output) ? ' (the shell did not recognise this command: it did not run on a device)' : ''
         let body = result.output.trim()
         if (body.length > budget) {
             body = `…\n${body.slice(-budget)}`

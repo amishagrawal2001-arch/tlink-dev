@@ -940,7 +940,7 @@
             //- caused the failure. Common path after a flaky 429 or a
             //- model_not_found that the user has since fixed.
             button.message-copy(
-                *ngIf='message.role === "error" && !sending',
+                *ngIf='message.role === "error" && !message.noRetry && !sending',
                 type='button',
                 (click)='retryErrorMessage(message.id)',
                 title='Resend the prompt that failed') Retry

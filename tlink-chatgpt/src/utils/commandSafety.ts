@@ -7,6 +7,7 @@ export interface CommandSafetyVerdict {
 }
 
 const CHAINED = 'Chains several commands (; && || &)'
+const CONFIG_KEYWORD = 'Starts with a config-changing keyword'
 const CLI_SEVERAL = 'Runs several CLI commands (;)'
 const NOT_ALLOWED = 'Not in allowed command prefixes'
 const FILTER_NO_OPTIONS = 'output filters take no options'
@@ -593,7 +594,7 @@ function checkLine (line: string, allowedPrefixes: string[]): CommandSafetyVerdi
 
     const firstLower = first.replace(/\s+/g, ' ').toLowerCase()
     if (CONFIG_START.test(firstLower)) {
-        return high('Starts with a config-changing keyword')
+        return high(CONFIG_KEYWORD)
     }
     // `show …` cannot change state (`show system reboot`, IOS `show reload`
     // only display schedules); pipes and chaining are already handled above.
@@ -859,6 +860,9 @@ export function blockedCommandHint (verdict: CommandSafetyVerdict, allowedPrefix
     }
     if (verdict.reason === CHAINED || verdict.reason === CLI_SEVERAL) {
         return 'Send each command as its own call; several calls in one turn run in order.'
+    }
+    if (verdict.reason === CONFIG_KEYWORD) {
+        return 'Configuration can\'t be applied from here. Give the user the configuration lines in a text code block to review and apply themselves.'
     }
     if (verdict.reason === NOT_ALLOWED) {
         const list = allowedPrefixes.map(prefix => prefix.trim()).filter(Boolean)
