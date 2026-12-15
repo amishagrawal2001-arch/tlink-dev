@@ -1039,37 +1039,61 @@
     button.btn.btn-sm.btn-link(type='button', (click)='undoChatRemoval()', [disabled]='sending || runAllInProgress') Undo
 
 //- Configuration changes the agent proposed: the diff to approve, then
-    the commit confirmed countdown with Keep / Roll back.
-.config-changes(*ngIf='visibleConfigChanges.length')
-    .config-change(*ngFor='let change of visibleConfigChanges', [ngClass]='"config-" + change.status')
-        .config-change-head
-            span.config-change-title Configuration change · {{ change.terminal }}
-            span.config-change-stats(*ngIf='change.stats') {{ change.stats }}
-            span.config-change-status {{ configStatusLabel(change) }}
-            button.btn.btn-link.btn-sm.config-change-dismiss(
-                *ngIf='configChangeFinished(change)',
-                type='button',
-                (click)='dismissConfigChange(change)',
-                title='Remove this card',
-                aria-label='Remove this card'
-            ) ×
-        .config-change-summary(*ngIf='change.summary') {{ change.summary }}
-        .config-diff(*ngIf='change.diffLines.length')
-            div(*ngFor='let line of change.diffLines', [ngClass]='line.kind') {{ line.text }}
-        details.config-lines(*ngIf='!change.diffLines.length', [open]='change.status === "awaiting-approval"')
-            summary {{ change.lines.length }} {{ change.platform === 'junos' ? 'statement' : 'line' }}{{ change.lines.length === 1 ? '' : 's' }}
-            .config-diff
-                div(*ngFor='let line of configLinesShown(change)') {{ line }}
-        .config-check(*ngIf='change.checkMessages') {{ change.checkMessages }}
-        .config-change-note(*ngIf='change.note') {{ change.note }}
-        .config-change-actions(*ngIf='change.status === "awaiting-approval"')
-            span.config-change-hint {{ configApprovalHint(change) }}
-            button.btn.btn-outline-secondary.btn-sm(type='button', (click)='answerConfigChange(change, false)') Cancel
-            button.btn.btn-primary.btn-sm(type='button', (click)='answerConfigChange(change, true)') Approve and commit
-        .config-change-actions(*ngIf='change.status === "pending-confirm"')
-            span.config-change-hint Rolls back by itself in {{ change.remaining }} unless confirmed.
-            button.btn.btn-outline-danger.btn-sm(type='button', (click)='rollbackConfigChangeNow(change)') Roll back now
-            button.btn.btn-outline-primary.btn-sm(type='button', (click)='keepConfigChange(change)') Keep change
+    the commit confirmed countdown with Keep / Roll back. Finished cards fold
+    to their first line; the whole panel folds to one line.
+.config-changes(*ngIf='visibleConfigChanges.length', [class.folded]='configPanelFolded')
+    .config-changes-bar
+        button.btn.btn-link.btn-sm.config-changes-toggle(
+            type='button',
+            (click)='configPanelFolded = !configPanelFolded',
+            [attr.aria-expanded]='!configPanelFolded'
+        )
+            span.config-chevron {{ configPanelFolded ? '▸' : '▾' }}
+            span Configuration changes ({{ visibleConfigChanges.length }})
+        span.config-changes-tally(*ngIf='configPanelFolded') {{ configPanelTally }}
+        button.btn.btn-link.btn-sm.config-changes-clear(
+            *ngIf='finishedConfigChangeCount',
+            type='button',
+            (click)='clearFinishedConfigChanges()'
+        ) Clear finished
+    ng-container(*ngIf='!configPanelFolded')
+        .config-change(*ngFor='let change of visibleConfigChanges', [ngClass]='"config-" + change.status', [class.collapsed]='configCardCollapsed(change)')
+            .config-change-head
+                button.btn.btn-link.btn-sm.config-change-fold(
+                    type='button',
+                    (click)='toggleConfigCard(change)',
+                    [attr.aria-expanded]='!configCardCollapsed(change)',
+                    [title]='configCardCollapsed(change) ? "Show details" : "Hide details"'
+                )
+                    span.config-chevron {{ configCardCollapsed(change) ? '▸' : '▾' }}
+                    span.config-change-title Configuration change · {{ change.terminal }}
+                span.config-change-stats(*ngIf='change.stats') {{ change.stats }}
+                span.config-change-status {{ configStatusLabel(change) }}
+                button.btn.btn-link.btn-sm.config-change-dismiss(
+                    *ngIf='configChangeFinished(change)',
+                    type='button',
+                    (click)='dismissConfigChange(change)',
+                    title='Remove this card',
+                    aria-label='Remove this card'
+                ) ×
+            .config-change-summary(*ngIf='change.summary') {{ change.summary }}
+            ng-container(*ngIf='!configCardCollapsed(change)')
+                .config-diff(*ngIf='change.diffLines.length')
+                    div(*ngFor='let line of change.diffLines', [ngClass]='line.kind') {{ line.text }}
+                details.config-lines(*ngIf='!change.diffLines.length', [open]='change.status === "awaiting-approval"')
+                    summary {{ change.lines.length }} {{ change.platform === 'junos' ? 'statement' : 'line' }}{{ change.lines.length === 1 ? '' : 's' }}
+                    .config-diff
+                        div(*ngFor='let line of configLinesShown(change)') {{ line }}
+                .config-check(*ngIf='change.checkMessages') {{ change.checkMessages }}
+                .config-change-note(*ngIf='change.note') {{ change.note }}
+            .config-change-actions(*ngIf='change.status === "awaiting-approval"')
+                span.config-change-hint {{ configApprovalHint(change) }}
+                button.btn.btn-outline-secondary.btn-sm(type='button', (click)='answerConfigChange(change, false)') Cancel
+                button.btn.btn-primary.btn-sm(type='button', (click)='answerConfigChange(change, true)') Approve and commit
+            .config-change-actions(*ngIf='change.status === "pending-confirm"')
+                span.config-change-hint Rolls back by itself in {{ change.remaining }} unless confirmed.
+                button.btn.btn-outline-danger.btn-sm(type='button', (click)='rollbackConfigChangeNow(change)') Roll back now
+                button.btn.btn-outline-primary.btn-sm(type='button', (click)='keepConfigChange(change)') Keep change
 
 .chat-suggestions(*ngIf='suggestedCommands.length')
     .suggestions-header

@@ -10,7 +10,6 @@ import {
     diffStats,
     extractCompare,
     junosPromptKind,
-    latestCommit,
     loadErrors,
     loadSection,
     sessionError,
@@ -114,37 +113,41 @@ describe('stageCommands', () => {
 })
 
 describe('configStepCommands and cliCommand', () => {
-    it('splits the preview in two sessions for cli -c, whose outputs would run together', () => {
-        expect(configStepCommands('compare', { path: '/var/tmp/x.set' })).toEqual(['configure private', 'load set /var/tmp/x.set', 'show | compare | no-more', 'rollback 0', 'exit'])
-        expect(configStepCommands('check', { path: '/var/tmp/x.set' })).toEqual(['configure private', 'load set /var/tmp/x.set', 'commit check', 'rollback 0', 'exit'])
+    it('opens an exclusive session that loads the lines once and stays open for the approval', () => {
+        expect(configStepCommands('open', { path: '/var/tmp/x.set' })).toEqual(['configure exclusive', 'load set /var/tmp/x.set', 'show | compare | no-more', 'commit check'])
+        expect(configStepCommands('open', { lines: ['set a b', 'delete c d'] })).toEqual(['configure exclusive', 'set a b', 'delete c d', 'show | compare | no-more', 'commit check'])
     })
 
-    it('previews in a private session and throws the change away', () => {
-        expect(configStepCommands('preview', { path: '/var/tmp/x.set' })).toEqual(['configure private', 'load set /var/tmp/x.set', 'show | compare | no-more', 'commit check', 'rollback 0', 'exit'])
-        expect(configStepCommands('preview', { lines: ['set a b', 'delete c d'] })).toEqual(['configure private', 'set a b', 'delete c d', 'show | compare | no-more', 'commit check', 'rollback 0', 'exit'])
+    it('never uses a private session: Junos refuses commit confirmed there', () => {
+        for (const step of ['open', 'commit', 'discard', 'confirm', 'rollback'] as const) {
+            expect(configStepCommands(step, { path: '/var/tmp/x.set', minutes: 5 }).some(command => /private/.test(command))).toBe(false)
+        }
     })
 
-    it('commits with commit confirmed, then confirms or rolls back', () => {
-        expect(configStepCommands('commit', { path: '/var/tmp/x.set', minutes: 5, comment: 'tlink-ai: x' })).toEqual(['configure private', 'load set /var/tmp/x.set', 'show | compare | no-more', 'commit confirmed 5 comment "tlink-ai: x"', 'exit'])
-        expect(configStepCommands('confirm', { comment: 'c' })).toEqual(['configure private', 'commit comment "c"', 'exit'])
-        expect(configStepCommands('rollback', { comment: 'r' })).toEqual(['configure private', 'rollback 1', 'show | compare | no-more', 'commit comment "r"', 'exit'])
+    it('commits the open session with commit confirmed, or throws it away', () => {
+        expect(configStepCommands('commit', { path: '/var/tmp/x.set', minutes: 5, comment: 'tlink-ai: x' })).toEqual(['commit confirmed 5 comment "tlink-ai: x"', 'exit'])
+        expect(configStepCommands('discard', {})).toEqual(['rollback 0', 'exit'])
+    })
+
+    it('confirms or rolls back in a new exclusive session', () => {
+        expect(configStepCommands('confirm', { comment: 'c' })).toEqual(['configure exclusive', 'commit comment "c"', 'exit'])
+        expect(configStepCommands('rollback', { comment: 'r' })).toEqual(['configure exclusive', 'rollback 1', 'show | compare | no-more', 'commit comment "r"', 'exit'])
     })
 
     it('joins a step into one cli -c for a shell prompt', () => {
-        expect(cliCommand(['configure private', 'commit comment "c"', 'exit'])).toBe('cli -c \'configure private; commit comment "c"; exit\'')
+        expect(cliCommand(['configure exclusive', 'commit comment "c"', 'exit'])).toBe('cli -c \'configure exclusive; commit comment "c"; exit\'')
     })
 })
 
 describe('reading Junos output', () => {
-    it('finds the newest commit', () => {
-        const out = 'show system commit | no-more\n0   2026-12-15 03:10:11 PST by admin via cli\n    tlink-ai: x\n1   2026-12-12 17:20:31 PST by admin via cli\n'
-        expect(latestCommit(out)).toBe('2026-12-15 03:10:11 PST by admin via cli')
-        expect(latestCommit('nothing')).toBe('')
-    })
-
-    it('notices when the private session could not open', () => {
+    it('notices when the session could not open', () => {
         const out = 'error: shared configuration database modified\nUsers currently editing the configuration:\n  admin terminal pts/1 (pid 4242) on since 2026-12-15 02:00:00 PST\n      [edit]\n'
         expect(sessionError(out)).toMatch(/^error: shared configuration database modified/)
+        const locked = 'error: configuration database locked by:\n  admin terminal pts/1 (pid 4242) on since 2026-12-15 02:00:00 PST\n      exclusive [edit]\n'
+        expect(sessionError(locked)).toBe('error: configuration database locked by: admin terminal pts/1 (pid 4242) on since 2026-12-15 02:00:00 PST')
+        expect(sessionError('error: configuration database modified\n')).toBe('error: configuration database modified')
+        // A failed commit is not a session that didn't open.
+        expect(sessionError('error: commit confirmed not supported for private configuration\n')).toBeUndefined()
         expect(sessionError('warning: uncommitted changes will be discarded on exit\nEntering configuration mode\n')).toBeUndefined()
     })
 
