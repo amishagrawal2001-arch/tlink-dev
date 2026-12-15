@@ -33,6 +33,7 @@ import { INSECURE_KEY_TRANSPORT_MESSAGE, requestSendsKeyInsecurely } from '../ut
 import { extractSuggestedCommandLines } from '../utils/suggestedCommands'
 import { agentOffCommandReply, isTypedCommand } from '../utils/typedCommand'
 import { appendCapped } from '../utils/outputCapture'
+import { heldOutputMessage, startTerminalScreen, terminalOutputHeld } from '../utils/heldOutput'
 import { costOf, formatUsd, rateFor } from '../utils/pricing'
 import { BAD_DEVICE_LABEL, detectDeviceInfo, detectDeviceOs, DeviceOs, isBareCliPrompt, isPromptLine, terminalDeviceOs } from '../utils/deviceDetect'
 import { stepPromptHistory } from '../utils/promptHistory'
@@ -1431,6 +1432,8 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
     private readonly detectedOsByTab = new WeakMap<BaseTerminalTabComponent<any>, DeviceOs>()
     /** Terminals the user said may be typed into while full-screen (tmux, screen). */
     private readonly fullScreenTypingAllowed = new WeakSet<BaseTerminalTabComponent<any>>()
+    /** Held terminals are shown one at a time (a run on several targets starts them together). */
+    private heldTerminalQueue: Promise<unknown> = Promise.resolve()
     // Commands the chat sent that were still running when it stopped waiting:
     // until that terminal is back at a prompt, a new command would be typed
     // into the old one as input.
@@ -5534,6 +5537,10 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
             this.notifications.error(`${target.title || 'The terminal'} is not connected. Reconnect it and try again.`)
             return
         }
+        if (!await this.ensureTerminalOutput(tab)) {
+            this.notifications.error(heldOutputMessage(target.title || 'The terminal'))
+            return
+        }
         const typed = junosTypedLines(commands, isShellPrompt(this.terminalPromptLine(tab)))
         const { response } = await this.platform.showMessageBox({
             type: 'warning',
@@ -5953,6 +5960,9 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
         }
         if (!target.tab.session?.open) {
             return { ok: false, message: `${target.title} is disconnected. Reconnect with open_connection first.` }
+        }
+        if (!await this.ensureTerminalOutput(target.tab)) {
+            return { ok: false, message: heldOutputMessage(target.title) }
         }
         let variant = this.variantForTerminal(target.tab)
         let platform = configPlatformFor(variant)
@@ -6838,6 +6848,13 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
      * queued.
      */
     private async agentRunCommand (command: string, targets: TerminalTarget[]): Promise<AgentToolExecutionResult> {
+        // Terminals restored at start-up and not opened since start their
+        // screens first, so the device type, prompt and output come from the device.
+        if (this.networkForm.allowCommandRun && !this.networkForm.dryRunCommandMode) {
+            for (const target of targets) {
+                await this.ensureTerminalOutput(target.tab)
+            }
+        }
         // Each terminal is checked against the Device type setting's
         // allowlist, narrowed to what its detected device type also allows.
         const checked = targets.map(target => {
@@ -6863,10 +6880,18 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
         if (!this.networkForm.allowCommandRun) {
             return { ok: false, message: 'Not run: "Allow command run" is off in settings. Tell the user, or give them the command to run themselves.' }
         }
-        const live = targets.filter(target => target.tab.session?.open)
+        // Still held: its screen didn't start when shown (a dry run types nothing, so it never is).
+        const held = this.networkForm.dryRunCommandMode ? [] : targets.filter(target => terminalOutputHeld(target.tab))
+        const live = targets.filter(target => target.tab.session?.open && !held.includes(target))
         const offline = targets.filter(target => !target.tab.session?.open)
         if (!live.length) {
-            return { ok: false, message: `Not run: ${offline.map(t => t.title).join(', ')} ${offline.length === 1 ? 'is' : 'are'} disconnected. Reconnect with open_connection or pick another terminal.` }
+            return {
+                ok: false,
+                message: [
+                    ...offline.length ? [`Not run: ${offline.map(t => t.title).join(', ')} ${offline.length === 1 ? 'is' : 'are'} disconnected. Reconnect with open_connection or pick another terminal.`] : [],
+                    ...held.map(target => heldOutputMessage(target.title)),
+                ].join(' '),
+            }
         }
         const variantOf = new Map(checked.map(item => [item.target, item.variant]))
         for (const target of live) {
@@ -6918,6 +6943,7 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
         const results = [
             ...captured.map(item => ({ terminal: item.terminal, deviceType: item.deviceType, sent: item.sent, status: item.status, output: trimMiddle(item.output, perTerminal) })),
             ...offline.map(target => ({ terminal: target.title, sent: '', status: 'disconnected' as AgentRunStatus, output: '' })),
+            ...held.map(target => ({ terminal: target.title, sent: '', status: 'not-shown' as AgentRunStatus, output: '' })),
         ]
         const ran = captured.some(item => item.status === 'done' || item.status === 'timeout')
         const rejected = captured.some(item => item.status === 'rejected')
@@ -7063,6 +7089,10 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
         const running = this.terminalBusyWith(tab)
         if (running !== undefined) {
             return { output: running, status: 'busy' }
+        }
+        // Before listening: what it kept since start-up isn't this command's output.
+        if (!await this.ensureTerminalOutput(tab)) {
+            return { output: heldOutputMessage(tab.title || 'The terminal'), status: 'not-shown' }
         }
         const startedAt = Date.now()
         const capture = { output: '', lastDataAt: startedAt, startedAt, command, promptBefore: this.atPrompt(tab) }
@@ -8002,6 +8032,55 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
         return expanded
     }
 
+    /**
+     * Before typing into a terminal: if it was restored at start-up and hasn't
+     * been opened since, it keeps what the device prints until its screen
+     * starts, while typed input still reaches the device. Show it once so its
+     * output comes back, then return to what the user had in front of them.
+     * False: it didn't start, and nothing may be typed there.
+     */
+    private async ensureTerminalOutput (tab: BaseTerminalTabComponent<any>): Promise<boolean> {
+        if (!terminalOutputHeld(tab)) {
+            return true
+        }
+        const run = this.heldTerminalQueue.then(() => this.showHeldTerminal(tab))
+        this.heldTerminalQueue = run.catch(() => undefined)
+        return run
+    }
+
+    private async showHeldTerminal (tab: BaseTerminalTabComponent<any>): Promise<boolean> {
+        if (!terminalOutputHeld(tab)) {
+            return true
+        }
+        const title = tab.title || 'The terminal'
+        const before = this.app.activeTab
+        const focusedBefore = before instanceof SplitTabComponent ? before.getFocusedTab() : null
+        const parent = this.app.getParentTab(tab)
+        const started = await startTerminalScreen({
+            started: () => !terminalOutputHeld(tab),
+            show: () => this.zone.run(() => {
+                this.app.selectTab(parent ?? tab)
+                if (parent instanceof SplitTabComponent) {
+                    parent.focus(tab)
+                }
+            }),
+            restore: () => this.zone.run(() => {
+                if (before && this.app.tabs.includes(before) && this.app.activeTab !== before) {
+                    this.app.selectTab(before)
+                }
+                if (before instanceof SplitTabComponent && focusedBefore && before.getAllTabs().includes(focusedBefore)) {
+                    before.focus(focusedBefore)
+                }
+            }),
+        })
+        if (started) {
+            this.addActivity('info', `Showed ${title} once, so its output reaches AI Chat`, 'It hadn\'t been opened since the app started; until then a terminal keeps what the device prints.')
+        } else {
+            this.addActivity('info', `Not sent: ${title} didn't start`, heldOutputMessage(title))
+        }
+        return started
+    }
+
     private restoreChatFocus (): void {
         const parentTab = this.app.getParentTab(this)
         const topLevel = parentTab ?? this
@@ -8422,6 +8501,10 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
             this.notifications.notice('Dry-run mode enabled: runbook commands copied, not executed')
             return
         }
+        if (!await this.ensureTerminalOutput(terminal)) {
+            this.notifications.error(heldOutputMessage(terminal.title || 'The terminal'))
+            return
+        }
         this.runningRunbookId = pack.id
         this.runbookOutputBuffer = ''
         this.runbookOutputTruncated = false
@@ -8518,8 +8601,9 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
             this.notifications.error('No terminal selected. Open or pick a terminal tab from the header picker, then retry.')
             return
         }
-        if (!terminal.session?.open) {
-            this.notifications.error(`Selected terminal (${terminal.title || 'unnamed'}) is not connected. Reconnect it and retry.`)
+        // A terminal restored at start-up and not opened since is shown once first.
+        if (!terminal.session?.open || !await this.ensureTerminalOutput(terminal)) {
+            this.notifications.error(terminal.session?.open ? heldOutputMessage(terminal.title || 'The terminal') : `Selected terminal (${terminal.title || 'unnamed'}) is not connected. Reconnect it and retry.`)
             return
         }
         // As for a single card: a multi-line card is never low risk, so it asks.
@@ -11130,6 +11214,12 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
 
         if (!this.networkForm.allowCommandRun) {
             this.notifications.error('Blocked: "Allow command run" is off in settings (Network Context card).')
+            return false
+        }
+        // Before reading its prompt below.
+        const runTarget = this.networkForm.dryRunCommandMode ? undefined : this.getTerminalForRun()
+        if (runTarget?.session?.open && !await this.ensureTerminalOutput(runTarget)) {
+            this.notifications.error(heldOutputMessage(runTarget.title || 'The terminal'))
             return false
         }
         const prepared = this.adaptToTerminalPrompt(this.applyPaginationBypass(this.stripInlineDescription(this.stripWrappingQuotes(command))))

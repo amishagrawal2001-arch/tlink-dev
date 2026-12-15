@@ -561,6 +561,7 @@ mark.current { background: #facc15; color: #1a1a2e; }
 <p>Commands in an answer appear as cards under the chat. <b>Run</b> sends one to the target terminal; <b>Run all</b> runs the low-risk ones one after another, captures each one's output, and asks the AI to analyze them together.</p>
 <ul>
 <li>A card shows <b>running&hellip; N s</b> while it waits, then <b>done</b>, <b>failed</b> or <b>incomplete</b>. If nothing comes back within 8 seconds, not even the command's echo, it says <b>no response</b>: the terminal's connection has probably dropped. Press <kbd>Enter</kbd> in that tab or reconnect it; the rest of Run all is skipped.</li>
+<li>A terminal restored when the app started keeps what the device prints until you first open its tab. Before typing there, AI Chat shows that tab for a moment so the output comes back, then returns to where you were. If it can't, nothing is sent and it asks you to click the tab once.</li>
 <li>AI Chat doesn't type into a terminal that is still running a command. For a command that never ends on its own (a capture, a <code>monitor</code>), ask for it with a time limit, for example <code>timeout 20 &lt;command&gt;</code> (1&ndash;300 seconds).</li>
 <li>A command that fails the safety check (not on the device type's allowlist, or risky) shows a red <b>Run anyway</b>, which asks you first. It is never part of Run all and never runs on its own.</li>
 </ul>
