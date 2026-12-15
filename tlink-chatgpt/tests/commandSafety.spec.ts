@@ -173,8 +173,8 @@ describe('canAutoRunCommand', () => {
 describe('cleanModelCommand — copied prompts and dangling pipes', () => {
     it.each([
         // The reported cards: blocked as "contains < or >" because of the prompt.
-        ['root@la-q5130-05> show license| no-more', 'show license| no-more'],
-        ['root@la-q5130-05> show license |', 'show license'],
+        ['root@qfx-01> show license| no-more', 'show license| no-more'],
+        ['root@qfx-01> show license |', 'show license'],
         ['router1# show ip bgp summary', 'show ip bgp summary'],
         ['user@host:~$ ip link show', 'ip link show'],
         ['[root@onie ~]# onie-show', 'onie-show'],
@@ -190,8 +190,8 @@ describe('cleanModelCommand — copied prompts and dangling pipes', () => {
     })
 
     it('makes the reported cards runnable while a real redirect stays blocked', () => {
-        expect(checkCommandSafety(cleanModelCommand('root@la-q5130-05> show license| no-more'), JUNOS)).toEqual(expect.objectContaining({ safe: true, risk: 'low' }))
-        expect(checkCommandSafety(cleanModelCommand('root@la-q5130-05> show license |'), JUNOS)).toEqual(expect.objectContaining({ safe: true, risk: 'low' }))
+        expect(checkCommandSafety(cleanModelCommand('root@qfx-01> show license| no-more'), JUNOS)).toEqual(expect.objectContaining({ safe: true, risk: 'low' }))
+        expect(checkCommandSafety(cleanModelCommand('root@qfx-01> show license |'), JUNOS)).toEqual(expect.objectContaining({ safe: true, risk: 'low' }))
         expect(checkCommandSafety(cleanModelCommand('dmesg>/tmp/x'), EVO).safe).toBe(false)
     })
 })

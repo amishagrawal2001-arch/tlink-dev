@@ -10,7 +10,7 @@ describe('interpretRawCompletion — envelopes with no answer become a readable 
             model: 'openai/gpt-oss-20b',
             choices: [{
                 index: 0,
-                message: { role: 'assistant', content: '', reasoning: 'We have a conversation. Wait, earlier the assistant had a summary for la-q5230-03? '.repeat(50) },
+                message: { role: 'assistant', content: '', reasoning: 'We have a conversation. Wait, earlier the assistant had a summary for qfx-02? '.repeat(50) },
                 finish_reason: 'length',
             }],
         })

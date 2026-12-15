@@ -1,8 +1,10 @@
-// A prompt line: `root@la-q5130-05:~#`, `[vrf:none] root@host:~#`, `admin@r1>`,
+// A prompt line: `root@qfx-01:~#`, `[vrf:none] root@host:~#`, `admin@r1>`,
 // or a bare CLI prompt `router1#` / `sw1>`. Must end with the prompt character,
 // so "Last login: …", "Warning: …" and "Password:" never match.
 const USER_HOST_PROMPT = /[\w.-]+@([a-z0-9][\w.-]*?)(?::\S*)?\s?[>#$%]$/i
 const BARE_PROMPT = /^([a-z][\w.-]{2,})[>#]$/i
+// IOS / EOS configuration mode: `sw1(config)#`, `sw1(config-if)#`, `sw1(config-s-tlink-)#`.
+const CONFIG_MODE_PROMPT = /^[a-z][\w.-]{2,}\([\w./:-]+\)#$/i
 
 // This device's own Junos version, from its login banner
 // (`--- JUNOS 25.2X100-D20.6-EVO Linux …`) or `show version` (`Junos: 23.4R2.13`).
@@ -126,8 +128,13 @@ export function terminalDeviceOs (detected: DeviceOs | null, chosen: DeviceOs): 
     return chosen
 }
 
-/** True for a shell/CLI prompt line such as `root@host:~#`, `admin@r1>` or `router1#`. */
+/** True for a bare CLI prompt (`router1#`, `sw1>`), as IOS, EOS and NX-OS show; Junos shows `user@host>`. */
+export function isBareCliPrompt (line: string): boolean {
+    return BARE_PROMPT.test(line.trim())
+}
+
+/** True for a shell/CLI prompt line such as `root@host:~#`, `admin@r1>`, `router1#` or `router1(config-if)#`. */
 export function isPromptLine (line: string): boolean {
     const trimmed = line.trim()
-    return USER_HOST_PROMPT.test(trimmed) || BARE_PROMPT.test(trimmed)
+    return USER_HOST_PROMPT.test(trimmed) || BARE_PROMPT.test(trimmed) || CONFIG_MODE_PROMPT.test(trimmed)
 }

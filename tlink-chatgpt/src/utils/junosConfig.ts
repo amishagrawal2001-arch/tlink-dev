@@ -35,15 +35,50 @@ const CONTROL = /[\x00-\x08\x0a-\x1f\x7f]/
 export type ConfigLinesCheck = { ok: true, lines: string[] } | { ok: false, error: string }
 
 /**
+ * A list written as text: `["a", "b"]`, or Python's `['a', 'b']`. Small
+ * local models send array arguments that way.
+ */
+function listWrittenAsText (text: string): string[] | null {
+    const trimmed = text.trim()
+    if (!trimmed.startsWith('[') || !trimmed.endsWith(']')) {
+        return null
+    }
+    const attempts = [trimmed]
+    // Python's quoting: 'a' → "a" (only when there are no double quotes to confuse).
+    if (!trimmed.includes('"')) {
+        attempts.push(trimmed.replace(/'((?:[^'\\]|\\.)*)'/g, (_m, inner: string) => JSON.stringify(inner.replace(/\\'/g, '\''))))
+    }
+    for (const attempt of attempts) {
+        try {
+            const parsed = JSON.parse(attempt)
+            if (Array.isArray(parsed) && parsed.every(item => typeof item === 'string')) {
+                return parsed
+            }
+        } catch {
+            // Not a list; the caller uses the text as it is.
+        }
+    }
+    return null
+}
+
+/**
+ * The raw lines of the model's `lines` argument: an array, one string with a
+ * line per row, or either holding a list written as text.
+ */
+export function configLineItems (raw: unknown): string[] {
+    const items = Array.isArray(raw)
+        ? raw.filter((item): item is string => typeof item === 'string')
+        : typeof raw === 'string' ? [raw] : []
+    return items.flatMap(item => listWrittenAsText(item) ?? [item]).flatMap(item => item.split(/\r?\n/))
+}
+
+/**
  * The model's `lines` argument as configuration statements, or why not.
  * Takes an array or one string with a statement per line; blank lines and
  * `#` comments are dropped.
  */
 export function checkConfigLines (raw: unknown): ConfigLinesCheck {
-    const items = Array.isArray(raw)
-        ? raw.flatMap(item => typeof item === 'string' ? item.split(/\r?\n/) : [])
-        : typeof raw === 'string' ? raw.split(/\r?\n/) : []
-    const lines = items.map(line => line.replace(/\t/g, ' ').trim()).filter(line => line && !line.startsWith('#'))
+    const lines = configLineItems(raw).map(line => line.replace(/\t/g, ' ').trim()).filter(line => line && !line.startsWith('#'))
     if (!lines.length) {
         return { ok: false, error: 'lines is required: the set/delete statements to apply, one per item.' }
     }

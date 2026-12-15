@@ -546,8 +546,8 @@
                                     [(ngModel)]='agentForm.allowConfigChanges',
                                     (change)='onAgentSettingsChange()'
                                 )
-                                span.form-check-label Allow configuration changes (Junos)
-                            .form-text The agent can change a device's configuration. You approve each change's diff; it's committed with commit confirmed, and the device undoes it by itself unless the agent or you confirm it.
+                                span.form-check-label Allow configuration changes (Junos, EOS, IOS)
+                            .form-text The agent can change the configuration of Junos, Arista EOS and Cisco IOS / IOS XE devices. You approve each change; it's applied so that the device undoes it by itself unless the agent or you confirm it.
                     .field(*ngIf='agentForm.allowConfigChanges')
                         label.form-label Undo unless confirmed within (minutes)
                         input.form-control(
@@ -557,7 +557,7 @@
                             [(ngModel)]='agentForm.commitConfirmMinutes',
                             (change)='onAgentSettingsChange()'
                         )
-                        .form-text Time for the agent's checks before Junos rolls the change back.
+                        .form-text Time for the agent's checks before the device rolls the change back.
         .settings-card(*ngIf="activeSettingsTab === 'context'")
             //- Enable moved out of the fields grid and up next to the
                 section title as a switch — one control, one label, instead
@@ -1056,14 +1056,14 @@
         .config-change-summary(*ngIf='change.summary') {{ change.summary }}
         .config-diff(*ngIf='change.diffLines.length')
             div(*ngFor='let line of change.diffLines', [ngClass]='line.kind') {{ line.text }}
-        details.config-lines(*ngIf='!change.diffLines.length')
-            summary {{ change.lines.length }} statement{{ change.lines.length === 1 ? '' : 's' }}
+        details.config-lines(*ngIf='!change.diffLines.length', [open]='change.status === "awaiting-approval"')
+            summary {{ change.lines.length }} {{ change.platform === 'junos' ? 'statement' : 'line' }}{{ change.lines.length === 1 ? '' : 's' }}
             .config-diff
-                div(*ngFor='let line of change.lines') {{ line }}
+                div(*ngFor='let line of configLinesShown(change)') {{ line }}
         .config-check(*ngIf='change.checkMessages') {{ change.checkMessages }}
         .config-change-note(*ngIf='change.note') {{ change.note }}
         .config-change-actions(*ngIf='change.status === "awaiting-approval"')
-            span.config-change-hint commit check passed. If it isn't confirmed within {{ change.minutes }} min, the device rolls it back by itself.
+            span.config-change-hint {{ configApprovalHint(change) }}
             button.btn.btn-outline-secondary.btn-sm(type='button', (click)='answerConfigChange(change, false)') Cancel
             button.btn.btn-primary.btn-sm(type='button', (click)='answerConfigChange(change, true)') Approve and commit
         .config-change-actions(*ngIf='change.status === "pending-confirm"')

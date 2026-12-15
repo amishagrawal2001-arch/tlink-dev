@@ -311,10 +311,11 @@ export function describeAgentToolCall (name: string, args: Record<string, unknow
             const more = lines.length > 1 ? ` (+${lines.length - 1} more)` : ''
             return { text: `Change configuration${target ? ` on ${target}` : ''}:`, code: clip(`${lines[0]?.trim() ?? ''}${more}`, STEP_CODE_MAX_CHARS) }
         }
+        // The device type isn't known here, so no command is shown.
         case 'confirm_config_change':
-            return { text: `Keep configuration change${stringArg(args, 'target') ? ` on ${stringArg(args, 'target')}` : ''}:`, code: 'commit' }
+            return { text: `Keep configuration change${stringArg(args, 'target') ? ` on ${stringArg(args, 'target')}` : ''}` }
         case 'rollback_config_change':
-            return { text: `Roll back configuration change${stringArg(args, 'target') ? ` on ${stringArg(args, 'target')}` : ''}:`, code: 'rollback 1; commit' }
+            return { text: `Roll back configuration change${stringArg(args, 'target') ? ` on ${stringArg(args, 'target')}` : ''}` }
         default: {
             // mcp__<server>__<tool>: a tool from one of the user's MCP servers.
             const mcp = /^mcp__([^_].*?)__(.+)$/.exec(name)

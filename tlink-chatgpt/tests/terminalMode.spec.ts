@@ -3,8 +3,8 @@ import { checkCommandSafety } from '../src/utils/commandSafety'
 
 describe('isShellPrompt', () => {
     it.each([
-        '[vrf:none] root@la-q5130-05:~#',
-        'root@la-q5130-05:~# ',
+        '[vrf:none] root@qfx-01:~#',
+        'root@qfx-01:~# ',
         'root@host:/var/log$',
         'admin@sw1:~$',
         'root@host:~ %',
@@ -15,8 +15,8 @@ describe('isShellPrompt', () => {
     })
 
     it.each([
-        'root@la-q5130-05>',
-        'root@la-q5130-05#',
+        'root@qfx-01>',
+        'root@qfx-01#',
         'admin@r1> ',
         'router1#',
         '{master:0}',
@@ -29,8 +29,8 @@ describe('isShellPrompt', () => {
 
 describe('currentPromptLine', () => {
     it('returns the last non-empty line', () => {
-        const output = 'show license | no-more\r\n-sh: no-more: command not found\r\n-sh: show: command not found\r\n[vrf:none] root@la-q5130-05:~# '
-        expect(currentPromptLine(output)).toBe('[vrf:none] root@la-q5130-05:~#')
+        const output = 'show license | no-more\r\n-sh: no-more: command not found\r\n-sh: show: command not found\r\n[vrf:none] root@qfx-01:~# '
+        expect(currentPromptLine(output)).toBe('[vrf:none] root@qfx-01:~#')
     })
 
     it('handles empty output', () => {
@@ -39,8 +39,8 @@ describe('currentPromptLine', () => {
 })
 
 describe('adaptCommandForPrompt', () => {
-    const SHELL = '[vrf:none] root@la-q5130-05:~#'
-    const CLI = 'root@la-q5130-05>'
+    const SHELL = '[vrf:none] root@qfx-01:~#'
+    const CLI = 'root@qfx-01>'
 
     it('wraps a Junos CLI command in cli -c at the shell (the reported case)', () => {
         expect(adaptCommandForPrompt('show license | no-more', SHELL, 'evo'))

@@ -8,7 +8,7 @@ describe('commandFinished', () => {
     })
 
     it('finishes soon after the output ends at a prompt', () => {
-        const output = 'cli -c "show chassis hardware | match Xcvr"\nXcvr 32  REV 01  740-085351\n[vrf:none] root@la-q5130-05:~# '
+        const output = 'cli -c "show chassis hardware | match Xcvr"\nXcvr 32  REV 01  740-085351\n[vrf:none] root@qfx-01:~# '
         expect(commandFinished({ output, msSinceLastData: 200, msSinceStart: 1500 }, WAIT)).toBe(false)
         expect(commandFinished({ output, msSinceLastData: 450, msSinceStart: 1700 }, WAIT)).toBe(true)
     })
@@ -86,7 +86,7 @@ describe('outputAfterEcho', () => {
 
 describe('cleanCapturedOutput', () => {
     it('drops the echoed command and the trailing prompt', () => {
-        const raw = '\r\n[vrf:none] root@la-q5130-05:~# cli -c "show chassis hardware | match Xcvr"\r\nXcvr 32  REV 01  740-085351  QSFP-DD-400G\r\nXcvr 33  REV 01  740-085351  QSFP-DD-400G\r\n\r\n[vrf:none] root@la-q5130-05:~# '
+        const raw = '\r\n[vrf:none] root@qfx-01:~# cli -c "show chassis hardware | match Xcvr"\r\nXcvr 32  REV 01  740-085351  QSFP-DD-400G\r\nXcvr 33  REV 01  740-085351  QSFP-DD-400G\r\n\r\n[vrf:none] root@qfx-01:~# '
         expect(cleanCapturedOutput(raw, 'cli -c "show chassis hardware | match Xcvr"'))
             .toBe('Xcvr 32  REV 01  740-085351  QSFP-DD-400G\nXcvr 33  REV 01  740-085351  QSFP-DD-400G')
     })
