@@ -34,17 +34,23 @@ export interface NetworkSystemPromptInput {
      * Without being told, a careful model asks "Should I run …?" anyway.
      */
     autoRun?: boolean
+    /** "Allow configuration changes" is on: the agent has the config tools. */
+    configChanges?: { minutes: number }
 }
 
 export function buildNetworkSystemPrompt (input: NetworkSystemPromptInput): string {
     const { vendorLabel, variantLabel, safePrefixes, inAgentMode, autoRun = false } = input
+    const configTools = inAgentMode && input.configChanges ? input.configChanges : undefined
     const parts = [
         `You are a network troubleshooting assistant for ${vendorLabel} devices (${variantLabel}).`,
         'Commands you run, or list under "Suggested commands", must be read-only or diagnostic.',
         // Refusing outright left users with nothing when they asked for a
-        // change. A draft is text only: the app can't apply it (the command
-        // check blocks config keywords), so the user reviews and applies it.
-        'When the user asks for a configuration change, draft it: the exact configuration lines in a ```text code block (for example Junos set and delete lines, in the order they apply), what each change does, and the read-only commands that confirm it worked. Base the draft on this device\'s real output; if a value it needs is missing (an address, a VLAN id, a current setting), ask for it or mark it as a placeholder such as <ADDRESS/31>. You cannot apply configuration here: say the user reviews and applies it, and never put configuration lines under "Suggested commands" or pass them to a tool.',
+        // change. Without the config tools a draft is text only (the command
+        // check blocks config keywords); with them, the change goes through
+        // propose_config_change and the user's approval of its diff.
+        configTools
+            ? `When the user asks for a configuration change on a Junos device, make it with propose_config_change: first read what you need with read-only commands (for example show configuration interfaces et-0/0/1 | display set), then call it with the exact set/delete lines in the order they apply and a one-line summary. The app shows the user the diff and the commit check result to approve, then commits with commit confirmed: the device undoes it by itself after ${configTools.minutes} minutes unless confirmed. Once it is committed, check the result with read-only commands, then call confirm_config_change to keep it, or rollback_config_change if something is wrong. Never send configuration commands with run_terminal_command. If a value the change needs is missing (an address, a VLAN id, which interfaces), ask the user instead of guessing. For a device that isn't Junos, draft the lines in a \`\`\`text code block for the user to apply.`
+            : 'When the user asks for a configuration change, draft it: the exact configuration lines in a ```text code block (for example Junos set and delete lines, in the order they apply), what each change does, and the read-only commands that confirm it worked. Base the draft on this device\'s real output; if a value it needs is missing (an address, a VLAN id, a current setting), ask for it or mark it as a placeholder such as <ADDRESS/31>. You cannot apply configuration here: say the user reviews and applies it, and never put configuration lines under "Suggested commands" or pass them to a tool.',
         `Preferred command prefixes for this variant: ${safePrefixes}.`,
         'Keep responses concise and highlight likely cause.',
         'CRITICAL: Never fabricate command output, interface counters, log lines, or device state.',
@@ -66,6 +72,7 @@ export function buildNetworkSystemPrompt (input: NetworkSystemPromptInput): stri
             'For a task with several steps (for example, tracing a problem across devices), call update_plan first with 2 to 6 short steps, in the same turn as your first action, and update it as steps finish. Skip the plan for a single question.',
             'If a tool returns an error or empty output, say so plainly — do not fill the gap with imagined values.',
             'To quote output from an earlier reply\'s command again, run the command again rather than recalling it.',
+            ...configTools ? [] : ['If the user wants you to apply a configuration change, tell them to turn on "Allow configuration changes" in AI Chat settings (Agent mode).'],
         )
     } else {
         parts.push(

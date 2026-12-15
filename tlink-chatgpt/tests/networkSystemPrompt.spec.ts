@@ -157,6 +157,33 @@ describe('buildNetworkSystemPrompt', () => {
         })
     })
 
+    describe('configuration changes', () => {
+        it('with the config tools, tells the agent to use them, with the rollback minutes', () => {
+            const out = base({ inAgentMode: true, configChanges: { minutes: 7 } })
+            expect(out).toContain('make it with propose_config_change')
+            expect(out).toContain('after 7 minutes unless confirmed')
+            expect(out).toContain('confirm_config_change')
+            expect(out).toContain('rollback_config_change')
+            expect(out).toContain('Never send configuration commands with run_terminal_command')
+            expect(out).not.toContain('You cannot apply configuration here')
+            expect(out).not.toContain('turn on "Allow configuration changes"')
+        })
+
+        it('without them, drafts as text and points the agent at the setting', () => {
+            const agent = base({ inAgentMode: true })
+            expect(agent).toContain('You cannot apply configuration here')
+            expect(agent).toContain('turn on "Allow configuration changes"')
+            expect(agent).not.toContain('propose_config_change')
+        })
+
+        it('chat-only mode never gets the config tools, even with the setting on', () => {
+            const chat = base({ inAgentMode: false, configChanges: { minutes: 5 } })
+            expect(chat).toContain('You cannot apply configuration here')
+            expect(chat).not.toContain('propose_config_change')
+            expect(chat).not.toContain('turn on "Allow configuration changes"')
+        })
+    })
+
     describe('agent vs chat-only divergence', () => {
         it('produces different prompts for the two modes', () => {
             expect(base({ inAgentMode: true })).not.toEqual(base({ inAgentMode: false }))

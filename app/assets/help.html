@@ -108,7 +108,7 @@ a { color: #5da9f6; text-decoration: none; }
 a:hover { text-decoration: underline; }
 .back-top { font-size: 11px; opacity: 0.3; margin-top: 12px; }
 .back-top:hover { opacity: 0.7; }
-ul { margin: 5px 0 5px 22px; font-size: 13px; line-height: 1.7; }
+ul, ol { margin: 5px 0 5px 22px; font-size: 13px; line-height: 1.7; }
 li { margin: 2px 0; }
 td { vertical-align: top; }
 [hidden] { display: none !important; }
@@ -568,7 +568,7 @@ mark.current { background: #facc15; color: #1a1a2e; }
 <h3>Chat settings</h3>
 <p>The gear opens four tabs:</p>
 <table>
-<tr><td><b>Provider</b></td><td>The profile: provider, API key (<b>Test connection</b> checks it), model, base URL, temperature, max tokens. <b>Agent mode</b> with <b>Max rounds</b>, <b>Agent intent</b> and <b>Run allowlisted commands without prompt</b>.</td></tr>
+<tr><td><b>Provider</b></td><td>The profile: provider, API key (<b>Test connection</b> checks it), model, base URL, temperature, max tokens. <b>Agent mode</b> with <b>Max rounds</b>, <b>Agent intent</b>, <b>Run allowlisted commands without prompt</b> and <b>Allow configuration changes (Junos)</b>.</td></tr>
 <tr><td><b>Context</b></td><td><b>Network Context</b>: facts about the device attached to every prompt &mdash; <b>Vendor</b>, <b>Variant</b>, <b>Device label</b>, <b>OS version</b>, <b>Site</b>, <b>Role</b> and a <b>System prompt</b> (it can use <code>{device}</code>, <code>{osVersion}</code>, <code>{variant}</code>, <code>{vendor}</code>, <code>{site}</code>, <code>{role}</code>, <code>{profile}</code>, <code>{model}</code>). Then the run options (below), <b>Redaction preview</b>, the <b>Target terminal</b>, and the <b>Command allowlist (per variant)</b>: one command start per line; empty uses the built-in list.</td></tr>
 <tr><td><b>Shortcuts</b></td><td><b>Quick questions</b>: a label and a prompt for each button under the input.</td></tr>
 <tr><td><b>MCP</b></td><td>Add-on tools for agent mode (see below).</td></tr>
@@ -600,6 +600,7 @@ mark.current { background: #facc15; color: #1a1a2e; }
 <tr><td><code>get_terminal_output</code></td><td>Read a terminal's recent output (or what its screen shows).</td></tr>
 <tr><td><code>open_connection</code>, <code>disconnect_connection</code></td><td>Open or close an SSH / Telnet / serial session (you confirm closing).</td></tr>
 <tr><td><code>update_plan</code>, <code>task_complete</code></td><td>Show its plan as steps, and finish with a summary.</td></tr>
+<tr><td><code>propose_config_change</code>, <code>confirm_config_change</code>, <code>rollback_config_change</code></td><td>Change a Junos device's configuration, with your approval (only with <b>Allow configuration changes</b> on; see below).</td></tr>
 <tr><td>MCP tools</td><td>Tools from MCP servers you add under settings &rarr; MCP.</td></tr>
 </table>
 
@@ -610,7 +611,26 @@ mark.current { background: #facc15; color: #1a1a2e; }
 <li>With <b>Run allowlisted commands without prompt</b> on, low-risk commands run straight away; everything else, and every command with it off, asks you first. Commands that fail the safety check are refused.</li>
 <li><b>Copy command only, do not run</b> makes the agent copy commands instead of running them.</li>
 <li><b>Stop</b> cancels the run between steps; commands already sent to a device have already run.</li>
+<li>Configuration commands (<code>configure</code>, <code>commit</code>, <code>set</code>&hellip;) are never run as commands. Without the setting below, the agent writes the configuration as text for you to review and apply yourself.</li>
 </ul>
+
+<h3 id="agent-config">Configuration changes (Junos)</h3>
+<p>Turn on <b>Allow configuration changes (Junos)</b> (settings &rarr; Provider, under Agent mode; off by default) to let the agent change the configuration of Junos OS and Junos OS Evolved devices. Nothing is committed without you:</p>
+<ol>
+<li>The agent reads the current configuration, then proposes <code>set</code> / <code>delete</code> lines with a one-line summary.</li>
+<li>AI Chat loads them in a private configuration session (<code>configure private</code>) and shows a card with the difference (<code>show | compare</code>) and the <code>commit check</code> result. Nothing is committed yet.</li>
+<li>You click <b>Approve and commit</b> or <b>Cancel</b>. On approval it commits with <code>commit confirmed</code>: the device undoes the change by itself unless it is confirmed within <b>Undo unless confirmed within (minutes)</b> (5 by default, 1 to 60).</li>
+<li>The agent checks the result with read-only commands, then keeps the change or rolls it back. The card counts down and has <b>Keep change</b> and <b>Roll back now</b> for you too. If nobody confirms it, the device rolls it back when the time is up, so a change that cuts off your access undoes itself.</li>
+</ol>
+<p>It works at the Junos prompt (<code>user@host&gt;</code>) and at a root shell prompt on the device (each step runs through <code>cli -c</code>). It stops without committing when:</p>
+<ul>
+<li>the terminal is already in configuration mode, or isn't at a prompt;</li>
+<li>someone else has uncommitted changes (Junos refuses the private session);</li>
+<li>the device rejects a line, or <code>commit check</code> fails (the card shows the errors);</li>
+<li>someone else committed between the card and your approval (propose the change again to see the new difference);</li>
+<li>a line deletes a whole section (<code>delete interfaces</code>), has control characters, or sets a password interactively; or there are more than 200 lines.</li>
+</ul>
+<p>The commits show up in <code>show system commit</code> with a <code>tlink-ai:</code> comment. One change at a time per terminal; to change several devices, the agent proposes one change per device and you approve each card. Other device types (Cisco, Arista&hellip;) still get the configuration as text.</p>
 
 <h3>MCP servers</h3>
 <p>MCP servers are add-ons that give the agent extra tools, such as reading the files in a folder. Settings &rarr; <b>MCP</b>:</p>

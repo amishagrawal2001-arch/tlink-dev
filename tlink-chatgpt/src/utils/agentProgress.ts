@@ -305,6 +305,16 @@ export function describeAgentToolCall (name: string, args: Record<string, unknow
             return { text: `Connect to ${stringArg(args, 'target', 'host') || 'host'}` }
         case 'disconnect_connection':
             return { text: args.all === true ? 'Disconnect all sessions' : `Disconnect ${stringArg(args, 'target') || 'active session'}` }
+        case 'propose_config_change': {
+            const lines = (Array.isArray(args.lines) ? args.lines : [args.lines]).filter((line): line is string => typeof line === 'string' && Boolean(line.trim()))
+            const target = stringArg(args, 'target')
+            const more = lines.length > 1 ? ` (+${lines.length - 1} more)` : ''
+            return { text: `Change configuration${target ? ` on ${target}` : ''}:`, code: clip(`${lines[0]?.trim() ?? ''}${more}`, STEP_CODE_MAX_CHARS) }
+        }
+        case 'confirm_config_change':
+            return { text: `Keep configuration change${stringArg(args, 'target') ? ` on ${stringArg(args, 'target')}` : ''}:`, code: 'commit' }
+        case 'rollback_config_change':
+            return { text: `Roll back configuration change${stringArg(args, 'target') ? ` on ${stringArg(args, 'target')}` : ''}:`, code: 'rollback 1; commit' }
         default: {
             // mcp__<server>__<tool>: a tool from one of the user's MCP servers.
             const mcp = /^mcp__([^_].*?)__(.+)$/.exec(name)

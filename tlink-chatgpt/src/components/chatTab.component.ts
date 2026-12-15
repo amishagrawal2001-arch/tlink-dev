@@ -22,7 +22,8 @@ import * as os from 'os'
 import * as path from 'path'
 import { AppService, BaseTabComponent, isEncryptedSecret, NotificationsService, openSecret, PartialProfile, PlatformService, Profile, ProfilesService, readableSecret, SplitTabComponent } from 'tlink-core'
 import { isSafeChatLinkHref, renderChatMarkdown } from '../utils/markdown.utils'
-import { blockedCommandHint, canAutoRunCommand, checkCommandSafety as checkCommandSafetyForPrefixes, cleanModelCommand, CommandSafetyVerdict, intersectAllowlists, matchesAllowedPrefix, RISK_ORDER, splitCodeSpanCommands } from '../utils/commandSafety'
+import { blockedCommandHint, canAutoRunCommand, checkCommandSafety as checkCommandSafetyForPrefixes, cleanModelCommand, CommandSafetyVerdict, intersectAllowlists, isConfigKeywordVerdict, matchesAllowedPrefix, RISK_ORDER, splitCodeSpanCommands } from '../utils/commandSafety'
+import { checkConfigLines, clampConfirmMinutes, cliCommand, COMMIT_CONFIRM_DEFAULT_MINUTES, COMMIT_CONFIRM_MAX_MINUTES, COMMIT_HISTORY_COMMAND, commitCheckResult, commitComment, commitConfirmedResult, commitResult, CONFIG_COMPARE_COMMAND, CONFIG_MAX_LINES, configStepCommands, ConfigStep, diffStats, extractCompare, junosPromptKind, latestCommit, loadErrors, loadSection, sessionError, stageCommands, stagePath } from '../utils/junosConfig'
 import { parseWholeReplyToolCall, trailingTextToolCall, writtenToolCallNames } from '../utils/inlineToolCall'
 import { interpretRawCompletion } from '../utils/rawCompletion'
 import { adaptCommandWithFilters, currentPromptLine, FULL_SCREEN_NOT_SENT, isShellPrompt, showsFullScreenProgram } from '../utils/terminalMode'
@@ -45,7 +46,7 @@ import { findProgramVersion, forgetLoginPath, resolveLoginPath } from '../mcp/tr
 import { systemCaBundle } from '../mcp/caBundle'
 import { McpServerConfig, McpTool, RemovedMcpServer } from '../mcp/types'
 import { ConversationMeta, ConversationSnapshot, ConversationStore, deferredSwitchAction, deviceConversationKey, GENERAL_DEVICE_KEY, mergeConversationMessages, messageIds } from '../utils/conversationStore'
-import { BatchCommandResult, BatchCommandStatus, batchHasOutput, batchRejectedByShell, buildBatchAnalysisPrompt, cleanCapturedOutput, commandFinished, describeRunTarget, noResponse, shellRejectedCommand } from '../utils/runAll'
+import { BatchCommandResult, BatchCommandStatus, batchHasOutput, batchRejectedByShell, buildBatchAnalysisPrompt, cleanCapturedOutput, commandFinished, CommandWaitOptions, describeRunTarget, noResponse, shellRejectedCommand } from '../utils/runAll'
 import { stripTerminalControls, TerminalTextCleaner } from '../utils/terminalText'
 import { RemovedItem, removeItems, restoreItems } from '../utils/removeUndo'
 import { assistantConfigPaths, SharedProviderConfig, sharedProviderConfig } from '../utils/sharedProviderConfig'
@@ -282,6 +283,10 @@ interface AgentSettings {
     autoRunSafeCommands: boolean
     /** Switched off by the app (a provider that can't run it was picked), not by the user: comes back on with a provider that can. */
     autoDisabled: boolean
+    /** The agent may change Junos configuration: the user approves each diff; commit confirmed undoes it unless confirmed. */
+    allowConfigChanges: boolean
+    /** Minutes Junos waits for the confirmation before it rolls the change back by itself. */
+    commitConfirmMinutes: number
 }
 
 /** One agent round's reply, read from whichever API answered. */
@@ -318,6 +323,40 @@ interface AgentRunProgress {
     trail: AgentTrail
     onTrail?: (trail: AgentTrail) => void
     deviceReads: DeviceReadCount
+}
+
+/**
+ * A configuration change the agent proposed: shown as a card with the diff,
+ * approved there, then committed with commit confirmed and kept or rolled
+ * back. See utils/junosConfig.ts for the steps.
+ */
+type ConfigChangeStatus = 'checking' | 'awaiting-approval' | 'committing' | 'pending-confirm' | 'confirming' | 'rolling-back' | 'confirmed' | 'rolled-back' | 'expired' | 'cancelled' | 'failed' | 'no-change'
+
+interface ConfigChange {
+    id: string
+    tab: BaseTerminalTabComponent<any>
+    terminal: string
+    /** At a shell prompt each step is one `cli -c`; at the Junos CLI it is typed. */
+    mode: 'shell' | 'cli'
+    lines: string[]
+    summary: string
+    diff: string
+    diffLines: { text: string, kind: string }[]
+    stats?: string
+    checkMessages: string
+    status: ConfigChangeStatus
+    minutes: number
+    createdAt: number
+    deadline?: number
+    /** Time left before Junos rolls it back, as m:ss. */
+    remaining?: string
+    /** The newest commit before the preview, to notice someone else's commit. */
+    commitBefore?: string
+    /** The staged `load set` file, at a shell prompt. */
+    path?: string
+    note?: string
+    approve?: (approved: boolean) => void
+    timer?: ReturnType<typeof setInterval>
 }
 
 interface AgentToolExecutionResult {
@@ -459,6 +498,8 @@ const AGENT_DEFAULTS: AgentSettings = {
     intent: 'auto',
     autoRunSafeCommands: false,
     autoDisabled: false,
+    allowConfigChanges: false,
+    commitConfirmMinutes: COMMIT_CONFIRM_DEFAULT_MINUTES,
 }
 
 const NETWORK_OUTPUT_MAX_CHARS = 6000
@@ -528,6 +569,35 @@ const LOCAL_TARGET_EXTRACTOR_TIMEOUT_MS = 15_000
 // Run all: a command is done when output has been idle 2.5 s, or 0.4 s after
 // it ends at a prompt; 30 s at most per command.
 const RUN_ALL_WAIT = { idleMs: 2500, promptSettleMs: 400, maxMs: 30_000 }
+// A commit on Junos Evolved can take a minute; nothing prints until it ends.
+const CONFIG_STEP_WAIT: CommandWaitOptions = { idleMs: 2500, promptSettleMs: 400, maxMs: 180_000 }
+const CONFIG_OPEN_STATUSES: ConfigChangeStatus[] = ['checking', 'awaiting-approval', 'committing', 'pending-confirm', 'confirming', 'rolling-back']
+const CONFIG_STATUS_LABELS: Record<ConfigChangeStatus, string> = {
+    checking: 'Checking…',
+    'awaiting-approval': 'Waiting for your approval',
+    committing: 'Committing…',
+    'pending-confirm': 'Committed, not confirmed',
+    confirming: 'Confirming…',
+    'rolling-back': 'Rolling back…',
+    confirmed: 'Kept',
+    'rolled-back': 'Rolled back',
+    expired: 'Rolled back by the device',
+    cancelled: 'Cancelled',
+    failed: 'Not committed',
+    'no-change': 'No change needed',
+}
+
+/** A diff compared without spacing differences. */
+function normalizeDiff (diff: string): string {
+    return diff.split('\n').map(line => line.replace(/\s+/g, ' ').trim()).filter(Boolean).join('\n')
+}
+
+/** Why a configuration step didn't finish, for the model and the card. */
+function configRunProblem (status: AgentRunStatus, output: string): string {
+    return status === 'timeout'
+        ? `no prompt came back within ${CONFIG_STEP_WAIT.maxMs / 60_000} minutes`
+        : describeRunOutcome(status, output)
+}
 const RUN_ALL_ANALYSIS_MAX_CHARS = 16_000
 
 const SAFE_COMMAND_PREFIXES: Record<DeviceVariant, string[]> = {
@@ -1217,6 +1287,9 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
     agentModeActive = false
 
     networkForm: NetworkAssistantSettings = { ...NETWORK_ASSISTANT_DEFAULTS, autoAppendRunbookOutput: false }
+    /** Configuration changes the agent proposed in this tab, as cards above the input. */
+    configChanges: ConfigChange[] = []
+    readonly commitConfirmMaxMinutes = COMMIT_CONFIRM_MAX_MINUTES
     agentForm: AgentSettings = { ...AGENT_DEFAULTS }
     agentIntentOptions: { id: AgentIntent, label: string }[] = [
         { id: 'auto', label: 'Auto' },
@@ -1595,6 +1668,11 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
         // otherwise), stop following the terminal, and not lose pending saves.
         this.tabClosed = true
         this.cancelActiveRequest()
+        // A committed, unconfirmed change rolls back on the device by itself.
+        for (const change of this.configChanges) {
+            this.stopConfigCountdown(change)
+            change.approve?.(false)
+        }
         this.terminalOutputSubscription?.unsubscribe()
         this.terminalOutputSubscription = undefined
         this.messagesResize?.disconnect()
@@ -2037,6 +2115,8 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
         this.chatUndo = removed.length ? { text: 'Conversation cleared.', removed, suggestedCommands: this.suggestedCommands } : null
         this.messages = []
         this.suggestedCommands = []
+        // Finished configuration cards go with the conversation; one waiting or counting down stays.
+        this.configChanges = this.configChanges.filter(change => CONFIG_OPEN_STATUSES.includes(change.status))
         this.scheduleChatHistoryPersist()
         this.scrollToBottom()
     }
@@ -4198,7 +4278,11 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
     }
 
     private getAgentToolDefinitions (): OpenAiToolDefinition[] {
-        return [...this.builtinAgentToolDefinitions(), ...this.mcp.toolDefinitions()]
+        return [
+            ...this.builtinAgentToolDefinitions(),
+            ...this.agentForm.allowConfigChanges ? this.configToolDefinitions() : [],
+            ...this.mcp.toolDefinitions(),
+        ]
     }
 
     private builtinAgentToolDefinitions (): OpenAiToolDefinition[] {
@@ -4369,8 +4453,9 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
         onTrail?: (trail: AgentTrail) => void,
     ): Promise<string | null> {
         const progress: AgentRunProgress = { trail: { plan: [], steps: [] }, onTrail, deviceReads: { tried: 0, read: 0 } }
+        const startedAt = Date.now()
         const answer = await this.runAgentRounds(settings, progress, onStreamChunk)
-        return answer === null ? null : withNothingReadNote(answer, progress.deviceReads)
+        return answer === null ? null : this.withPendingConfigNote(withNothingReadNote(answer, progress.deviceReads), startedAt)
     }
 
     /** The agent loop: model rounds and their tool calls, until an answer or a limit. */
@@ -4865,6 +4950,12 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
                     return await this.agentToolOpenConnection(args)
                 case 'disconnect_connection':
                     return await this.agentToolDisconnectConnection(args)
+                case 'propose_config_change':
+                    return await this.agentToolProposeConfig(args)
+                case 'confirm_config_change':
+                    return await this.agentToolConfirmConfig(args)
+                case 'rollback_config_change':
+                    return await this.agentToolRollbackConfig(args)
                 case 'task_complete':
                     return {
                         ok: true,
@@ -5726,6 +5817,529 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
         return this.agentRunCommand(command, resolved.targets)
     }
 
+    /** The agent's configuration tools, offered only with "Allow configuration changes" on. */
+    private configToolDefinitions (): OpenAiToolDefinition[] {
+        const target = { type: 'string', description: 'Terminal id, title or host. Default: the selected terminal.' }
+        return [
+            {
+                type: 'function',
+                'function': {
+                    name: 'propose_config_change',
+                    description: `Change a Junos device's configuration. Give the set/delete statements. The app loads them in a private session, shows the user the diff (show | compare) and the commit check result to approve, then commits with commit confirmed: the device rolls it back by itself after ${clampConfirmMinutes(this.agentForm.commitConfirmMinutes)} minutes unless confirmed. Then check the result with read-only commands and call confirm_config_change, or rollback_config_change.`,
+                    parameters: {
+                        type: 'object',
+                        properties: {
+                            lines: {
+                                type: 'array',
+                                description: 'Configuration statements in order, e.g. "delete interfaces et-0/0/1 unit 0 family ethernet-switching", "set interfaces et-0/0/1 unit 0 family inet address 192.0.2.1/31".',
+                                items: { type: 'string' },
+                                minItems: 1,
+                                maxItems: CONFIG_MAX_LINES,
+                            },
+                            summary: { type: 'string', description: 'One line for the user and the commit comment, e.g. "IPv4 on et-0/0/1, drop VLAN v100".' },
+                            target,
+                        },
+                        required: ['lines', 'summary'],
+                        additionalProperties: false,
+                    },
+                },
+            },
+            {
+                type: 'function',
+                'function': {
+                    name: 'confirm_config_change',
+                    description: 'Keep the change propose_config_change committed (a plain commit). Call it once read-only checks show the change works.',
+                    parameters: { type: 'object', properties: { target }, additionalProperties: false },
+                },
+            },
+            {
+                type: 'function',
+                'function': {
+                    name: 'rollback_config_change',
+                    description: 'Undo the change propose_config_change committed, before it is confirmed (rollback 1 and commit).',
+                    parameters: { type: 'object', properties: { target, reason: { type: 'string' } }, additionalProperties: false },
+                },
+            },
+        ]
+    }
+
+    /** The terminal a configuration tool names, else the selected one. */
+    private configTarget (args: Record<string, any>): { target?: TerminalTarget, error?: string } {
+        const lookup = typeof args.target === 'string' ? args.target.trim() : ''
+        if (lookup) {
+            const resolved = this.resolveAgentTargets([lookup])
+            if (resolved.errors.length || !resolved.targets.length) {
+                return { error: `${resolved.errors.join(' ')} Open terminals: ${this.terminalTargets.map(t => `"${t.title}" (${t.id})`).join(', ') || 'none'}.` }
+            }
+            return { target: resolved.targets[0] }
+        }
+        const terminal = this.getTerminalForRun()
+        if (!terminal) {
+            return { error: 'No terminal selected. Pass target, or ask the user to pick the device\'s terminal in the header.' }
+        }
+        return { target: this.terminalTargets.find(candidate => candidate.tab === terminal) ?? { id: '', title: terminal.title || 'Terminal', tab: terminal } }
+    }
+
+    /** The change on `tab` that is still being made or waits for confirmation. */
+    private openConfigChange (tab: BaseTerminalTabComponent<any>): ConfigChange | undefined {
+        return this.configChanges.find(change => change.tab === tab && CONFIG_OPEN_STATUSES.includes(change.status))
+    }
+
+    /** propose_config_change: preview, the user's approval, then commit confirmed. */
+    private async agentToolProposeConfig (args: Record<string, any>): Promise<AgentToolExecutionResult> {
+        if (!this.agentForm.allowConfigChanges) {
+            return { ok: false, message: 'Configuration changes are off. Give the user the lines in a text code block; they can turn on "Allow configuration changes" in AI Chat settings (Agent mode).' }
+        }
+        if (!this.networkForm.allowCommandRun) {
+            return { ok: false, message: 'Not run: "Allow command run" is off in settings. Give the user the lines to apply themselves.' }
+        }
+        if (this.networkForm.dryRunCommandMode) {
+            return { ok: false, message: 'Dry-run mode is on, so nothing was sent to the device. Show the user the lines in a text code block instead.', data: { mode: 'dry-run' } }
+        }
+        const checked = checkConfigLines(args.lines)
+        if (!checked.ok) {
+            return { ok: false, message: checked.error }
+        }
+        const { target, error } = this.configTarget(args)
+        if (!target) {
+            return { ok: false, message: error ?? 'No terminal.' }
+        }
+        if (!target.tab.session?.open) {
+            return { ok: false, message: `${target.title} is disconnected. Reconnect with open_connection first.` }
+        }
+        const variant = this.variantForTerminal(target.tab)
+        if (variant !== 'junos' && variant !== 'evo') {
+            return { ok: false, message: `${target.title} isn't a Junos device (its output shows ${this.getVariantLabel(variant)}). Configuration changes work on Junos only here: give the user the lines in a text code block.` }
+        }
+        const open = this.openConfigChange(target.tab)
+        if (open) {
+            return { ok: false, message: `${target.title} already has a change ${open.status === 'pending-confirm' ? 'committed and not confirmed yet' : 'in progress'}. Call confirm_config_change or rollback_config_change for it first.` }
+        }
+        // A tab that was never shown has no screen to read the prompt from.
+        const promptLine = this.terminalPromptLine(target.tab).trim() || await this.probePromptLine(target.tab)
+        const kind = junosPromptKind(promptLine, isShellPrompt(promptLine))
+        if (kind === 'config') {
+            return { ok: false, message: `${target.title} is in configuration mode (its prompt ends in #), maybe with the user's own uncommitted edits. Ask the user to commit or leave it (exit), then try again.` }
+        }
+        if (kind === 'unknown') {
+            return { ok: false, message: `${target.title} isn't at a Junos or shell prompt (it shows "${trimMiddle(promptLine, 60)}"). Ask the user to log in or finish what is running there.` }
+        }
+        const change: ConfigChange = {
+            id: generateId().replace(/[^a-z0-9]/gi, '').slice(0, 12),
+            tab: target.tab,
+            terminal: target.title,
+            mode: kind,
+            lines: checked.lines,
+            summary: typeof args.summary === 'string' ? args.summary.trim().slice(0, 200) : '',
+            diff: '',
+            diffLines: [],
+            checkMessages: '',
+            status: 'checking',
+            minutes: clampConfirmMinutes(this.agentForm.commitConfirmMinutes),
+            createdAt: Date.now(),
+        }
+        this.configChanges = [...this.configChanges.filter(item => CONFIG_OPEN_STATUSES.includes(item.status) || this.configChanges.indexOf(item) >= this.configChanges.length - 3), change]
+        this.addActivity('info', `Configuration change on ${change.terminal}: checking`, change.lines.join('\n'))
+        try {
+            return await this.proposeConfigChange(change)
+        } catch (thrown) {
+            return this.failConfigChange(change, `Stopped: ${thrown instanceof Error ? thrown.message : String(thrown)}`)
+        } finally {
+            change.approve = undefined
+            if (change.path) {
+                await this.removeStagedConfig(change)
+            }
+        }
+    }
+
+    private async proposeConfigChange (change: ConfigChange): Promise<AgentToolExecutionResult> {
+        const where = change.terminal
+        const preview = await this.previewConfigChange(change)
+        if (!preview.ok) {
+            return this.failConfigChange(change, preview.error)
+        }
+        if (!change.diff) {
+            change.status = 'no-change'
+            change.note = `${where} already has this configuration.`
+            return { ok: true, message: `No change needed: ${where} already has this configuration. Nothing was committed.` }
+        }
+        if (!preview.checkOk) {
+            change.status = 'failed'
+            change.note = 'commit check failed, so nothing was committed.'
+            return {
+                ok: false,
+                message: `commit check failed on ${where}; nothing was committed.`,
+                data: { diff: change.diff, errors: change.checkMessages, hint: 'Fix the lines (often a statement that has to be deleted first) and call propose_config_change again.' },
+            }
+        }
+        change.status = 'awaiting-approval'
+        this.notifications.notice(`Review the configuration change for ${where} in AI Chat.`)
+        if (!await this.awaitConfigApproval(change)) {
+            change.status = 'cancelled'
+            change.note = 'You cancelled it; nothing was committed.'
+            return { ok: false, message: `The user declined the change on ${where}; nothing was committed. Ask what they want changed instead.`, data: { mode: 'declined' } }
+        }
+        change.status = 'committing'
+        const head = await this.configCommitHead(change)
+        if (head !== change.commitBefore) {
+            return this.failConfigChange(change, `Someone committed on ${where} after the preview (${head || 'unknown commit'}), so nothing was committed. Propose the change again to see the new diff.`)
+        }
+        const commit = await this.runConfigStep(change, 'commit')
+        if (!commit.ok) {
+            return this.failConfigChange(change, commit.error)
+        }
+        const result = commitConfirmedResult(commit.output)
+        if (!result.ok) {
+            change.checkMessages = result.messages
+            return this.failConfigChange(change, `The commit failed on ${where}; nothing was changed. ${result.messages.split('\n').pop() ?? ''}`.trim())
+        }
+        change.status = 'pending-confirm'
+        change.deadline = Date.now() + result.minutes * 60_000
+        change.minutes = result.minutes
+        // The device committed what it loaded; it must be the diff the user approved.
+        const committed = extractCompare(commit.output)
+        if (committed && normalizeDiff(committed) !== normalizeDiff(change.diff)) {
+            const undo = await this.undoConfigChange(change, 'the committed diff differed from the approved one')
+            return { ok: false, message: `The committed change on ${where} differed from the one the user approved, so it was ${undo.ok ? 'rolled back' : 'left to roll back by itself'}. Propose it again.` }
+        }
+        this.startConfigCountdown(change)
+        await this.removeStagedConfig(change)
+        const at = new Date(change.deadline).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+        this.addActivity('command', `Configuration committed on ${where} (commit confirmed ${result.minutes})`, change.diff)
+        return {
+            ok: true,
+            message: `Committed on ${where} with commit confirmed ${result.minutes}: it rolls back by itself at ${at} unless confirmed. Check it now with read-only commands, then call confirm_config_change to keep it, or rollback_config_change.`,
+            data: { diff: change.diff, rollsBackAt: at },
+        }
+    }
+
+    private failConfigChange (change: ConfigChange, error: string): AgentToolExecutionResult {
+        change.status = 'failed'
+        change.note = error
+        this.addActivity('info', `Configuration change on ${change.terminal} not committed`, error)
+        return { ok: false, message: error, ...change.diff ? { data: { diff: change.diff } } : {} }
+    }
+
+    /** Load the lines in a private session: the diff, and whether commit check passes. Nothing is committed. */
+    private async previewConfigChange (change: ConfigChange): Promise<{ ok: true, checkOk: boolean } | { ok: false, error: string }> {
+        change.commitBefore = await this.configCommitHead(change)
+        if (change.mode === 'shell') {
+            change.path = stagePath(change.id)
+            for (const command of stageCommands(change.path, change.lines)) {
+                const staged = await this.captureCommandOutput(change.tab, command, { wait: CONFIG_STEP_WAIT, cancelled: () => this.tabClosed })
+                if (staged.status !== 'done' || /no such file|permission denied|cannot create|read-only file system|not found/i.test(staged.output)) {
+                    return { ok: false, error: `Couldn't write the change to ${change.path} on ${change.terminal}: ${trimMiddle(staged.output || staged.status, 200)}` }
+                }
+            }
+            const compare = await this.runConfigStep(change, 'compare')
+            if (!compare.ok) {
+                return compare
+            }
+            this.setConfigDiff(change, extractCompare(compare.output))
+            if (!change.diff) {
+                return { ok: true, checkOk: true }
+            }
+            const check = await this.runConfigStep(change, 'check')
+            if (!check.ok) {
+                return check
+            }
+            const result = commitCheckResult(check.output)
+            change.checkMessages = result.messages
+            return { ok: true, checkOk: result.ok }
+        }
+        const preview = await this.runConfigStep(change, 'preview')
+        if (!preview.ok) {
+            return preview
+        }
+        this.setConfigDiff(change, extractCompare(preview.outputs[preview.commands.indexOf(CONFIG_COMPARE_COMMAND)] ?? ''))
+        const result = commitCheckResult(preview.outputs[preview.commands.indexOf('commit check')] ?? '')
+        change.checkMessages = change.diff ? result.messages : ''
+        return { ok: true, checkOk: result.ok }
+    }
+
+    private setConfigDiff (change: ConfigChange, diff: string): void {
+        change.diff = diff
+        change.diffLines = diff ? diff.split('\n').map(text => ({ text, kind: text.startsWith('+') ? 'add' : text.startsWith('-') ? 'del' : text.startsWith('[edit') ? 'hdr' : '' })) : []
+        const stats = diffStats(diff)
+        change.stats = diff ? `+${stats.added} −${stats.removed}` : ''
+    }
+
+    /**
+     * One step of a change: at a shell prompt one `cli -c`, at the Junos CLI
+     * typed a command at a time, stopping (and leaving configuration mode
+     * without committing) at the first error.
+     */
+    private async runConfigStep (change: ConfigChange, step: ConfigStep): Promise<{ ok: true, output: string, outputs: string[], commands: string[] } | { ok: false, error: string }> {
+        const comment = commitComment(change.summary, step === 'confirm' ? 'confirmed' : step === 'rollback' ? 'rolled back' : '')
+        const commands = configStepCommands(step, change.mode === 'shell' ? { path: change.path, minutes: change.minutes, comment } : { lines: change.lines, minutes: change.minutes, comment })
+        const wait = { wait: CONFIG_STEP_WAIT, cancelled: () => this.tabClosed }
+        if (change.mode === 'shell') {
+            const run = await this.captureCommandOutput(change.tab, cliCommand(commands), wait)
+            if (run.status !== 'done') {
+                return { ok: false, error: `${change.terminal}: ${configRunProblem(run.status, run.output)} (${step}).` }
+            }
+            const refused = sessionError(run.output)
+            if (refused) {
+                return { ok: false, error: `${change.terminal} refused a private configuration session: ${refused}` }
+            }
+            // Only what `load set` printed: commit check errors come later.
+            const errors = step === 'compare' || step === 'check' || step === 'commit' ? loadErrors(loadSection(run.output)) : []
+            if (errors.length) {
+                return { ok: false, error: `${change.terminal} rejected the lines: ${errors.slice(0, 3).join('; ')}` }
+            }
+            return { ok: true, output: run.output, outputs: [run.output], commands: [cliCommand(commands)] }
+        }
+        const outputs: string[] = []
+        for (const [index, command] of commands.entries()) {
+            const run = await this.captureCommandOutput(change.tab, command, wait)
+            outputs.push(run.output)
+            if (run.status !== 'done') {
+                return { ok: false, error: `${change.terminal}: ${configRunProblem(run.status, run.output)} at "${command}"; it may still be in configuration mode.` }
+            }
+            if (index === 0) {
+                const refused = sessionError(run.output)
+                if (refused) {
+                    return { ok: false, error: `${change.terminal} refused a private configuration session: ${refused}` }
+                }
+            }
+            const isStatement = index > 0 && change.lines.includes(command)
+            const errors = isStatement ? loadErrors(run.output) : []
+            if (errors.length) {
+                await this.leaveConfigMode(change)
+                return { ok: false, error: `${change.terminal} rejected "${command}": ${errors[0]}` }
+            }
+            // A failed commit leaves the edits in the session: throw them
+            // away before leaving, so exit doesn't stop to ask.
+            if (/^commit (confirmed|comment)/.test(command) && /^error:/m.test(run.output)) {
+                await this.leaveConfigMode(change)
+                break
+            }
+        }
+        return { ok: true, output: outputs.join('\n'), outputs, commands }
+    }
+
+    /** Throw the private session's edits away and return to operational mode. */
+    private async leaveConfigMode (change: ConfigChange): Promise<void> {
+        for (const command of ['rollback 0', 'exit']) {
+            await this.captureCommandOutput(change.tab, command, { wait: CONFIG_STEP_WAIT, cancelled: () => this.tabClosed })
+        }
+    }
+
+    /** Press Enter in `tab` and read the prompt that comes back ('' when none does). */
+    private async probePromptLine (tab: BaseTerminalTabComponent<any>): Promise<string> {
+        if (this.terminalBusyWith(tab) !== undefined) {
+            return ''
+        }
+        const cleaner = new TerminalTextCleaner()
+        let text = ''
+        const subscription = tab.output$.subscribe(data => {
+            text = appendCapped(text, cleaner.push(data), 4000)
+        })
+        try {
+            tab.sendInput('\r')
+            for (let waited = 0; waited < 3000; waited += 150) {
+                await this.delay(150)
+                if (isPromptLine(currentPromptLine(text))) {
+                    break
+                }
+            }
+        } finally {
+            subscription.unsubscribe()
+        }
+        return currentPromptLine(text)
+    }
+
+    /** The newest commit on the device (`show system commit`), to notice commits by others. */
+    private async configCommitHead (change: ConfigChange): Promise<string> {
+        const command = change.mode === 'shell' ? cliCommand([COMMIT_HISTORY_COMMAND]) : COMMIT_HISTORY_COMMAND
+        const run = await this.captureCommandOutput(change.tab, command, { wait: CONFIG_STEP_WAIT, cancelled: () => this.tabClosed })
+        return latestCommit(run.output)
+    }
+
+    private async removeStagedConfig (change: ConfigChange): Promise<void> {
+        const staged = change.path
+        if (!staged || change.mode !== 'shell' || this.tabClosed || !change.tab.session?.open) {
+            return
+        }
+        change.path = undefined
+        await this.captureCommandOutput(change.tab, `rm -f ${staged}`, { wait: CONFIG_STEP_WAIT, cancelled: () => this.tabClosed })
+    }
+
+    /** Wait for Approve or Cancel on the change's card; Stop counts as Cancel. */
+    private awaitConfigApproval (change: ConfigChange): Promise<boolean> {
+        return new Promise<boolean>(resolve => {
+            const poll: { timer?: ReturnType<typeof setInterval> } = {}
+            const finish = (approved: boolean): void => {
+                clearInterval(poll.timer)
+                change.approve = undefined
+                resolve(approved)
+            }
+            change.approve = finish
+            poll.timer = setInterval(() => {
+                if (this.isAgentRunCancelled()) {
+                    finish(false)
+                }
+            }, 250)
+        })
+    }
+
+    /** The card's Approve / Cancel. */
+    answerConfigChange (change: ConfigChange, approved: boolean): void {
+        change.approve?.(approved)
+    }
+
+    private startConfigCountdown (change: ConfigChange): void {
+        const tick = (): void => {
+            const left = Math.max(0, (change.deadline ?? 0) - Date.now())
+            change.remaining = `${Math.floor(left / 60_000)}:${String(Math.floor(left % 60_000 / 1000)).padStart(2, '0')}`
+            if (left > 0) {
+                return
+            }
+            this.stopConfigCountdown(change)
+            if (change.status === 'pending-confirm') {
+                change.status = 'expired'
+                change.note = `Not confirmed within ${change.minutes} minute${change.minutes === 1 ? '' : 's'}, so ${change.terminal} rolled it back by itself.`
+                this.addActivity('info', `Configuration change on ${change.terminal} rolled back by the device`, change.note)
+            }
+        }
+        tick()
+        change.timer = setInterval(tick, 1000)
+    }
+
+    private stopConfigCountdown (change: ConfigChange): void {
+        if (change.timer) {
+            clearInterval(change.timer)
+            change.timer = undefined
+        }
+    }
+
+    /** A committed, unconfirmed change for confirm/rollback, or why there isn't one. */
+    private pendingConfigChange (args: Record<string, any>): { change?: ConfigChange, error?: string } {
+        const { target, error } = this.configTarget(args)
+        const pending = this.configChanges.filter(change => change.status === 'pending-confirm')
+        const change = target ? pending.find(item => item.tab === target.tab) : undefined
+        if (change) {
+            return { change }
+        }
+        // One pending change and no target named: that one.
+        if (!(typeof args.target === 'string' && args.target.trim()) && pending.length === 1) {
+            return { change: pending[0] }
+        }
+        const expired = target && this.configChanges.find(item => item.tab === target.tab && item.status === 'expired')
+        if (expired) {
+            return { error: `The change on ${expired.terminal} wasn't confirmed in time, so the device already rolled it back. Propose it again if it's still wanted.` }
+        }
+        return { error: error ?? `No committed, unconfirmed change on ${target?.title ?? 'that terminal'}.` }
+    }
+
+    private async agentToolConfirmConfig (args: Record<string, any>): Promise<AgentToolExecutionResult> {
+        const { change, error } = this.pendingConfigChange(args)
+        if (!change) {
+            return { ok: false, message: error ?? 'No change to confirm.' }
+        }
+        return this.keepConfigChangeFor(change, 'agent')
+    }
+
+    private async agentToolRollbackConfig (args: Record<string, any>): Promise<AgentToolExecutionResult> {
+        const { change, error } = this.pendingConfigChange(args)
+        if (!change) {
+            return { ok: false, message: error ?? 'No change to roll back.' }
+        }
+        const reason = typeof args.reason === 'string' ? args.reason.trim().slice(0, 200) : ''
+        const result = await this.undoConfigChange(change, reason)
+        return { ok: result.ok, message: result.message }
+    }
+
+    /** The card's Keep change. */
+    async keepConfigChange (change: ConfigChange): Promise<void> {
+        const result = await this.keepConfigChangeFor(change, 'user')
+        if (!result.ok) {
+            this.notifications.error(result.message)
+        }
+    }
+
+    /** The card's Roll back now. */
+    async rollbackConfigChangeNow (change: ConfigChange): Promise<void> {
+        const result = await this.undoConfigChange(change, 'you clicked Roll back now')
+        if (!result.ok) {
+            this.notifications.error(result.message)
+        }
+    }
+
+    private async keepConfigChangeFor (change: ConfigChange, by: 'agent' | 'user'): Promise<AgentToolExecutionResult> {
+        if (change.status !== 'pending-confirm') {
+            return { ok: false, message: `The change on ${change.terminal} isn't waiting for confirmation (${CONFIG_STATUS_LABELS[change.status].toLowerCase()}).` }
+        }
+        if (Date.now() >= (change.deadline ?? 0)) {
+            return { ok: false, message: `Too late: the ${change.minutes} minute${change.minutes === 1 ? ' is' : 's are'} up, so ${change.terminal} rolled the change back by itself.` }
+        }
+        change.status = 'confirming'
+        const run = await this.runConfigStep(change, 'confirm')
+        const result = run.ok ? commitResult(run.output) : { ok: false as const, messages: run.error }
+        if (!result.ok) {
+            change.status = 'pending-confirm'
+            change.note = `Confirming failed: ${result.messages}`
+            return { ok: false, message: `Confirming failed on ${change.terminal}: ${result.messages}. It still rolls back by itself at the deadline unless confirmed.` }
+        }
+        this.stopConfigCountdown(change)
+        change.status = 'confirmed'
+        change.note = by === 'agent' ? 'Confirmed by the agent after its checks.' : 'You confirmed it.'
+        this.addActivity('command', `Configuration change on ${change.terminal} kept`, change.summary)
+        return { ok: true, message: `Confirmed: the change on ${change.terminal} is kept.` }
+    }
+
+    private async undoConfigChange (change: ConfigChange, reason: string): Promise<{ ok: boolean, message: string }> {
+        if (change.status !== 'pending-confirm') {
+            return { ok: false, message: `The change on ${change.terminal} isn't waiting for confirmation (${CONFIG_STATUS_LABELS[change.status].toLowerCase()}).` }
+        }
+        change.status = 'rolling-back'
+        const run = await this.runConfigStep(change, 'rollback')
+        const result = run.ok ? commitResult(run.output) : { ok: false as const, messages: run.error }
+        if (!result.ok) {
+            change.status = 'pending-confirm'
+            change.note = `Rolling back failed: ${result.messages}`
+            return { ok: false, message: `Rolling back failed on ${change.terminal}: ${result.messages}. The device still rolls it back by itself at the deadline.` }
+        }
+        this.stopConfigCountdown(change)
+        change.status = 'rolled-back'
+        change.note = reason ? `Rolled back: ${reason}.` : 'Rolled back.'
+        this.addActivity('command', `Configuration change on ${change.terminal} rolled back`, reason)
+        return { ok: true, message: `Rolled back on ${change.terminal}: the configuration is as it was before the change.` }
+    }
+
+    /** Cards for the configuration changes, newest last. */
+    get visibleConfigChanges (): ConfigChange[] {
+        return this.configChanges
+    }
+
+    configStatusLabel (change: ConfigChange): string {
+        return CONFIG_STATUS_LABELS[change.status]
+    }
+
+    configChangeFinished (change: ConfigChange): boolean {
+        return !CONFIG_OPEN_STATUSES.includes(change.status)
+    }
+
+    dismissConfigChange (change: ConfigChange): void {
+        this.configChanges = this.configChanges.filter(item => item !== change)
+    }
+
+    /**
+     * After an agent run: a change it committed but didn't confirm gets a
+     * line under the answer, whatever the model wrote about it.
+     */
+    private withPendingConfigNote (answer: string, since: number): string {
+        const pending = this.configChanges.filter(change => change.status === 'pending-confirm' && change.createdAt >= since)
+        if (!pending.length) {
+            return answer
+        }
+        const lines = pending.map(change => {
+            const at = new Date(change.deadline ?? Date.now()).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+            return `The change on ${change.terminal} is committed but not confirmed: it rolls back by itself at ${at} unless you click Keep change on its card.`
+        })
+        return `${answer}\n\n_${lines.join(' ')}_`
+    }
+
     /** Terminal lookups to targets; "all" or "*" means every connected terminal. */
     private resolveAgentTargets (lookups: string[]): { targets: TerminalTarget[], errors: string[] } {
         if (lookups.length === 1 && /^(all|\*)$/i.test(lookups[0])) {
@@ -5769,7 +6383,11 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
         if (blocked.length) {
             const [first] = blocked
             const reason = first.safety.reason || 'Command blocked by safety checks.'
-            const hint = blockedCommandHint(first.safety, this.allowlistForTerminal(first.variant), command)
+            const hint = isConfigKeywordVerdict(first.safety)
+                ? this.agentForm.allowConfigChanges
+                    ? 'Configuration changes go through propose_config_change (the set/delete lines), not run_terminal_command.'
+                    : 'Configuration can\'t be applied from here. Give the user the configuration lines in a text code block to review and apply themselves; they can turn on "Allow configuration changes" in AI Chat settings (Agent mode) to let you apply it.'
+                : blockedCommandHint(first.safety, this.allowlistForTerminal(first.variant), command)
             return {
                 ok: false,
                 message: targets.length > 1
@@ -5970,7 +6588,11 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
     }
 
     /** Send a command and collect what the terminal prints until it finishes. */
-    private async captureCommandOutput (tab: BaseTerminalTabComponent<any>, command: string): Promise<{ output: string, status: AgentRunStatus }> {
+    private async captureCommandOutput (
+        tab: BaseTerminalTabComponent<any>,
+        command: string,
+        options: { wait?: CommandWaitOptions, cancelled?: () => boolean } = {},
+    ): Promise<{ output: string, status: AgentRunStatus }> {
         const running = this.terminalBusyWith(tab)
         if (running !== undefined) {
             return { output: running, status: 'busy' }
@@ -5995,7 +6617,7 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
             } catch (err) {
                 return { output: String((err as Error | undefined)?.message ?? err), status: 'failed' }
             }
-            const status = await this.waitForCapture(capture)
+            const status = await this.waitForCapture(capture, options.wait, options.cancelled)
             if (status === 'timeout' || status === 'stopped') {
                 this.markStillRunning(tab, command)
             }
@@ -6056,10 +6678,14 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
         return isPromptLine(this.terminalPromptLine(tab))
     }
 
-    private async waitForCapture (capture: { output: string, lastDataAt: number, startedAt: number, command: string, promptBefore: boolean }): Promise<AgentRunStatus> {
+    private async waitForCapture (
+        capture: { output: string, lastDataAt: number, startedAt: number, command: string, promptBefore: boolean },
+        wait: CommandWaitOptions = RUN_ALL_WAIT,
+        cancelled: () => boolean = () => this.isAgentRunCancelled(),
+    ): Promise<AgentRunStatus> {
         for (;;) {
             await this.delay(150)
-            if (this.isAgentRunCancelled()) {
+            if (cancelled()) {
                 return 'stopped'
             }
             const now = Date.now()
@@ -6067,8 +6693,8 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
             if (noResponse(state)) {
                 return 'no-response'
             }
-            if (commandFinished(state, RUN_ALL_WAIT)) {
-                return state.msSinceStart < RUN_ALL_WAIT.maxMs ? 'done' : 'timeout'
+            if (commandFinished(state, wait)) {
+                return state.msSinceStart < wait.maxMs ? 'done' : 'timeout'
             }
         }
     }
@@ -6752,6 +7378,8 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
             autoRunSafeCommands: !!settings.autoRunSafeCommands,
             // Turning it on by hand ends the app's switch-off.
             autoDisabled: !settings.enabled && !!settings.autoDisabled,
+            allowConfigChanges: settings.allowConfigChanges === true,
+            commitConfirmMinutes: clampConfirmMinutes(settings.commitConfirmMinutes),
         }
     }
 
@@ -6769,6 +7397,8 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
         store.agent.intent = normalized.intent
         store.agent.autoRunSafeCommands = normalized.autoRunSafeCommands
         store.agent.autoDisabled = normalized.autoDisabled
+        store.agent.allowConfigChanges = normalized.allowConfigChanges
+        store.agent.commitConfirmMinutes = normalized.commitConfirmMinutes
         this.config.save()
         if (noticeMessage) {
             this.notifications.notice(noticeMessage)
@@ -7096,6 +7726,7 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
             safePrefixes: this.getAllowlistForVariant(this.networkForm.variant).join(', '),
             inAgentMode: this.agentForm.enabled && this.agentModeSupported,
             autoRun: this.agentAutoRunsSafeCommands(),
+            ...this.agentForm.allowConfigChanges ? { configChanges: { minutes: clampConfirmMinutes(this.agentForm.commitConfirmMinutes) } } : {},
         })
     }
 

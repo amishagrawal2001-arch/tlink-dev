@@ -2379,6 +2379,129 @@ svg[width='14'] { width: 14px; height: 14px; flex-shrink: 0; }
     }
 }
 
+// Configuration change cards: the diff to approve, then the commit
+// confirmed countdown. Above the suggestions, below the messages.
+.config-changes {
+    flex-shrink: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 10px 18px;
+    max-height: 45vh;
+    overflow-y: auto;
+    border-top: 1px solid var(--chat-border);
+    background: var(--chat-panel-bg);
+
+    .config-change {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        padding: 8px 10px;
+        border: 1px solid var(--chat-border);
+        border-left: 3px solid var(--chat-accent);
+        border-radius: 6px;
+        background: var(--chat-bg);
+        color: var(--chat-fg);
+        font-size: 12px;
+
+        &.config-pending-confirm {
+            border-left-color: #c98a00;
+        }
+        &.config-confirmed, &.config-no-change {
+            border-left-color: #1f9d5c;
+        }
+        &.config-failed, &.config-rolled-back, &.config-expired, &.config-cancelled {
+            border-left-color: var(--chat-error-fg);
+        }
+    }
+
+    .config-change-head {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        flex-wrap: wrap;
+    }
+
+    .config-change-title {
+        font-weight: 600;
+    }
+
+    .config-change-stats {
+        font-family: var(--chat-mono, 'Source Code Pro', monospace);
+        color: var(--chat-muted);
+    }
+
+    .config-change-status {
+        margin-left: auto;
+        font-size: 10px;
+        font-weight: 600;
+        letter-spacing: 0.04em;
+        text-transform: uppercase;
+        border: 1px solid var(--chat-border);
+        border-radius: 999px;
+        padding: 1px 8px;
+        color: var(--chat-muted);
+    }
+
+    .config-change-dismiss {
+        padding: 0 4px;
+        font-size: 16px;
+        line-height: 1;
+        text-decoration: none;
+        color: var(--chat-muted);
+    }
+
+    .config-change-summary, .config-change-note {
+        color: var(--chat-muted);
+    }
+
+    .config-diff, .config-check {
+        margin: 0;
+        padding: 6px 8px;
+        max-height: 220px;
+        overflow: auto;
+        font-family: var(--chat-mono, 'Source Code Pro', monospace);
+        font-size: 12px;
+        line-height: 1.45;
+        white-space: pre;
+        border: 1px solid var(--chat-border);
+        border-radius: 4px;
+        background: var(--chat-panel-bg);
+
+        .add {
+            color: #1f9d5c;
+        }
+        .del {
+            color: var(--chat-error-fg);
+        }
+        .hdr {
+            color: var(--chat-muted);
+        }
+    }
+
+    .config-check {
+        color: var(--chat-error-fg);
+    }
+
+    .config-lines summary {
+        cursor: pointer;
+        color: var(--chat-muted);
+    }
+
+    .config-change-actions {
+        display: flex;
+        align-items: center;
+        justify-content: flex-end;
+        gap: 8px;
+        flex-wrap: wrap;
+    }
+
+    .config-change-hint {
+        margin-right: auto;
+        color: var(--chat-muted);
+    }
+}
+
 .chat-suggestions {
     border-top: none;
     padding: 10px 18px;
