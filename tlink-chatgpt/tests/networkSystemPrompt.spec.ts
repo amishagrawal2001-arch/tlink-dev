@@ -163,6 +163,7 @@ describe('buildNetworkSystemPrompt', () => {
             expect(out).toContain('make it with propose_config_change')
             expect(out).toContain('Junos, Arista EOS or Cisco IOS / IOS XE')
             expect(out).toContain('without configure terminal, end or write memory')
+            expect(out).toContain('a switch port takes an IP address only after no switchport')
             expect(out).toContain('For other devices (NX-OS, IOS XR), draft the lines')
             expect(out).toContain('after 7 minutes unless confirmed')
             expect(out).toContain('confirm_config_change')

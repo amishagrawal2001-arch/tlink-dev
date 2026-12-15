@@ -128,6 +128,11 @@ export function terminalDeviceOs (detected: DeviceOs | null, chosen: DeviceOs): 
     return chosen
 }
 
+/** True for a bare CLI prompt (`router1#`, `sw1>`), as IOS, EOS and NX-OS show; Junos shows `user@host>`. */
+export function isBareCliPrompt (line: string): boolean {
+    return BARE_PROMPT.test(line.trim())
+}
+
 /** True for a shell/CLI prompt line such as `root@host:~#`, `admin@r1>`, `router1#` or `router1(config-if)#`. */
 export function isPromptLine (line: string): boolean {
     const trimmed = line.trim()

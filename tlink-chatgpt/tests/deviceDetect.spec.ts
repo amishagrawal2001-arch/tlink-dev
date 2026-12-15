@@ -1,4 +1,4 @@
-import { BAD_DEVICE_LABEL, detectDeviceInfo, detectDeviceOs, isPromptLine, terminalDeviceOs } from '../src/utils/deviceDetect'
+import { BAD_DEVICE_LABEL, detectDeviceInfo, detectDeviceOs, isBareCliPrompt, isPromptLine, terminalDeviceOs } from '../src/utils/deviceDetect'
 
 describe('detectDeviceInfo — hostname', () => {
     it('ignores the login noise the old detector picked up', () => {
@@ -101,6 +101,17 @@ describe('isPromptLine', () => {
     it('ignores output lines', () => {
         for (const line of ['Last login: Tue Dec 15 07:12:01 2026', 'Password:', 'Warning: something', '% Invalid input', 'interface Ethernet24', 'Enter configuration commands, one per line.  End with CNTL/Z.', '(config)#', 'x(config)#']) {
             expect(isPromptLine(line)).toBe(false)
+        }
+    })
+})
+
+describe('isBareCliPrompt', () => {
+    it('tells IOS / EOS / NX-OS exec prompts from Junos and shell prompts', () => {
+        for (const line of ['eos-fake-01#', 'ios-fake-01>', 'router1# ']) {
+            expect(isBareCliPrompt(line)).toBe(true)
+        }
+        for (const line of ['admin@qfx-01>', 'root@qfx-01:~#', '[vrf:none] root@qfx-01:~# ', 'sw1(config)#', 'Password:', '']) {
+            expect(isBareCliPrompt(line)).toBe(false)
         }
     })
 })

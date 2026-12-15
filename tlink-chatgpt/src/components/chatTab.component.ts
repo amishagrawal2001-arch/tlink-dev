@@ -34,7 +34,7 @@ import { extractSuggestedCommandLines } from '../utils/suggestedCommands'
 import { agentOffCommandReply, isTypedCommand } from '../utils/typedCommand'
 import { appendCapped } from '../utils/outputCapture'
 import { costOf, formatUsd, rateFor } from '../utils/pricing'
-import { BAD_DEVICE_LABEL, detectDeviceInfo, detectDeviceOs, DeviceOs, isPromptLine, terminalDeviceOs } from '../utils/deviceDetect'
+import { BAD_DEVICE_LABEL, detectDeviceInfo, detectDeviceOs, DeviceOs, isBareCliPrompt, isPromptLine, terminalDeviceOs } from '../utils/deviceDetect'
 import { stepPromptHistory } from '../utils/promptHistory'
 import { buildTerminalAskPrompt, extractLastCommand, readTerminalTail, TerminalAskKind } from '../utils/terminalAsk'
 import { McpServerStatus, McpService } from '../mcp/mcp.service'
@@ -151,6 +151,11 @@ const AGENT_ANSWER_NUDGE = 'You ended your turn without a reply. Using the tool 
 const TOOL_CHOICE_NONE_PROVIDERS: string[] = ['openai', 'groq', 'ollama']
 const AGENT_RUN_LISTED_NUDGE = 'Auto-run is on: allowlisted read-only commands run without asking the user, and the app asks the user about any other command itself. Run the commands you listed now with the tools, then give your answer.'
 const AGENT_NEXT_STEP_NUDGE = 'You said what you would run next but made no tool call, so nothing ran. Make the call now, or give your final answer.'
+/** Asked once when a turn ends with a change committed in it and not yet kept or rolled back. */
+function configFinishNudge (terminal: string): string {
+    return `The configuration change on ${terminal} is applied but not confirmed: the device rolls it back by itself unless it is confirmed. Check it now with read-only commands (for example the running configuration and status of what you changed), then call confirm_config_change to keep it, or rollback_config_change if something is wrong.`
+}
+
 const AGENT_TEXT_TOOL_CALL_NUDGE = 'Tools run only when you call them through the tool-calling interface; the tool call you wrote as text was not run. Make the call now, or give your final answer.'
 const AGENT_LAST_ROUND_NUDGE = 'This is your last step: no more tools can run. Using the tool results above, give your findings so far and say what you would check next.'
 const DEFAULT_GROQ_MODEL = 'llama-3.3-70b-versatile'
@@ -4516,6 +4521,9 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
         // once each to make the call.
         let askedForRealCall = false
         const askedToContinue = { nextStep: false, runListed: false }
+        // A change committed in this run, left unconfirmed: asked once to check and keep or undo it.
+        const runStartedAt = Date.now()
+        let askedToFinishChange = false
         const limitNote = `Stopped at the ${maxRounds}-round limit. Raise **Max rounds** in Settings → Agent mode to let it check further.`
 
         for (let round = 1; round <= maxRounds; round++) {
@@ -4631,6 +4639,13 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
                     }
                     const note = 'The model ended without a final answer; what the tools returned is in the steps above.'
                     return latestAssistantText.length ? `${latestAssistantText}\n\n_${note}_` : note
+                }
+                const unconfirmed = this.configChanges.find(change => change.status === 'pending-confirm' && change.createdAt >= runStartedAt)
+                if (unconfirmed && !askedToFinishChange && !lastRound && round < maxRounds) {
+                    askedToFinishChange = true
+                    messages.push(reply.assistantMessage(assistantText, []))
+                    wire.appendUserText(messages, configFinishNudge(unconfirmed.terminal))
+                    continue
                 }
                 const nudge = !lastRound && round < maxRounds ? this.continueNudge(assistantText, askedToContinue) : undefined
                 if (nudge) {
@@ -5927,8 +5942,17 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
         if (!target.tab.session?.open) {
             return { ok: false, message: `${target.title} is disconnected. Reconnect with open_connection first.` }
         }
-        const variant = this.variantForTerminal(target.tab)
-        const platform = configPlatformFor(variant)
+        let variant = this.variantForTerminal(target.tab)
+        let platform = configPlatformFor(variant)
+        // IOS / EOS lines for a terminal the app takes for something else, with nothing in its output
+        // that says what it is: ask the device (show version), as the user would.
+        const fitsPlatform = platform === 'junos' ? checkConfigLines(args.lines).ok : platform ? checkCliConfigLines(args.lines).ok : false
+        if (!fitsPlatform && platform !== 'eos' && platform !== 'ios' && !this.detectedOsByTab.has(target.tab) && checkCliConfigLines(args.lines).ok) {
+            if (await this.askDeviceType(target.tab, target.title)) {
+                variant = this.variantForTerminal(target.tab)
+                platform = configPlatformFor(variant)
+            }
+        }
         if (!platform) {
             return { ok: false, message: `${target.title} runs ${this.getVariantLabel(variant)}. Configuration changes work on Junos, Arista EOS and Cisco IOS / IOS XE here: give the user the lines in a text code block.` }
         }
@@ -5978,6 +6002,29 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
                 await this.removeStagedConfig(change)
             }
         }
+    }
+
+    /**
+     * What a terminal at a bare CLI prompt (`switch#`, `switch>`; Junos shows
+     * `user@host>`) runs, from `show version`. Read-only; `terminal length 0`
+     * first so IOS doesn't page it. Null if it can't tell.
+     */
+    private async askDeviceType (tab: BaseTerminalTabComponent<any>, title: string): Promise<DeviceOs | null> {
+        const promptLine = this.terminalPromptLine(tab).trim() || await this.probePromptLine(tab)
+        if (!isBareCliPrompt(promptLine)) {
+            return null
+        }
+        this.addActivity('info', `Checking what ${title} runs`, 'show version')
+        const options = { wait: CONFIG_STEP_WAIT, cancelled: () => this.tabClosed }
+        if ((await this.captureCommandOutput(tab, 'terminal length 0', options)).status !== 'done') {
+            return null
+        }
+        const version = await this.captureCommandOutput(tab, 'show version', options)
+        const detected = version.status === 'done' ? detectDeviceOs(version.output) : null
+        if (detected) {
+            this.detectedOsByTab.set(tab, detected)
+        }
+        return detected
     }
 
     /** How a change is made at this prompt (Junos: shell or CLI), or why not here. */
