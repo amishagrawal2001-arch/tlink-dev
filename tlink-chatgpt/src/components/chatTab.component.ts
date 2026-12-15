@@ -24,7 +24,7 @@ import { AppService, BaseTabComponent, isEncryptedSecret, NotificationsService, 
 import { isSafeChatLinkHref, renderChatMarkdown } from '../utils/markdown.utils'
 import { blockedCommandHint, canAutoRunCommand, checkCommandSafety as checkCommandSafetyForPrefixes, cleanModelCommand, CommandSafetyVerdict, intersectAllowlists, isConfigKeywordVerdict, matchesAllowedPrefix, RISK_ORDER, splitCodeSpanCommands } from '../utils/commandSafety'
 import { checkCliConfigLines, cliErrors, cliPromptKind, cliWarnings, ConfigPlatform, configDiff, configPlatformFor, eosSessionName, eosStageCommands, eosTimer, extractUnifiedDiff, IOS_ARCHIVE_COMMAND, IOS_LAST_CHANGE_COMMAND, IOS_TIMER_STATUS_COMMAND, iosArchiveReady, iosLastChange, iosRevertCommand, iosTimerPending, indentCliLines, RUNNING_CONFIG_COMMAND, runningConfigLines, savedToStartup, selfUndoName } from '../utils/cliConfig'
-import { checkConfigLines, clampConfirmMinutes, cliCommand, COMMIT_CONFIRM_DEFAULT_MINUTES, COMMIT_CONFIRM_MAX_MINUTES, COMMIT_HISTORY_COMMAND, commitCheckResult, commitComment, commitConfirmedResult, commitResult, CONFIG_COMPARE_COMMAND, CONFIG_MAX_LINES, configStepCommands, ConfigStep, diffStats, extractCompare, junosPromptKind, latestCommit, loadErrors, loadSection, sessionError, stageCommands, stagePath } from '../utils/junosConfig'
+import { checkConfigLines, clampConfirmMinutes, cliCommand, COMMIT_CONFIRM_DEFAULT_MINUTES, COMMIT_CONFIRM_MAX_MINUTES, COMMIT_HISTORY_COMMAND, commitCheckResult, commitComment, commitConfirmedResult, commitResult, CONFIG_COMPARE_COMMAND, CONFIG_MAX_LINES, CONFIG_TOOL_NAMES, configStepCommands, ConfigStep, diffStats, extractCompare, junosPromptKind, latestCommit, loadErrors, loadSection, sessionError, stageCommands, stagePath } from '../utils/junosConfig'
 import { parseWholeReplyToolCall, trailingTextToolCall, writtenToolCallNames } from '../utils/inlineToolCall'
 import { interpretRawCompletion } from '../utils/rawCompletion'
 import { adaptCommandWithFilters, currentPromptLine, FULL_SCREEN_NOT_SENT, isShellPrompt, showsFullScreenProgram } from '../utils/terminalMode'
@@ -4932,7 +4932,11 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
      * JSON object (see parseWholeReplyToolCall). Returns null otherwise.
      */
     private agentToolNameSet (): Set<string> {
-        return new Set([...ChatTabComponent.KNOWN_AGENT_TOOLS, ...this.mcp.toolNames()])
+        return new Set([
+            ...ChatTabComponent.KNOWN_AGENT_TOOLS,
+            ...this.agentForm.allowConfigChanges ? CONFIG_TOOL_NAMES : [],
+            ...this.mcp.toolNames(),
+        ])
     }
 
     private recoverInlineToolCall (text: string): any | null {

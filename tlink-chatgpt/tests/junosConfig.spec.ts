@@ -36,6 +36,15 @@ describe('checkConfigLines', () => {
         expect(checkConfigLines('delete vlans v100\n  set vlans v200 vlan-id 200  \n')).toEqual({ ok: true, lines: ['delete vlans v100', 'set vlans v200 vlan-id 200'] })
     })
 
+    it('takes a list written as text, and leaves other text alone', () => {
+        const want = { ok: true, lines: ['delete vlans v100', 'set vlans v200 vlan-id 200'] }
+        expect(checkConfigLines('["delete vlans v100", "set vlans v200 vlan-id 200"]')).toEqual(want)
+        expect(checkConfigLines(["['delete vlans v100', 'set vlans v200 vlan-id 200']"])).toEqual(want)
+        // Not a list: checked as a line, and refused.
+        expect(checkConfigLines(['["delete vlans v100", "set vlans']).ok).toBe(false)
+        expect(checkConfigLines([42, 'set vlans v200 vlan-id 200'])).toEqual({ ok: true, lines: ['set vlans v200 vlan-id 200'] })
+    })
+
     it('refuses anything that is not a configuration statement', () => {
         for (const line of ['commit', 'configure private', 'run show version', 'load override /var/tmp/x', 'rollback 1', 'request system reboot', 'show | compare']) {
             const result = checkConfigLines([line])

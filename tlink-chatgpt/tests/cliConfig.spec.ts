@@ -39,6 +39,25 @@ describe('configPlatformFor', () => {
 })
 
 describe('checkCliConfigLines', () => {
+    it('takes a list written as text (small local models send arrays that way)', () => {
+        // (The trailing exit is dropped, as always.)
+        const want = { ok: true, lines: ['interface Ethernet24', 'no switchport', 'ip address 192.0.2.1/31'] }
+        expect(checkCliConfigLines('["interface Ethernet24", "no switchport", "ip address 192.0.2.1/31", "exit"]')).toEqual(want)
+        expect(checkCliConfigLines(['["interface Ethernet24", "no switchport", "ip address 192.0.2.1/31", "exit"]'])).toEqual(want)
+        expect(checkCliConfigLines("['interface Ethernet24', 'no switchport', 'ip address 192.0.2.1/31', 'exit']")).toEqual(want)
+        expect(checkCliConfigLines(["['interface Ethernet24', 'description it\\'s ours']"])).toEqual({ ok: true, lines: ['interface Ethernet24', "description it's ours"] })
+    })
+
+    it('refuses lines that start with a bracket or a quote', () => {
+        for (const line of ['["interface Ethernet24", "no switchport"', '"description uplink"', '{ interface Ethernet24 }']) {
+            const result = checkCliConfigLines([line])
+            expect(result.ok).toBe(false)
+            expect('error' in result ? result.error : '').toContain('Not a configuration line')
+        }
+        // ACL entries start with their sequence number.
+        expect(checkCliConfigLines(['ip access-list standard MGMT', '10 permit 192.0.2.0 0.0.0.255', 'exit']).ok).toBe(true)
+    })
+
     it('keeps configuration-mode lines in order, trimmed, without comments, blanks or a trailing exit', () => {
         expect(checkCliConfigLines(['interface Ethernet24', '   no switchport', '', '! routed now', '   ip address 192.0.2.1/31', 'exit']))
             .toEqual({ ok: true, lines: ['interface Ethernet24', 'no switchport', 'ip address 192.0.2.1/31'] })

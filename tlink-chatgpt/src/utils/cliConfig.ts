@@ -22,7 +22,7 @@
 //   confirm  configure confirm, then write memory
 //   rollback configure revert now
 
-import { clampConfirmMinutes, CONFIG_MAX_LINES, ConfigLinesCheck } from './junosConfig'
+import { clampConfirmMinutes, CONFIG_MAX_LINES, configLineItems, ConfigLinesCheck } from './junosConfig'
 import type { DeviceOs } from './deviceDetect'
 
 /** How a device's configuration is changed: Junos commit confirmed, an EOS session, or IOS's revert timer. */
@@ -80,10 +80,7 @@ const NOT_CONFIG = /^(end|configure|conf|config|commit|abort|write|wr|copy|do|re
  * `configure terminal` and a trailing `end` / `write memory`.
  */
 export function checkCliConfigLines (raw: unknown): ConfigLinesCheck {
-    const items = Array.isArray(raw)
-        ? raw.flatMap(item => typeof item === 'string' ? item.split(/\r?\n/) : [])
-        : typeof raw === 'string' ? raw.split(/\r?\n/) : []
-    const lines = items.map(line => line.replace(/\t/g, ' ').trim()).filter(line => line && !line.startsWith('!'))
+    const lines = configLineItems(raw).map(line => line.replace(/\t/g, ' ').trim()).filter(line => line && !line.startsWith('!'))
     while (lines.length && LEAD_IN.test(lines[0])) {
         lines.shift()
     }
@@ -103,6 +100,10 @@ export function checkCliConfigLines (raw: unknown): ConfigLinesCheck {
         }
         if (CONTROL.test(line)) {
             return { ok: false, error: `Line has a control character: ${shown}` }
+        }
+        // Configuration lines start with a word or a number (an ACL sequence); never with [, { or quotes.
+        if (!/^[a-z0-9]/i.test(line)) {
+            return { ok: false, error: `Not a configuration line: ${shown}. Send each line as its own item of lines, as typed at the prompt (for example "interface Ethernet1", "description uplink", "exit").` }
         }
         // Typed at the device's prompt, `?` shows help instead.
         if (line.includes('?')) {

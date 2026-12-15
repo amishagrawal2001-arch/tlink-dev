@@ -1,4 +1,4 @@
-import { BAD_DEVICE_LABEL, detectDeviceInfo, detectDeviceOs, terminalDeviceOs } from '../src/utils/deviceDetect'
+import { BAD_DEVICE_LABEL, detectDeviceInfo, detectDeviceOs, isPromptLine, terminalDeviceOs } from '../src/utils/deviceDetect'
 
 describe('detectDeviceInfo — hostname', () => {
     it('ignores the login noise the old detector picked up', () => {
@@ -88,6 +88,20 @@ describe('detectDeviceOs', () => {
     it('goes by the most recent line: a later login to another device wins', () => {
         const output = 'Cisco IOS XE Software, Version 17.03.04a\nsw1#exit\n--- JUNOS 23.4R2.13 Kernel 64-bit\nadmin@r1> '
         expect(detectDeviceOs(output)).toBe('junos')
+    })
+})
+
+describe('isPromptLine', () => {
+    it('knows shell, CLI and IOS / EOS configuration-mode prompts', () => {
+        for (const line of ['root@qfx-01:~#', '[vrf:none] root@qfx-01:~# ', 'admin@r1>', 'router1#', 'sw1>', 'sw1(config)#', 'ios-fake-01(config-if)#', 'eos-fake-01(config-s-tlink-)#', 'sw1(config-if-Et24)#', 'sw1(config-router)# ']) {
+            expect(isPromptLine(line)).toBe(true)
+        }
+    })
+
+    it('ignores output lines', () => {
+        for (const line of ['Last login: Tue Dec 15 07:12:01 2026', 'Password:', 'Warning: something', '% Invalid input', 'interface Ethernet24', 'Enter configuration commands, one per line.  End with CNTL/Z.', '(config)#', 'x(config)#']) {
+            expect(isPromptLine(line)).toBe(false)
+        }
     })
 })
 
