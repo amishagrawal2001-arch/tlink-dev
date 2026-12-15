@@ -3,17 +3,17 @@ import { BAD_DEVICE_LABEL, detectDeviceInfo, detectDeviceOs, terminalDeviceOs } 
 describe('detectDeviceInfo — hostname', () => {
     it('ignores the login noise the old detector picked up', () => {
         const output = [
-            'Warning: Permanently added \'la-q5130-05\' (ED25519) to the list of known hosts.',
+            'Warning: Permanently added \'qfx-01\' (ED25519) to the list of known hosts.',
             'Password:',
             'Last login: Thu Dec  3 21:30:02 2026 from 10.1.1.9',
             '--- JUNOS 25.2X100-D20.6-EVO Linux (none) built 2025-08-14 18:02:11 UTC',
-            '[vrf:none] root@la-q5130-05:~# ',
+            '[vrf:none] root@qfx-01:~# ',
         ].join('\n')
-        expect(detectDeviceInfo(output).hostname).toBe('la-q5130-05')
+        expect(detectDeviceInfo(output).hostname).toBe('qfx-01')
     })
 
     it.each([
-        ['root@la-q5130-05:~#', 'la-q5130-05'],
+        ['root@qfx-01:~#', 'qfx-01'],
         ['admin@spine-01>', 'spine-01'],
         ['root@r1#', 'r1'],
         ['netops@sw1.lab.example:/var/log$', 'sw1.lab.example'],
@@ -51,14 +51,14 @@ describe('BAD_DEVICE_LABEL', () => {
     })
 
     it('real hostnames are fine', () => {
-        expect(BAD_DEVICE_LABEL.test('la-q5130-05')).toBe(false)
+        expect(BAD_DEVICE_LABEL.test('qfx-01')).toBe(false)
     })
 })
 
 describe('detectDeviceOs', () => {
     it.each([
         ['Junos login banner', '--- JUNOS 23.4R2.13 Kernel 64-bit  JNPR-12.1-20231011\nadmin@r1> ', 'junos'],
-        ['EVO login banner', '--- JUNOS 25.2X100-D20.6-EVO Linux (none) built 2025-08-14\n[vrf:none] root@la-q5130-05:~# ', 'evo'],
+        ['EVO login banner', '--- JUNOS 25.2X100-D20.6-EVO Linux (none) built 2025-08-14\n[vrf:none] root@qfx-01:~# ', 'evo'],
         ['Junos show version', 'Hostname: r1\nModel: mx204\nJunos: 23.4R2.13\n', 'junos'],
         ['ONIE prompt', 'Info: Fetching http://10.0.0.1/onie-installer ...\nONIE:/ # ', 'onie'],
         ['IOS show version', 'Cisco IOS Software, C2960X Software (C2960X-UNIVERSALK9-M), Version 15.2(7)E8\nrouter1#', 'ios'],

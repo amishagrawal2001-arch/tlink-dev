@@ -1,4 +1,4 @@
-// A prompt line: `root@la-q5130-05:~#`, `[vrf:none] root@host:~#`, `admin@r1>`,
+// A prompt line: `root@qfx-01:~#`, `[vrf:none] root@host:~#`, `admin@r1>`,
 // or a bare CLI prompt `router1#` / `sw1>`. Must end with the prompt character,
 // so "Last login: …", "Warning: …" and "Password:" never match.
 const USER_HOST_PROMPT = /[\w.-]+@([a-z0-9][\w.-]*?)(?::\S*)?\s?[>#$%]$/i

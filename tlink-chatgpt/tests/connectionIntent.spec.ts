@@ -358,7 +358,7 @@ describe('local intent routing — explicit commands still work', () => {
 
     it.each([
         ['open ssh connection', 'ssh'],
-        ['open ssh la-q5230-03', 'ssh'],
+        ['open ssh qfx-02', 'ssh'],
         ['open ssh connect for device in group mini_rack', 'ssh'],
         ['open ssh connection for device in group/profile FA_UNIT', 'ssh'],
         ['open a telnet session to sw1', 'telnet'],

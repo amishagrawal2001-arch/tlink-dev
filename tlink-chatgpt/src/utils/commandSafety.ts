@@ -637,7 +637,7 @@ function checkLine (line: string, allowedPrefixes: string[]): CommandSafetyVerdi
 }
 
 // A device/shell prompt the model copied in front of a command:
-// `root@la-q5130-05> `, `router1# `, `user@host:~$ `, `[root@onie ~]# `, or a
+// `root@qfx-01> `, `router1# `, `user@host:~$ `, `[root@onie ~]# `, or a
 // bare `$ ` / `# ` / `> `. Requires whitespace after the prompt character,
 // so `dmesg>/tmp/x` stays a redirect.
 const COPIED_PROMPT = /^(?:\[[^\]\r\n]+\]|[\w.@:~/-]+)?[>#$%]\s+/

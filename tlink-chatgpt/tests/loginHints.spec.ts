@@ -21,8 +21,8 @@ const COMMAND = '/Users/me/mcp/junos-mcp-server/.venv/bin/python /Users/me/mcp/j
 
 describe('findMcpLoginFailures', () => {
     it('a single call junos-mcp-server could not log in for', () => {
-        const output = 'Connection error to san-q5240-05: ConnectAuthError(san-q5240-05)'
-        expect(findMcpLoginFailures(output, false, { router_name: 'san-q5240-05' })).toEqual([{ device: 'san-q5240-05' }])
+        const output = 'Connection error to qfx-03: ConnectAuthError(qfx-03)'
+        expect(findMcpLoginFailures(output, false, { router_name: 'qfx-03' })).toEqual([{ device: 'qfx-03' }])
     })
 
     it('names the router from the call, not the address in the error', () => {
@@ -135,7 +135,7 @@ describe('junosTypedLines', () => {
 
 describe('readJunosDeviceLogin', () => {
     const devices = {
-        'san-q5240-05': { ip: 'san-q5240-05', port: 830, username: 'root', auth: { type: 'ssh_key', private_key_path: '/Users/me/.ssh/id_ed25519' } },
+        'qfx-03': { ip: 'qfx-03', port: 830, username: 'root', auth: { type: 'ssh_key', private_key_path: '/Users/me/.ssh/id_ed25519' } },
         'core-1': { ip: '10.0.0.1', port: 830, username: 'admin', auth: { type: 'ssh_key', private_key_path: '~/.ssh/lab' } },
         'old-1': { ip: '10.0.0.2', port: 22, username: 'ops', auth: { type: 'password', password: 'x' } },
     }
@@ -151,8 +151,8 @@ describe('readJunosDeviceLogin', () => {
     }
 
     it('by name: user, key and the commands', () => {
-        const login = readJunosDeviceLogin(COMMAND, 'san-q5240-05', { readFile: read, home: HOME })
-        expect(login).toEqual(expect.objectContaining({ name: 'san-q5240-05', host: 'san-q5240-05', user: 'root', auth: 'ssh_key', keyPath: '/Users/me/.ssh/id_ed25519' }))
+        const login = readJunosDeviceLogin(COMMAND, 'qfx-03', { readFile: read, home: HOME })
+        expect(login).toEqual(expect.objectContaining({ name: 'qfx-03', host: 'qfx-03', user: 'root', auth: 'ssh_key', keyPath: '/Users/me/.ssh/id_ed25519' }))
         expect(login?.commands?.[1]).toContain('set system root-authentication ssh-ed25519')
     })
 
@@ -172,8 +172,8 @@ describe('readJunosDeviceLogin', () => {
 describe('buildMcpLoginHint', () => {
     const login = {
         devicesFile: '/Users/me/mcp/junos-config/devices.json',
-        name: 'san-q5240-05',
-        host: 'san-q5240-05',
+        name: 'qfx-03',
+        host: 'qfx-03',
         user: 'root',
         auth: 'ssh_key' as const,
         keyPath: '/Users/me/.ssh/id_ed25519',
@@ -181,8 +181,8 @@ describe('buildMcpLoginHint', () => {
     }
 
     it('Juniper with a key: says whose login, with which key, and carries the commands', () => {
-        const { hint, modelNote } = buildMcpLoginHint({ server: 'juniper', failure: { device: 'san-q5240-05' }, junos: true, login, home: HOME })
-        expect(hint).toEqual(expect.objectContaining({ kind: 'mcp-login', server: 'juniper', device: 'san-q5240-05', host: 'san-q5240-05', commands: login.commands }))
+        const { hint, modelNote } = buildMcpLoginHint({ server: 'juniper', failure: { device: 'qfx-03' }, junos: true, login, home: HOME })
+        expect(hint).toEqual(expect.objectContaining({ kind: 'mcp-login', server: 'juniper', device: 'qfx-03', host: 'qfx-03', commands: login.commands }))
         expect(hint.text).toContain('refused the "juniper" MCP server\'s login')
         expect(hint.text).toContain('not through your terminal')
         expect(hint.text).toContain('root with the SSH key ~/.ssh/id_ed25519')

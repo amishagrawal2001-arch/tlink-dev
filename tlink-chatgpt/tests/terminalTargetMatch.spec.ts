@@ -6,7 +6,7 @@ describe('matchTerminalTarget', () => {
     const targets = [
         tab('t1', 'core-r10', '10.0.0.10'),
         tab('t2', 'core-r1', '10.0.0.1'),
-        tab('t3', 'la-q5230-03 (ssh)', 'la-q5230-03.lab'),
+        tab('t3', 'qfx-02 (ssh)', 'qfx-02.lab'),
         tab('t4', 'Local shell'),
     ]
 
@@ -20,7 +20,7 @@ describe('matchTerminalTarget', () => {
     })
 
     it('matches a whole word inside a decorated title', () => {
-        expect(matchTerminalTarget('la-q5230-03', targets)).toEqual({ kind: 'match', id: 't3' })
+        expect(matchTerminalTarget('qfx-02', targets)).toEqual({ kind: 'match', id: 't3' })
     })
 
     it('matches an exact host', () => {

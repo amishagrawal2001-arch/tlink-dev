@@ -47,7 +47,7 @@ const reply = (content: string) => ({ id: content, role: 'assistant', label: 'As
 
 describe('deviceConversationKey', () => {
     it('keys by SSH host, case-insensitively', () => {
-        expect(deviceConversationKey({ host: 'LA-Q5130-05', profileId: 'ssh:abc', title: 'la' })).toEqual({ key: 'host:la-q5130-05', label: 'LA-Q5130-05' })
+        expect(deviceConversationKey({ host: 'QFX-01', profileId: 'ssh:abc', title: 'la' })).toEqual({ key: 'host:qfx-01', label: 'QFX-01' })
     })
 
     it('falls back to the profile for tabs without a host', () => {
