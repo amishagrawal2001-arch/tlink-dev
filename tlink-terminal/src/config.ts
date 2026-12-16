@@ -120,9 +120,6 @@ export class TerminalConfigProvider extends ConfigProvider {
                 search: [
                     '⌘-F',
                 ],
-                'split-right': [
-                    '⌘-D',
-                ],
                 'pane-focus-all': [
                     '⌘-Shift-I',
                 ],
@@ -176,9 +173,6 @@ export class TerminalConfigProvider extends ConfigProvider {
                 search: [
                     'Ctrl-Shift-F',
                 ],
-                'split-right': [
-                    'Ctrl-Shift-D',
-                ],
                 'pane-focus-all': [
                     'Ctrl-Shift-I',
                 ],
@@ -229,9 +223,6 @@ export class TerminalConfigProvider extends ConfigProvider {
                 'delete-next-word': ['Ctrl-Delete'],
                 search: [
                     'Ctrl-Shift-F',
-                ],
-                'split-right': [
-                    'Ctrl-Shift-D',
                 ],
                 'pane-focus-all': [
                     'Ctrl-Shift-I',

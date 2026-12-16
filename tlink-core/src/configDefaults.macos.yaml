@@ -58,9 +58,9 @@ hotkeys:
   tab-19: []
   tab-20: []
   split-right:
-    - '⌘-Shift-D'
-  split-bottom:
     - '⌘-D'
+  split-bottom:
+    - '⌘-Shift-D'
   split-left: []
   split-top: []
   pane-nav-right:
