@@ -48,6 +48,7 @@ import { findProgramVersion, forgetLoginPath, resolveLoginPath } from '../mcp/tr
 import { systemCaBundle } from '../mcp/caBundle'
 import { McpServerConfig, McpTool, RemovedMcpServer } from '../mcp/types'
 import { ConversationMeta, ConversationSnapshot, ConversationStore, deferredSwitchAction, deviceConversationKey, GENERAL_DEVICE_KEY, mergeConversationMessages, messageIds } from '../utils/conversationStore'
+import { claimConfigChanges, ConfigChangeOwner, ConfigChangeStatus, mergeConfigChanges, restoredConfigChange, StoredConfigChange } from '../utils/configChangeStore'
 import { BatchCommandResult, BatchCommandStatus, batchHasOutput, batchRejectedByShell, buildBatchAnalysisPrompt, cleanCapturedOutput, commandFinished, CommandWaitOptions, describeRunTarget, noResponse, shellRejectedCommand } from '../utils/runAll'
 import { stripTerminalControls, TerminalTextCleaner } from '../utils/terminalText'
 import { RemovedItem, removeItems, restoreItems } from '../utils/removeUndo'
@@ -337,11 +338,15 @@ interface AgentRunProgress {
  * approved there, then committed with commit confirmed and kept or rolled
  * back. See utils/junosConfig.ts for the steps.
  */
-type ConfigChangeStatus = 'checking' | 'awaiting-approval' | 'committing' | 'pending-confirm' | 'confirming' | 'rolling-back' | 'confirmed' | 'rolled-back' | 'expired' | 'cancelled' | 'failed' | 'no-change' | 'unprotected'
-
 interface ConfigChange {
     id: string
-    tab: BaseTerminalTabComponent<any>
+    /**
+     * The terminal its steps run in. A card restored after AI Chat restarted
+     * has none until Keep change or Roll back now finds the device's terminal.
+     */
+    tab?: BaseTerminalTabComponent<any>
+    /** The device (deviceConversationKey), to find its terminal again. */
+    deviceKey: string
     terminal: string
     /** Junos (commit confirmed), EOS (a session with commit timer) or IOS (revert timer). */
     platform: ConfigPlatform
@@ -374,6 +379,48 @@ interface ConfigChange {
     note?: string
     approve?: (approved: boolean) => void
     timer?: ReturnType<typeof setInterval>
+}
+
+/** A change with a terminal to type into. */
+type AttachedConfigChange = ConfigChange & { tab: BaseTerminalTabComponent<any> }
+
+/** What is saved of a change: no terminal, no running configuration. */
+function storedConfigChangeOf (change: ConfigChange): StoredConfigChange {
+    return {
+        id: change.id,
+        deviceKey: change.deviceKey,
+        terminal: change.terminal,
+        platform: change.platform,
+        mode: change.mode,
+        lines: change.lines,
+        summary: change.summary,
+        diff: change.diff,
+        diffLines: change.diffLines,
+        ...change.stats !== undefined ? { stats: change.stats } : {},
+        checkMessages: change.checkMessages,
+        status: change.status,
+        minutes: change.minutes,
+        createdAt: change.createdAt,
+        ...change.deadline !== undefined ? { deadline: change.deadline } : {},
+        ...change.session !== undefined ? { session: change.session } : {},
+        ...change.note !== undefined ? { note: change.note } : {},
+        ...change.collapsed !== undefined ? { collapsed: change.collapsed } : {},
+    }
+}
+
+/** Whether a process still runs (another window's renderer). */
+function processRunning (pid: number): boolean {
+    try {
+        process.kill(pid, 0)
+        return true
+    } catch (err) {
+        return (err as { code?: string } | null)?.code === 'EPERM'
+    }
+}
+
+/** A time of day, as the cards show deadlines. */
+function configClock (time: number): string {
+    return new Date(time).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
 }
 
 /** After the commit step: waiting for confirmation, or finished with this result for the agent. */
@@ -1319,6 +1366,9 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
     networkForm: NetworkAssistantSettings = { ...NETWORK_ASSISTANT_DEFAULTS, autoAppendRunbookOutput: false }
     /** Configuration changes the agent proposed in this tab, as cards above the input. */
     configChanges: ConfigChange[] = []
+    // Every change id this window has shown, so the saved file drops the cards it removes.
+    private knownConfigChangeIds = new Set<string>()
+    private configChangesSaveQueued = false
     readonly commitConfirmMaxMinutes = COMMIT_CONFIRM_MAX_MINUTES
     agentForm: AgentSettings = { ...AGENT_DEFAULTS }
     agentIntentOptions: { id: AgentIntent, label: string }[] = [
@@ -1736,6 +1786,7 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
 
     ngOnInit (): void {
         this.setupTerminalTracking()
+        this.restoreConfigChanges()
         this.loadMcpServers()
         this.subscribeUntilDestroyed(this.mcp.status$, status => {
             this.mcpStatus = status
@@ -2156,6 +2207,7 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
         this.suggestedCommands = []
         // Finished configuration cards go with the conversation; one waiting or counting down stays.
         this.configChanges = this.configChanges.filter(change => CONFIG_OPEN_STATUSES.includes(change.status))
+        this.scheduleConfigChangesSave()
         this.scheduleChatHistoryPersist()
         this.scrollToBottom()
     }
@@ -5943,7 +5995,7 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
 
     /** The change on `tab` that is still being made or waits for confirmation. */
     private openConfigChange (tab: BaseTerminalTabComponent<any>): ConfigChange | undefined {
-        return this.configChanges.find(change => change.tab === tab && CONFIG_OPEN_STATUSES.includes(change.status))
+        return this.configChanges.find(change => this.configChangeOnTab(change, tab) && CONFIG_OPEN_STATUSES.includes(change.status))
     }
 
     /** propose_config_change: preview, the user's approval, then a commit the device undoes by itself unless confirmed. */
@@ -6000,9 +6052,10 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
         if ('error' in at) {
             return { ok: false, message: at.error }
         }
-        const change: ConfigChange = {
+        const change: AttachedConfigChange = {
             id: generateId().replace(/[^a-z0-9]/gi, '').slice(0, 12),
             tab: target.tab,
+            deviceKey: this.deviceKeyOf(target.tab),
             terminal: target.title,
             platform,
             mode: at.mode,
@@ -6017,6 +6070,7 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
         }
         this.configChanges = [...this.configChanges.filter(item => CONFIG_OPEN_STATUSES.includes(item.status) || this.configChanges.indexOf(item) >= this.configChanges.length - 3), change]
         this.addActivity('info', `Configuration change on ${change.terminal}: checking`, change.lines.join('\n'))
+        this.scheduleConfigChangesSave()
         try {
             return await this.proposeConfigChange(change)
         } catch (thrown) {
@@ -6081,7 +6135,7 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
         return { mode: 'cli' }
     }
 
-    private async proposeConfigChange (change: ConfigChange): Promise<AgentToolExecutionResult> {
+    private async proposeConfigChange (change: AttachedConfigChange): Promise<AgentToolExecutionResult> {
         const where = change.terminal
         const preview = change.platform === 'eos'
             ? await this.previewEosChange(change)
@@ -6091,12 +6145,12 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
         }
         // IOS has no diff before the change; the card shows the lines.
         if (!change.diff && change.platform !== 'ios') {
-            change.status = 'no-change'
+            this.setConfigStatus(change, 'no-change')
             change.note = `${where} already has this configuration.`
             return { ok: true, message: `No change needed: ${where} already has this configuration. Nothing was committed.` }
         }
         if (!preview.checkOk) {
-            change.status = 'failed'
+            this.setConfigStatus(change, 'failed')
             change.note = 'commit check failed, so nothing was committed.'
             return {
                 ok: false,
@@ -6104,23 +6158,23 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
                 data: { diff: change.diff, errors: change.checkMessages, hint: 'Fix the lines (often a statement that has to be deleted first) and call propose_config_change again.' },
             }
         }
-        change.status = 'awaiting-approval'
+        this.setConfigStatus(change, 'awaiting-approval')
         this.configPanelFolded = false
         this.notifications.notice(`Review the configuration change for ${where} in AI Chat.`)
         if (!await this.awaitConfigApproval(change)) {
             await this.releaseHeldSession(change)
-            change.status = 'cancelled'
+            this.setConfigStatus(change, 'cancelled')
             change.note = `You cancelled it; nothing was ${change.platform === 'ios' ? 'changed' : 'committed'}.`
             return { ok: false, message: `The user declined the change on ${where}; nothing was ${change.platform === 'ios' ? 'changed' : 'committed'}. Ask what they want changed instead.`, data: { mode: 'declined' } }
         }
-        change.status = 'committing'
+        this.setConfigStatus(change, 'committing')
         const outcome = change.platform === 'eos'
             ? await this.commitEosChange(change)
             : change.platform === 'ios' ? await this.commitIosChange(change) : await this.commitJunosChange(change)
         if (outcome.kind === 'done') {
             return outcome.result
         }
-        change.status = 'pending-confirm'
+        this.setConfigStatus(change, 'pending-confirm')
         this.configPanelFolded = false
         this.startConfigCountdown(change)
         await this.removeStagedConfig(change)
@@ -6145,7 +6199,7 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
      * Junos: commit confirmed in the session the preview opened. It held the
      * lock, so the device commits exactly the diff the user approved.
      */
-    private async commitJunosChange (change: ConfigChange): Promise<ConfigCommitOutcome> {
+    private async commitJunosChange (change: AttachedConfigChange): Promise<ConfigCommitOutcome> {
         const where = change.terminal
         if (await this.junosPromptAt(change) !== 'config') {
             await this.releaseHeldSession(change)
@@ -6167,7 +6221,7 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
     }
 
     /** One command of a change on IOS or EOS, typed into its terminal. */
-    private configCommand (change: ConfigChange, command: string, maxChars?: number): Promise<{ output: string, status: AgentRunStatus }> {
+    private configCommand (change: AttachedConfigChange, command: string, maxChars?: number): Promise<{ output: string, status: AgentRunStatus }> {
         return this.captureCommandOutput(change.tab, command, { wait: CONFIG_STEP_WAIT, cancelled: () => this.tabClosed, maxChars })
     }
 
@@ -6176,7 +6230,7 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
      * type `cleanup(index)` and stop; when no prompt comes back, just stop.
      */
     private async runCliCommands (
-        change: ConfigChange,
+        change: AttachedConfigChange,
         commands: string[],
         cleanup: (index: number) => string[] = () => [],
     ): Promise<{ ok: true, outputs: string[], warnings: string[] } | { ok: false, error: string, rejected: boolean }> {
@@ -6209,7 +6263,7 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
      * EOS: type the lines in a configuration session and read its diff. The
      * session stays open for the approval; nothing is committed.
      */
-    private async previewEosChange (change: ConfigChange): Promise<{ ok: true, checkOk: boolean } | { ok: false, error: string }> {
+    private async previewEosChange (change: AttachedConfigChange): Promise<{ ok: true, checkOk: boolean } | { ok: false, error: string }> {
         await this.configCommand(change, 'terminal length 0')
         const session = eosSessionName(change.id)
         const staged = await this.runCliCommands(change, eosStageCommands(session, change.lines), this.eosCleanup(session))
@@ -6231,7 +6285,7 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
      * still the approved one (a session commit replaces the running
      * configuration, so a change made meanwhile would be lost).
      */
-    private async commitEosChange (change: ConfigChange): Promise<ConfigCommitOutcome> {
+    private async commitEosChange (change: AttachedConfigChange): Promise<ConfigCommitOutcome> {
         const where = change.terminal
         const fail = async (error: string): Promise<ConfigCommitOutcome> => {
             await this.releaseHeldSession(change)
@@ -6258,7 +6312,7 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
     }
 
     /** IOS: check the archive (the revert timer needs it) and keep the running configuration for the diff. Nothing is changed. */
-    private async previewIosChange (change: ConfigChange): Promise<{ ok: true, checkOk: boolean } | { ok: false, error: string }> {
+    private async previewIosChange (change: AttachedConfigChange): Promise<{ ok: true, checkOk: boolean } | { ok: false, error: string }> {
         const where = change.terminal
         await this.configCommand(change, 'terminal length 0')
         const archive = await this.configCommand(change, IOS_ARCHIVE_COMMAND)
@@ -6278,7 +6332,7 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
     }
 
     /** IOS: the running configuration as lines, and its `Last configuration change` line. */
-    private async readRunningConfig (change: ConfigChange): Promise<{ ok: true, lines: string[], lastChange: string } | { ok: false, error: string }> {
+    private async readRunningConfig (change: AttachedConfigChange): Promise<{ ok: true, lines: string[], lastChange: string } | { ok: false, error: string }> {
         const run = await this.configCommand(change, RUNNING_CONFIG_COMMAND, RUNNING_CONFIG_MAX_CHARS)
         if (run.status !== 'done') {
             return { ok: false, error: `${change.terminal}: ${configRunProblem(run.status, run.output)} (show running-config).` }
@@ -6297,7 +6351,7 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
      * IOS: configure terminal revert timer, the lines, end. A rejected line
      * reverts at once; afterwards the diff of the running configuration.
      */
-    private async commitIosChange (change: ConfigChange): Promise<ConfigCommitOutcome> {
+    private async commitIosChange (change: AttachedConfigChange): Promise<ConfigCommitOutcome> {
         const where = change.terminal
         const fail = (error: string): ConfigCommitOutcome => ({ kind: 'done', result: this.failConfigChange(change, error) })
         const head = await this.configCommand(change, IOS_LAST_CHANGE_COMMAND)
@@ -6321,7 +6375,7 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
                 return fail(`${applied.error} The change was undone at once (configure revert now), so the configuration is as it was.`)
             }
             // The timer still runs: the switch reverts by itself at the deadline.
-            change.status = 'pending-confirm'
+            this.setConfigStatus(change, 'pending-confirm')
             change.note = `${applied.error} It wasn't undone yet; roll it back now, or the switch reverts it by itself.`
             this.startConfigCountdown(change)
             return { kind: 'done', result: { ok: false, message: `${applied.error} Undoing it didn't work, so the switch reverts it by itself when the timer runs out; call rollback_config_change to try again now.` } }
@@ -6329,7 +6383,7 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
         await this.configCommand(change, 'end')
         const timer = await this.configCommand(change, IOS_TIMER_STATUS_COMMAND)
         if (timer.status === 'done' && !iosTimerPending(timer.output)) {
-            change.status = 'unprotected'
+            this.setConfigStatus(change, 'unprotected')
             change.note = 'Applied, but IOS reports no revert timer, so it won\'t undo the change by itself. It is in the running configuration only (not saved).'
             this.addActivity('info', `Configuration applied on ${where} without a revert timer`, change.lines.join('\n'))
             return { kind: 'done', result: { ok: false, message: `Applied on ${where}, but IOS reports no revert timer pending, so it won't undo the change by itself. It is in the running configuration and not saved. Check it with read-only commands and tell the user; to undo it they can restore the archived configuration (configure replace with the newest file in show archive).` } }
@@ -6339,7 +6393,7 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
             this.setConfigDiff(change, configDiff(change.before, after.lines))
             if (!change.diff) {
                 const confirm = await this.runCliCommands(change, ['configure confirm'])
-                change.status = 'no-change'
+                this.setConfigStatus(change, 'no-change')
                 change.note = `${where} already had this configuration.`
                 return { kind: 'done', result: { ok: true, message: `No change needed: ${where} already had this configuration, so nothing changed${confirm.ok ? '' : ' (the revert timer runs out by itself)'}.` } }
             }
@@ -6350,7 +6404,7 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
     }
 
     private failConfigChange (change: ConfigChange, error: string): AgentToolExecutionResult {
-        change.status = 'failed'
+        this.setConfigStatus(change, 'failed')
         change.note = error
         this.addActivity('info', `Configuration change on ${change.terminal} not committed`, error)
         return { ok: false, message: error, ...change.diff ? { data: { diff: change.diff } } : {} }
@@ -6361,7 +6415,7 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
      * commit check. With a diff that passes, the session stays open for the
      * approval; nothing is committed.
      */
-    private async previewConfigChange (change: ConfigChange): Promise<{ ok: true, checkOk: boolean } | { ok: false, error: string }> {
+    private async previewConfigChange (change: AttachedConfigChange): Promise<{ ok: true, checkOk: boolean } | { ok: false, error: string }> {
         if (change.mode === 'shell') {
             change.path = stagePath(change.id)
             for (const command of stageCommands(change.path, change.lines)) {
@@ -6403,7 +6457,7 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
      * everything else is typed at the Junos CLI a command at a time, stopping
      * (and leaving configuration mode without committing) at the first error.
      */
-    private async runConfigStep (change: ConfigChange, step: ConfigStep): Promise<{ ok: true, output: string, outputs: string[], commands: string[] } | { ok: false, error: string }> {
+    private async runConfigStep (change: AttachedConfigChange, step: ConfigStep): Promise<{ ok: true, output: string, outputs: string[], commands: string[] } | { ok: false, error: string }> {
         const comment = commitComment(change.summary, step === 'confirm' ? 'confirmed' : step === 'rollback' ? 'rolled back' : '')
         const commands = configStepCommands(step, change.mode === 'shell' ? { path: change.path, minutes: change.minutes, comment } : { lines: change.lines, minutes: change.minutes, comment })
         const wait = { wait: CONFIG_STEP_WAIT, cancelled: () => this.tabClosed }
@@ -6448,7 +6502,7 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
     }
 
     /** Throw the session's edits away and return to operational mode, when the terminal is in configuration mode. */
-    private async leaveConfigMode (change: ConfigChange): Promise<void> {
+    private async leaveConfigMode (change: AttachedConfigChange): Promise<void> {
         if (await this.junosPromptAt(change) !== 'config') {
             return
         }
@@ -6463,7 +6517,7 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
      * Goes by the prompt on screen, so `exit` never logs the user out. When AI
      * Chat is closing, the keys are sent without waiting for the device.
      */
-    private async leaveJunosSession (change: ConfigChange): Promise<void> {
+    private async leaveJunosSession (change: AttachedConfigChange): Promise<void> {
         if (!change.tab.session?.open) {
             return
         }
@@ -6480,7 +6534,7 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
     }
 
     /** Where a Junos terminal is now, from its prompt. */
-    private async junosPromptAt (change: ConfigChange): Promise<'shell' | 'cli' | 'config' | 'unknown'> {
+    private async junosPromptAt (change: AttachedConfigChange): Promise<'shell' | 'cli' | 'config' | 'unknown'> {
         const line = await this.promptOnScreen(change.tab)
         return junosPromptKind(line, isShellPrompt(line))
     }
@@ -6511,7 +6565,7 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
      * Close the session a preview left open for the approval, throwing the
      * lines away (Junos rollback 0 and exit; EOS abort).
      */
-    private async releaseHeldSession (change: ConfigChange): Promise<void> {
+    private async releaseHeldSession (change: AttachedConfigChange): Promise<void> {
         if (!change.held) {
             return
         }
@@ -6552,7 +6606,7 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
         return currentPromptLine(text)
     }
 
-    private async removeStagedConfig (change: ConfigChange): Promise<void> {
+    private async removeStagedConfig (change: AttachedConfigChange): Promise<void> {
         const staged = change.path
         if (!staged || change.mode !== 'shell' || this.tabClosed || !change.tab.session?.open) {
             return
@@ -6593,7 +6647,7 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
             }
             this.stopConfigCountdown(change)
             if (change.status === 'pending-confirm') {
-                change.status = 'expired'
+                this.setConfigStatus(change, 'expired')
                 change.note = `Not confirmed within ${change.minutes} minute${change.minutes === 1 ? '' : 's'}, so ${change.terminal} rolled it back by itself.`
                 this.addActivity('info', `Configuration change on ${change.terminal} rolled back by the device`, change.note)
             }
@@ -6613,7 +6667,7 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
     private pendingConfigChange (args: Record<string, any>): { change?: ConfigChange, error?: string } {
         const { target, error } = this.configTarget(args)
         const pending = this.configChanges.filter(change => change.status === 'pending-confirm')
-        const change = target ? pending.find(item => item.tab === target.tab) : undefined
+        const change = target ? pending.find(item => this.configChangeOnTab(item, target.tab)) : undefined
         if (change) {
             return { change }
         }
@@ -6621,7 +6675,7 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
         if (!(typeof args.target === 'string' && args.target.trim()) && pending.length === 1) {
             return { change: pending[0] }
         }
-        const expired = target && this.configChanges.find(item => item.tab === target.tab && item.status === 'expired')
+        const expired = target && this.configChanges.find(item => this.configChangeOnTab(item, target.tab) && item.status === 'expired')
         if (expired) {
             return { error: `The change on ${expired.terminal} wasn't confirmed in time, so the device already rolled it back. Propose it again if it's still wanted.` }
         }
@@ -6669,15 +6723,19 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
         if (Date.now() >= (change.deadline ?? 0)) {
             return { ok: false, message: `Too late: the ${change.minutes} minute${change.minutes === 1 ? ' is' : 's are'} up, so ${change.terminal} rolled the change back by itself.` }
         }
-        change.status = 'confirming'
-        const result = await this.runConfirmStep(change)
+        const attached = await this.attachConfigTab(change, 'click Keep change')
+        if ('error' in attached) {
+            return { ok: false, message: `${attached.error} It rolls back by itself at ${configClock(change.deadline ?? Date.now())} unless kept.` }
+        }
+        this.setConfigStatus(change, 'confirming')
+        const result = await this.runConfirmStep(attached.change)
         if (!result.ok) {
-            change.status = 'pending-confirm'
+            this.setConfigStatus(change, 'pending-confirm')
             change.note = `Confirming failed: ${result.messages}`
             return { ok: false, message: `Confirming failed on ${change.terminal}: ${result.messages}. It still rolls back by itself at the deadline unless confirmed.` }
         }
         this.stopConfigCountdown(change)
-        change.status = 'confirmed'
+        this.setConfigStatus(change, 'confirmed')
         const saved = change.platform === 'junos'
             ? ''
             : result.saveProblem ? ` Saving it with write memory failed (${result.saveProblem}), so it's in the running configuration only.` : ' Saved with write memory.'
@@ -6687,7 +6745,7 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
     }
 
     /** Keep a pending change: Junos commit; an EOS session commit or IOS configure confirm, then write memory. */
-    private async runConfirmStep (change: ConfigChange): Promise<{ ok: true, saveProblem?: string } | { ok: false, messages: string }> {
+    private async runConfirmStep (change: AttachedConfigChange): Promise<{ ok: true, saveProblem?: string } | { ok: false, messages: string }> {
         if (change.platform === 'junos') {
             const run = await this.runConfigStep(change, 'confirm')
             const result = run.ok ? commitResult(run.output) : { ok: false as const, messages: run.error }
@@ -6702,7 +6760,7 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
     }
 
     /** Undo a pending change: Junos rollback 1 and commit; EOS session abort; IOS configure revert now. */
-    private async runRollbackStep (change: ConfigChange): Promise<{ ok: true } | { ok: false, messages: string }> {
+    private async runRollbackStep (change: AttachedConfigChange): Promise<{ ok: true } | { ok: false, messages: string }> {
         if (change.platform === 'junos') {
             const run = await this.runConfigStep(change, 'rollback')
             const result = run.ok ? commitResult(run.output) : { ok: false as const, messages: run.error }
@@ -6716,15 +6774,19 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
         if (change.status !== 'pending-confirm') {
             return { ok: false, message: `The change on ${change.terminal} isn't waiting for confirmation (${CONFIG_STATUS_LABELS[change.status].toLowerCase()}).` }
         }
-        change.status = 'rolling-back'
-        const result = await this.runRollbackStep(change)
+        const attached = await this.attachConfigTab(change, 'click Roll back now')
+        if ('error' in attached) {
+            return { ok: false, message: `${attached.error} If nothing confirms it, it rolls back by itself at ${configClock(change.deadline ?? Date.now())}.` }
+        }
+        this.setConfigStatus(change, 'rolling-back')
+        const result = await this.runRollbackStep(attached.change)
         if (!result.ok) {
-            change.status = 'pending-confirm'
+            this.setConfigStatus(change, 'pending-confirm')
             change.note = `Rolling back failed: ${result.messages}`
             return { ok: false, message: `Rolling back failed on ${change.terminal}: ${result.messages}. The device still rolls it back by itself at the deadline.` }
         }
         this.stopConfigCountdown(change)
-        change.status = 'rolled-back'
+        this.setConfigStatus(change, 'rolled-back')
         change.note = reason ? `Rolled back: ${reason}.` : 'Rolled back.'
         this.addActivity('command', `Configuration change on ${change.terminal} rolled back`, reason)
         return { ok: true, message: `Rolled back on ${change.terminal}: the configuration is as it was before the change.` }
@@ -6742,6 +6804,7 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
 
     toggleConfigCard (change: ConfigChange): void {
         change.collapsed = !this.configCardCollapsed(change)
+        this.scheduleConfigChangesSave()
     }
 
     get finishedConfigChangeCount (): number {
@@ -6750,6 +6813,7 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
 
     clearFinishedConfigChanges (): void {
         this.configChanges = this.configChanges.filter(change => !this.configChangeFinished(change))
+        this.scheduleConfigChangesSave()
     }
 
     /** The panel bar's count by status: "1 waiting for your approval · 2 not committed". */
@@ -6790,6 +6854,131 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
 
     dismissConfigChange (change: ConfigChange): void {
         this.configChanges = this.configChanges.filter(item => item !== change)
+        this.scheduleConfigChangesSave()
+    }
+
+    /** The device a terminal is connected to, as deviceConversationKey names it. */
+    private deviceKeyOf (tab: BaseTerminalTabComponent<any>): string {
+        const profile = tab.profile as PartialProfile<Profile> | undefined
+        return deviceConversationKey({ host: profile?.options?.host, profileId: profile?.id, title: tab.title }).key
+    }
+
+    /**
+     * Whether `change` is on `tab`: its own terminal while that is open, else
+     * a terminal to the same device (a card restored after AI Chat restarted,
+     * or the device connected again in a new tab).
+     */
+    private configChangeOnTab (change: ConfigChange, tab: BaseTerminalTabComponent<any>): boolean {
+        if (change.tab && this.getAllTabs().includes(change.tab)) {
+            return change.tab === tab
+        }
+        return change.deviceKey === GENERAL_DEVICE_KEY ? (tab.title || 'Terminal') === change.terminal : this.deviceKeyOf(tab) === change.deviceKey
+    }
+
+    /**
+     * A terminal for the confirm or rollback step: the change's own, else an
+     * open one to the same device, where the prompt decides again how the
+     * step is typed. Otherwise what the user has to do first, then `action`.
+     */
+    private async attachConfigTab (change: ConfigChange, action: string): Promise<{ change: AttachedConfigChange } | { error: string }> {
+        const terminals = this.getAllTabs()
+            .filter((tab): tab is BaseTerminalTabComponent<any> => tab instanceof BaseTerminalTabComponent && this.configChangeOnTab(change, tab))
+        const tab = terminals.find(item => item.session?.open) ?? terminals[0]
+        if (!tab) {
+            return { error: `No terminal to ${change.terminal} is open. Connect to it, then ${action} again.` }
+        }
+        if (!tab.session?.open) {
+            return { error: `${change.terminal} is disconnected. Reconnect it, then ${action} again.` }
+        }
+        if (tab !== change.tab) {
+            if (!await this.ensureTerminalOutput(tab)) {
+                return { error: heldOutputMessage(change.terminal) }
+            }
+            const promptLine = this.terminalPromptLine(tab).trim() || await this.probePromptLine(tab)
+            const at = this.configModeAt(change.terminal, promptLine, change.platform)
+            if ('error' in at) {
+                return at
+            }
+            change.tab = tab
+            change.mode = at.mode
+        }
+        return { change: change as AttachedConfigChange }
+    }
+
+    /** This window, as the saved cards name it. */
+    private get configChangeOwner (): ConfigChangeOwner {
+        return { pid: process.pid, app: process.ppid }
+    }
+
+    /**
+     * The cards saved before AI Chat last closed, as they stand now: a change
+     * still within its time counts down again, with Keep change and Roll back
+     * now (see restoredConfigChange). Cards another open window shows stay there.
+     */
+    private restoreConfigChanges (): void {
+        const store = this.getConversationStore()
+        if (!store) {
+            return
+        }
+        let saved: unknown[]
+        try {
+            saved = store.readConfigChanges()
+        } catch (err) {
+            console.error('[chat-tab] reading configuration changes failed', err)
+            return
+        }
+        const now = Date.now()
+        const restored: ConfigChange[] = claimConfigChanges(saved, this.configChangeOwner, processRunning)
+            .filter(item => !this.configChanges.some(change => change.id === item.id))
+            .map(item => restoredConfigChange(item, now))
+        if (!restored.length) {
+            return
+        }
+        this.configChanges = [...restored, ...this.configChanges]
+        for (const change of restored) {
+            if (change.status === 'pending-confirm') {
+                this.startConfigCountdown(change)
+                this.configPanelFolded = false
+            }
+        }
+        this.saveConfigChanges()
+    }
+
+    private saveConfigChanges (): void {
+        const store = this.getConversationStore()
+        if (!store) {
+            return
+        }
+        const ours = this.configChanges.map(storedConfigChangeOf)
+        for (const change of this.configChanges) {
+            this.knownConfigChangeIds.add(change.id)
+        }
+        try {
+            store.updateConfigChanges(saved => mergeConfigChanges(saved, ours, {
+                known: this.knownConfigChangeIds,
+                me: this.configChangeOwner,
+                isOpen: status => CONFIG_OPEN_STATUSES.includes(status),
+            }))
+        } catch (err) {
+            console.error('[chat-tab] saving configuration changes failed', err)
+        }
+    }
+
+    /** Save the cards once the current step is done changing them (a status, then its note). */
+    private scheduleConfigChangesSave (): void {
+        if (this.configChangesSaveQueued) {
+            return
+        }
+        this.configChangesSaveQueued = true
+        void Promise.resolve().then(() => {
+            this.configChangesSaveQueued = false
+            this.saveConfigChanges()
+        })
+    }
+
+    private setConfigStatus (change: ConfigChange, status: ConfigChangeStatus): void {
+        change.status = status
+        this.scheduleConfigChangesSave()
     }
 
     /**

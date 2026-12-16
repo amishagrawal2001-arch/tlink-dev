@@ -168,12 +168,38 @@ export class ConversationStore {
     private readonly indexPath: string
     private readonly lockPath: string
     private readonly lockWaitMs: number
+    private readonly configChangesPath: string
 
     constructor (private readonly rootDir: string, private readonly fs: SyncFs = nodeFs as unknown as SyncFs, options: { lockWaitMs?: number } = {}) {
         this.conversationsDir = nodePath.join(rootDir, 'conversations')
         this.indexPath = nodePath.join(rootDir, 'index.json')
         this.lockPath = nodePath.join(rootDir, 'index.lock')
         this.lockWaitMs = options.lockWaitMs ?? DEFAULT_LOCK_WAIT_MS
+        this.configChangesPath = nodePath.join(rootDir, 'config-changes.json')
+    }
+
+    /** The saved configuration-change cards, as written (parse them with configChangeStore). */
+    readConfigChanges (): unknown[] {
+        return this.locked(() => this.readJsonArray(this.configChangesPath))
+    }
+
+    /** Rewrite the saved configuration-change cards from what the file holds now, under the lock. */
+    updateConfigChanges (update: (saved: unknown[]) => unknown[]): void {
+        this.locked(() => {
+            this.writeAtomic(this.configChangesPath, JSON.stringify(update(this.readJsonArray(this.configChangesPath)), null, 1))
+        })
+    }
+
+    private readJsonArray (file: string): unknown[] {
+        if (!this.fs.existsSync(file)) {
+            return []
+        }
+        try {
+            const parsed: unknown = JSON.parse(this.fs.readFileSync(file, 'utf8'))
+            return Array.isArray(parsed) ? parsed : []
+        } catch {
+            return []
+        }
     }
 
     list (): ConversationMeta[] {

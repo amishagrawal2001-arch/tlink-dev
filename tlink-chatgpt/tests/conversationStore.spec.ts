@@ -294,3 +294,24 @@ describe('mergeConversationMessages', () => {
         expect(mergeConversationMessages([], [{ content: 'mine' }], [{ content: 'theirs' }])).toEqual([{ content: 'theirs' }, { content: 'mine' }])
     })
 })
+
+describe('ConversationStore config changes', () => {
+    it('saves the cards owner-only next to the conversations and reads them back', () => {
+        const fs = memoryFs()
+        const store = new ConversationStore('/cfg/ai-chat', fs)
+        expect(store.readConfigChanges()).toEqual([])
+        store.updateConfigChanges(saved => [...saved, { id: 'a1' }])
+        store.updateConfigChanges(saved => [...saved, { id: 'b2' }])
+        expect(store.readConfigChanges()).toEqual([{ id: 'a1' }, { id: 'b2' }])
+        expect(fs.modes.get('/cfg/ai-chat/config-changes.json')).toBe(0o600)
+        expect(fs.dirs.has('/cfg/ai-chat/index.lock')).toBe(false)
+    })
+
+    it('reads a damaged file as no cards', () => {
+        const fs = memoryFs()
+        fs.files.set('/cfg/ai-chat/config-changes.json', '{not json')
+        expect(new ConversationStore('/cfg/ai-chat', fs).readConfigChanges()).toEqual([])
+        fs.files.set('/cfg/ai-chat/config-changes.json', '{"id":"a1"}')
+        expect(new ConversationStore('/cfg/ai-chat', fs).readConfigChanges()).toEqual([])
+    })
+})
