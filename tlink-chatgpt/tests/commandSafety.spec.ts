@@ -1,4 +1,4 @@
-import { blockedCommandHint, canAutoRunCommand, checkCommandSafety, cleanModelCommand, intersectAllowlists, matchesAllowedPrefix, quotedAlternation, splitCodeSpanCommands, withoutFilterOptions } from '../src/utils/commandSafety'
+import { blockedCommandHint, canAutoRunCommand, checkCommandSafety, cleanModelCommand, intersectAllowlists, matchesAllowedPrefix, quotedAlternation, splitCodeSpanCommands, withoutDisplaySetAfterCompare, withoutFilterOptions } from '../src/utils/commandSafety'
 
 // Mirrors the component's default allowlists (chatTab.component.ts SAFE_COMMAND_PREFIXES).
 const JUNOS = ['show', 'monitor', 'request support information', 'ping', 'traceroute']
@@ -771,5 +771,64 @@ describe('withoutFilterOptions', () => {
         expect(withoutFilterOptions('ls -la /var/log | match x')).toBeNull()
         expect(withoutFilterOptions('show version')).toBeNull()
         expect(withoutFilterOptions('show version || match -i x')).toBeNull()
+    })
+})
+
+describe('checkCommandSafety — `| include A|B` at a device CLI', () => {
+    const atDevice = { deviceCli: true }
+
+    it.each([
+        'show ip interface brief | include Up|IP',
+        'show interfaces status | include connected|notconnect',
+        'show ip route | i ^O|^B',
+        'show running-config | section Et1/1|Et1/2',
+        'show interfaces description | exclude admin|down | include Et',
+        'show ip bgp summary | include Estab|Active|Idle',
+    ])('one filter there: %p', (command) => {
+        expect(checkCommandSafety(command, IOS, atDevice)).toMatchObject({ safe: true, risk: 'low' })
+    })
+
+    it('still splits it everywhere else, where a shell would run the second word', () => {
+        const verdict = checkCommandSafety('show ip interface brief | include Up|IP', IOS)
+        expect(verdict.safe).toBe(false)
+        expect(verdict.reason).toMatch(/Unrecognised pipe filter `IP`/)
+    })
+
+    it('keeps a spaced pipe, a known filter and a writing target as their own stages', () => {
+        expect(checkCommandSafety('show ip interface brief | include Up | IP', IOS, atDevice).safe).toBe(false)
+        expect(checkCommandSafety('show ip interface brief | include Up|tee', IOS, atDevice).risk).toBe('high')
+        expect(checkCommandSafety('show ip interface brief | include Up|count', IOS, atDevice)).toMatchObject({ safe: true })
+        expect(checkCommandSafety('show ip interface brief | include Up|IP | save x', IOS, atDevice).risk).toBe('high')
+        expect(checkCommandSafety('show ip interface brief | include Up||IP', IOS, atDevice).safe).toBe(false)
+        expect(checkCommandSafety('show version; reload | include Up|IP', IOS, atDevice).risk).toBe('high')
+    })
+
+    it('leaves Junos `match` to the quoting hint', () => {
+        const verdict = checkCommandSafety('show system alarms | match Critical|Warning', JUNOS, atDevice)
+        expect(verdict.safe).toBe(false)
+        expect(blockedCommandHint(verdict, JUNOS, 'show system alarms | match Critical|Warning')).toContain('show system alarms | match "Critical|Warning"')
+    })
+})
+
+describe('checkCommandSafety — `| compare` then `| display set`', () => {
+    const command = 'show configuration | compare rollback 1 | display set | match "bgp|autonomous"'
+
+    it('stops it before the device rejects it, with the form that works', () => {
+        const verdict = checkCommandSafety(command, EVO)
+        expect(verdict).toMatchObject({ safe: false, risk: 'medium' })
+        expect(verdict.reason).toMatch(/display set.*after.*compare/)
+        expect(blockedCommandHint(verdict, EVO, command)).toContain('Run: show configuration | compare rollback 1 | match "bgp|autonomous"')
+    })
+
+    it('leaves `| display set` alone without `| compare` before it', () => {
+        expect(checkCommandSafety('show configuration | display set | match bgp', EVO)).toMatchObject({ safe: true })
+        expect(checkCommandSafety('show configuration | compare rollback 1', EVO)).toMatchObject({ safe: true })
+        expect(checkCommandSafety('show configuration | compare rollback 1 | display xml', EVO)).toMatchObject({ safe: true })
+    })
+
+    it('withoutDisplaySetAfterCompare drops only that stage', () => {
+        expect(withoutDisplaySetAfterCompare('show configuration | compare rollback 2 | display set')).toBe('show configuration | compare rollback 2')
+        expect(withoutDisplaySetAfterCompare('show configuration | display set | compare rollback 2')).toBeNull()
+        expect(withoutDisplaySetAfterCompare('show version')).toBeNull()
     })
 })

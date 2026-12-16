@@ -12,6 +12,7 @@ const CLI_SEVERAL = 'Runs several CLI commands (;)'
 const NOT_ALLOWED = 'Not in allowed command prefixes'
 const FILTER_NO_OPTIONS = 'output filters take no options'
 const UNKNOWN_FILTER = 'Unrecognised pipe filter'
+const COMPARE_DISPLAY_SET = 'Junos doesn\'t accept `| display set` after `| compare`'
 
 const CONFIG_START = /^(configure|conf|config|edit|set|delete|deactivate|activate|commit|rollback|save|load|clear|write|copy|restart|start\s+shell|file\s+(delete|copy|rename))\b/
 
@@ -516,13 +517,72 @@ function checkFileReads (stages: string[][]): CommandSafetyVerdict | null {
 const TIME_LIMITED = /^timeout\s+(\d{1,4})([sm]?)\s+(\S.*)$/i
 const MAX_TIME_LIMIT_S = 300
 
-function checkLine (line: string, allowedPrefixes: string[]): CommandSafetyVerdict {
+// IOS, IOS XE, EOS and NX-OS filters whose pattern is a regular expression,
+// with their abbreviations: `| include Up|IP` lists alternatives there.
+const REGEX_FILTERS = new Set(['include', 'exclude', 'begin', 'section', 'i', 'in', 'inc', 'incl', 'e', 'exc', 'excl', 'b', 'be', 'beg', 's', 'sec'])
+const ALTERNATIVE = /^[\w.:/^$*-]+$/
+
+/**
+ * At a device CLI, for checking only: `show x | include Up|IP` →
+ * `show x | include "Up|IP"`. A `|` with no space on either side, inside a
+ * regex filter's one-word pattern, is part of the pattern there; a shell
+ * would run `IP`, so this is never used for a shell. A word that names a
+ * filter or a writing target stays its own stage.
+ */
+function joinFilterAlternation (line: string): string {
+    const pipes: number[] = []
+    let quote = ''
+    for (let i = 0; i < line.length; i++) {
+        const ch = line[i]
+        if (quote) {
+            quote = ch === quote ? '' : quote
+        } else if (ch === '"' || ch === '\'') {
+            quote = ch
+        } else if (ch === '|') {
+            if (line[i + 1] === '|' || line[i - 1] === '|') {
+                return line
+            }
+            pipes.push(i)
+        }
+    }
+    if (quote || pipes.length < 2) {
+        return line
+    }
+    const bounds = [-1, ...pipes, line.length]
+    const stages = bounds.slice(0, -1).map((start, i) => line.slice(start + 1, bounds[i + 1]))
+    const glued = (pipe: number): boolean => /\S/.test(line[pipe - 1] ?? '') && /\S/.test(line[pipe + 1] ?? '')
+    const out: string[] = [stages[0]]
+    for (let i = 1; i < stages.length; i++) {
+        const words = stages[i].trim().split(/\s+/)
+        const [lead] = /^\s*/.exec(stages[i])!
+        if (words.length !== 2 || !REGEX_FILTERS.has(words[0].toLowerCase()) || !ALTERNATIVE.test(words[1])) {
+            out.push(stages[i])
+            continue
+        }
+        const alternatives = [words[1]]
+        let next = i + 1
+        while (next < stages.length && glued(pipes[next - 1]) && ALTERNATIVE.test(stages[next].trimEnd()) &&
+            !SAFE_PIPE_FILTERS.has(stages[next].trimEnd().toLowerCase()) && !WRITING_PIPE_TARGETS.has(stages[next].trimEnd().toLowerCase())) {
+            alternatives.push(stages[next].trimEnd())
+            next++
+        }
+        const trailing = next > i + 1 ? stages[next - 1].slice(stages[next - 1].trimEnd().length) : stages[i].slice(stages[i].trimEnd().length)
+        out.push(`${lead}${words[0]} ${alternatives.length > 1 ? `"${alternatives.join('|')}"` : words[1]}${trailing}`)
+        i = next - 1
+    }
+    return out.join('|')
+}
+
+function checkLine (line: string, allowedPrefixes: string[], options: CommandSafetyOptions = {}): CommandSafetyVerdict {
     const limited = TIME_LIMITED.exec(line)
     if (limited) {
         const seconds = Number(limited[1]) * (limited[2].toLowerCase() === 'm' ? 60 : 1)
         return seconds >= 1 && seconds <= MAX_TIME_LIMIT_S
-            ? checkLine(limited[3], allowedPrefixes)
+            ? checkLine(limited[3], allowedPrefixes, options)
             : medium(`A time limit must be 1 to ${MAX_TIME_LIMIT_S} seconds`)
+    }
+    if (options.deviceCli) {
+        line = joinFilterAlternation(line)
     }
     // `cli -c '<junos command>'` from a Junos/evo shell: the wrapper passes
     // the quoted text through unchanged, so judge that text as a command.
@@ -576,6 +636,7 @@ function checkLine (line: string, allowedPrefixes: string[]): CommandSafetyVerdi
     }
     const stageWords = scan.stages.map(shellWords)
     let filterVerdict: CommandSafetyVerdict | null = null
+    let compared = false
     for (const [index, filter] of filters.entries()) {
         const words = stageWords[index + 1]
         if (!words.length) {
@@ -585,7 +646,12 @@ function checkLine (line: string, allowedPrefixes: string[]): CommandSafetyVerdi
         if (WRITING_PIPE_TARGETS.has(verb)) {
             return high(`Pipes output into \`${verb}\`, which can write files, send data off-box, or run programs`)
         }
-        const verdict = SAFE_PIPE_FILTERS.has(verb) ? checkFilterArguments(words) : medium(`Unrecognised pipe filter \`${filter.split(/\s+/)[0]}\``)
+        compared ||= verb === 'compare'
+        // A syntax error on the device, not a risk; caught here so the model gets the form that works.
+        const displaySet = compared && verb === 'display' && words[1]?.toLowerCase() === 'set'
+        const verdict = displaySet
+            ? medium(COMPARE_DISPLAY_SET)
+            : SAFE_PIPE_FILTERS.has(verb) ? checkFilterArguments(words) : medium(`Unrecognised pipe filter \`${filter.split(/\s+/)[0]}\``)
         if (verdict?.risk === 'high') {
             return verdict
         }
@@ -714,6 +780,15 @@ export function canAutoRunCommand (settings: AutoRunSettings): boolean {
         && settings.risk === 'low'
 }
 
+export interface CommandSafetyOptions {
+    /**
+     * The terminal sits at a network device's own CLI prompt (IOS, EOS,
+     * NX-OS, Junos), not a shell: a pipe stage there can only be an output
+     * filter, never a program. Only for a check made just before typing.
+     */
+    deviceCli?: boolean
+}
+
 /**
  * Classify a command before it is sent to a device terminal.
  *
@@ -721,7 +796,7 @@ export function canAutoRunCommand (settings: AutoRunSettings): boolean {
  * and is then reported as 'medium' so it is never auto-run and always
  * confirmed.
  */
-export function checkCommandSafety (command: string, allowedPrefixes: string[]): CommandSafetyVerdict {
+export function checkCommandSafety (command: string, allowedPrefixes: string[], options: CommandSafetyOptions = {}): CommandSafetyVerdict {
     const hidden = checkHiddenCharacters(command)
     if (hidden) {
         return hidden
@@ -731,11 +806,11 @@ export function checkCommandSafety (command: string, allowedPrefixes: string[]):
         return medium('Empty command')
     }
     if (lines.length === 1) {
-        return checkLine(lines[0], allowedPrefixes)
+        return checkLine(lines[0], allowedPrefixes, options)
     }
     let worst: { verdict: CommandSafetyVerdict, line: number } | null = null
     for (let i = 0; i < lines.length; i++) {
-        const verdict = checkLine(lines[i], allowedPrefixes)
+        const verdict = checkLine(lines[i], allowedPrefixes, options)
         if (!verdict.safe && (!worst || RISK_ORDER[verdict.risk] > RISK_ORDER[worst.verdict.risk])) {
             worst = { verdict, line: i + 1 }
         }
@@ -823,6 +898,20 @@ export function quotedAlternation (command: string): string | null {
     return null
 }
 
+/** `show configuration | compare rollback 1 | display set` → the same without `| display set`; null if it has none. */
+export function withoutDisplaySetAfterCompare (command: string): string | null {
+    const stages = splitStages(command.trim())
+    if (!stages) {
+        return null
+    }
+    const compareAt = stages.findIndex((stage, index) => index && /^compare\b/i.test(stage))
+    if (compareAt < 0) {
+        return null
+    }
+    const kept = stages.filter((stage, index) => index <= compareAt || !/^display\s+set$/i.test(stage))
+    return kept.length < stages.length ? kept.join(' | ') : null
+}
+
 /**
  * The command with the options removed from output filters that take none
  * (`| match -i x` → `| match x`), inside `cli -c '…'` too; null if there is
@@ -855,6 +944,12 @@ export function blockedCommandHint (verdict: CommandSafetyVerdict, allowedPrefix
         return fixed && checkCommandSafety(fixed, allowedPrefixes).safe
             ? `Output filters take no options here (Junos \`match\` already ignores case). Run it without them: ${fixed}`
             : 'Output filters take no options here (Junos `match` already ignores case). Send the command without them.'
+    }
+    if (verdict.reason === COMPARE_DISPLAY_SET) {
+        const fixed = withoutDisplaySetAfterCompare(command)
+        return fixed && checkCommandSafety(fixed, allowedPrefixes).safe
+            ? `\`| compare\` shows the differences as + and - lines in the configuration's own format; \`| display set\` can't follow it. Run: ${fixed}`
+            : '`| compare` shows the differences as + and - lines in the configuration\'s own format; `| display set` can\'t follow it. Send the command without `| display set`.'
     }
     // `| match Critical|Warning`: the second word reads as another filter.
     if (verdict.reason?.startsWith(UNKNOWN_FILTER)) {

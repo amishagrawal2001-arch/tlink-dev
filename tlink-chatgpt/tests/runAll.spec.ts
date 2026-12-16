@@ -22,6 +22,16 @@ describe('commandFinished', () => {
         expect(commandFinished({ output: 'partial line', msSinceLastData: 2500, msSinceStart: 4000 }, WAIT)).toBe(true)
     })
 
+    // zsh: its line-start mark, spaces, then `\r` and the prompt on the same line (seen 2026-12-16).
+    it('finds a zsh prompt after the carriage returns', () => {
+        const command = 'echo ok'
+        for (const prompt of ['my-mac% ', 'user@host ~ % ']) {
+            const output = `${command}\r\r\nok\r\n%${' '.repeat(80)}\r \r\r${prompt}`
+            expect(commandFinished({ output, command, promptBefore: true, msSinceLastData: 450, msSinceStart: 600 }, WAIT)).toBe(true)
+            expect(cleanCapturedOutput(output, command)).toBe('ok')
+        }
+    })
+
     it('gives up at the max wait', () => {
         expect(commandFinished({ output: '', msSinceLastData: 30_000, msSinceStart: 30_000 }, WAIT)).toBe(true)
     })

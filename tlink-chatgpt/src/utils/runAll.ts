@@ -39,8 +39,10 @@ export interface CommandWaitOptions {
     maxMs: number
 }
 
+// A lone carriage return starts the line over, as on screen: zsh writes its
+// line-start mark, spaces and `\r` before the prompt, all on one line.
 function lastNonEmptyLine (text: string): string {
-    const lines = text.split(/\r?\n/)
+    const lines = text.split(/\r\n|\r|\n/)
     for (let i = lines.length - 1; i >= 0; i--) {
         if (lines[i].trim()) {
             return lines[i]
@@ -83,17 +85,18 @@ export function commandFinished (state: CommandCaptureState, options: CommandWai
 
 /** Drop the echoed command line and the trailing prompt from captured output. */
 export function cleanCapturedOutput (output: string, command: string): string {
-    const lines = output.replace(/\r/g, '').split('\n')
+    // Carriage returns stay until the prompt is found, so zsh's `%<spaces>\r…\ruser@host ~ %` reads as its prompt.
+    const lines = output.replace(/\r\n/g, '\n').split('\n')
     while (lines.length && !lines[0].trim()) {
         lines.shift()
     }
     if (lines.length && lines[0].includes(command.trim())) {
         lines.shift()
     }
-    while (lines.length && (!lines[lines.length - 1].trim() || isPromptLine(lines[lines.length - 1]))) {
+    while (lines.length && (!lines[lines.length - 1].trim() || isPromptLine(lastNonEmptyLine(lines[lines.length - 1])))) {
         lines.pop()
     }
-    return lines.join('\n').trim()
+    return lines.join('\n').replace(/\r/g, '').trim()
 }
 
 export interface BatchCommandResult {

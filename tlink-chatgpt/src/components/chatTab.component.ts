@@ -35,7 +35,7 @@ import { agentOffCommandReply, isTypedCommand } from '../utils/typedCommand'
 import { appendCapped } from '../utils/outputCapture'
 import { heldOutputMessage, startTerminalScreen, terminalOutputHeld } from '../utils/heldOutput'
 import { costOf, formatUsd, rateFor } from '../utils/pricing'
-import { BAD_DEVICE_LABEL, detectDeviceInfo, detectDeviceOs, DeviceOs, isBareCliPrompt, isPromptLine, terminalDeviceOs } from '../utils/deviceDetect'
+import { BAD_DEVICE_LABEL, detectDeviceInfo, detectDeviceOs, DeviceOs, isBareCliPrompt, isDeviceCliPrompt, isPromptLine, terminalDeviceOs } from '../utils/deviceDetect'
 import { stepPromptHistory } from '../utils/promptHistory'
 import { buildTerminalAskPrompt, extractLastCommand, readTerminalTail, TerminalAskKind } from '../utils/terminalAsk'
 import { McpServerStatus, McpService } from '../mcp/mcp.service'
@@ -1433,6 +1433,9 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
     /** Terminals the user said may be typed into while full-screen (tmux, screen). */
     private readonly fullScreenTypingAllowed = new WeakSet<BaseTerminalTabComponent<any>>()
     /** Held terminals are shown one at a time (a run on several targets starts them together). */
+    // The reply this turn is writing. Notes posted meanwhile ("Already
+    // connected", "Opening…") go above it, so the answer stays last.
+    private replyInProgressId: string | null = null
     private heldTerminalQueue: Promise<unknown> = Promise.resolve()
     // Commands the chat sent that were still running when it stopped waiting:
     // until that terminal is back at a prompt, a new command would be typed
@@ -6856,10 +6859,13 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
             }
         }
         // Each terminal is checked against the Device type setting's
-        // allowlist, narrowed to what its detected device type also allows.
+        // allowlist, narrowed to what its detected device type also allows,
+        // and against where it is now: at a device's own prompt `| include A|B`
+        // is one filter, in a shell `B` would run.
         const checked = targets.map(target => {
             const variant = this.variantForTerminal(target.tab)
-            return { target, variant, safety: checkCommandSafetyForPrefixes(command, this.allowlistForTerminal(variant)) }
+            const deviceCli = isDeviceCliPrompt(this.terminalPromptLine(target.tab))
+            return { target, variant, safety: checkCommandSafetyForPrefixes(command, this.allowlistForTerminal(variant), { deviceCli }) }
         })
         const blocked = checked.filter(item => !item.safety.safe)
         if (blocked.length) {
@@ -7790,7 +7796,8 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
             ...(options?.trust ? { trust: options.trust } : {}),
             ...(options?.noRetry ? { noRetry: true } : {}),
         }
-        this.messages = [...this.messages, entry]
+        const replyAt = role !== 'user' && this.replyInProgressId ? this.messages.findIndex(message => message.id === this.replyInProgressId) : -1
+        this.messages = replyAt < 0 ? [...this.messages, entry] : [...this.messages.slice(0, replyAt), entry, ...this.messages.slice(replyAt)]
         if (role === 'assistant' && (options?.parseCommands ?? true) && content.trim().length) {
             this.mergeSuggestedCommands(this.parseSuggestedCommands(content))
         }
@@ -9302,6 +9309,7 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
             persist: false,
             trust: assistantTrust,
         })
+        this.replyInProgressId = assistantMessageId
         this.scrollToBottom()
 
         try {
@@ -9366,6 +9374,7 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
             // to detect "user agreed but never ran a command".
             this.terminalOutputReceivedAtLastReply = this.terminalOutputReceived
         } finally {
+            this.replyInProgressId = null
             this.sending = false
             this.activeRequestController = undefined
             this.activeRequestAbortReason = null
