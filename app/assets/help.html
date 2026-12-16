@@ -623,6 +623,7 @@ mark.current { background: #facc15; color: #1a1a2e; }
 <li>You click <b>Approve and commit</b> or <b>Cancel</b>. Approving commits what the card shows, so that the device undoes it by itself unless it is confirmed within <b>Undo unless confirmed within (minutes)</b> (5 by default, 1 to 60); cancelling throws the loaded lines away.</li>
 <li>The agent checks the result with read-only commands, then keeps the change or rolls it back. The card counts down and has <b>Keep change</b> and <b>Roll back now</b> for you too. If nobody confirms it, the device rolls it back when the time is up, so a change that cuts off your access undoes itself.</li>
 </ol>
+<p>The cards stay when AI Chat or the app is closed and opened again. A change that is still counting down comes back with the time left and its buttons; they work once a terminal to that device is open again (if none is, the card says to connect first). If the time ran out meanwhile, the card says the device rolled the change back. A change still waiting for your approval wasn't committed: closing the app ends its session on the device (an EOS session stays listed until it's aborted; the card gives the command).</p>
 <table>
 <tr><th>Device</th><th>Before your approval</th><th>Applied with</th><th>Kept with</th><th>Undone with</th></tr>
 <tr><td>Junos</td><td><code>configure exclusive</code>, the lines, <code>show | compare</code>, <code>commit check</code></td><td><code>commit confirmed</code></td><td><code>commit</code></td><td><code>rollback 1</code>, <code>commit</code></td></tr>
