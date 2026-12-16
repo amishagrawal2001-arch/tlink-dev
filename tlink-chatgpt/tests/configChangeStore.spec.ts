@@ -1,4 +1,4 @@
-import { claimConfigChanges, ConfigChangeStatus, mergeConfigChanges, parseStoredConfigChange, restoredConfigChange, StoredConfigChange } from '../src/utils/configChangeStore'
+import { claimConfigChanges, ConfigChangeStatus, mergeConfigChanges, parseStoredConfigChange, restoredConfigChange, settledConfigChangeAnswer, StoredConfigChange } from '../src/utils/configChangeStore'
 
 const OPEN: ConfigChangeStatus[] = ['checking', 'awaiting-approval', 'committing', 'pending-confirm', 'confirming', 'rolling-back']
 const isOpen = (status: ConfigChangeStatus) => OPEN.includes(status)
@@ -36,6 +36,14 @@ describe('parseStoredConfigChange', () => {
         }
     })
 
+    it('reads when and by whom a change was settled, and drops a made-up who', () => {
+        const kept = change({ status: 'confirmed', settledAt: NOW, settledBy: 'user' })
+        expect(parseStoredConfigChange(JSON.parse(JSON.stringify(kept)))).toEqual(kept)
+        const odd = parseStoredConfigChange({ ...kept, settledBy: 'someone', settledAt: 'noon' })
+        expect(odd?.settledBy).toBeUndefined()
+        expect(odd?.settledAt).toBeUndefined()
+    })
+
     // The session name is typed into the device: never taken from the file.
     it('makes the EOS session name from the id', () => {
         const parsed = parseStoredConfigChange({ ...change({ platform: 'eos' }), session: 'x; reload now' })
@@ -60,6 +68,7 @@ describe('restoredConfigChange', () => {
             expect(restored.note).toBe('Not confirmed within 5 minutes (AI Chat was closed), so sw1 rolled it back by itself.')
         }
         expect(restoredConfigChange(change({ deadline: NOW - 1, minutes: 1 }), NOW).note).toMatch(/within 1 minute \(/)
+        expect(restoredConfigChange(change({ deadline: NOW - 1 }), NOW)).toMatchObject({ settledAt: NOW - 1, settledBy: 'device' })
     })
 
     it('says nothing was committed for a change waiting for approval', () => {
@@ -130,5 +139,44 @@ describe('mergeConfigChanges', () => {
         expect(merged.map(item => item.id)).toContain('open')
         expect(merged.map(item => item.id)).not.toContain('f4')
         expect(merged.map(item => item.id)).toContain('f5')
+    })
+})
+
+describe('settledConfigChangeAnswer', () => {
+    const at = new Date(NOW).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+
+    // Seen on real switches: the user clicked Keep change while the agent was
+    // checking, and the agent's own Keep was told only "no unconfirmed change".
+    it('tells the agent a change the user kept is kept, and that Keep has nothing left to do', () => {
+        const kept = change({ status: 'confirmed', settledAt: NOW, settledBy: 'user' })
+        expect(settledConfigChangeAnswer(kept, 'keep')).toEqual({ ok: true, message: `Already kept: the change on sw1 was confirmed at ${at} (the user clicked Keep change). Nothing left to confirm.` })
+        expect(settledConfigChangeAnswer(kept, 'rollback')).toEqual({ ok: false, message: `The change on sw1 was already kept at ${at} (the user clicked Keep change), so the device won't roll it back. To undo it, propose the reverse change.` })
+    })
+
+    it('says who rolled a change back, and that rolling back again is done already', () => {
+        const back = change({ status: 'rolled-back', settledAt: NOW, settledBy: 'agent' })
+        expect(settledConfigChangeAnswer(back, 'rollback')).toEqual({ ok: true, message: `Already rolled back at ${at} (you rolled it back): the configuration on sw1 is as it was before the change.` })
+        expect(settledConfigChangeAnswer(back, 'keep')?.ok).toBe(false)
+        expect(settledConfigChangeAnswer(change({ status: 'rolled-back', settledBy: 'user' }), 'keep')?.message)
+            .toBe('The change on sw1 was already rolled back (the user clicked Roll back now), so there is nothing to keep. Propose it again if it\'s still wanted.')
+    })
+
+    it('counts the device\'s own rollback as done for rollback, not for keep', () => {
+        const expired = change({ status: 'expired', settledAt: NOW, settledBy: 'device' })
+        expect(settledConfigChangeAnswer(expired, 'keep')).toEqual({ ok: false, message: `The change on sw1 wasn't confirmed in time, so the device already rolled it back at ${at}. Propose it again if it's still wanted.` })
+        expect(settledConfigChangeAnswer(expired, 'rollback')).toEqual({ ok: true, message: `Already rolled back: the change on sw1 wasn't confirmed in time, so the device rolled it back by itself at ${at}.` })
+    })
+
+    it('says a change that was never committed has nothing to keep', () => {
+        expect(settledConfigChangeAnswer(change({ status: 'awaiting-approval' }), 'keep')).toEqual({ ok: false, message: 'The change on sw1 isn\'t committed yet: it\'s waiting for the user\'s approval.' })
+        expect(settledConfigChangeAnswer(change({ status: 'cancelled' }), 'rollback')?.ok).toBe(true)
+        expect(settledConfigChangeAnswer(change({ status: 'failed', note: 'commit check failed.' }), 'keep'))
+            .toEqual({ ok: false, message: 'The change on sw1 wasn\'t committed (commit check failed), so there is nothing to keep.' })
+    })
+
+    it('has no answer while the change waits or a step on it runs', () => {
+        for (const status of ['pending-confirm', 'confirming', 'rolling-back'] as ConfigChangeStatus[]) {
+            expect(settledConfigChangeAnswer(change({ status }), 'keep')).toBeNull()
+        }
     })
 })

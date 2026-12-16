@@ -128,3 +128,13 @@ export function renderChatMarkdown (markdown: string): string {
         return escapeHtml(markdown)
     }
 }
+
+/**
+ * The heading of a Markdown export: the local date and time, as everything
+ * else in the app shows it (toISOString gave UTC, hours off from the
+ * times in the replies).
+ */
+export function chatExportTitle (date: Date): string {
+    const two = (n: number): string => String(n).padStart(2, '0')
+    return `# AI Chat — ${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())} ${two(date.getHours())}:${two(date.getMinutes())}`
+}

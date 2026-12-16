@@ -9,6 +9,10 @@ export type ConfigChangeStatus = 'checking' | 'awaiting-approval' | 'committing'
 const STATUSES: ConfigChangeStatus[] = ['checking', 'awaiting-approval', 'committing', 'pending-confirm', 'confirming', 'rolling-back', 'confirmed', 'rolled-back', 'expired', 'cancelled', 'failed', 'no-change', 'unprotected']
 const PLATFORMS: ConfigPlatform[] = ['junos', 'eos', 'ios']
 
+/** Who kept or rolled back a change: the user's button, the agent's tool, or the device's own timer. */
+export type ConfigChangeSettledBy = 'user' | 'agent' | 'device'
+const SETTLED_BY: ConfigChangeSettledBy[] = ['user', 'agent', 'device']
+
 /** What is saved of a change (no terminal, no running configuration). */
 export interface StoredConfigChange {
     id: string
@@ -29,6 +33,9 @@ export interface StoredConfigChange {
     deadline?: number
     session?: string
     note?: string
+    /** When it was kept or rolled back, and by whom. */
+    settledAt?: number
+    settledBy?: ConfigChangeSettledBy
     collapsed?: boolean
     /** The window showing the card, so a second window doesn't show it too. */
     owner?: ConfigChangeOwner
@@ -86,6 +93,8 @@ export function parseStoredConfigChange (value: unknown): StoredConfigChange | n
         ...isNumber(item.deadline) ? { deadline: item.deadline } : {},
         ...platform === 'eos' ? { session: eosSessionName(id) } : {},
         ...isString(item.note) ? { note: item.note } : {},
+        ...isNumber(item.settledAt) ? { settledAt: item.settledAt } : {},
+        ...SETTLED_BY.includes(item.settledBy as ConfigChangeSettledBy) ? { settledBy: item.settledBy as ConfigChangeSettledBy } : {},
         ...typeof item.collapsed === 'boolean' ? { collapsed: item.collapsed } : {},
         ...isNumber((item.owner as ConfigChangeOwner | undefined)?.pid) && isNumber((item.owner as ConfigChangeOwner).app)
             ? { owner: { pid: (item.owner as ConfigChangeOwner).pid, app: (item.owner as ConfigChangeOwner).app } }
@@ -126,6 +135,8 @@ export function restoredConfigChange (stored: StoredConfigChange, now: number): 
                 restored.note = `${stored.terminal} still rolls it back by itself at ${clock(stored.deadline!)} unless you click Keep change.`
             } else {
                 restored.status = 'expired'
+                restored.settledAt = stored.deadline
+                restored.settledBy = 'device'
                 restored.note = `Not confirmed within ${stored.minutes} minute${stored.minutes === 1 ? '' : 's'} (AI Chat was closed), so ${stored.terminal} rolled it back by itself.`
             }
             break
@@ -176,4 +187,68 @@ export function mergeConfigChanges (saved: unknown, ours: StoredConfigChange[], 
     const all = [...others, ...ours.map(item => ({ ...item, owner: { ...me } }))]
     const finished = all.filter(item => !isOpen(item.status)).sort((a, b) => b.createdAt - a.createdAt).slice(0, MAX_FINISHED)
     return all.filter(item => isOpen(item.status) || finished.includes(item))
+}
+
+/** Who did it, as the agent is told. */
+function settledByWhom (change: Pick<StoredConfigChange, 'status' | 'settledBy'>): string {
+    const kept = change.status === 'confirmed'
+    switch (change.settledBy) {
+        case 'user':
+            return kept ? 'the user clicked Keep change' : 'the user clicked Roll back now'
+        case 'agent':
+            return kept ? 'you confirmed it' : 'you rolled it back'
+        default:
+            return ''
+    }
+}
+
+/**
+ * What confirm_config_change (`keep`) or rollback_config_change finds when
+ * the change no longer waits for either: it may be done already (the user
+ * clicked Keep change while the agent was checking), or it was never
+ * committed. Null while a step on it is still running, or while it waits.
+ * Without this the agent was told only "no unconfirmed change" and guessed
+ * what had happened from the device's commit history.
+ */
+export function settledConfigChangeAnswer (
+    change: Pick<StoredConfigChange, 'terminal' | 'status' | 'note' | 'settledAt' | 'settledBy'>,
+    action: 'keep' | 'rollback',
+): { ok: boolean, message: string } | null {
+    const { terminal } = change
+    const at = change.settledAt ? ` at ${clock(change.settledAt)}` : ''
+    const who = settledByWhom(change)
+    const byWhom = who ? ` (${who})` : ''
+    const keep = action === 'keep'
+    switch (change.status) {
+        case 'confirmed':
+            return keep
+                ? { ok: true, message: `Already kept: the change on ${terminal} was confirmed${at}${byWhom}. Nothing left to confirm.` }
+                : { ok: false, message: `The change on ${terminal} was already kept${at}${byWhom}, so the device won't roll it back. To undo it, propose the reverse change.` }
+        case 'rolled-back':
+            return keep
+                ? { ok: false, message: `The change on ${terminal} was already rolled back${at}${byWhom}, so there is nothing to keep. Propose it again if it's still wanted.` }
+                : { ok: true, message: `Already rolled back${at}${byWhom}: the configuration on ${terminal} is as it was before the change.` }
+        case 'expired':
+            return keep
+                ? { ok: false, message: `The change on ${terminal} wasn't confirmed in time, so the device already rolled it back${at}. Propose it again if it's still wanted.` }
+                : { ok: true, message: `Already rolled back: the change on ${terminal} wasn't confirmed in time, so the device rolled it back by itself${at}.` }
+        case 'cancelled':
+            return keep
+                ? { ok: false, message: `The change on ${terminal} was cancelled before it was committed, so there is nothing to keep.` }
+                : { ok: true, message: `Nothing to roll back: the change on ${terminal} was cancelled before it was committed.` }
+        case 'no-change':
+            return keep
+                ? { ok: false, message: `The change on ${terminal} changed nothing on the device, so there is nothing to keep.` }
+                : { ok: true, message: `Nothing to roll back: the change on ${terminal} changed nothing on the device.` }
+        case 'failed':
+            return { ok: false, message: `The change on ${terminal} wasn't committed${change.note ? ` (${change.note.replace(/\.$/, '')})` : ''}, so there is nothing to ${keep ? 'keep' : 'roll back'}.` }
+        case 'unprotected':
+            return { ok: false, message: `The change on ${terminal} was applied without an automatic rollback, so there is nothing to ${keep ? 'confirm' : 'roll back automatically'}.${keep ? '' : ' To undo it, propose the reverse change.'}` }
+        case 'checking':
+        case 'awaiting-approval':
+        case 'committing':
+            return { ok: false, message: `The change on ${terminal} isn't committed yet: it's ${change.status === 'committing' ? 'being committed' : 'waiting for the user\'s approval'}.` }
+        default:
+            return null
+    }
 }

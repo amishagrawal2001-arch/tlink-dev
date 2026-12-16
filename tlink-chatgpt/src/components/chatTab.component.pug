@@ -37,6 +37,8 @@
     span.header-warning(*ngIf='agentForm.enabled && !agentModeSupported',
         title='The current provider does not support the agent loop. Switch to OpenAI/Anthropic/Groq/Ollama.')
         | ⚠ Agent unsupported here
+    span.header-warning(*ngIf='agentForm.enabled && agentModeSupported && smallModelHint', [title]='smallModelHint')
+        | ⚠ Small model
 
     .actions
         //- Conversation for the current device (follows the terminal

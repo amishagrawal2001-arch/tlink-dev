@@ -21,7 +21,8 @@ import { existsSync, mkdirSync, promises as fs, readFileSync, statSync } from 'f
 import * as os from 'os'
 import * as path from 'path'
 import { AppService, BaseTabComponent, isEncryptedSecret, NotificationsService, openSecret, PartialProfile, PlatformService, Profile, ProfilesService, readableSecret, SplitTabComponent } from 'tlink-core'
-import { isSafeChatLinkHref, renderChatMarkdown } from '../utils/markdown.utils'
+import { chatExportTitle, isSafeChatLinkHref, renderChatMarkdown } from '../utils/markdown.utils'
+import { smallModelNote } from '../utils/modelSize'
 import { blockedCommandHint, canAutoRunCommand, checkCommandSafety as checkCommandSafetyForPrefixes, cleanModelCommand, CommandSafetyVerdict, intersectAllowlists, isConfigKeywordVerdict, matchesAllowedPrefix, RISK_ORDER, splitCodeSpanCommands } from '../utils/commandSafety'
 import { checkCliConfigLines, cliErrors, cliPromptKind, cliWarnings, ConfigPlatform, configDiff, configPlatformFor, EOS_DIFF_COMMAND, eosSessionName, eosStageCommands, eosTimer, extractUnifiedDiff, IOS_ARCHIVE_COMMAND, IOS_LAST_CHANGE_COMMAND, IOS_TIMER_STATUS_COMMAND, iosArchiveReady, iosLastChange, iosRevertCommand, iosTimerPending, indentCliLines, RUNNING_CONFIG_COMMAND, runningConfigLines, savedToStartup, selfUndoName } from '../utils/cliConfig'
 import { checkConfigLines, clampConfirmMinutes, cliCommand, COMMIT_CONFIRM_DEFAULT_MINUTES, COMMIT_CONFIRM_MAX_MINUTES, commitCheckResult, commitComment, commitConfirmedResult, commitResult, CONFIG_COMPARE_COMMAND, CONFIG_MAX_LINES, CONFIG_TOOL_NAMES, configStepCommands, ConfigStep, diffStats, extractCompare, junosPromptKind, loadErrors, loadSection, sessionError, stageCommands, stagePath } from '../utils/junosConfig'
@@ -48,7 +49,7 @@ import { findProgramVersion, forgetLoginPath, resolveLoginPath } from '../mcp/tr
 import { systemCaBundle } from '../mcp/caBundle'
 import { McpServerConfig, McpTool, RemovedMcpServer } from '../mcp/types'
 import { ConversationMeta, ConversationSnapshot, ConversationStore, deferredSwitchAction, deviceConversationKey, GENERAL_DEVICE_KEY, mergeConversationMessages, messageIds } from '../utils/conversationStore'
-import { claimConfigChanges, ConfigChangeOwner, ConfigChangeStatus, mergeConfigChanges, restoredConfigChange, StoredConfigChange } from '../utils/configChangeStore'
+import { claimConfigChanges, ConfigChangeOwner, ConfigChangeSettledBy, ConfigChangeStatus, mergeConfigChanges, restoredConfigChange, settledConfigChangeAnswer, StoredConfigChange } from '../utils/configChangeStore'
 import { BatchCommandResult, BatchCommandStatus, batchHasOutput, batchRejectedByShell, buildBatchAnalysisPrompt, cleanCapturedOutput, commandFinished, CommandWaitOptions, describeRunTarget, noResponse, shellRejectedCommand } from '../utils/runAll'
 import { stripTerminalControls, TerminalTextCleaner } from '../utils/terminalText'
 import { RemovedItem, removeItems, restoreItems } from '../utils/removeUndo'
@@ -377,6 +378,9 @@ interface ConfigChange {
     /** IOS: the running configuration before the change, for the diff. */
     before?: string[]
     note?: string
+    /** When it was kept or rolled back, and by whom (the user, the agent, the device's timer). */
+    settledAt?: number
+    settledBy?: ConfigChangeSettledBy
     approve?: (approved: boolean) => void
     timer?: ReturnType<typeof setInterval>
 }
@@ -404,6 +408,8 @@ function storedConfigChangeOf (change: ConfigChange): StoredConfigChange {
         ...change.deadline !== undefined ? { deadline: change.deadline } : {},
         ...change.session !== undefined ? { session: change.session } : {},
         ...change.note !== undefined ? { note: change.note } : {},
+        ...change.settledAt !== undefined ? { settledAt: change.settledAt } : {},
+        ...change.settledBy !== undefined ? { settledBy: change.settledBy } : {},
         ...change.collapsed !== undefined ? { collapsed: change.collapsed } : {},
     }
 }
@@ -642,6 +648,8 @@ const REPEAT_ANSWER_MIN_CHARS = 400
 const CONFIG_STEP_WAIT: CommandWaitOptions = { idleMs: 2500, promptSettleMs: 400, maxMs: 180_000 }
 // IOS: the whole running configuration is read before and after a change.
 const RUNNING_CONFIG_MAX_CHARS = 4_000_000
+// Longest the agent's Keep or Roll back waits for one already running (the user's click) to finish.
+const CONFIG_STEP_WAIT_MS = 120_000
 const CONFIG_OPEN_STATUSES: ConfigChangeStatus[] = ['checking', 'awaiting-approval', 'committing', 'pending-confirm', 'confirming', 'rolling-back']
 const CONFIG_STATUS_LABELS: Record<ConfigChangeStatus, string> = {
     checking: 'Checking…',
@@ -1362,6 +1370,8 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
     missingApiKey = false
     agentModeSupported = true
     agentModeActive = false
+    /** Set when the model's name says it's small: shown in the header while the agent is on. */
+    smallModelHint = ''
 
     networkForm: NetworkAssistantSettings = { ...NETWORK_ASSISTANT_DEFAULTS, autoAppendRunbookOutput: false }
     /** Configuration changes the agent proposed in this tab, as cards above the input. */
@@ -4105,6 +4115,7 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
         this.missingApiKey = settings.apiKeyRequired && !settings.apiKey
         this.agentModeSupported = this.supportsAgentProvider(settings.provider)
         this.agentModeActive = this.agentForm.enabled && this.agentModeSupported
+        this.smallModelHint = smallModelNote(settings.model)
 
         this.updateEnvStatus(providerDefinition)
 
@@ -4738,7 +4749,8 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
                 if (assistantText.trim().length >= REPEAT_ANSWER_MIN_CHARS) {
                     return latestAssistantText
                 }
-                const stuckMsg = `Agent stopped: model repeated the same tool call (${toolCalls[0]?.function?.name}). Rephrase or try a different approach.`
+                const small = smallModelNote(settings.model)
+                const stuckMsg = `Agent stopped: model repeated the same tool call (${toolCalls[0]?.function?.name}). ${small || 'Rephrase or try a different approach.'}`
                 return latestAssistantText.length ? `${latestAssistantText}\n\n_${stuckMsg}_` : stuckMsg
             }
             lastToolCallSignature = callSignature
@@ -6647,7 +6659,7 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
             }
             this.stopConfigCountdown(change)
             if (change.status === 'pending-confirm') {
-                this.setConfigStatus(change, 'expired')
+                this.setConfigStatus(change, 'expired', 'device')
                 change.note = `Not confirmed within ${change.minutes} minute${change.minutes === 1 ? '' : 's'}, so ${change.terminal} rolled it back by itself.`
                 this.addActivity('info', `Configuration change on ${change.terminal} rolled back by the device`, change.note)
             }
@@ -6663,27 +6675,61 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
         }
     }
 
-    /** A committed, unconfirmed change for confirm/rollback, or why there isn't one. */
-    private pendingConfigChange (args: Record<string, any>): { change?: ConfigChange, error?: string } {
+    /**
+     * A committed, unconfirmed change for confirm/rollback; else, for the
+     * newest change on that terminal, what the step finds (kept already,
+     * rolled back, never committed), or why there's nothing. A step that
+     * is still running on it (the user clicked Keep change while the agent
+     * was checking) is waited for first.
+     */
+    private async pendingConfigChange (args: Record<string, any>, action: 'keep' | 'rollback'): Promise<{ change?: ConfigChange, settled?: AgentToolExecutionResult, error?: string }> {
         const { target, error } = this.configTarget(args)
-        const pending = this.configChanges.filter(change => change.status === 'pending-confirm')
-        const change = target ? pending.find(item => this.configChangeOnTab(item, target.tab)) : undefined
+        const named = typeof args.target === 'string' && Boolean(args.target.trim())
+        const pick = (): ConfigChange | undefined => {
+            const pending = this.configChanges.filter(change => change.status === 'pending-confirm')
+            const onTarget = target ? pending.find(item => this.configChangeOnTab(item, target.tab)) : undefined
+            // One pending change and no target named: that one.
+            return onTarget ?? (!named && pending.length === 1 ? pending[0] : undefined)
+        }
+        const newest = (): ConfigChange | undefined => {
+            const candidates = target
+                ? this.configChanges.filter(item => this.configChangeOnTab(item, target.tab))
+                : named ? [] : this.configChanges
+            return [...candidates].sort((a, b) => b.createdAt - a.createdAt)[0]
+        }
+        const change = pick()
         if (change) {
             return { change }
         }
-        // One pending change and no target named: that one.
-        if (!(typeof args.target === 'string' && args.target.trim()) && pending.length === 1) {
-            return { change: pending[0] }
+        const latest = newest()
+        if (latest && (latest.status === 'confirming' || latest.status === 'rolling-back')) {
+            await this.configStepFinished(latest)
+            // The step failed and the change waits again: it's this one.
+            const again = pick()
+            if (again) {
+                return { change: again }
+            }
         }
-        const expired = target && this.configChanges.find(item => this.configChangeOnTab(item, target.tab) && item.status === 'expired')
-        if (expired) {
-            return { error: `The change on ${expired.terminal} wasn't confirmed in time, so the device already rolled it back. Propose it again if it's still wanted.` }
+        const settled = latest && settledConfigChangeAnswer(latest, action)
+        if (settled) {
+            return { settled: { ok: settled.ok, message: settled.message } }
         }
         return { error: error ?? `No committed, unconfirmed change on ${target?.title ?? 'that terminal'}.` }
     }
 
+    /** Wait while a Keep or Roll back step runs on `change` (at most two minutes). */
+    private async configStepFinished (change: ConfigChange): Promise<void> {
+        const until = Date.now() + CONFIG_STEP_WAIT_MS
+        while ((change.status === 'confirming' || change.status === 'rolling-back') && Date.now() < until) {
+            await new Promise(resolve => setTimeout(resolve, 250))
+        }
+    }
+
     private async agentToolConfirmConfig (args: Record<string, any>): Promise<AgentToolExecutionResult> {
-        const { change, error } = this.pendingConfigChange(args)
+        const { change, settled, error } = await this.pendingConfigChange(args, 'keep')
+        if (settled) {
+            return settled
+        }
         if (!change) {
             return { ok: false, message: error ?? 'No change to confirm.' }
         }
@@ -6691,12 +6737,15 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
     }
 
     private async agentToolRollbackConfig (args: Record<string, any>): Promise<AgentToolExecutionResult> {
-        const { change, error } = this.pendingConfigChange(args)
+        const { change, settled, error } = await this.pendingConfigChange(args, 'rollback')
+        if (settled) {
+            return settled
+        }
         if (!change) {
             return { ok: false, message: error ?? 'No change to roll back.' }
         }
         const reason = typeof args.reason === 'string' ? args.reason.trim().slice(0, 200) : ''
-        const result = await this.undoConfigChange(change, reason)
+        const result = await this.undoConfigChange(change, reason, 'agent')
         return { ok: result.ok, message: result.message }
     }
 
@@ -6710,7 +6759,7 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
 
     /** The card's Roll back now. */
     async rollbackConfigChangeNow (change: ConfigChange): Promise<void> {
-        const result = await this.undoConfigChange(change, 'you clicked Roll back now')
+        const result = await this.undoConfigChange(change, 'you clicked Roll back now', 'user')
         if (!result.ok) {
             this.notifications.error(result.message)
         }
@@ -6735,7 +6784,7 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
             return { ok: false, message: `Confirming failed on ${change.terminal}: ${result.messages}. It still rolls back by itself at the deadline unless confirmed.` }
         }
         this.stopConfigCountdown(change)
-        this.setConfigStatus(change, 'confirmed')
+        this.setConfigStatus(change, 'confirmed', by)
         const saved = change.platform === 'junos'
             ? ''
             : result.saveProblem ? ` Saving it with write memory failed (${result.saveProblem}), so it's in the running configuration only.` : ' Saved with write memory.'
@@ -6770,7 +6819,7 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
         return run.ok ? { ok: true } : { ok: false, messages: run.error }
     }
 
-    private async undoConfigChange (change: ConfigChange, reason: string): Promise<{ ok: boolean, message: string }> {
+    private async undoConfigChange (change: ConfigChange, reason: string, by: 'agent' | 'user'): Promise<{ ok: boolean, message: string }> {
         if (change.status !== 'pending-confirm') {
             return { ok: false, message: `The change on ${change.terminal} isn't waiting for confirmation (${CONFIG_STATUS_LABELS[change.status].toLowerCase()}).` }
         }
@@ -6786,7 +6835,7 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
             return { ok: false, message: `Rolling back failed on ${change.terminal}: ${result.messages}. The device still rolls it back by itself at the deadline.` }
         }
         this.stopConfigCountdown(change)
-        this.setConfigStatus(change, 'rolled-back')
+        this.setConfigStatus(change, 'rolled-back', by)
         change.note = reason ? `Rolled back: ${reason}.` : 'Rolled back.'
         this.addActivity('command', `Configuration change on ${change.terminal} rolled back`, reason)
         return { ok: true, message: `Rolled back on ${change.terminal}: the configuration is as it was before the change.` }
@@ -6976,8 +7025,12 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
         })
     }
 
-    private setConfigStatus (change: ConfigChange, status: ConfigChangeStatus): void {
+    private setConfigStatus (change: ConfigChange, status: ConfigChangeStatus, by?: ConfigChangeSettledBy): void {
         change.status = status
+        if (by) {
+            change.settledAt = Date.now()
+            change.settledBy = by
+        }
         this.scheduleConfigChangesSave()
     }
 
@@ -11330,7 +11383,7 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
             return
         }
         const lines: string[] = [
-            `# AI Chat — ${new Date().toISOString().slice(0, 16).replace('T', ' ')}`,
+            chatExportTitle(new Date()),
             '',
             `Profile: ${this.profileForm.name} · ${this.profileForm.provider} · ${this.profileForm.model}`,
             '',

@@ -392,13 +392,19 @@ export function describeRunOutcome (status: AgentRunStatus, output: string): str
 /** Most tool uses listed per reply in toolUseLines; the rest are counted. */
 export const TOOL_USE_MAX_LINES = 15
 
+// Steps without a command that still did something: an MCP tool, keeping or
+// rolling back a configuration change, opening or closing a connection.
+// Left out of the list, a later turn didn't know it had kept a change.
+const ACTION_STEP = /^(MCP |Keep configuration change|Roll back configuration change|Connect to |Disconnect )/
+
 /**
  * What a finished reply did with its tools, one line each: the commands it
- * ran (where, and how much came back) and the MCP tools it called. Steps
- * that only list or select terminals are left out.
+ * ran (where, and how much came back), the MCP tools it called, and the
+ * changes it kept or rolled back. Steps that only list, select or read
+ * terminals are left out.
  */
 export function toolUseLines (trail: AgentTrail | undefined): string[] {
-    const used = (trail?.steps ?? []).filter(step => Boolean(step.code) || step.text.startsWith('MCP '))
+    const used = (trail?.steps ?? []).filter(step => Boolean(step.code) || ACTION_STEP.test(step.text))
     const lines = used.slice(0, TOOL_USE_MAX_LINES).map(step => {
         const what = step.code ? `${step.text.replace(/:$/, '')} \`${step.code}\`` : step.text
         const outcome = step.status === 'failed' ? `failed${step.detail ? `: ${step.detail}` : ''}` : step.detail ?? ''

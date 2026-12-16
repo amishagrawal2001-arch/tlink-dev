@@ -1,4 +1,4 @@
-import { isSafeChatLinkHref, renderChatMarkdown } from '../src/utils/markdown.utils'
+import { chatExportTitle, isSafeChatLinkHref, renderChatMarkdown } from '../src/utils/markdown.utils'
 
 // The chat tab renders this output with bypassSecurityTrustHtml in a
 // window with Node integration, so any live tag or handler here is code
@@ -126,5 +126,14 @@ describe('isSafeChatLinkHref', () => {
 
     it.each(['javascript:alert(1)', 'java\tscript:alert(1)', 'java\nscript:x', '\u0000javascript:x', 'data:text/html,x', 'file:///etc/passwd', '//evil.example', '/local', '', null, undefined])('rejects %p', (href) => {
         expect(isSafeChatLinkHref(href)).toBe(false)
+    })
+})
+
+describe('chatExportTitle', () => {
+    // The export said 14:46 (UTC) for a chat whose cards said 08:19 PM local.
+    it('uses local time, like the rest of the app', () => {
+        const date = new Date(2026, 11, 16, 20, 16, 59)
+        expect(chatExportTitle(date)).toBe('# AI Chat — 2026-12-16 20:16')
+        expect(chatExportTitle(new Date(2026, 0, 5, 7, 3))).toBe('# AI Chat — 2026-01-05 07:03')
     })
 })
