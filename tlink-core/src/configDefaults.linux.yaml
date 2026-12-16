@@ -61,9 +61,9 @@ hotkeys:
   tab-19: []
   tab-20: []
   split-right:
-    - 'Ctrl-Shift-S'
-  split-bottom:
     - 'Ctrl-Shift-D'
+  split-bottom:
+    - 'Ctrl-Shift-S'
   split-left: []
   split-top: []
   pane-nav-right:

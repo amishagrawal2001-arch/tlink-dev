@@ -13,6 +13,7 @@ import { Vault, VaultService } from './vault.service'
 import { serializeFunction } from '../utils'
 import { mapSecretPaths, mapSecretPathsUnfiltered, openSecret, profileSecretOptionKeys, sealSecret, SecretCipher, stripProfileSecrets } from '../secrets'
 import { PartialProfileGroup, ProfileGroup } from '../api/profileProvider'
+import { fixDoubleBoundSplitKeys } from '../splitHotkeys'
 const deepmerge = require('deepmerge')
 
 // eslint-disable-next-line @typescript-eslint/explicit-module-boundary-types
@@ -581,6 +582,12 @@ export class ConfigService {
                 stripProfileSecrets(profile?.options?.recoveryToken, keys)
             }
             config.version = 11
+        }
+        if (config.version < 12) {
+            // One split key was bound to both Split right and Split down, so
+            // nothing split down (splitHotkeys.ts). Saved hotkeys still hold it.
+            fixDoubleBoundSplitKeys(config.hotkeys)
+            config.version = 12
         }
     }
 
