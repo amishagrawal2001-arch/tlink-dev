@@ -5,7 +5,7 @@
 
 export type AgentPlanStatus = 'pending' | 'in_progress' | 'done'
 export type AgentStepStatus = 'running' | 'done' | 'failed'
-export type AgentRunStatus = 'done' | 'rejected' | 'timeout' | 'failed' | 'stopped' | 'disconnected' | 'busy' | 'no-response'
+export type AgentRunStatus = 'done' | 'rejected' | 'timeout' | 'failed' | 'stopped' | 'disconnected' | 'busy' | 'no-response' | 'not-shown'
 
 // How devices refuse a command, at the start of a line: Junos ("syntax error,
 // expecting <command>.", "unknown command."), Cisco/Arista ("% Invalid input
@@ -380,6 +380,9 @@ export function describeRunOutcome (status: AgentRunStatus, output: string): str
             return 'stopped waiting; the command may still be running there'
         case 'disconnected':
             return 'disconnected'
+        // Restored at start-up and never shown: its output can't come back yet.
+        case 'not-shown':
+            return 'not sent: that terminal hasn\'t been opened since the app started and didn\'t start when AI Chat showed it, so its output can\'t reach AI Chat; ask the user to click its tab once, then run again'
         default:
             return size
     }
