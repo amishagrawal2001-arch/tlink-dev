@@ -23,6 +23,7 @@ import * as path from 'path'
 import { AppService, BaseTabComponent, isEncryptedSecret, NotificationsService, openSecret, PartialProfile, PlatformService, Profile, ProfilesService, readableSecret, SplitTabComponent } from 'tlink-core'
 import { chatExportTitle, isSafeChatLinkHref, renderChatMarkdown } from '../utils/markdown.utils'
 import { smallModelNote } from '../utils/modelSize'
+import { createOllamaContextMemory, ollamaChatFetch } from '../providers/ollamaNative'
 import { blockedCommandHint, canAutoRunCommand, checkCommandSafety as checkCommandSafetyForPrefixes, cleanModelCommand, CommandSafetyVerdict, intersectAllowlists, isConfigKeywordVerdict, matchesAllowedPrefix, RISK_ORDER, splitCodeSpanCommands } from '../utils/commandSafety'
 import { checkCliConfigLines, cliErrors, cliPromptKind, cliWarnings, ConfigPlatform, configDiff, configPlatformFor, EOS_DIFF_COMMAND, eosSessionName, eosStageCommands, eosTimer, extractUnifiedDiff, IOS_ARCHIVE_COMMAND, IOS_LAST_CHANGE_COMMAND, IOS_TIMER_STATUS_COMMAND, iosArchiveReady, iosLastChange, iosRevertCommand, iosTimerPending, indentCliLines, RUNNING_CONFIG_COMMAND, runningConfigLines, savedToStartup, selfUndoName } from '../utils/cliConfig'
 import { checkConfigLines, clampConfirmMinutes, cliCommand, COMMIT_CONFIRM_DEFAULT_MINUTES, COMMIT_CONFIRM_MAX_MINUTES, commitCheckResult, commitComment, commitConfirmedResult, commitResult, CONFIG_COMPARE_COMMAND, CONFIG_MAX_LINES, CONFIG_TOOL_NAMES, configStepCommands, ConfigStep, diffStats, extractCompare, junosPromptKind, loadErrors, loadSection, sessionError, stageCommands, stagePath } from '../utils/junosConfig'
@@ -1372,6 +1373,8 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
     agentModeActive = false
     /** Set when the model's name says it's small: shown in the header while the agent is on. */
     smallModelHint = ''
+    /** Ollama context sizes this tab asked for, per model (see ollamaNative). */
+    private ollamaContext = createOllamaContextMemory()
 
     networkForm: NetworkAssistantSettings = { ...NETWORK_ASSISTANT_DEFAULTS, autoAppendRunbookOutput: false }
     /** Configuration changes the agent proposed in this tab, as cards above the input. */
@@ -7618,10 +7621,13 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
 
             let response: Response
             try {
-                response = await fetch(url, {
-                    ...init,
-                    signal: controller.signal,
-                })
+                // Ollama: through /api/chat, with a context window that fits the request.
+                response = context?.provider === 'ollama'
+                    ? await ollamaChatFetch(url, { ...init, signal: controller.signal }, { memory: this.ollamaContext })
+                    : await fetch(url, {
+                        ...init,
+                        signal: controller.signal,
+                    })
             } catch (err) {
                 const abortReason = this.activeRequestAbortReason
                 cleanupAttempt()
