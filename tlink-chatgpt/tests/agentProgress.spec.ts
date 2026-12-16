@@ -344,6 +344,29 @@ describe('toolUseLines / toolUseHistoryNote', () => {
         ])
     })
 
+    // A later turn is sent this list instead of the tool calls. Without the
+    // Keep step it didn't know it had kept (or tried to keep) a change.
+    it('lists keeping and rolling back a configuration change, and connections', () => {
+        const config = {
+            plan: [],
+            steps: [
+                { text: 'Change configuration on sw1:', code: 'delete protocols bgp', status: 'done' as const, detail: 'Committed on sw1 with commit confirmed 5' },
+                { text: 'Keep configuration change on sw1', status: 'done' as const, detail: 'Already kept: the change on sw1 was confirmed at 08:15 PM (the user clicked Keep change).' },
+                { text: 'Roll back configuration change on sw2', status: 'failed' as const, detail: 'The change on sw2 was already kept.' },
+                { text: 'Connect to 192.0.2.7', status: 'done' as const, detail: 'Connected' },
+                { text: 'Disconnect all sessions', status: 'done' as const },
+                { text: 'Select terminal sw1', status: 'done' as const },
+            ],
+        }
+        expect(toolUseLines(config)).toEqual([
+            'Change configuration on sw1 `delete protocols bgp` → Committed on sw1 with commit confirmed 5',
+            'Keep configuration change on sw1 → Already kept: the change on sw1 was confirmed at 08:15 PM (the user clicked Keep change).',
+            'Roll back configuration change on sw2 → failed: The change on sw2 was already kept.',
+            'Connect to 192.0.2.7 → Connected',
+            'Disconnect all sessions',
+        ])
+    })
+
     it('is empty for a reply that used no tools', () => {
         expect(toolUseLines(undefined)).toEqual([])
         expect(toolUseLines({ plan: [], steps: [{ text: 'Read terminal output', status: 'done' }] })).toEqual([])
