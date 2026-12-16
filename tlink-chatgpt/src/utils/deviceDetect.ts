@@ -5,6 +5,17 @@ const USER_HOST_PROMPT = /[\w.-]+@([a-z0-9][\w.-]*?)(?::\S*)?\s?[>#$%]$/i
 const BARE_PROMPT = /^([a-z][\w.-]{2,})[>#]$/i
 // IOS / EOS configuration mode: `sw1(config)#`, `sw1(config-if)#`, `sw1(config-s-tlink-)#`.
 const CONFIG_MODE_PROMPT = /^[a-z][\w.-]{2,}\([\w./:-]+\)#$/i
+// Local shells' default prompts: fish `user@host ~/dev>`, `user@host /p/t/x (main)>`
+// and after a failed command `user@host ~ [127]>` (`[1|0]` for a pipeline);
+// zsh on macOS `user@host ~ %` / `user@host tlink-dev %`. One word for the
+// folder, so an output line such as `user@host disk usage 95%` isn't one.
+const LOCAL_SHELL_PROMPT = /^[\w.-]+@[\w.-]+ \S+(?: \([^)\s]*\))?(?: \[\d+(?:\|\d+)*\])? ?[>#$%]$/
+// zsh without a configuration: `host%`, `host#` as root.
+const ZSH_BARE_PROMPT = /^[a-z][\w.-]{2,}%$/i
+// A Junos CLI prompt, after `{master:0}` on a multi-RE box: `admin@r1>`, `admin@r1#`.
+const JUNOS_CLI_PROMPT = /^(?:\{[^}]*\}\s*)?[\w.-]+@[\w.-]+[>#]$/
+// `bash-5.1#`, `sh-4.2#`: a shell, though shaped like `router1#`.
+const SHELL_NAME_PROMPT = /^-?(?:ba|z|k|c|tc)?sh(?:-[\d.]+)?[#$]$/
 
 // This device's own Junos version, from its login banner
 // (`--- JUNOS 25.2X100-D20.6-EVO Linux …`) or `show version` (`Junos: 23.4R2.13`).
@@ -133,8 +144,19 @@ export function isBareCliPrompt (line: string): boolean {
     return BARE_PROMPT.test(line.trim())
 }
 
-/** True for a shell/CLI prompt line such as `root@host:~#`, `admin@r1>`, `router1#` or `router1(config-if)#`. */
+/** True for a shell/CLI prompt line such as `root@host:~#`, `admin@r1>`, `router1#`, `router1(config-if)#`, fish's `user@host ~ [127]>` or zsh's `user@host ~ %`. */
 export function isPromptLine (line: string): boolean {
     const trimmed = line.trim()
-    return USER_HOST_PROMPT.test(trimmed) || BARE_PROMPT.test(trimmed) || CONFIG_MODE_PROMPT.test(trimmed)
+    return USER_HOST_PROMPT.test(trimmed) || BARE_PROMPT.test(trimmed) || CONFIG_MODE_PROMPT.test(trimmed) ||
+        LOCAL_SHELL_PROMPT.test(trimmed) || SHELL_NAME_PROMPT.test(trimmed) || ZSH_BARE_PROMPT.test(trimmed)
+}
+
+/**
+ * True at a network device's own CLI prompt (`sw1#`, `sw1>`,
+ * `sw1(config-if)#`, `admin@r1>`), where a pipe stage can only be an output
+ * filter. False for any shell, and for a prompt it can't place.
+ */
+export function isDeviceCliPrompt (line: string): boolean {
+    const trimmed = line.trim()
+    return !SHELL_NAME_PROMPT.test(trimmed) && (BARE_PROMPT.test(trimmed) || CONFIG_MODE_PROMPT.test(trimmed) || JUNOS_CLI_PROMPT.test(trimmed))
 }

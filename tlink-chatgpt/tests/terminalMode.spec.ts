@@ -10,6 +10,11 @@ describe('isShellPrompt', () => {
         'root@host:~ %',
         'bash-5.1#',
         'sh-4.4$',
+        // Junos OS (FreeBSD) shell, on a box with two routing engines and with one.
+        'root@sw1:RE:0%',
+        'root@sw1:RE:1% ',
+        'root@sw1%',
+        '{master:0} root@sw1:RE:0%',
     ])('shell: %p', (line) => {
         expect(isShellPrompt(line)).toBe(true)
     })
@@ -21,9 +26,19 @@ describe('isShellPrompt', () => {
         'router1#',
         '{master:0}',
         '-sh: show: command not found',
+        'Ethernet1 is up, 10% utilisation',
+        'sw1%',
         '',
     ])('not a shell: %p', (line) => {
         expect(isShellPrompt(line)).toBe(false)
+    })
+})
+
+describe('adaptCommandForPrompt at the Junos OS shell', () => {
+    it('sends Junos commands through cli -c there', () => {
+        expect(adaptCommandForPrompt('show version | no-more', 'root@sw1:RE:0%', 'junos')).toEqual({ command: 'cli -c \'show version | no-more\'', wrapped: true })
+        expect(adaptCommandForPrompt('show version', 'root@sw1%', 'junos').wrapped).toBe(true)
+        expect(adaptCommandForPrompt('show version', 'root@sw1>', 'junos').wrapped).toBe(false)
     })
 })
 

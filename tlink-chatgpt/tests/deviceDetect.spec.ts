@@ -1,4 +1,4 @@
-import { BAD_DEVICE_LABEL, detectDeviceInfo, detectDeviceOs, isBareCliPrompt, isPromptLine, terminalDeviceOs } from '../src/utils/deviceDetect'
+import { BAD_DEVICE_LABEL, detectDeviceInfo, detectDeviceOs, isBareCliPrompt, isDeviceCliPrompt, isPromptLine, terminalDeviceOs } from '../src/utils/deviceDetect'
 
 describe('detectDeviceInfo — hostname', () => {
     it('ignores the login noise the old detector picked up', () => {
@@ -99,8 +99,29 @@ describe('isPromptLine', () => {
     })
 
     it('ignores output lines', () => {
-        for (const line of ['Last login: Tue Dec 15 07:12:01 2026', 'Password:', 'Warning: something', '% Invalid input', 'interface Ethernet24', 'Enter configuration commands, one per line.  End with CNTL/Z.', '(config)#', 'x(config)#']) {
+        for (const line of ['Last login: Tue Dec 15 07:12:01 2026', 'Password:', 'Warning: something', '% Invalid input', 'interface Ethernet24', 'Enter configuration commands, one per line.  End with CNTL/Z.', '(config)#', 'x(config)#', 'Ethernet1 is up, line protocol is up (connected)', 'user@host disconnected from 192.0.2.1 port 22 >', 'user@host disk usage 95%', 'admin@sw1 logged in 2 days ago >', '100%', 'complete: 42%']) {
             expect(isPromptLine(line)).toBe(false)
+        }
+    })
+
+    it('knows the Junos OS shell and local shells\' default prompts, also after a failed command', () => {
+        for (const line of ['root@sw1:RE:0%', 'root@sw1%', 'user@host ~>', 'user@host ~/dev> ', 'user@host /p/t/c/scratchpad>', 'user@host ~ [127]>', 'user@host ~/dev (main) [1]> ', 'user@host ~ [1|0]>', 'root@host /etc#',
+            'user@host ~ %', 'user@host tlink-dev % ', 'user@host ~ #', 'bash-3.2$', 'bash-5.1#', 'my-mac%']) {
+            expect(isPromptLine(line)).toBe(true)
+        }
+    })
+})
+
+describe('isDeviceCliPrompt', () => {
+    it('is true at a network device\'s own prompt', () => {
+        for (const line of ['sw1#', 'sw1>', 'eos-fake-01(config-if-Et24)#', 'admin@r1>', 'root@qfx-01#', '{master:0} admin@r1>', 'router1# ']) {
+            expect(isDeviceCliPrompt(line)).toBe(true)
+        }
+    })
+
+    it('is false at any shell, and for anything it can\'t place', () => {
+        for (const line of ['root@qfx-01:~#', '[vrf:none] root@qfx-01:~# ', 'root@sw1:RE:0%', 'root@sw1%', 'bash-5.1#', 'sh-4.4$', 'bash-3.2$', 'my-mac%', 'user@host ~>', 'user@host ~ [127]>', 'user@host ~ %', 'user@host:~$', 'sw1#show ver', 'Password:', '']) {
+            expect(isDeviceCliPrompt(line)).toBe(false)
         }
     })
 })

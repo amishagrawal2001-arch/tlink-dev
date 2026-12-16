@@ -1,7 +1,9 @@
 // A Linux/FreeBSD shell prompt: `root@host:~#`, `[vrf:none] root@host:~#`,
-// `user@host:/var/log$`, `root@host:~ %`, `bash-5.1#`. A Junos CLI prompt
-// (`root@host>`, or `root@host#` in configuration mode) has no `:path`.
-const SHELL_PROMPT = /(?:^|\s)[\w.-]+@[\w.-]+:[~/]\S*\s?[#$%]$|^-?(?:ba|z|k|c|tc)?sh(?:-[\d.]+)?[#$]$/
+// `user@host:/var/log$`, `root@host:~ %`, `bash-5.1#`, and the Junos OS
+// (FreeBSD) shell's `root@host:RE:0%` or `root@host%`. A Junos CLI prompt
+// (`root@host>`, or `root@host#` in configuration mode) has no `:path` and
+// never ends in `%`.
+const SHELL_PROMPT = /(?:^|\s)[\w.-]+@[\w.-]+(?::[~/]\S*\s?[#$%]|(?::RE:\d+)?\s?%)$|^-?(?:ba|z|k|c|tc)?sh(?:-[\d.]+)?[#$]$/
 
 // Operational verbs that exist only in the Junos CLI. `ping`/`traceroute`
 // also exist in the shell (with different syntax), so they are left alone.
