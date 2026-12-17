@@ -548,7 +548,7 @@
                                     [(ngModel)]='agentForm.allowConfigChanges',
                                     (change)='onAgentSettingsChange()'
                                 )
-                                span.form-check-label Allow configuration changes (Junos, EOS, IOS)
+                                span.form-check-label Allow configuration changes (Junos, EOS, Cisco)
                             .form-text The agent can change the configuration of Junos, Arista EOS and Cisco IOS / IOS XE devices. You approve each change; it's applied so that the device undoes it by itself unless the agent or you confirm it.
                     .field(*ngIf='agentForm.allowConfigChanges')
                         label.form-label Undo unless confirmed within (minutes)
@@ -1093,8 +1093,8 @@
                 button.btn.btn-outline-secondary.btn-sm(type='button', (click)='answerConfigChange(change, false)') Cancel
                 button.btn.btn-primary.btn-sm(type='button', (click)='answerConfigChange(change, true)') Approve and commit
             .config-change-actions(*ngIf='change.status === "pending-confirm"')
-                span.config-change-hint Rolls back by itself in {{ change.remaining }} unless confirmed.
-                button.btn.btn-outline-danger.btn-sm(type='button', (click)='rollbackConfigChangeNow(change)') Roll back now
+                span.config-change-hint {{ configPendingHint(change) }}
+                button.btn.btn-outline-danger.btn-sm(*ngIf='change.platform !== "iosxr"', type='button', (click)='rollbackConfigChangeNow(change)') Roll back now
                 button.btn.btn-outline-primary.btn-sm(type='button', (click)='keepConfigChange(change)') Keep change
 
 .chat-suggestions(*ngIf='suggestedCommands.length')

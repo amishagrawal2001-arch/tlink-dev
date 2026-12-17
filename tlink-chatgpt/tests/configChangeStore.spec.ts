@@ -30,7 +30,7 @@ describe('parseStoredConfigChange', () => {
     })
 
     it('rejects anything that is not a saved change', () => {
-        for (const bad of [null, 'x', 42, {}, { ...change(), id: 'has space' }, { ...change(), id: 'x'.repeat(13) }, { ...change(), platform: 'nxos' },
+        for (const bad of [null, 'x', 42, {}, { ...change(), id: 'has space' }, { ...change(), id: 'x'.repeat(13) }, { ...change(), platform: 'nx-os' },
             { ...change(), status: 'done' }, { ...change(), lines: 'set x' }, { ...change(), lines: [1] }, { ...change(), mode: 'other' }, { ...change(), minutes: '5' }]) {
             expect(parseStoredConfigChange(bad)).toBeNull()
         }
@@ -91,6 +91,17 @@ describe('restoredConfigChange', () => {
         for (const status of ['confirmed', 'rolled-back', 'expired', 'cancelled', 'failed', 'no-change', 'unprotected'] as ConfigChangeStatus[]) {
             const before = change({ status, note: 'as it was', collapsed: false })
             expect(restoredConfigChange(before, NOW)).toEqual({ ...before })
+        }
+    })
+
+    it('tells NX-OS and IOS XR users what is left on the device', () => {
+        expect(parseStoredConfigChange(change({ platform: 'nxos' }))?.platform).toBe('nxos')
+        expect(parseStoredConfigChange(change({ platform: 'iosxr' }))?.platform).toBe('iosxr')
+        expect(restoredConfigChange(change({ platform: 'nxos' }), NOW).note).toContain('If its terminal was closed meanwhile, NX-OS has rolled it back already')
+        expect(restoredConfigChange(change({ platform: 'iosxr' }), NOW).note).toMatch(/unless you click Keep change\.$/)
+        for (const platform of ['nxos', 'iosxr'] as const) {
+            expect(restoredConfigChange(change({ platform, status: 'awaiting-approval' }), NOW).note).toContain('`abort` there throws the lines away')
+            expect(restoredConfigChange(change({ platform, status: 'confirming' }), NOW).note).toContain('`show configuration commit list`')
         }
     })
 
