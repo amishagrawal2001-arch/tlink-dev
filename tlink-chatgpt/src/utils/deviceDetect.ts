@@ -2,9 +2,12 @@
 // or a bare CLI prompt `router1#` / `sw1>`. Must end with the prompt character,
 // so "Last login: …", "Warning: …" and "Password:" never match.
 const USER_HOST_PROMPT = /[\w.-]+@([a-z0-9][\w.-]*?)(?::\S*)?\s?[>#$%]$/i
-const BARE_PROMPT = /^([a-z][\w.-]{2,})[>#]$/i
-// IOS / EOS configuration mode: `sw1(config)#`, `sw1(config-if)#`, `sw1(config-s-tlink-)#`.
-const CONFIG_MODE_PROMPT = /^[a-z][\w.-]{2,}\([\w./:-]+\)#$/i
+// IOS XR puts the node in front of the hostname: `RP/0/RP0/CPU0:router#`.
+const XR_NODE = String.raw`(?:(?:RP|RSP|LC)/\d+/\w+/CPU\d+:)?`
+const BARE_PROMPT = new RegExp(String.raw`^${XR_NODE}([a-z][\w.-]{2,})[>#]$`, 'i')
+// IOS / EOS / NX-OS / IOS XR configuration mode: `sw1(config)#`, `sw1(config-if)#`,
+// `sw1(config-s-tlink-)#`, `sw1(config-dual-stage)#`, `RP/0/RP0/CPU0:r1(config-if)#`.
+const CONFIG_MODE_PROMPT = new RegExp(String.raw`^${XR_NODE}[a-z][\w.-]{2,}\([\w./:-]+\)#$`, 'i')
 // Local shells' default prompts: fish `user@host ~/dev>`, `user@host /p/t/x (main)>`
 // and after a failed command `user@host ~ [127]>` (`[1|0]` for a pipeline);
 // zsh on macOS `user@host ~ %` / `user@host tlink-dev %`. One word for the
@@ -139,7 +142,7 @@ export function terminalDeviceOs (detected: DeviceOs | null, chosen: DeviceOs): 
     return chosen
 }
 
-/** True for a bare CLI prompt (`router1#`, `sw1>`), as IOS, EOS and NX-OS show; Junos shows `user@host>`. */
+/** True for a bare CLI prompt (`router1#`, `sw1>`, `RP/0/RP0/CPU0:router1#`), as IOS, EOS, NX-OS and IOS XR show; Junos shows `user@host>`. */
 export function isBareCliPrompt (line: string): boolean {
     return BARE_PROMPT.test(line.trim())
 }

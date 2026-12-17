@@ -9,14 +9,22 @@ import {
     eosStageCommands,
     eosTimer,
     extractUnifiedDiff,
+    inConfigModeCommand,
     indentCliLines,
     iosArchiveReady,
     iosLastChange,
     iosRevertCommand,
     iosTimerPending,
+    iosxrDiff,
+    nxosDualStagePrompt,
+    platformConfirmMinutes,
     runningConfigLines,
     savedToStartup,
     selfUndoName,
+    trialCommitCommand,
+    trialCommitPlatform,
+    trialCommitProblem,
+    trialConfirmed,
 } from '../src/utils/cliConfig'
 
 describe('configPlatformFor', () => {
@@ -26,15 +34,28 @@ describe('configPlatformFor', () => {
         expect(configPlatformFor('eos')).toBe('eos')
         expect(configPlatformFor('ios')).toBe('ios')
         expect(configPlatformFor('ios-xe')).toBe('ios')
-        for (const variant of ['nx-os', 'ios-xr', 'onie'] as const) {
-            expect(configPlatformFor(variant)).toBeUndefined()
-        }
+        expect(configPlatformFor('nx-os')).toBe('nxos')
+        expect(configPlatformFor('ios-xr')).toBe('iosxr')
+        expect(configPlatformFor('onie')).toBeUndefined()
+        expect(trialCommitPlatform('nxos')).toBe(true)
+        expect(trialCommitPlatform('iosxr')).toBe(true)
+        expect(trialCommitPlatform('eos')).toBe(false)
     })
 
     it('names what undoes the change by itself', () => {
         expect(selfUndoName('junos', 5)).toBe('commit confirmed 5')
         expect(selfUndoName('eos', 5)).toBe('commit timer 00:05:00')
         expect(selfUndoName('ios', 10)).toBe('configure terminal revert timer 10')
+        expect(selfUndoName('nxos', 10)).toBe('commit confirmed 600')
+        expect(selfUndoName('iosxr', 5)).toBe('commit confirmed 300')
+    })
+
+    it('keeps IOS XR within the 300 seconds commit confirmed takes there', () => {
+        expect(platformConfirmMinutes('iosxr', 10)).toBe(5)
+        expect(platformConfirmMinutes('iosxr', 2)).toBe(2)
+        expect(platformConfirmMinutes('nxos', 10)).toBe(10)
+        expect(platformConfirmMinutes('junos', 10)).toBe(10)
+        expect(trialCommitCommand(1)).toBe('commit confirmed 60')
     })
 })
 
@@ -131,6 +152,10 @@ describe('cliPromptKind', () => {
         expect(cliPromptKind('eos-01(config)#')).toBe('config')
         expect(cliPromptKind('eos-01(config-s-tlink-)#')).toBe('config')
         expect(cliPromptKind('Router1(config-if)#')).toBe('config')
+        expect(cliPromptKind('nx-01(config-dual-stage)#')).toBe('config')
+        expect(cliPromptKind('RP/0/RP0/CPU0:xr-01#')).toBe('exec')
+        expect(cliPromptKind('RP/0/RSP0/CPU0:pe-1>')).toBe('user')
+        expect(cliPromptKind('RP/0/RP0/CPU0:xr-01(config-if)#')).toBe('config')
         expect(cliPromptKind('[admin@eos-01 ~]$')).toBe('unknown')
         expect(cliPromptKind('root@qfx-01>')).toBe('unknown')
         expect(cliPromptKind('')).toBe('unknown')
@@ -334,5 +359,83 @@ describe('configDiff', () => {
             '+    description core-01',
             '- ip route 0.0.0.0/0 192.0.2.254',
         ].join('\n'))
+    })
+})
+
+describe('NX-OS and IOS XR steps', () => {
+    it('drops a copied snippet\'s configure dual-stage / configure exclusive and commit', () => {
+        expect(checkCliConfigLines(['configure dual-stage', 'interface Ethernet1/24', 'exit', 'commit']))
+            .toEqual({ ok: true, lines: ['interface Ethernet1/24'] })
+        expect(checkCliConfigLines(['configure exclusive', 'interface Gi0/0/0/1', 'description uplink', 'exit', 'commit confirmed 300', 'end']))
+            .toEqual({ ok: true, lines: ['interface Gi0/0/0/1', 'description uplink'] })
+    })
+
+    it('takes IOS XR route policies, which end in end-policy', () => {
+        expect(checkCliConfigLines(['route-policy PASS', 'pass', 'end-policy'])).toEqual({ ok: true, lines: ['route-policy PASS', 'pass', 'end-policy'] })
+        expect(checkCliConfigLines(['interface Gi0/0/0/1', 'commit', 'description uplink']).ok).toBe(false)
+    })
+
+    it('knows NX-OS\'s two-stage session from plain configuration mode', () => {
+        expect(nxosDualStagePrompt('nx-01(config-dual-stage)#')).toBe(true)
+        expect(nxosDualStagePrompt('nx-01(config-dual-stage-if)# ')).toBe(true)
+        expect(nxosDualStagePrompt('nx-01(config)#')).toBe(false)
+        expect(nxosDualStagePrompt('nx-01(config-if)#')).toBe(false)
+        expect(nxosDualStagePrompt('nx-01#')).toBe(false)
+    })
+
+    it('sees the confirming commit, with or without IOS XR\'s %', () => {
+        expect(trialConfirmed('Confirming commit for trial session.')).toBe(true)
+        expect(trialConfirmed('% Confirming commit for trial session.\nRP/0/RP0/CPU0:xr-01(config)#')).toBe(true)
+        expect(trialConfirmed('Configuration committed by user \'admin\' using Commit ID : 1000000012')).toBe(false)
+        expect(cliErrors('% Confirming commit for trial session.')).toEqual([])
+    })
+
+    it('finds why a commit failed', () => {
+        expect(trialCommitProblem('Configuration committed by user \'admin\' using Commit ID : 1000000012')).toBe('')
+        expect(trialCommitProblem('% Failed to commit one or more configuration items during a pseudo-atomic operation. All changes made have been reverted.'))
+            .toMatch(/^% Failed to commit/)
+        expect(trialCommitProblem('ERROR: Failed to commit configuration, rolled back')).toMatch(/^ERROR/)
+        expect(trialCommitProblem('Verification failed for: interface Ethernet1/24: Cannot configure an IP address on a Layer 2 port\nERROR: Failed to commit configuration, rolled back\nnx-01(config-dual-stage)#'))
+            .toBe('Verification failed for: interface Ethernet1/24: Cannot configure an IP address on a Layer 2 port ERROR: Failed to commit configuration, rolled back')
+        expect(trialCommitProblem('Verification failed for interface Ethernet1/24')).toBe('')
+    })
+
+    it('reads IOS XR\'s show commit changes diff as diff lines', () => {
+        const output = [
+            'Wed Dec 16 10:00:00.000 UTC',
+            'Building configuration...',
+            '!! IOS XR Configuration 7.9.2',
+            '+  interface GigabitEthernet0/0/0/1',
+            '+   description uplink to core-01',
+            '+   ipv4 address 192.0.2.1 255.255.255.254',
+            '   !',
+            '   interface GigabitEthernet0/0/0/2',
+            '<-  description old',
+            '+>  description new',
+            '   !',
+            'end',
+            '',
+            'RP/0/RP0/CPU0:xr-01(config)#',
+        ].join('\n')
+        expect(iosxrDiff(output)).toBe([
+            '+ interface GigabitEthernet0/0/0/1',
+            '+  description uplink to core-01',
+            '+  ipv4 address 192.0.2.1 255.255.255.254',
+            '  interface GigabitEthernet0/0/0/2',
+            '- description old',
+            '+ description new',
+        ].join('\n'))
+        expect(iosxrDiff('Building configuration...\n!! IOS XR Configuration 7.9.2\nend\n')).toBe('')
+    })
+
+    it('puts do in front of show in IOS XR configuration mode only', () => {
+        expect(inConfigModeCommand('iosxr', 'show ipv4 interface brief')).toBe('do show ipv4 interface brief')
+        expect(inConfigModeCommand('iosxr', 'do show clock')).toBe('do show clock')
+        expect(inConfigModeCommand('nxos', 'show ip interface brief')).toBe('show ip interface brief')
+    })
+
+    it('sees NX-OS\'s copy running-config startup-config finish', () => {
+        expect(savedToStartup('[########################################] 100%\nCopy complete.')).toBe(true)
+        expect(savedToStartup('% Permission denied')).toBe(false)
     })
 })

@@ -25,7 +25,7 @@ import { chatExportTitle, isSafeChatLinkHref, renderChatMarkdown } from '../util
 import { smallModelNote } from '../utils/modelSize'
 import { createOllamaContextMemory, ollamaChatFetch } from '../providers/ollamaNative'
 import { blockedCommandHint, canAutoRunCommand, checkCommandSafety as checkCommandSafetyForPrefixes, cleanModelCommand, CommandSafetyVerdict, intersectAllowlists, isConfigKeywordVerdict, matchesAllowedPrefix, RISK_ORDER, splitCodeSpanCommands } from '../utils/commandSafety'
-import { checkCliConfigLines, cliErrors, cliPromptKind, cliWarnings, ConfigPlatform, configDiff, configPlatformFor, EOS_DIFF_COMMAND, eosSessionName, eosStageCommands, eosTimer, extractUnifiedDiff, IOS_ARCHIVE_COMMAND, IOS_LAST_CHANGE_COMMAND, IOS_TIMER_STATUS_COMMAND, iosArchiveReady, iosLastChange, iosRevertCommand, iosTimerPending, indentCliLines, RUNNING_CONFIG_COMMAND, runningConfigLines, savedToStartup, selfUndoName } from '../utils/cliConfig'
+import { checkCliConfigLines, cliErrors, cliPromptKind, cliWarnings, CONFIG_PLATFORM_LABELS, configDiff, ConfigPlatform, configPlatformFor, EOS_DIFF_COMMAND, eosSessionName, eosStageCommands, eosTimer, extractUnifiedDiff, inConfigModeCommand, indentCliLines, IOS_ARCHIVE_COMMAND, IOS_LAST_CHANGE_COMMAND, IOS_TIMER_STATUS_COMMAND, iosArchiveReady, iosLastChange, iosRevertCommand, iosTimerPending, IOSXR_CONFIGURE_COMMAND, IOSXR_DIFF_COMMAND, IOSXR_MAX_CONFIRM_MINUTES, iosxrDiff, NXOS_CONFIGURE_COMMAND, NXOS_SAVE_COMMAND, nxosDualStagePrompt, platformConfirmMinutes, RUNNING_CONFIG_COMMAND, runningConfigLines, savedToStartup, selfUndoName, trialCommitCommand, trialCommitPlatform, trialCommitProblem, trialConfirmed } from '../utils/cliConfig'
 import { checkConfigLines, clampConfirmMinutes, cliCommand, COMMIT_CONFIRM_DEFAULT_MINUTES, COMMIT_CONFIRM_MAX_MINUTES, commitCheckResult, commitComment, commitConfirmedResult, commitResult, CONFIG_COMPARE_COMMAND, CONFIG_MAX_LINES, CONFIG_TOOL_NAMES, configStepCommands, ConfigStep, diffStats, extractCompare, junosPromptKind, loadErrors, loadSection, sessionError, stageCommands, stagePath } from '../utils/junosConfig'
 import { parseWholeReplyToolCall, trailingTextToolCall, writtenToolCallNames } from '../utils/inlineToolCall'
 import { interpretRawCompletion } from '../utils/rawCompletion'
@@ -5971,7 +5971,7 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
                 type: 'function',
                 'function': {
                     name: 'propose_config_change',
-                    description: `Change a device's configuration (Junos, Arista EOS, Cisco IOS / IOS XE). Give the lines in the device's own syntax: Junos set/delete statements; for EOS and IOS the configuration-mode lines in the order they're typed (interface Ethernet1, description …, exit), without configure terminal, end or write memory. The app shows the user the change to approve, then applies it so the device rolls it back by itself after ${clampConfirmMinutes(this.agentForm.commitConfirmMinutes)} minutes unless confirmed (Junos commit confirmed, EOS commit timer, IOS revert timer). Then check the result with read-only commands and call confirm_config_change, or rollback_config_change.`,
+                    description: `Change a device's configuration (Junos, Arista EOS, Cisco IOS / IOS XE, NX-OS 10.1 or later, IOS XR). Give the lines in the device's own syntax: Junos set/delete statements; for the others the configuration-mode lines in the order they're typed (interface Ethernet1, description …, exit), without configure terminal, end, commit or write memory. The app shows the user the change to approve, then applies it so the device rolls it back by itself after ${clampConfirmMinutes(this.agentForm.commitConfirmMinutes)} minutes (IOS XR: at most ${IOSXR_MAX_CONFIRM_MINUTES}) unless confirmed (Junos, NX-OS and IOS XR commit confirmed, EOS commit timer, IOS revert timer). Then check the result with read-only commands and call confirm_config_change, or rollback_config_change.`,
                     parameters: {
                         type: 'object',
                         properties: {
@@ -6057,14 +6057,14 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
         // IOS / EOS lines for a terminal the app takes for something else, with nothing in its output
         // that says what it is: ask the device (show version), as the user would.
         const fitsPlatform = platform === 'junos' ? checkConfigLines(args.lines).ok : platform ? checkCliConfigLines(args.lines).ok : false
-        if (!fitsPlatform && platform !== 'eos' && platform !== 'ios' && !this.detectedOsByTab.has(target.tab) && checkCliConfigLines(args.lines).ok) {
+        if (!fitsPlatform && (!platform || platform === 'junos') && !this.detectedOsByTab.has(target.tab) && checkCliConfigLines(args.lines).ok) {
             if (await this.askDeviceType(target.tab, target.title)) {
                 variant = this.variantForTerminal(target.tab)
                 platform = configPlatformFor(variant)
             }
         }
         if (!platform) {
-            return { ok: false, message: `${target.title} runs ${this.getVariantLabel(variant)}. Configuration changes work on Junos, Arista EOS and Cisco IOS / IOS XE here: give the user the lines in a text code block.` }
+            return { ok: false, message: `${target.title} runs ${this.getVariantLabel(variant)}. Configuration changes work on Junos, Arista EOS, Cisco IOS / IOS XE, NX-OS (10.1 or later) and IOS XR here: give the user the lines in a text code block.` }
         }
         const checked = platform === 'junos' ? checkConfigLines(args.lines) : checkCliConfigLines(args.lines)
         if (!checked.ok) {
@@ -6098,7 +6098,7 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
             diffLines: [],
             checkMessages: '',
             status: 'checking',
-            minutes: clampConfirmMinutes(this.agentForm.commitConfirmMinutes),
+            minutes: platformConfirmMinutes(platform, this.agentForm.commitConfirmMinutes),
             createdAt: Date.now(),
         }
         this.configChanges = [...this.configChanges.filter(item => CONFIG_OPEN_STATUSES.includes(item.status) || this.configChanges.indexOf(item) >= this.configChanges.length - 3), change]
@@ -6163,21 +6163,19 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
             return { error: `${title} is at user EXEC (its prompt ends in >), and configuration needs privileged EXEC. Ask the user to run enable there, then try again.` }
         }
         if (kind === 'unknown') {
-            return { error: `${title} isn't at the ${platform === 'eos' ? 'EOS' : 'IOS'} prompt (it shows "${trimMiddle(promptLine, 60)}"). Ask the user to log in or finish what is running there.` }
+            return { error: `${title} isn't at the ${CONFIG_PLATFORM_LABELS[platform]} prompt (it shows "${trimMiddle(promptLine, 60)}"). Ask the user to log in or finish what is running there.` }
         }
         return { mode: 'cli' }
     }
 
     private async proposeConfigChange (change: AttachedConfigChange): Promise<AgentToolExecutionResult> {
         const where = change.terminal
-        const preview = change.platform === 'eos'
-            ? await this.previewEosChange(change)
-            : change.platform === 'ios' ? await this.previewIosChange(change) : await this.previewConfigChange(change)
+        const preview = await this.previewChange(change)
         if (!preview.ok) {
             return this.failConfigChange(change, preview.error)
         }
-        // IOS has no diff before the change; the card shows the lines.
-        if (!change.diff && change.platform !== 'ios') {
+        // IOS and NX-OS have no diff before the change; the card shows the lines.
+        if (!change.diff && change.platform !== 'ios' && change.platform !== 'nxos') {
             this.setConfigStatus(change, 'no-change')
             change.note = `${where} already has this configuration.`
             return { ok: true, message: `No change needed: ${where} already has this configuration. Nothing was committed.` }
@@ -6203,7 +6201,9 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
         this.setConfigStatus(change, 'committing')
         const outcome = change.platform === 'eos'
             ? await this.commitEosChange(change)
-            : change.platform === 'ios' ? await this.commitIosChange(change) : await this.commitJunosChange(change)
+            : change.platform === 'ios'
+                ? await this.commitIosChange(change)
+                : trialCommitPlatform(change.platform) ? await this.commitTrialChange(change) : await this.commitJunosChange(change)
         if (outcome.kind === 'done') {
             return outcome.result
         }
@@ -6219,6 +6219,21 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
             ok: true,
             message: `${done} on ${where} with ${how}: it rolls back by itself at ${at} unless confirmed. Check it now with read-only commands, then call confirm_config_change to keep it, or rollback_config_change.`,
             data: { diff: change.diff, rollsBackAt: at },
+        }
+    }
+
+    private previewChange (change: AttachedConfigChange): Promise<{ ok: true, checkOk: boolean } | { ok: false, error: string }> {
+        switch (change.platform) {
+            case 'eos':
+                return this.previewEosChange(change)
+            case 'ios':
+                return this.previewIosChange(change)
+            case 'nxos':
+                return this.previewNxosChange(change)
+            case 'iosxr':
+                return this.previewIosxrChange(change)
+            default:
+                return this.previewConfigChange(change)
         }
     }
 
@@ -6362,6 +6377,176 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
         change.before = running.lines
         change.commitBefore = running.lastChange
         return { ok: true, checkOk: true }
+    }
+
+    /**
+     * NX-OS: keep the running configuration for the diff, then type the lines
+     * in a two-stage session (configure dual-stage), left open for the
+     * approval; nothing is committed. NX-OS shows no diff before the commit.
+     */
+    private async previewNxosChange (change: AttachedConfigChange): Promise<{ ok: true, checkOk: boolean } | { ok: false, error: string }> {
+        const where = change.terminal
+        await this.configCommand(change, 'terminal length 0')
+        const running = await this.readRunningConfig(change)
+        if (!running.ok) {
+            return running
+        }
+        change.before = running.lines
+        const open = await this.runCliCommands(change, [NXOS_CONFIGURE_COMMAND])
+        if (!open.ok) {
+            return {
+                ok: false,
+                error: open.rejected
+                    ? `${where} refused configure dual-stage, which the app needs to commit with a timer (two-stage commit: NX-OS 10.1 or later, the network-admin role, one such session at a time). Nothing was changed. ${open.error}`
+                    : `${open.error} Nothing was changed.`,
+            }
+        }
+        const prompt = await this.promptOnScreen(change.tab)
+        if (!nxosDualStagePrompt(prompt)) {
+            // Lines typed in plain configuration mode would apply at once, with no timer.
+            if (cliPromptKind(prompt) === 'config') {
+                await this.configCommand(change, 'end')
+            }
+            return { ok: false, error: `${where} didn't open a two-stage configuration session (it shows "${trimMiddle(prompt, 40)}"), so nothing was typed or changed.` }
+        }
+        change.held = true
+        const staged = await this.runCliCommands(change, change.lines)
+        if (!staged.ok) {
+            return { ok: false, error: `${staged.error} Nothing was committed.` }
+        }
+        change.checkMessages = staged.warnings.length ? `Warnings from NX-OS:\n${staged.warnings.join('\n')}` : ''
+        return { ok: true, checkOk: true }
+    }
+
+    /**
+     * IOS XR: type the lines in an exclusive configuration session and read
+     * what a commit would change. The session stays open for the approval,
+     * holding the configuration lock; nothing is committed.
+     */
+    private async previewIosxrChange (change: AttachedConfigChange): Promise<{ ok: true, checkOk: boolean } | { ok: false, error: string }> {
+        const where = change.terminal
+        await this.configCommand(change, 'terminal length 0')
+        const open = await this.runCliCommands(change, [IOSXR_CONFIGURE_COMMAND])
+        if (!open.ok) {
+            return {
+                ok: false,
+                error: open.rejected
+                    ? `${where} refused configure exclusive, maybe because another session holds the configuration lock (show configuration sessions lists them). Nothing was changed. ${open.error}`
+                    : `${open.error} Nothing was changed.`,
+            }
+        }
+        const prompt = await this.promptOnScreen(change.tab)
+        if (cliPromptKind(prompt) !== 'config') {
+            return { ok: false, error: `${where} didn't enter configuration mode (it shows "${trimMiddle(prompt, 40)}"), so nothing was typed or changed.` }
+        }
+        change.held = true
+        const staged = await this.runCliCommands(change, [...change.lines, IOSXR_DIFF_COMMAND])
+        if (!staged.ok) {
+            return { ok: false, error: `${staged.error} Nothing was committed.` }
+        }
+        this.setConfigDiff(change, iosxrDiff(staged.outputs[staged.outputs.length - 1]))
+        change.checkMessages = staged.warnings.length ? `Warnings from IOS XR:\n${staged.warnings.join('\n')}` : ''
+        if (!change.diff) {
+            await this.releaseHeldSession(change)
+        }
+        return { ok: true, checkOk: true }
+    }
+
+    /**
+     * Still in the configuration session where the trial commit is typed and
+     * confirmed: NX-OS's two-stage session (checked when it opened; Cisco
+     * documents only its top-level prompt, and the lines may end in a
+     * sub-mode) or IOS XR's configuration mode.
+     */
+    private async inTrialSession (change: AttachedConfigChange): Promise<{ inside: boolean, prompt: string }> {
+        const prompt = await this.promptOnScreen(change.tab)
+        return { prompt, inside: cliPromptKind(prompt) === 'config' }
+    }
+
+    /**
+     * NX-OS and IOS XR: commit confirmed in the session the preview opened.
+     * The terminal stays in that session: NX-OS rolls a trial back as soon as
+     * the session leaves it, and the confirming commit is typed there.
+     */
+    private async commitTrialChange (change: AttachedConfigChange): Promise<ConfigCommitOutcome> {
+        const where = change.terminal
+        if (!(await this.inTrialSession(change)).inside) {
+            change.held = false
+            return { kind: 'done', result: this.failConfigChange(change, `${where} left the configuration session while the change waited for approval, so nothing was committed. Propose it again.`) }
+        }
+        const startedAt = Date.now()
+        const commit = await this.configCommand(change, trialCommitCommand(change.minutes))
+        if (commit.status !== 'done') {
+            // Still held: leaving the session discards the lines (and, on NX-OS, a trial).
+            return { kind: 'done', result: this.failConfigChange(change, `${where}: ${configRunProblem(commit.status, commit.output)} at commit confirmed. If it was committed anyway, ${where} rolls it back by itself within ${change.minutes} minute${change.minutes === 1 ? '' : 's'}.`) }
+        }
+        const problem = trialCommitProblem(commit.output)
+        if (problem) {
+            change.checkMessages = problem
+            return { kind: 'done', result: this.failConfigChange(change, asSentence(`The commit failed on ${where}; nothing was changed. ${problem}`)) }
+        }
+        change.held = false
+        this.setConfigDeadline(change, change.minutes, startedAt)
+        if (change.platform !== 'nxos') {
+            return { kind: 'pending' }
+        }
+        const after = await this.readRunningConfig(change)
+        if (!after.ok || !change.before) {
+            change.note = 'Couldn\'t read the running configuration afterwards, so the diff isn\'t shown.'
+            return { kind: 'pending' }
+        }
+        this.setConfigDiff(change, configDiff(change.before, after.lines))
+        if (change.diff) {
+            return { kind: 'pending' }
+        }
+        const confirm = await this.confirmTrialChange(change)
+        this.setConfigStatus(change, 'no-change')
+        change.note = `${where} already had this configuration.`
+        return { kind: 'done', result: { ok: true, message: `No change needed: ${where} already had this configuration, so nothing changed${confirm.ok ? '' : ' (the trial runs out by itself)'}.` } }
+    }
+
+    /**
+     * NX-OS and IOS XR: commit in the session the trial runs in (Confirming
+     * commit for trial session.), then end. On IOS XR, lines typed in that
+     * session since would be committed too, so it has to show no changes.
+     */
+    private async confirmTrialChange (change: AttachedConfigChange): Promise<{ ok: true } | { ok: false, messages: string, gone?: boolean }> {
+        const where = change.terminal
+        const session = await this.inTrialSession(change)
+        let entered = false
+        if (!session.inside) {
+            if (change.platform === 'nxos') {
+                return { ok: false, gone: true, messages: `${where} isn't in the two-stage configuration session any more (it shows "${trimMiddle(session.prompt, 40)}"), and NX-OS rolls a trial commit back as soon as the session leaves it, so the change is gone.` }
+            }
+            if (cliPromptKind(session.prompt) !== 'exec') {
+                return { ok: false, messages: `${where} isn't at the IOS XR prompt (it shows "${trimMiddle(session.prompt, 40)}")` }
+            }
+            // IOS XR: confirm from a new configuration session.
+            const enter = await this.runCliCommands(change, ['configure'])
+            if (!enter.ok) {
+                return { ok: false, messages: enter.error }
+            }
+            entered = true
+        }
+        if (change.platform === 'iosxr') {
+            const pending = await this.runCliCommands(change, [IOSXR_DIFF_COMMAND])
+            if (!pending.ok || iosxrDiff(pending.outputs[0])) {
+                if (entered) {
+                    await this.configCommand(change, 'abort')
+                }
+                return { ok: false, messages: pending.ok ? `${where} has uncommitted lines in its configuration session that commit would apply too; abort them there (or commit them yourself), then keep the change` : pending.error }
+            }
+        }
+        const commit = await this.configCommand(change, 'commit')
+        const problem = commit.status !== 'done' ? configRunProblem(commit.status, commit.output) : trialCommitProblem(commit.output)
+        if (problem || !trialConfirmed(commit.output) && !/\bcommit(ted)?\b/i.test(commit.output)) {
+            if (entered) {
+                await this.configCommand(change, 'abort')
+            }
+            return { ok: false, messages: problem || `commit didn't say it confirmed the trial (${trimMiddle(commit.output.trim() || 'no output', 120)})` }
+        }
+        await this.configCommand(change, 'end')
+        return { ok: true }
     }
 
     /** IOS: the running configuration as lines, and its `Last configuration change` line. */
@@ -6596,7 +6781,7 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
 
     /**
      * Close the session a preview left open for the approval, throwing the
-     * lines away (Junos rollback 0 and exit; EOS abort).
+     * lines away (Junos rollback 0 and exit; EOS, NX-OS and IOS XR abort).
      */
     private async releaseHeldSession (change: AttachedConfigChange): Promise<void> {
         if (!change.held) {
@@ -6606,11 +6791,12 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
         if (!change.tab.session?.open) {
             return
         }
-        if (change.platform !== 'eos') {
+        if (change.platform === 'junos') {
             await this.leaveJunosSession(change)
         } else if (this.tabClosed) {
             this.sendKeysToTab(change.tab, ['abort'])
         } else {
+            // EOS throws the session away; NX-OS and IOS XR discard the lines and leave configuration mode.
             await this.configCommand(change, 'abort')
         }
     }
@@ -6681,7 +6867,7 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
             this.stopConfigCountdown(change)
             if (change.status === 'pending-confirm') {
                 this.setConfigStatus(change, 'expired', 'device')
-                change.note = `Not confirmed within ${change.minutes} minute${change.minutes === 1 ? '' : 's'}, so ${change.terminal} rolled it back by itself.`
+                change.note = `Not confirmed within ${change.minutes} minute${change.minutes === 1 ? '' : 's'}, so ${change.terminal} rolled it back by itself.${trialCommitPlatform(change.platform) ? ' Its terminal may still be in configuration mode: end leaves it.' : ''}`
                 this.addActivity('info', `Configuration change on ${change.terminal} rolled back by the device`, change.note)
             }
         }
@@ -6799,6 +6985,12 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
         }
         this.setConfigStatus(change, 'confirming')
         const result = await this.runConfirmStep(attached.change)
+        if (!result.ok && result.gone) {
+            this.stopConfigCountdown(change)
+            this.setConfigStatus(change, 'expired', 'device')
+            change.note = result.messages
+            return { ok: false, message: `Not kept: ${result.messages}` }
+        }
         if (!result.ok) {
             this.setConfigStatus(change, 'pending-confirm')
             change.note = `Confirming failed: ${result.messages}`
@@ -6806,20 +6998,34 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
         }
         this.stopConfigCountdown(change)
         this.setConfigStatus(change, 'confirmed', by)
-        const saved = change.platform === 'junos'
+        const save = change.platform === 'nxos' ? NXOS_SAVE_COMMAND : 'write memory'
+        // Junos and IOS XR keep what they commit.
+        const saved = change.platform === 'junos' || change.platform === 'iosxr'
             ? ''
-            : result.saveProblem ? ` Saving it with write memory failed (${result.saveProblem}), so it's in the running configuration only.` : ' Saved with write memory.'
+            : result.saveProblem ? ` Saving it with ${save} failed (${result.saveProblem}), so it's in the running configuration only.` : ` Saved with ${save}.`
         change.note = `${by === 'agent' ? 'Confirmed by the agent after its checks.' : 'You confirmed it.'}${saved}`
         this.addActivity('command', `Configuration change on ${change.terminal} kept`, change.summary)
         return { ok: true, message: `Confirmed: the change on ${change.terminal} is kept.${saved}` }
     }
 
-    /** Keep a pending change: Junos commit; an EOS session commit or IOS configure confirm, then write memory. */
-    private async runConfirmStep (change: AttachedConfigChange): Promise<{ ok: true, saveProblem?: string } | { ok: false, messages: string }> {
+    /**
+     * Keep a pending change: Junos commit; an EOS session commit or IOS
+     * configure confirm, then write memory; NX-OS and IOS XR commit (NX-OS
+     * then copy running-config startup-config).
+     */
+    private async runConfirmStep (change: AttachedConfigChange): Promise<{ ok: true, saveProblem?: string } | { ok: false, messages: string, gone?: boolean }> {
         if (change.platform === 'junos') {
             const run = await this.runConfigStep(change, 'confirm')
             const result = run.ok ? commitResult(run.output) : { ok: false as const, messages: run.error }
             return result.ok ? { ok: true } : result
+        }
+        if (trialCommitPlatform(change.platform)) {
+            const confirmed = await this.confirmTrialChange(change)
+            if (!confirmed.ok || change.platform === 'iosxr') {
+                return confirmed
+            }
+            const copy = await this.configCommand(change, NXOS_SAVE_COMMAND)
+            return savedToStartup(copy.output) ? { ok: true } : { ok: true, saveProblem: trimMiddle(cliErrors(copy.output)[0] || copy.output || copy.status, 160) }
         }
         const run = await this.runCliCommands(change, [change.platform === 'eos' ? `configure session ${change.session} commit` : 'configure confirm'])
         if (!run.ok) {
@@ -6829,12 +7035,31 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
         return savedToStartup(save.output) ? { ok: true } : { ok: true, saveProblem: trimMiddle(cliErrors(save.output)[0] || save.output || save.status, 160) }
     }
 
-    /** Undo a pending change: Junos rollback 1 and commit; EOS session abort; IOS configure revert now. */
+    /**
+     * Undo a pending change: Junos rollback 1 and commit; EOS session abort;
+     * IOS configure revert now; NX-OS abort, which leaves the two-stage
+     * session and so rolls the trial back.
+     */
     private async runRollbackStep (change: AttachedConfigChange): Promise<{ ok: true } | { ok: false, messages: string }> {
         if (change.platform === 'junos') {
             const run = await this.runConfigStep(change, 'rollback')
             const result = run.ok ? commitResult(run.output) : { ok: false as const, messages: run.error }
             return result.ok ? { ok: true } : result
+        }
+        if (change.platform === 'nxos') {
+            if ((await this.inTrialSession(change)).inside) {
+                await this.configCommand(change, 'abort')
+            }
+            if (!change.before) {
+                return { ok: true }
+            }
+            const now = await this.readRunningConfig(change)
+            if (!now.ok) {
+                return { ok: false, messages: `${now.error} So the app can't tell whether NX-OS rolled it back; check with show configuration commit list` }
+            }
+            return configDiff(change.before, now.lines)
+                ? { ok: false, messages: 'the running configuration still differs from before the change; check with show configuration commit list' }
+                : { ok: true }
         }
         const run = await this.runCliCommands(change, [change.platform === 'eos' ? `configure session ${change.session} abort` : 'configure revert now'])
         return run.ok ? { ok: true } : { ok: false, messages: run.error }
@@ -6843,6 +7068,12 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
     private async undoConfigChange (change: ConfigChange, reason: string, by: 'agent' | 'user'): Promise<{ ok: boolean, message: string }> {
         if (change.status !== 'pending-confirm') {
             return { ok: false, message: `The change on ${change.terminal} isn't waiting for confirmation (${CONFIG_STATUS_LABELS[change.status].toLowerCase()}).` }
+        }
+        if (change.platform === 'iosxr') {
+            // IOS XR documents no way to end a trial commit early.
+            const at = configClock(change.deadline ?? Date.now())
+            change.note = `Not kept${reason ? ` (${reason})` : ''}: IOS XR rolls it back by itself at ${at}.`
+            return { ok: true, message: `IOS XR can't end a trial commit early, so ${change.terminal} rolls the change back by itself at ${at}. Nothing else to do: don't confirm it, and tell the user it is undone at ${at}.` }
         }
         const attached = await this.attachConfigTab(change, 'click Roll back now')
         if ('error' in attached) {
@@ -6913,8 +7144,25 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
                 return `EOS accepted every line in a configuration session, open until you approve or cancel; nothing is committed yet. ${undo}`
             case 'ios':
                 return `IOS has no preview: it applies these lines in order, and undoes the change at once if it rejects one. If it isn't confirmed within ${change.minutes} min, the device rolls it back by itself.`
+            case 'nxos':
+                return `NX-OS accepted every line in a two-stage configuration session, open until you approve or cancel; nothing is committed yet. ${undo} Until then the terminal stays in that session; leaving it rolls the change back.`
+            case 'iosxr':
+                return `IOS XR accepted every line in an exclusive configuration session, open until you approve or cancel; nothing is committed yet. ${undo}`
             default:
                 return `commit check passed. Loaded but not committed; the configuration stays locked until you approve or cancel. ${undo}`
+        }
+    }
+
+    /** The line next to Keep change while a committed change waits. */
+    configPendingHint (change: ConfigChange): string {
+        const left = `Rolls back by itself in ${change.remaining ?? '…'} unless confirmed.`
+        switch (change.platform) {
+            case 'nxos':
+                return `${left} Leave ${change.terminal} in its configuration session until then: leaving it rolls the change back at once.`
+            case 'iosxr':
+                return `${left} IOS XR can't end the trial early. Leave ${change.terminal} in configuration mode until then.`
+            default:
+                return left
         }
     }
 
@@ -6960,7 +7208,14 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
         if (!tab.session?.open) {
             return { error: `${change.terminal} is disconnected. Reconnect it, then ${action} again.` }
         }
-        if (tab !== change.tab) {
+        if (tab !== change.tab && trialCommitPlatform(change.platform)) {
+            // The trial runs in a configuration session; the confirm step looks for it there.
+            if (!await this.ensureTerminalOutput(tab)) {
+                return { error: heldOutputMessage(change.terminal) }
+            }
+            change.tab = tab
+            change.mode = 'cli'
+        } else if (tab !== change.tab) {
             if (!await this.ensureTerminalOutput(tab)) {
                 return { error: heldOutputMessage(change.terminal) }
             }
@@ -7255,6 +7510,10 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
         const adapted = adaptCommandWithFilters(command, prompt, { variant, paginate: junos => this.applyPaginationBypass(junos, variant) })
         if (adapted.wrapped) {
             this.addActivity('info', 'Terminal is at a shell prompt — sent via Junos CLI', `${prompt} → ${adapted.command}`)
+        }
+        // A change on trial keeps IOS XR in configuration mode, where show needs do.
+        if (variant === 'ios-xr' && cliPromptKind(prompt) === 'config') {
+            return inConfigModeCommand('iosxr', adapted.command)
         }
         return adapted.command
     }

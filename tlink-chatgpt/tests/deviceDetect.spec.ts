@@ -98,6 +98,15 @@ describe('isPromptLine', () => {
         }
     })
 
+    it('knows NX-OS two-stage and IOS XR prompts', () => {
+        for (const line of ['nx-01(config-dual-stage)#', 'nx-01(config-dual-stage-if)#', 'RP/0/RP0/CPU0:xr-01#', 'RP/0/RSP0/CPU0:pe-1>', 'RP/0/RP0/CPU0:xr-01(config)#', 'RP/0/RP0/CPU0:xr-01(config-if)# ']) {
+            expect(isPromptLine(line)).toBe(true)
+            expect(isDeviceCliPrompt(line)).toBe(true)
+        }
+        expect(isBareCliPrompt('RP/0/RP0/CPU0:xr-01#')).toBe(true)
+        expect(isPromptLine('RP/0/RP0/CPU0:xr-01#show ver')).toBe(false)
+    })
+
     it('ignores output lines', () => {
         for (const line of ['Last login: Tue Dec 15 07:12:01 2026', 'Password:', 'Warning: something', '% Invalid input', 'interface Ethernet24', 'Enter configuration commands, one per line.  End with CNTL/Z.', '(config)#', 'x(config)#', 'Ethernet1 is up, line protocol is up (connected)', 'user@host disconnected from 192.0.2.1 port 22 >', 'user@host disk usage 95%', 'admin@sw1 logged in 2 days ago >', '100%', 'complete: 42%']) {
             expect(isPromptLine(line)).toBe(false)

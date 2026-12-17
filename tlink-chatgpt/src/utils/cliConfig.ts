@@ -22,12 +22,30 @@
 //            it at once (configure revert now)
 //   confirm  configure confirm, then write memory
 //   rollback configure revert now
+//
+// NX-OS (10.1 and later: two-stage commit) and IOS XR stage the lines in
+// configuration mode and commit them on trial, like Junos:
+//   preview  NX-OS: show running-config (kept for the diff), configure
+//            dual-stage and the lines (no diff before the commit: the card
+//            shows the lines). IOS XR: configure exclusive, the lines, show
+//            commit changes diff. Configuration mode stays open while the user
+//            reviews (abort when they cancel).
+//   commit   commit confirmed <seconds>: the device undoes it by itself when the
+//            time is up unless it's confirmed (IOS XR takes 30 to 300 seconds).
+//            The terminal stays in configuration mode: NX-OS rolls a trial back
+//            at once when the session leaves it, and IOS XR confirms from there.
+//            Checks run at that prompt (IOS XR needs do in front of show).
+//   confirm  commit (Confirming commit for trial session.), then end; NX-OS
+//            then copy running-config startup-config (IOS XR keeps commits)
+//   rollback NX-OS: end, which rolls the trial back at once. IOS XR documents
+//            no way to end a trial early: it rolls back by itself when the time
+//            is up.
 
 import { clampConfirmMinutes, CONFIG_MAX_LINES, configLineItems, ConfigLinesCheck } from './junosConfig'
 import type { DeviceOs } from './deviceDetect'
 
-/** How a device's configuration is changed: Junos commit confirmed, an EOS session, or IOS's revert timer. */
-export type ConfigPlatform = 'junos' | 'eos' | 'ios'
+/** How a device's configuration is changed: Junos commit confirmed, an EOS session, IOS's revert timer, or an NX-OS / IOS XR trial commit. */
+export type ConfigPlatform = 'junos' | 'eos' | 'ios' | 'nxos' | 'iosxr'
 
 /** The platform for a device type, or undefined when the agent can't change its configuration. */
 export function configPlatformFor (variant: DeviceOs): ConfigPlatform | undefined {
@@ -40,15 +58,41 @@ export function configPlatformFor (variant: DeviceOs): ConfigPlatform | undefine
         case 'ios':
         case 'ios-xe':
             return 'ios'
+        case 'nx-os':
+            return 'nxos'
+        case 'ios-xr':
+            return 'iosxr'
         default:
             return undefined
     }
+}
+
+/** How the card and the agent name the platform. */
+export const CONFIG_PLATFORM_LABELS: Record<ConfigPlatform, string> = { junos: 'Junos', eos: 'EOS', ios: 'IOS', nxos: 'NX-OS', iosxr: 'IOS XR' }
+
+/** NX-OS and IOS XR: commit confirmed from configuration mode, which stays open until it's confirmed. */
+export function trialCommitPlatform (platform: ConfigPlatform): boolean {
+    return platform === 'nxos' || platform === 'iosxr'
+}
+
+/** IOS XR takes commit confirmed for 30 to 300 seconds. */
+export const IOSXR_MAX_CONFIRM_MINUTES = 5
+
+/** The minutes a change gets on this platform before the device undoes it. */
+export function platformConfirmMinutes (platform: ConfigPlatform, minutes: unknown): number {
+    const clamped = clampConfirmMinutes(minutes)
+    return platform === 'iosxr' ? Math.min(clamped, IOSXR_MAX_CONFIRM_MINUTES) : clamped
 }
 
 /** The EOS commit timer, hh:mm:ss. */
 export function eosTimer (minutes: number): string {
     const total = clampConfirmMinutes(minutes)
     return `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}:00`
+}
+
+/** commit confirmed, in seconds (NX-OS takes 30 to 65535, IOS XR 30 to 300). */
+export function trialCommitCommand (minutes: number): string {
+    return `commit confirmed ${Math.max(30, Math.round(minutes * 60))}`
 }
 
 /** What undoes a change by itself, as the card and the agent name it. */
@@ -60,6 +104,9 @@ export function selfUndoName (platform: ConfigPlatform, minutes: number): string
             return `commit timer ${eosTimer(minutes)}`
         case 'ios':
             return `configure terminal revert timer ${minutes}`
+        case 'nxos':
+        case 'iosxr':
+            return trialCommitCommand(minutes)
     }
 }
 
@@ -68,11 +115,11 @@ const CLI_MAX_LINE_CHARS = 500
 const CONTROL = /[\x00-\x08\x0a-\x1f\x7f]/
 // Models copy whole snippets: these open and close configuration mode, and
 // the app types its own.
-const LEAD_IN = /^(enable|configure( terminal)?|conf( t| term| terminal)?|config( t| terminal)?|configure session(\s+\S+)?)$/i
-const LEAD_OUT = /^(end|exit|commit|write( memory| mem)?|wr( mem)?|copy (running-config|run) (startup-config|start))$/i
+const LEAD_IN = /^(enable|configure( terminal| dual-stage| exclusive)?|conf( t| term| terminal)?|config( t| terminal)?|configure session(\s+\S+)?)$/i
+const LEAD_OUT = /^(end|exit|commit( confirmed( \d+)?)?|write( memory| mem)?|wr( mem)?|copy (running-config|run) (startup-config|start))$/i
 // Not configuration lines: exec commands, and the ones that open, close or
 // commit the session the app is driving.
-const NOT_CONFIG = /^(end|configure|conf|config|commit|abort|write|wr|copy|do|reload|enable|disable|terminal|show|rollback|boot|erase|delete|format|squeeze|clear|bash|run|telnet|ssh|ping|traceroute)\b/i
+const NOT_CONFIG = /^(end(?!-)|configure|conf|config|commit|abort|write|wr|copy|do|reload|enable|disable|terminal|show|rollback|boot|erase|delete|format|squeeze|clear|bash|run|telnet|ssh|ping|traceroute)\b/i
 
 /**
  * The model's `lines` for IOS or EOS: configuration-mode lines in the order
@@ -108,7 +155,7 @@ export function checkCliConfigLines (raw: unknown): ConfigLinesCheck {
         }
         // Typed at the device's prompt, `?` shows help instead.
         if (line.includes('?')) {
-            return { ok: false, error: `Line has a "?": ${shown}. IOS and EOS show help when ? is typed; leave it out.` }
+            return { ok: false, error: `Line has a "?": ${shown}. Cisco and EOS devices show help when ? is typed; leave it out.` }
         }
         if (NOT_CONFIG.test(line)) {
             return { ok: false, error: `Not a configuration line: ${shown}. Send configuration-mode lines only (interface …, description …, exit): the app adds configure, end, commit and write memory, and show commands go through run_terminal_command.` }
@@ -135,7 +182,7 @@ export function checkCliConfigLines (raw: unknown): ConfigLinesCheck {
 }
 
 // Lines that open a section; the lines after them belong to it until exit.
-const SECTION = /^(interface|vlan|router|line|ip(v6)? access-list|route-map|class-map|policy-map|management|key chain|vrf (definition|instance)|ip vrf|spanning-tree mst configuration|monitor session)\b/i
+const SECTION = /^(interface|vlan|router|line|ip(v6)? access-list|ipv[46] access-list|route-map|route-policy|class-map|policy-map|management|key chain|vrf (definition|instance)|vrf\s+\S+$|ip vrf|spanning-tree mst configuration|monitor session)\b/i
 
 /** The lines as the card shows them: indented under the section they're typed in. */
 export function indentCliLines (lines: string[]): string[] {
@@ -160,20 +207,34 @@ export function indentCliLines (lines: string[]): string[] {
     })
 }
 
-/** Where the terminal is on IOS or EOS: privileged EXEC (`sw1#`), user EXEC (`sw1>`), configuration mode, or elsewhere. */
+/** IOS XR puts the node in front of the hostname: `RP/0/RP0/CPU0:router#`. */
+const XR_NODE = '(?:(?:RP|RSP|LC)/\\d+/\\w+/CPU\\d+:)?'
+const CONFIG_PROMPT = new RegExp(`^${XR_NODE}[a-z][\\w.-]*\\([\\w./:-]+\\)#$`, 'i')
+const EXEC_PROMPT = new RegExp(`^${XR_NODE}[a-z][\\w.-]*#$`, 'i')
+const USER_PROMPT = new RegExp(`^${XR_NODE}[a-z][\\w.-]*>$`, 'i')
+
+/** Where the terminal is on IOS, EOS, NX-OS or IOS XR: privileged EXEC (`sw1#`), user EXEC (`sw1>`), configuration mode, or elsewhere. */
 export function cliPromptKind (promptLine: string): 'exec' | 'user' | 'config' | 'unknown' {
     const line = promptLine.trim()
-    if (/^[a-z][\w.-]*\([\w./:-]+\)#$/i.test(line)) {
+    if (CONFIG_PROMPT.test(line)) {
         return 'config'
     }
-    if (/^[a-z][\w.-]*#$/i.test(line)) {
+    if (EXEC_PROMPT.test(line)) {
         return 'exec'
     }
-    if (/^[a-z][\w.-]*>$/i.test(line)) {
+    if (USER_PROMPT.test(line)) {
         return 'user'
     }
     return 'unknown'
 }
+
+/** NX-OS's two-stage configuration mode: `sw1(config-dual-stage)#`, `sw1(config-dual-stage-if)#`. */
+export function nxosDualStagePrompt (promptLine: string): boolean {
+    return /\(config-dual-stage[\w-]*\)#$/i.test(promptLine.trim())
+}
+
+/** What commit prints when it confirms a trial commit (IOS XR puts % in front). */
+const TRIAL_CONFIRMED = /^%?\s*confirming commit for trial session/i
 
 /**
  * Error lines from IOS or EOS (`% Invalid input`, `%No Rollback Confirmed
@@ -182,7 +243,7 @@ export function cliPromptKind (promptLine: string): 'exec' | 'user' | 'config' |
 export function cliErrors (output: string): string[] {
     return output.split(/\r?\n/)
         .map(line => line.trim())
-        .filter(line => line.startsWith('%') && !/^%[A-Z0-9_]+-\d+-[A-Z0-9_]+:/.test(line))
+        .filter(line => line.startsWith('%') && !/^%[A-Z0-9_]+-\d+-[A-Z0-9_]+:/.test(line) && !TRIAL_CONFIRMED.test(line))
 }
 
 /** EOS's warnings for a line it accepted (`! Interface does not exist. …`). */
@@ -257,9 +318,9 @@ export function iosTimerPending (output: string): boolean {
     return !/no rollback confirmed change pending/i.test(output) && !cliErrors(output).length
 }
 
-/** The `[OK]` / `Copy completed successfully.` of write memory. */
+/** The `[OK]` / `Copy completed successfully.` of write memory, NX-OS's `Copy complete.` of copy running-config startup-config. */
 export function savedToStartup (output: string): boolean {
-    return /\[OK\]|copy completed successfully/i.test(output) && !cliErrors(output).length
+    return /\[OK\]|copy completed? successfully|copy complete\b/i.test(output) && !cliErrors(output).length
 }
 
 // ---- Running configuration diff (IOS) ----
@@ -416,4 +477,62 @@ export function configDiff (before: string[], after: string[]): string {
         }
     })
     return out.join('\n')
+}
+
+// ---- NX-OS and IOS XR ----
+
+export const NXOS_CONFIGURE_COMMAND = 'configure dual-stage'
+export const NXOS_SAVE_COMMAND = 'copy running-config startup-config'
+export const IOSXR_CONFIGURE_COMMAND = 'configure exclusive'
+export const IOSXR_DIFF_COMMAND = 'show commit changes diff'
+
+export function trialConfirmed (output: string): boolean {
+    return output.split(/\r?\n/).some(line => TRIAL_CONFIRMED.test(line.trim()))
+}
+
+/**
+ * IOS XR's `show commit changes diff` as diff lines: `+` added, `-` removed
+ * (`+>` / `<-` for a changed line, `#` for a changed section), two spaces of
+ * context; without its timestamp, header, `!` lines and `end`. '' when it
+ * shows no change.
+ */
+export function iosxrDiff (output: string): string {
+    const lines: string[] = []
+    for (const raw of output.split(/\r?\n/)) {
+        const line = raw.replace(/\s+$/, '')
+        const mark = /^(\+>|<-|[+#-])\s?(.*)$/.exec(line)
+        if (mark) {
+            if (mark[2].trim() && !mark[2].trim().startsWith('!')) {
+                lines.push(`${mark[1] === '<-' || mark[1] === '-' ? '-' : '+'}${mark[2]}`)
+            }
+        } else if (/^\s+\S/.test(line) && !/^\s*!/.test(line) && lines.length) {
+            lines.push(` ${line.replace(/^\s{1,2}/, '')}`)
+        }
+    }
+    while (lines.length && lines[lines.length - 1].startsWith(' ')) {
+        lines.pop()
+    }
+    return lines.some(line => !line.startsWith(' ')) ? lines.join('\n') : ''
+}
+
+/**
+ * Why a trial commit failed (a `%` error, `ERROR: …`, `Failed to commit …`),
+ * with the lines that say what failed (NX-OS: `Verification failed for: …`);
+ * '' when it didn't.
+ */
+export function trialCommitProblem (output: string): string {
+    const errors = cliErrors(output)
+    if (errors.length) {
+        return errors.slice(0, 2).join(' ')
+    }
+    const lines = output.split(/\r?\n/).map(text => text.trim())
+    if (!lines.some(text => /^(error\b|failed\b)|\bfailed to commit\b|\bcommit failed\b/i.test(text))) {
+        return ''
+    }
+    return lines.filter(text => /\b(error|fail(ed|ure)?)\b/i.test(text)).slice(0, 3).join(' ')
+}
+
+/** IOS XR: a show command typed in configuration mode needs do in front. */
+export function inConfigModeCommand (platform: ConfigPlatform, command: string): string {
+    return platform === 'iosxr' && !/^do\s/i.test(command.trim()) ? `do ${command.trim()}` : command
 }

@@ -7,7 +7,7 @@ import { ConfigPlatform, eosSessionName } from './cliConfig'
 export type ConfigChangeStatus = 'checking' | 'awaiting-approval' | 'committing' | 'pending-confirm' | 'confirming' | 'rolling-back' | 'confirmed' | 'rolled-back' | 'expired' | 'cancelled' | 'failed' | 'no-change' | 'unprotected'
 
 const STATUSES: ConfigChangeStatus[] = ['checking', 'awaiting-approval', 'committing', 'pending-confirm', 'confirming', 'rolling-back', 'confirmed', 'rolled-back', 'expired', 'cancelled', 'failed', 'no-change', 'unprotected']
-const PLATFORMS: ConfigPlatform[] = ['junos', 'eos', 'ios']
+const PLATFORMS: ConfigPlatform[] = ['junos', 'eos', 'ios', 'nxos', 'iosxr']
 
 /** Who kept or rolled back a change: the user's button, the agent's tool, or the device's own timer. */
 export type ConfigChangeSettledBy = 'user' | 'agent' | 'device'
@@ -113,6 +113,9 @@ function checkOnDevice (platform: ConfigPlatform): string {
             return '`show configuration sessions` and the running configuration'
         case 'ios':
             return '`show archive config rollback timer` and the running configuration'
+        case 'nxos':
+        case 'iosxr':
+            return '`show configuration commit list` and the running configuration'
         default:
             return '`show system commit`'
     }
@@ -133,6 +136,9 @@ export function restoredConfigChange (stored: StoredConfigChange, now: number): 
         case 'pending-confirm':
             if (left > 0) {
                 restored.note = `${stored.terminal} still rolls it back by itself at ${clock(stored.deadline!)} unless you click Keep change.`
+                if (stored.platform === 'nxos') {
+                    restored.note += ' If its terminal was closed meanwhile, NX-OS has rolled it back already (leaving the configuration session does that).'
+                }
             } else {
                 restored.status = 'expired'
                 restored.settledAt = stored.deadline
@@ -145,7 +151,9 @@ export function restoredConfigChange (stored: StoredConfigChange, now: number): 
             restored.status = 'cancelled'
             restored.note = stored.platform === 'eos' && stored.session
                 ? `AI Chat closed before it was approved, so nothing was committed. If \`show configuration sessions\` on ${stored.terminal} still lists ${stored.session}, \`configure session ${stored.session} abort\` removes it.`
-                : 'AI Chat closed before it was approved, so nothing was committed.'
+                : stored.platform === 'nxos' || stored.platform === 'iosxr'
+                    ? `AI Chat closed before it was approved, so nothing was committed. If ${stored.terminal} is still in configuration mode, \`abort\` there throws the lines away.`
+                    : 'AI Chat closed before it was approved, so nothing was committed.'
             break
         case 'committing':
         case 'confirming':
