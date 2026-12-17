@@ -734,6 +734,15 @@ mark.current { background: #facc15; color: #1a1a2e; }
 </table>
 
 <h3>With Ollama</h3>
+<p><b>Upload it from AI Chat</b> (the quickest way). In an AI Chat profile with the <b>Ollama</b> provider, open <b>Upload your own model</b> under <b>Model</b> (settings &rarr; Provider):</p>
+<ol>
+<li><b>Choose GGUF file&hellip;</b> and pick your model's file. The name is filled in from the file name; change it if you like (<code>my-model</code>, or <code>my-model:v2</code> with a tag).</li>
+<li><b>Chat template</b>: keep <b>The file's own</b>, or, if the model was fine-tuned from a model the server has (such as <code>qwen2.5-coder</code> or <code>llama3.1</code>), copy that model's template and stop words. A GGUF file's own template often has no tool calls, and Agent mode needs them.</li>
+<li><b>Context</b>: 16,384 tokens unless you have a reason to change it.</li>
+<li>Press <b>Upload</b>. AI Chat checks that the file is a GGUF model, sends it to the Ollama server at the profile's <b>Base URL</b> (this computer or another one), and creates the model there. A file the server has already isn't sent again, and <b>Cancel</b> stops it.</li>
+</ol>
+<p>When it's done, the model is the profile's model (press <b>Save profile</b> to keep it), and the message says whether it can call tools, so whether Agent mode can use it. To upload to Ollama on another computer, that Ollama has to accept connections from other machines: start it with <code>OLLAMA_HOST=0.0.0.0</code>.</p>
+<p><b>Or by hand</b>, with Ollama's own commands:</p>
 <ol>
 <li>Have the model as a GGUF file (llama.cpp's <code>convert_hf_to_gguf.py</code> converts a Hugging Face model), or as a LoRA adapter for a model Ollama already has.</li>
 <li>Write a file named <code>Modelfile</code> next to it:
@@ -753,7 +762,7 @@ For an adapter, start from its base model instead: <code>FROM llama3.1:8b</code>
 <p><b>Pass chat on to your model server</b> (works with Agent mode). On <b>Settings &rarr; Self-hosted AI</b>, under <b>Models</b>, set <b>Chat</b> to <b>Your own model server (Ollama, vLLM&hellip;)</b>, then enter:</p>
 <ul>
 <li><b>Server address</b>: <code>http://localhost:11434/v1</code> for Ollama on the same computer. An address without a path gets <code>/v1</code>. If the AI server runs in Docker, <code>localhost</code> is the container itself: use the host's address (<code>host.docker.internal</code> with Docker Desktop).</li>
-<li><b>Model name</b>: as the model server knows it (<code>ollama list</code> shows Ollama's).</li>
+<li><b>Model name</b>: as the model server knows it (<code>ollama list</code> shows Ollama's). To put your own model on that Ollama, upload it from an AI Chat profile whose <b>Ollama</b> provider points at the same server (see <b>With Ollama</b> above).</li>
 </ul>
 <p>Then <b>Apply model config</b> and <b>Restart server</b>. The server keeps its own completion and embedding models. In AI Chat, the Self-hosted AI profile's model can stay <code>default</code>: AI Chat asks for the model the server passes chat on to. <b>Test connection</b> then says the chat model is passed on to another server.</p>
 <p>When the server passes chat on to Ollama, Ollama decides the model's context, and its default (4,096 tokens on many computers) is too small for Agent mode: in our tests the requests were cut short and the model lost the question. Create the model with <code>PARAMETER num_ctx 16384</code> (above), or start Ollama with <code>OLLAMA_CONTEXT_LENGTH=16384</code>. With AI Chat's own <b>Ollama</b> provider this isn't needed: AI Chat asks Ollama for enough context itself.</p>

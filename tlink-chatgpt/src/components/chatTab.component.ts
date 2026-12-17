@@ -17,6 +17,7 @@
 // the ~140 individual sites belongs in a separate cleanup pass.
 import { AfterViewInit, Component, ElementRef, HostBinding, HostListener, Injector, NgZone, ViewChild } from '@angular/core'
 import { DomSanitizer, SafeHtml } from '@angular/platform-browser'
+import { webUtils } from 'electron'
 import { existsSync, mkdirSync, promises as fs, readFileSync, statSync } from 'fs'
 import * as os from 'os'
 import * as path from 'path'
@@ -24,6 +25,7 @@ import { AppService, BaseTabComponent, isEncryptedSecret, NotificationsService, 
 import { chatExportTitle, isSafeChatLinkHref, renderChatMarkdown } from '../utils/markdown.utils'
 import { smallModelNote } from '../utils/modelSize'
 import { createOllamaContextMemory, ollamaChatFetch } from '../providers/ollamaNative'
+import { formatModelBytes, OLLAMA_UPLOAD_CONTEXTS, OLLAMA_UPLOAD_DEFAULT_CONTEXT, ollamaModelInstalled, ollamaModelNameProblem, ollamaRootFromBaseUrl, OllamaUploadProgress, OllamaUploadResult, suggestOllamaModelName, uploadOllamaModel } from '../providers/ollamaUpload'
 import { blockedCommandHint, canAutoRunCommand, checkCommandSafety as checkCommandSafetyForPrefixes, cleanModelCommand, CommandSafetyVerdict, intersectAllowlists, isConfigKeywordVerdict, matchesAllowedPrefix, RISK_ORDER, splitCodeSpanCommands } from '../utils/commandSafety'
 import { checkCliConfigLines, cliErrors, cliPromptKind, cliWarnings, CONFIG_PLATFORM_LABELS, configDiff, ConfigPlatform, configPlatformFor, EOS_DIFF_COMMAND, eosSessionName, eosStageCommands, eosTimer, extractUnifiedDiff, inConfigModeCommand, indentCliLines, IOS_ARCHIVE_COMMAND, IOS_LAST_CHANGE_COMMAND, IOS_TIMER_STATUS_COMMAND, iosArchiveReady, iosLastChange, iosRevertCommand, iosTimerPending, IOSXR_CONFIGURE_COMMAND, IOSXR_DIFF_COMMAND, IOSXR_MAX_CONFIRM_MINUTES, iosxrDiff, NXOS_CONFIGURE_COMMAND, NXOS_SAVE_COMMAND, nxosDualStagePrompt, platformConfirmMinutes, RUNNING_CONFIG_COMMAND, runningConfigLines, savedToStartup, selfUndoName, trialCommitCommand, trialCommitPlatform, trialCommitProblem, trialConfirmed } from '../utils/cliConfig'
 import { checkConfigLines, clampConfirmMinutes, cliCommand, COMMIT_CONFIRM_DEFAULT_MINUTES, COMMIT_CONFIRM_MAX_MINUTES, commitCheckResult, commitComment, commitConfirmedResult, commitResult, CONFIG_COMPARE_COMMAND, CONFIG_MAX_LINES, CONFIG_TOOL_NAMES, configStepCommands, ConfigStep, diffStats, extractCompare, junosPromptKind, loadErrors, loadSection, sessionError, stageCommands, stagePath } from '../utils/junosConfig'
@@ -1374,6 +1376,18 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
     // field — same warning shape as tlink-ai-assistant's sidebar settings.
     ollamaInstalledModels: string[] = []
     ollamaInstalledModelsLoading = false
+    // "Upload your own model" (Ollama provider): a GGUF file sent to the
+    // profile's Ollama server and made into a model there.
+    ownModelOpen = false
+    ownModelFile: { path: string, name: string, size: number } | null = null
+    ownModelName = ''
+    ownModelContext = OLLAMA_UPLOAD_DEFAULT_CONTEXT
+    ownModelTemplateFrom = ''
+    ownModelProgress: OllamaUploadProgress | null = null
+    ownModelResult: { ok: boolean, text: string } | null = null
+    readonly ownModelContexts = OLLAMA_UPLOAD_CONTEXTS
+    private ownModelAbort: AbortController | null = null
+    private ownModelProgressShownAt = 0
     private ollamaInstalledModelsLastBase = ''
 
     // Header status pill — single source of truth for whether the active
@@ -3604,6 +3618,142 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
         }
     }
 
+    toggleOwnModel (): void {
+        this.ownModelOpen = !this.ownModelOpen
+        if (this.ownModelOpen) {
+            // For the template list and the "replaces a model" note.
+            void this.loadOllamaInstalledModels(true)
+        }
+    }
+
+    onOwnModelFilePicked (event: Event): void {
+        const input = event.target as HTMLInputElement
+        const file = input.files?.[0]
+        // So picking the same file again still fires (change).
+        input.value = ''
+        if (!file) {
+            return
+        }
+        let filePath = ''
+        try {
+            filePath = webUtils.getPathForFile(file)
+        } catch {
+            filePath = ''
+        }
+        if (!filePath) {
+            this.ownModelResult = { ok: false, text: 'Can\'t tell where that file is on disk. Pick it again.' }
+            return
+        }
+        this.ownModelFile = { path: filePath, name: file.name, size: file.size }
+        this.ownModelName = suggestOllamaModelName(file.name)
+        this.ownModelResult = null
+    }
+
+    get ownModelUploading (): boolean {
+        return !!this.ownModelAbort
+    }
+
+    get ownModelNameProblem (): string {
+        return this.ownModelFile ? ollamaModelNameProblem(this.ownModelName) : ''
+    }
+
+    /** Ollama has a model of that name already: uploading replaces it. */
+    get ownModelReplaces (): boolean {
+        return !!this.ownModelName.trim() && ollamaModelInstalled(this.ownModelName, this.ollamaInstalledModels)
+    }
+
+    get ownModelTarget (): string {
+        return ollamaRootFromBaseUrl(this.profileForm.baseUrl || DEFAULT_OLLAMA_BASE_URL)
+    }
+
+    get ownModelFileSize (): string {
+        return this.ownModelFile ? formatModelBytes(this.ownModelFile.size) : ''
+    }
+
+    get ownModelPercent (): number {
+        const progress = this.ownModelProgress
+        return progress?.total ? Math.min(100, Math.floor(progress.done / progress.total * 100)) : 0
+    }
+
+    get ownModelProgressText (): string {
+        const progress = this.ownModelProgress
+        if (!progress) {
+            return ''
+        }
+        if (progress.phase === 'checking') {
+            return `Checking the file… ${this.ownModelPercent}%`
+        }
+        if (progress.phase === 'uploading') {
+            return `Sending to Ollama… ${formatModelBytes(progress.done)} of ${formatModelBytes(progress.total)} (${this.ownModelPercent}%)`
+        }
+        return `Creating the model${progress.status ? `: ${progress.status}` : '…'}`
+    }
+
+    ownModelContextLabel (size: number): string {
+        return `${size.toLocaleString()} tokens${size === OLLAMA_UPLOAD_DEFAULT_CONTEXT ? ' (recommended)' : ''}`
+    }
+
+    async uploadOwnModel (): Promise<void> {
+        const file = this.ownModelFile
+        if (!file || this.ownModelUploading || this.ownModelNameProblem) {
+            return
+        }
+        const controller = new AbortController()
+        this.ownModelAbort = controller
+        this.ownModelResult = null
+        this.ownModelProgress = { phase: 'checking', done: 0, total: file.size }
+        this.ownModelProgressShownAt = 0
+        try {
+            const result = await uploadOllamaModel({
+                baseUrl: this.profileForm.baseUrl || DEFAULT_OLLAMA_BASE_URL,
+                filePath: file.path,
+                name: this.ownModelName.trim(),
+                numCtx: Number(this.ownModelContext) || OLLAMA_UPLOAD_DEFAULT_CONTEXT,
+                templateFrom: this.ownModelTemplateFrom || undefined,
+            }, progress => this.showOwnModelProgress(progress), { signal: controller.signal })
+            this.zone.run(() => {
+                this.profileForm.model = result.name
+                this.ownModelFile = null
+                this.ownModelResult = { ok: true, text: this.ownModelReadyText(result) }
+            })
+            void this.loadOllamaInstalledModels(true)
+        } catch (error) {
+            const message = error instanceof Error ? error.message : String(error)
+            this.zone.run(() => {
+                this.ownModelResult = { ok: false, text: message }
+            })
+        } finally {
+            this.zone.run(() => {
+                this.ownModelAbort = null
+                this.ownModelProgress = null
+            })
+        }
+    }
+
+    cancelOwnModelUpload (): void {
+        this.ownModelAbort?.abort()
+    }
+
+    /** At most about five redraws a second: a big file reports thousands of chunks. */
+    private showOwnModelProgress (progress: OllamaUploadProgress): void {
+        const now = Date.now()
+        const changedPhase = progress.phase !== this.ownModelProgress?.phase || progress.status !== this.ownModelProgress?.status
+        if (!changedPhase && now - this.ownModelProgressShownAt < 200 && progress.done < progress.total) {
+            return
+        }
+        this.ownModelProgressShownAt = now
+        this.zone.run(() => {
+            this.ownModelProgress = progress
+        })
+    }
+
+    private ownModelReadyText (result: OllamaUploadResult): string {
+        const ready = `${result.name} is ready and set as this profile's model: press Save profile to keep it.`
+        return result.canCallTools
+            ? `${ready} It can call tools, so Agent mode can use it.`
+            : `${ready} It can't call tools, so Agent mode won't work with it. To fix that, upload it again with Chat template set to the model you fine-tuned from.`
+    }
+
     /**
      * Label for a profile in the Active profile dropdown. Avoids the
      * "Ollama (Local) (Ollama (Local))" nesting that happens when the
@@ -3985,7 +4135,8 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
     /** True when the exact tag typed in the Model field is installed. */
     isOllamaModelInstalled (name: string | undefined | null): boolean {
         if (!name) { return false }
-        return this.ollamaInstalledModels.includes(name.trim())
+        // Ollama lists a model saved without a tag as name:latest.
+        return ollamaModelInstalled(name, this.ollamaInstalledModels)
     }
 
     /**
