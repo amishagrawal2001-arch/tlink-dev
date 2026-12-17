@@ -72,6 +72,8 @@ export function buildNetworkSystemPrompt (input: NetworkSystemPromptInput): stri
             : 'When the user asks for a configuration change, draft it: the exact configuration lines in a ```text code block (for example Junos set and delete lines, in the order they apply), what each change does, and the read-only commands that confirm it worked. Base the draft on this device\'s real output; if a value it needs is missing (an address, a VLAN id, a current setting), ask for it or mark it as a placeholder such as <ADDRESS/31>. You cannot apply configuration here: say the user reviews and applies it, and never put configuration lines under "Suggested commands" or pass them to a tool.',
         `Preferred command prefixes for this variant: ${safePrefixes}.`,
         'Keep responses concise and highlight likely cause.',
+        // llama3.1 8B answered "show me lldp neighbors" with names and link counts only.
+        'When the user asks to see something ("show me the LLDP neighbors"), give the rows that answer it, such as each neighbor with its local and remote port, not only names or counts.',
         'CRITICAL: Never fabricate command output, interface counters, log lines, or device state.',
         'Only reference values that appear verbatim in the "Recent terminal output" or "Parsed facts" sections of this prompt (or in a run_terminal_command tool result from THIS turn).',
         'Do not produce plausible-looking tables, statistics, or examples when the real data is missing.',

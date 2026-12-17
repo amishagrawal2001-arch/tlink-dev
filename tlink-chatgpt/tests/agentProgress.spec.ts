@@ -15,6 +15,16 @@ import {
     toolResultForModel,
     TOOL_USE_MAX_LINES,
     toolUseHistoryNote,
+    withoutEchoedAppNote,
+    OUTPUT_CUT_HINT,
+    fitOutput,
+    fitCaptured,
+    updatePartialOutputs,
+    withPartialOutputNote,
+    stepOutputs,
+    storedTrail,
+    STEP_OUTPUT_MAX_CHARS,
+    multiDeviceAnswerHint,
     toolUseLines,
     trimMiddle,
     withNothingReadNote,
@@ -385,5 +395,150 @@ describe('toolUseLines / toolUseHistoryNote', () => {
         expect(note.startsWith('[Note from the app, not part of the reply: tools this reply used.')).toBe(true)
         expect(note).toContain('\n- Run `show arp no-resolve` → ~/work: 2 lines\n')
         expect(note.endsWith(']')).toBe(true)
+    })
+})
+
+describe('withoutEchoedAppNote', () => {
+    it('drops a copied history note, reworded or not', () => {
+        const reply = 'The LLDP neighbors are:\n\n* la-leaf-01 (4 links)\n\n[Note from the app: tools this reply used. Their output is not repeated here.\n- Run `show lldp neighbors | no-more` → la-spine-01: 12 lines\n]'
+        expect(withoutEchoedAppNote(reply)).toBe('The LLDP neighbors are:\n\n* la-leaf-01 (4 links)')
+        expect(withoutEchoedAppNote('Done.\n[Note from the app, not part of the reply: tools this reply used.]\nMore text.')).toBe('Done.\nMore text.')
+    })
+
+    it('leaves other text alone', () => {
+        expect(withoutEchoedAppNote('Use [brackets] here.\nA note from the app team.')).toBe('Use [brackets] here.\nA note from the app team.')
+    })
+
+    it('drops an unclosed note to the end', () => {
+        expect(withoutEchoedAppNote('Answer.\n[Note from the app: tools\n- Run x')).toBe('Answer.')
+    })
+})
+
+describe('multiDeviceAnswerHint', () => {
+    it('says how many devices and to answer per device', () => {
+        const hint = multiDeviceAnswerHint(3)
+        expect(hint).toContain('3 different devices')
+        expect(hint).toContain('device by device')
+    })
+})
+
+describe('stepOutputs / storedTrail', () => {
+    it('keeps each terminal\'s output, trimmed, and skips empty ones', () => {
+        const long = 'x'.repeat(STEP_OUTPUT_MAX_CHARS + 500)
+        const outputs = stepOutputs({ command: 'show lldp neighbors', results: [
+            { terminal: 'la-spine-01', status: 'done', output: 'Local Interface ...\net-0/0/2:0 ...\n' },
+            { terminal: 'la-leaf-01', status: 'disconnected', output: '' },
+            { terminal: 'la-leaf-02', status: 'done', output: long },
+        ] })
+        expect(outputs.map(out => out.terminal)).toEqual(['la-spine-01', 'la-leaf-02'])
+        expect(outputs[0].text).toBe('Local Interface ...\net-0/0/2:0 ...')
+        expect(outputs[1].text.length).toBeLessThan(long.length)
+        expect(stepOutputs({ ok: true })).toEqual([])
+        expect(stepOutputs(undefined)).toEqual([])
+    })
+
+    it('never saves the output with the conversation', () => {
+        const trail = { plan: [], steps: [{ text: 'Run on 2 terminals:', code: 'show version', status: 'done' as const, detail: 'a: 3 lines', outputs: [{ terminal: 'a', text: 'secret config' }] }] }
+        const stored = storedTrail(trail)
+        expect(JSON.stringify(stored)).not.toContain('secret config')
+        expect(stored.steps[0]).toEqual({ text: 'Run on 2 terminals:', code: 'show version', status: 'done', detail: 'a: 3 lines' })
+        expect(trail.steps[0].outputs).toHaveLength(1)
+        expect(normalizeAgentTrail(JSON.parse(JSON.stringify({ ...trail })))?.steps[0]).not.toHaveProperty('outputs')
+    })
+})
+
+describe('OUTPUT_CUT_HINT', () => {
+    it('says the middle is missing and how to see all of it', () => {
+        expect(OUTPUT_CUT_HINT).toContain('characters omitted')
+        expect(OUTPUT_CUT_HINT).toContain('show interfaces terse')
+    })
+})
+
+describe('fitOutput', () => {
+    const junosInterface = (name: string, link: string) => [
+        `Physical interface: ${name}, Enabled, Physical link is ${link}`,
+        '  Interface index: 1001, SNMP ifIndex: 501',
+        '  Link-level type: Ethernet, MTU: 1514, Speed: 100Gbps, Loopback: Disabled',
+        `  Device flags   : Present Running${link === 'Down' ? ' Down' : ''}`,
+        '  Logical interface ' + name + '.0 (Index 1301) (SNMP ifIndex 601)',
+        '    Flags: Up SNMP-Traps 0x4004000 Encapsulation: ENET2',
+        '    Protocol inet, MTU: 1500',
+    ].join('\n')
+    const names = Array.from({ length: 30 }, (_, i) => `et-0/0/${i}`)
+    const showInterfaces = names.map(name => junosInterface(name, name === 'et-0/0/17' ? 'Down' : 'Up')).join('\n')
+
+    it('leaves output that fits alone', () => {
+        expect(fitOutput('a\nb', 100)).toEqual({ text: 'a\nb', lost: 'nothing' })
+    })
+
+    it('drops the deepest detail first and keeps every interface', () => {
+        const fitted = fitOutput(showInterfaces, 9000)
+        expect(fitted.lost).toBe('detail')
+        expect(fitted.text.length).toBeLessThanOrEqual(9000)
+        expect(fitted.text).toContain('Physical interface: et-0/0/17, Enabled, Physical link is Down')
+        expect(fitted.text).toContain('Logical interface et-0/0/29.0')
+        expect(fitted.text).not.toContain('Encapsulation: ENET2')
+        expect(fitted.text.split('\n')[0]).toMatch(/^\[indented detail left out to fit: \d+ of \d+ lines shown\]$/)
+    })
+
+    it('keeps only the unindented lines when the detail does not fit', () => {
+        const fitted = fitOutput(showInterfaces, 2500)
+        expect(fitted.lost).toBe('detail')
+        expect(fitted.text).toContain('et-0/0/17, Enabled, Physical link is Down')
+        expect(fitted.text).toContain('et-0/0/29, Enabled')
+        expect(fitted.text).not.toContain('Logical interface')
+    })
+
+    it('cuts the middle when even the unindented lines do not fit', () => {
+        const fitted = fitOutput(showInterfaces, 600)
+        expect(fitted.lost).toBe('lines')
+        expect(fitted.text).toContain('characters omitted')
+        expect(fitted.text.length).toBeLessThan(700)
+    })
+
+    it('cuts flat tables and configuration in the middle', () => {
+        const table = Array.from({ length: 200 }, (_, i) => `et-0/0/${i}   up   up`).join('\n')
+        expect(fitOutput(table, 500).lost).toBe('lines')
+        const config = Array.from({ length: 40 }, (_, i) => `interfaces {\n    et-0/0/${i} {\n        description uplink-${i};\n    }\n}`).join('\n')
+        const fitted = fitOutput(config, 500)
+        expect(fitted.lost).toBe('lines')
+        expect(fitted.text).toContain('description uplink-0;')
+    })
+})
+
+describe('partial output note', () => {
+    const run = (cut: string[], ...terminals: string[]) => ({ results: terminals.map(terminal => ({ terminal, status: 'done', output: 'x' })), ...cut.length ? { cut } : {} })
+
+    it('names the terminals whose latest output was cut', () => {
+        const partial = new Set<string>()
+        updatePartialOutputs(partial, run(['la-spine-01'], 'la-spine-01', 'la-leaf-01'))
+        expect([...partial]).toEqual(['la-spine-01'])
+        expect(withPartialOutputNote('Answer.', partial)).toBe('Answer.\n\n_The output from "la-spine-01" was too long to send in full, so this reply may miss something in it. Expand the step to see what was read, or ask for a shorter or filtered command._')
+    })
+
+    it('drops a terminal once a later run there fits', () => {
+        const partial = new Set<string>()
+        updatePartialOutputs(partial, run(['la-spine-01'], 'la-spine-01'))
+        updatePartialOutputs(partial, run([], 'la-spine-01'))
+        expect(withPartialOutputNote('Answer.', partial)).toBe('Answer.')
+    })
+
+    it('ignores other tools and runs that did not finish', () => {
+        const partial = new Set<string>(['la-leaf-01'])
+        updatePartialOutputs(partial, undefined)
+        updatePartialOutputs(partial, { results: [{ terminal: 'la-leaf-01', status: 'rejected', output: '' }] })
+        expect([...partial]).toEqual(['la-leaf-01'])
+    })
+})
+
+describe('fitCaptured', () => {
+    it('is fitOutput when the capture kept everything', () => {
+        expect(fitCaptured('a\nb', 100)).toEqual({ text: 'a\nb', lost: 'nothing' })
+    })
+
+    it('says the start was not kept and counts it as lost lines', () => {
+        const fitted = fitCaptured('et-0/0/98 up\net-0/0/99 down', 100, true)
+        expect(fitted.lost).toBe('lines')
+        expect(fitted.text).toBe('[the start of this output was not kept: only its last 27 characters]\net-0/0/98 up\net-0/0/99 down')
     })
 })

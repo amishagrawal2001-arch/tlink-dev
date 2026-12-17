@@ -25,6 +25,9 @@ export function deviceRejection (output: string): string | undefined {
  * For the model, next to a command the device rejected: small models read the
  * error as a finding ("LACP is not healthy") and then stop.
  */
+/** For the model, when lines of an output were left out to fit (data.cut names the terminals). */
+export const OUTPUT_CUT_HINT = 'Some output was too long, so its middle was left out (marked "characters omitted"). Draw no conclusions about the missing part: to see all of it, run a shorter form of the command (Junos: show interfaces terse) or filter it (| match <word>).'
+
 export const DEVICE_REJECTED_HINT = 'The device did not accept this command: the syntax is wrong for this device or software version. That says nothing about the device\'s health. Correct the command (a shorter or different form) and run it again.'
 
 /**
@@ -80,7 +83,19 @@ export interface AgentTrailStep {
     status: AgentStepStatus
     /** Short outcome, e.g. "core-r1: 42 lines". */
     detail?: string
+    /**
+     * What each terminal answered, for the user to check the reply against.
+     * In memory only: storedTrail drops it, as device output can hold
+     * configuration.
+     */
+    outputs?: AgentStepOutput[]
 }
+
+export interface AgentStepOutput {
+    terminal: string
+    text: string
+}
+
 
 /**
  * Something the user can act on, shown under the answer. Today: an MCP
@@ -355,6 +370,113 @@ export function trimMiddle (text: string, max: number): string {
     return `${text.slice(0, head)}\n… [${text.length - max} characters omitted] …\n${text.slice(-tail)}`
 }
 
+/** What fitting an output into the model's budget left out. */
+export type OutputLoss = 'nothing' | 'detail' | 'lines'
+
+const indentOf = (line: string): number => line.length - line.trimStart().length
+
+// Configuration (braces), XML and JSON: their indented lines are the content, not detail.
+function looksStructured (lines: string[]): boolean {
+    const first = lines.find(line => line.trim()) ?? ''
+    return /^\s*[<{[]/.test(first) || lines.filter(line => /^\s*}\s*$/.test(line)).length > 3
+}
+
+/**
+ * Fits command output into max characters for the model. In long
+ * operational output (Junos or IOS show interfaces, show bgp neighbor) each
+ * record starts on an unindented line with its detail indented below, so
+ * the deepest detail goes first and every record still shows (each
+ * interface's "Physical link is Down"); only when those lines don't fit
+ * either is the middle cut. Told that the middle was cut, llama3.1 8B still
+ * reported 2 of 5 down links from three cut show interfaces outputs.
+ */
+export function fitOutput (text: string, max: number): { text: string, lost: OutputLoss } {
+    if (text.length <= max) {
+        return { text, lost: 'nothing' }
+    }
+    const lines = text.split('\n')
+    if (!looksStructured(lines)) {
+        const levels = [...new Set(lines.filter(line => line.trim()).map(indentOf))].sort((a, b) => b - a)
+        for (const level of levels.slice(1)) {
+            const kept = lines.filter(line => line.trim() && indentOf(line) <= level)
+            const fitted = `[indented detail left out to fit: ${kept.length} of ${lines.length} lines shown]\n${kept.join('\n')}`
+            if (fitted.length <= max) {
+                return { text: fitted, lost: 'detail' }
+            }
+            if (level === levels[levels.length - 1]) {
+                return { text: trimMiddle(fitted, max), lost: 'lines' }
+            }
+        }
+    }
+    return { text: trimMiddle(text, max), lost: 'lines' }
+}
+
+/**
+ * fitOutput for a captured output, marked when the capture itself kept only
+ * the end (headDropped): that start is lost whatever fits.
+ */
+export function fitCaptured (output: string, max: number, headDropped = false): { text: string, lost: OutputLoss } {
+    const fitted = fitOutput(output, max)
+    return headDropped ? { text: `[the start of this output was not kept: only its last ${output.length} characters]\n${fitted.text}`, lost: 'lines' } : fitted
+}
+
+/**
+ * Keeps track of the terminals whose latest output lost lines to fit
+ * (data.cut of a run): added when cut, dropped when a later run there fits.
+ */
+export function updatePartialOutputs (partial: Set<string>, data: unknown): void {
+    const run = data as { results?: unknown, cut?: unknown } | null
+    const cut = Array.isArray(run?.cut) ? run!.cut : []
+    for (const row of Array.isArray(run?.results) ? run!.results : []) {
+        const item = row as { terminal?: unknown, status?: unknown } | null
+        if (typeof item?.terminal !== 'string' || (item.status !== 'done' && item.status !== 'timeout')) {
+            continue
+        }
+        if (cut.includes(item.terminal)) {
+            partial.add(item.terminal)
+        } else {
+            partial.delete(item.terminal)
+        }
+    }
+}
+
+/**
+ * The answer with a note naming the terminals whose output lost lines to
+ * fit: llama3.1 8B answered from what was left as if it were all of it.
+ */
+export function withPartialOutputNote (answer: string, terminals: Iterable<string>): string {
+    const names = [...terminals].map(name => `"${name}"`)
+    if (!names.length) {
+        return answer
+    }
+    return `${answer}\n\n_The output from ${names.join(', ')} was too long to send in full, so this reply may miss something in it. Expand the step to see what was read, or ask for a shorter or filtered command._`
+}
+
+export const STEP_OUTPUT_MAX_CHARS = 4000
+const STEP_OUTPUT_MAX_TERMINALS = 8
+
+/** A run's per-terminal outputs (its data.results), trimmed for the step. */
+export function stepOutputs (data: unknown): AgentStepOutput[] {
+    const rows = (data as { results?: unknown } | null)?.results
+    if (!Array.isArray(rows)) {
+        return []
+    }
+    const outputs: AgentStepOutput[] = []
+    for (const row of rows) {
+        const item = row as { terminal?: unknown, output?: unknown } | null
+        const text = typeof item?.output === 'string' ? item.output.trim() : ''
+        if (text && typeof item?.terminal === 'string' && outputs.length < STEP_OUTPUT_MAX_TERMINALS) {
+            outputs.push({ terminal: item.terminal, text: trimMiddle(text, STEP_OUTPUT_MAX_CHARS) })
+        }
+    }
+    return outputs
+}
+
+/** A trail as saved with the conversation: without the terminals' output. */
+export function storedTrail (trail: AgentTrail): AgentTrail {
+    return { ...trail, steps: trail.steps.map(({ outputs: _outputs, ...step }) => step) }
+}
+
 /** One terminal's outcome, e.g. "42 lines" or "timed out (partial output)". */
 export function describeRunOutcome (status: AgentRunStatus, output: string): string {
     const lines = output.trim() ? output.trim().split(/\r?\n/).length : 0
@@ -432,6 +554,39 @@ export function toolUseHistoryNote (trail: AgentTrail | undefined): string {
         ...lines.map(line => `- ${line}`),
         ']',
     ].join('\n')
+}
+
+/**
+ * A reply without a copy of the app's own history note. Small models copy
+ * the "[Note from the app …]" that ends an earlier reply into their answer
+ * (llama3.1 8B did, reworded as "[Note from the app: tools this reply
+ * used …]"); the user should never see it.
+ */
+export function withoutEchoedAppNote (text: string): string {
+    const lines = text.split('\n')
+    const kept: string[] = []
+    for (let i = 0; i < lines.length; i++) {
+        if (!/^\s*\[Note from the app\b/i.test(lines[i])) {
+            kept.push(lines[i])
+            continue
+        }
+        // Up to the line that closes it ("]" alone, or a line ending in "]").
+        let end = i
+        while (end < lines.length && !/\]\s*$/.test(lines[end])) {
+            end++
+        }
+        i = end
+    }
+    return kept.join('\n').replace(/\n{3,}/g, '\n\n').trim()
+}
+
+/**
+ * Next to the outputs of one command run on several devices. llama3.1 8B
+ * merged three LLDP tables into one view, dropped links, and gave a leaf's
+ * links with the spine's port names.
+ */
+export function multiDeviceAnswerHint (devices: number): string {
+    return `These outputs are from ${devices} different devices, each from its own side: in an interface or neighbor table the first column is that device's own port. Answer device by device, under each device's name, and give the rows that answer the question (each link or interface, not a count). Don't merge devices or move a row to another device.`
 }
 
 export function summarizeAgentSteps (trail: AgentTrail, running: boolean): string {

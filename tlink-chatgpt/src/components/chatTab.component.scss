@@ -3043,6 +3043,31 @@ svg[width='14'] { width: 14px; height: 14px; flex-shrink: 0; }
                     content: '— ';
                 }
             }
+
+            // A terminal's output under its step: its own line, scrolls sideways.
+            .agent-output {
+                flex-basis: 100%;
+                min-width: 0;
+                margin-left: 18px;
+
+                summary {
+                    font-weight: 500;
+                    opacity: 0.85;
+                }
+
+                pre {
+                    margin: 4px 0 6px;
+                    padding: 6px 8px;
+                    max-height: 320px;
+                    overflow: auto;
+                    font-size: 11px;
+                    line-height: 1.4;
+                    white-space: pre;
+                    border: 1px solid var(--chat-border);
+                    border-radius: 6px;
+                    color: var(--chat-fg);
+                }
+            }
         }
 
         // A device refused an MCP server's login: stands out from the

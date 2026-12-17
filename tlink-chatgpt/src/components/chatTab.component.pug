@@ -996,6 +996,10 @@
                         span.agent-text {{ step.text }}
                         code(*ngIf='step.code') {{ step.code }}
                         span.agent-detail(*ngIf='step.detail') {{ step.detail }}
+                        //- What each terminal answered, to check the reply against (this session only).
+                        details.agent-output(*ngFor='let out of step.outputs || []')
+                            summary {{ out.terminal }}
+                            pre {{ out.text }}
         //- A device refused an MCP server's own login: what to fix, and the fix.
         .mcp-login-hint(*ngFor='let hint of message.agentTrail?.hints || []', role='note')
             .mcp-login-hint-title Login refused: {{ hint.device }}
