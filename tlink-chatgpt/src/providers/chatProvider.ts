@@ -138,8 +138,9 @@ export interface ChatProviderDeps {
 
     /** Last-resort "the payload isn't JSON or had no usable text"
      *  handler. Component's implementation renders a snippet as an
-     *  error message. */
-    handleRawResponse: (payloadText: string) => string | null
+     *  error message; `emptyProblem` replaces the generic one for an
+     *  empty reply. */
+    handleRawResponse: (payloadText: string, emptyProblem?: string) => string | null
 
     /** Per-provider persisted blacklist of model ids. Used by the
      *  models-payload filter to drop terms-locked or decommissioned

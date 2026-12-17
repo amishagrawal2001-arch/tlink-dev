@@ -1,4 +1,4 @@
-import { createTabbyProvider, readTabbyHealth, tabbyAuthMessage, tabbyRootUrl } from '../src/providers/tabby'
+import { cachedTabbyHealth, clearTabbyHealthCache, createTabbyProvider, readTabbyHealth, resolveTabbyModel, TABBY_EMPTY_REPLY_MESSAGE, tabbyAgentUnavailableMessage, tabbyAuthMessage, tabbyRootUrl } from '../src/providers/tabby'
 import { createStubDeps, settings } from './helpers/providerDeps'
 
 const tabby = (overrides: Record<string, unknown> = {}) => settings({
@@ -20,6 +20,12 @@ function mockFetch (status: number, body?: unknown): jest.Mock {
     return fn
 }
 
+// /v1/health answers are cached; no test may see another's, or reach a real server.
+beforeEach(() => {
+    clearTabbyHealthCache()
+    ;(global as any).fetch = jest.fn(async () => { throw new Error('no server in tests') })
+})
+
 describe('tabbyRootUrl', () => {
     it('drops API suffixes', () => {
         expect(tabbyRootUrl('http://localhost:8080/v1')).toBe('http://localhost:8080')
@@ -33,6 +39,59 @@ describe('readTabbyHealth', () => {
         expect(readTabbyHealth({ model: 'TabbyML/StarCoder-1B', chat_model: 'TabbyML/Qwen2-1.5B-Instruct', version: { git_describe: 'v0.32.0' } }))
             .toEqual({ completionModel: 'TabbyML/StarCoder-1B', chatModel: 'TabbyML/Qwen2-1.5B-Instruct', version: 'v0.32.0' })
         expect(readTabbyHealth(null)).toEqual({ chatModel: undefined, completionModel: undefined, version: undefined })
+    })
+
+    it('says whether the server runs its chat model itself or passes chat on', () => {
+        expect(readTabbyHealth({ chat_model: 'TabbyML/Qwen2-1.5B-Instruct', models: { chat: { local: { model_id: 'Qwen2-1.5B-Instruct' } } } }).chatRunsLocally).toBe(true)
+        expect(readTabbyHealth({ chat_model: 'llama3.1:8b', models: { chat: { remote: { kind: 'openai/chat', model_name: 'llama3.1:8b' } } } }).chatRunsLocally).toBe(false)
+        // Older servers don't say: unknown, not "local".
+        expect(readTabbyHealth({ chat_model: 'llama3.1:8b' })).not.toHaveProperty('chatRunsLocally')
+    })
+})
+
+describe('resolveTabbyModel', () => {
+    it('asks for the server\'s chat model when the profile says "default" or nothing', () => {
+        const health = { chatModel: 'llama3.1:8b' }
+        expect(resolveTabbyModel('default', health)).toBe('llama3.1:8b')
+        expect(resolveTabbyModel(' Default ', health)).toBe('llama3.1:8b')
+        expect(resolveTabbyModel('', health)).toBe('llama3.1:8b')
+    })
+
+    it('keeps a model the profile names, and "default" when the server is unknown', () => {
+        expect(resolveTabbyModel('qwen2.5:14b', { chatModel: 'llama3.1:8b' })).toBe('qwen2.5:14b')
+        expect(resolveTabbyModel('default', undefined)).toBe('default')
+        expect(resolveTabbyModel('default', {})).toBe('default')
+    })
+})
+
+describe('cachedTabbyHealth', () => {
+    it('asks once a minute per server', async () => {
+        const fetchMock = mockFetch(200, { chat_model: 'llama3.1:8b' })
+        expect(await cachedTabbyHealth(tabby(), 1_000)).toEqual(expect.objectContaining({ chatModel: 'llama3.1:8b' }))
+        await cachedTabbyHealth(tabby(), 30_000)
+        expect(fetchMock).toHaveBeenCalledTimes(1)
+        await cachedTabbyHealth(tabby({ baseUrl: 'http://192.0.2.10:8080' }), 30_000)
+        expect(fetchMock).toHaveBeenCalledTimes(2)
+        await cachedTabbyHealth(tabby(), 62_000)
+        expect(fetchMock).toHaveBeenCalledTimes(3)
+    })
+
+    it('asks again soon after a server that didn\'t answer', async () => {
+        const fetchMock = mockFetch(401)
+        expect(await cachedTabbyHealth(tabby(), 1_000)).toBeUndefined()
+        await cachedTabbyHealth(tabby(), 3_000)
+        expect(fetchMock).toHaveBeenCalledTimes(1)
+        await cachedTabbyHealth(tabby(), 7_000)
+        expect(fetchMock).toHaveBeenCalledTimes(2)
+    })
+})
+
+describe('tabbyAgentUnavailableMessage', () => {
+    it('names the model and where to read more', () => {
+        const message = tabbyAgentUnavailableMessage('TabbyML/Qwen2-1.5B-Instruct')
+        expect(message).toMatch(/runs Qwen2-1\.5B-Instruct itself/)
+        expect(message).toMatch(/regular chat/)
+        expect(message).toMatch(/"Use your own model"/)
     })
 })
 
@@ -60,6 +119,32 @@ describe('createTabbyProvider', () => {
             expect(JSON.parse(stub.calls[0].init.body as string).model).toBe('default')
         })
 
+        it('asks for the server\'s chat model by name: a server passing chat on to Ollama fails on "default"', async () => {
+            mockFetch(200, { chat_model: 'llama3.1:8b', models: { chat: { remote: { kind: 'openai/chat' } } } })
+            const stub = createStubDeps()
+            stub.setFetchPayloadResult('ok')
+            await createTabbyProvider(stub.deps).complete(tabby({ model: 'default' }))
+            expect(JSON.parse(stub.calls[0].init.body as string).model).toBe('llama3.1:8b')
+        })
+
+        it('sends a model the profile names without asking the server', async () => {
+            const fetchMock = mockFetch(200, { chat_model: 'llama3.1:8b' })
+            const stub = createStubDeps()
+            stub.setFetchPayloadResult('ok')
+            await createTabbyProvider(stub.deps).complete(tabby({ model: 'qwen2.5:14b' }))
+            expect(JSON.parse(stub.calls[0].init.body as string).model).toBe('qwen2.5:14b')
+            expect(fetchMock).not.toHaveBeenCalled()
+        })
+
+        it('explains an empty reply instead of "Chat response was empty."', async () => {
+            const stub = createStubDeps()
+            stub.setFetchPayloadResult('')
+            const handleRawResponse = jest.fn(() => null)
+            stub.deps.handleRawResponse = handleRawResponse
+            expect(await createTabbyProvider(stub.deps).complete(tabby())).toBeNull()
+            expect(handleRawResponse).toHaveBeenCalledWith('', TABBY_EMPTY_REPLY_MESSAGE)
+        })
+
         it('turns a 401 into "add your Tabby token"', async () => {
             const stub = createStubDeps()
             stub.setFetchPayloadResult(null)
@@ -84,6 +169,15 @@ describe('createTabbyProvider', () => {
             expect(message).toBe('Connection OK (AI server v0.32.0, chat model Qwen2-1.5B-Instruct)')
             expect(fetchMock.mock.calls[0][0]).toBe('http://localhost:8080/v1/health')
             expect(fetchMock.mock.calls[0][1].headers.Authorization).toBe('Bearer auth_abc')
+        })
+
+        it('says whether Agent mode can use the chat model', async () => {
+            mockFetch(200, { chat_model: 'llama3.1:8b', models: { chat: { remote: { kind: 'openai/chat' } } }, version: { git_describe: 'v0.32.0' } })
+            expect(await createTabbyProvider(createStubDeps().deps).diagnose(tabby()))
+                .toBe('Connection OK (AI server v0.32.0, chat model llama3.1:8b, passed on to another server: Agent mode can use it if that model calls tools)')
+            mockFetch(200, { chat_model: 'TabbyML/Qwen2-1.5B-Instruct', models: { chat: { local: { model_id: 'Qwen2-1.5B-Instruct' } } } })
+            expect(await createTabbyProvider(createStubDeps().deps).diagnose(tabby()))
+                .toBe('Connection OK (AI server, chat model Qwen2-1.5B-Instruct, run by the server itself: regular chat only)')
         })
 
         it('explains a 401', async () => {
