@@ -72,6 +72,16 @@ code {
     font-family: 'SF Mono', monospace;
     font-size: 12px;
 }
+pre {
+    background: rgba(255,255,255,0.06);
+    border-radius: 4px;
+    padding: 8px 12px;
+    margin: 6px 0;
+    font-family: 'SF Mono', monospace;
+    font-size: 12px;
+    line-height: 1.5;
+    overflow-x: auto;
+}
 kbd {
     background: rgba(255,255,255,0.1);
     border: 1px solid rgba(255,255,255,0.15);
@@ -162,6 +172,7 @@ mark.current { background: #facc15; color: #1a1a2e; }
     <a href="#ai">AI Chat</a>
     <a href="#agent">AI Chat agent mode</a>
     <a href="#tabby">Self-hosted AI</a>
+    <a href="#own-model">Use your own model</a>
     <a href="#sharing">Session Sharing</a>
     <a href="#license">License</a>
     <a href="#report">Report a Problem</a>
@@ -591,7 +602,7 @@ mark.current { background: #facc15; color: #1a1a2e; }
 
 <h2 id="agent">AI Chat agent mode</h2>
 <div class="section">
-<p>With <b>Agent mode</b> on (the <b>Agent</b> switch in the header, or settings &rarr; Provider), the AI can act on your terminals instead of only suggesting commands: it plans, runs read-only commands, reads their output and reports back. It works with OpenAI, OpenAI-compatible servers, Groq, Anthropic, Tlink Agentic and Ollama (with a model that supports tool calls, such as <code>qwen2.5-coder</code> or <code>llama3.1</code>); not with Google Gemini or Self-hosted AI. Pick a model of 8B or more: small ones (4B and under) often call the wrong tool or make up device names, and the header shows <b>&#9888; Small model</b> when the model's name says it's that small. Offering fewer MCP tools helps too. With Ollama, AI Chat asks for a context window that holds each request (up to what the model takes); Ollama's own default, 4,096 tokens, cut agent requests short so the model missed its instructions.</p>
+<p>With <b>Agent mode</b> on (the <b>Agent</b> switch in the header, or settings &rarr; Provider), the AI can act on your terminals instead of only suggesting commands: it plans, runs read-only commands, reads their output and reports back. It works with OpenAI, OpenAI-compatible servers, Groq, Anthropic, Tlink Agentic and Ollama (with a model that supports tool calls, such as <code>qwen2.5-coder</code> or <code>llama3.1</code>), and with Self-hosted AI when its server passes chat on to such a model (see <a href="#own-model">Use your own model</a>); not with Google Gemini. Pick a model of 8B or more: small ones (4B and under) often call the wrong tool or make up device names, and the header shows <b>&#9888; Small model</b> when the model's name says it's that small. Offering fewer MCP tools helps too. With Ollama, AI Chat asks for a context window that holds each request (up to what the model takes); Ollama's own default, 4,096 tokens, cut agent requests short so the model missed its instructions.</p>
 
 <h3>What it can do</h3>
 <table>
@@ -694,7 +705,7 @@ mark.current { background: #facc15; color: #1a1a2e; }
 
 <h3>Use it</h3>
 <table>
-<tr><td><b>Chat</b></td><td>Pick <b>Self-hosted AI</b> as the provider of an AI Chat profile; answers come from your server instead of a cloud API.</td></tr>
+<tr><td><b>Chat</b></td><td>Pick <b>Self-hosted AI</b> as the provider of an AI Chat profile; answers come from your server instead of a cloud API. Agent mode works when the server passes chat on to a model server of yours (<a href="#own-model">Use your own model</a>); with a chat model the server runs itself, AI Chat answers in regular chat. <b>Test connection</b> says which it is.</td></tr>
 <tr><td><b>AI Assistant</b></td><td><b>Settings &rarr; AI Assistant &rarr; Providers &rarr; Self-hosted AI</b> holds the same URL, token and model.</td></tr>
 <tr><td><b>Command help</b></td><td>The terminal's AI helpers (explain error, fix command) go through it the same way they go through a cloud provider.</td></tr>
 </table>
@@ -706,7 +717,61 @@ mark.current { background: #facc15; color: #1a1a2e; }
 <tr><td>Sign-in fails</td><td>The page shows the server's reason (wrong password, password rules). Accounts other than the first need an invitation from the server's admin: <b>I have an invitation</b>. A code works once, and only with the email it was made for.</td></tr>
 <tr><td>Slow responses</td><td>Small CPU-only models are slow on hardware without a GPU. Use a GPU, or a smaller model.</td></tr>
 <tr><td>No chat model</td><td>The server answers chat only with a chat model. Pick one under <b>Models</b> on the Self-hosted AI page and restart the server.</td></tr>
+<tr><td><b>&#9888; Agent unsupported here</b></td><td>The server runs its chat model itself, and it can't call tools there, so AI Chat answers in regular chat. To use Agent mode, pass chat on to a model server (<a href="#own-model">Use your own model</a>).</td></tr>
+<tr><td>Empty reply</td><td>The server answers with nothing when its chat model fails. When it passes chat on, check that the model server runs and has the model under that name; leave the profile's model as <code>default</code> to use the one set on the Self-hosted AI page.</td></tr>
 </table>
+</div>
+<a href="#" class="back-top">&uarr; Back to top</a>
+
+<h2 id="own-model">Use your own model</h2>
+<div class="section">
+<p>AI Chat can use a model you trained or fine-tuned yourself, as long as a server on this computer or on your network runs it. Three ways, simplest first:</p>
+<table>
+<tr><th>Way</th><th>Agent mode</th><th>Good for</th></tr>
+<tr><td><b>Ollama</b></td><td>Yes, if the model can call tools</td><td>Your own computer</td></tr>
+<tr><td><b>An OpenAI-compatible server</b> (vLLM, LM Studio, llama.cpp&hellip;)</td><td>Yes, if the server and model can call tools</td><td>A GPU server you run</td></tr>
+<tr><td><b>Self-hosted AI</b></td><td>Yes when it passes chat on to Ollama or another model server; no when it runs the model itself</td><td>A shared server with accounts and API tokens</td></tr>
+</table>
+
+<h3>With Ollama</h3>
+<ol>
+<li>Have the model as a GGUF file (llama.cpp's <code>convert_hf_to_gguf.py</code> converts a Hugging Face model), or as a LoRA adapter for a model Ollama already has.</li>
+<li>Write a file named <code>Modelfile</code> next to it:
+<pre>FROM ./my-model.gguf
+PARAMETER num_ctx 16384</pre>
+For an adapter, start from its base model instead: <code>FROM llama3.1:8b</code> and <code>ADAPTER ./my-adapter.gguf</code>.</li>
+<li>Run <code>ollama create my-model -f Modelfile</code> in that folder.</li>
+<li>Check it with <code>ollama show my-model</code>. Agent mode needs <b>tools</b> under <b>Capabilities</b>. If only <code>completion</code> is listed, the file's chat template has no tool calls: copy the template of the model you fine-tuned from (<code>ollama show qwen2.5-coder:3b --template</code> prints it) into the Modelfile, after a line <code>TEMPLATE</code> and between triple quotes, and create it again.</li>
+<li>In AI Chat, pick the <b>Ollama</b> provider and choose <code>my-model</code> from the model list.</li>
+</ol>
+
+<h3>With an OpenAI-compatible server</h3>
+<p>Pick the <b>OpenAI-compatible</b> provider and enter the server's <b>Base URL</b> (for example <code>http://192.0.2.10:8000/v1</code>), the model's name as the server knows it, and an API key if the server asks for one. AI Chat sends a key only over <code>https://</code>, unless the server is on this computer.</p>
+<p>For Agent mode the server has to accept tool calls: vLLM needs <code>--enable-auto-tool-choice</code> and a <code>--tool-call-parser</code> that matches the model, and llama.cpp's <code>llama-server</code> needs <code>--jinja</code>. Give the model at least 16,384 tokens of context (vLLM <code>--max-model-len 16384</code>, <code>llama-server -c 16384</code>).</p>
+
+<h3>With Self-hosted AI</h3>
+<p><b>Pass chat on to your model server</b> (works with Agent mode). On <b>Settings &rarr; Self-hosted AI</b>, under <b>Models</b>, set <b>Chat</b> to <b>Your own model server (Ollama, vLLM&hellip;)</b>, then enter:</p>
+<ul>
+<li><b>Server address</b>: <code>http://localhost:11434/v1</code> for Ollama on the same computer. An address without a path gets <code>/v1</code>. If the AI server runs in Docker, <code>localhost</code> is the container itself: use the host's address (<code>host.docker.internal</code> with Docker Desktop).</li>
+<li><b>Model name</b>: as the model server knows it (<code>ollama list</code> shows Ollama's).</li>
+</ul>
+<p>Then <b>Apply model config</b> and <b>Restart server</b>. The server keeps its own completion and embedding models. In AI Chat, the Self-hosted AI profile's model can stay <code>default</code>: AI Chat asks for the model the server passes chat on to. <b>Test connection</b> then says the chat model is passed on to another server.</p>
+<p>When the server passes chat on to Ollama, Ollama decides the model's context, and its default (4,096 tokens on many computers) is too small for Agent mode: in our tests the requests were cut short and the model lost the question. Create the model with <code>PARAMETER num_ctx 16384</code> (above), or start Ollama with <code>OLLAMA_CONTEXT_LENGTH=16384</code>. With AI Chat's own <b>Ollama</b> provider this isn't needed: AI Chat asks Ollama for enough context itself.</p>
+<p><b>Run the model in the server itself</b> (regular chat only). Put the GGUF file in a folder laid out the way the server expects:</p>
+<pre>my-model/
+  tabby.json        {"name": "my-model", "chat_template": "&hellip;"}
+  ggml/model-00001-of-00001.gguf</pre>
+<p><code>chat_template</code> is the model's Jinja chat template (the <code>chat_template</code> entry of its <code>tokenizer_config.json</code>). In <code>~/.tabby/config.toml</code>, point the chat section at the folder, then on the Self-hosted AI page press <b>Reload model config</b> (so the page doesn't start the server with the chat model it showed before) and <b>Restart server</b>. The <b>Models</b> list shows the folder from then on:</p>
+<pre>[model.chat.local]
+model_id = "/Users/me/models/my-model"</pre>
+<p>The server runs such a model without tool calls, so AI Chat answers in regular chat and the header shows <b>&#9888; Agent unsupported here</b>.</p>
+
+<h3>What Agent mode needs</h3>
+<ul>
+<li><b>Tool calls</b>, from both the model and the server running it (see above).</li>
+<li><b>Size:</b> 8B parameters or more. Smaller models often write their tool calls as text or call the wrong tool.</li>
+<li><b>Context:</b> 16,384 tokens or more.</li>
+</ul>
 </div>
 <a href="#" class="back-top">&uarr; Back to top</a>
 
