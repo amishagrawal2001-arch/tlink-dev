@@ -30,7 +30,7 @@ import { checkConfigLines, clampConfirmMinutes, cliCommand, COMMIT_CONFIRM_DEFAU
 import { parseWholeReplyToolCall, trailingTextToolCall, writtenToolCallNames } from '../utils/inlineToolCall'
 import { interpretRawCompletion } from '../utils/rawCompletion'
 import { adaptCommandWithFilters, currentPromptLine, FULL_SCREEN_NOT_SENT, isShellPrompt, showsFullScreenProgram } from '../utils/terminalMode'
-import { describeTerminal, listOpenTerminals, matchTerminalTarget, OpenTerminal, userNamedTarget } from '../utils/terminalTargetMatch'
+import { describeTerminal, listOpenTerminals, matchTerminalTarget, OpenTerminal, skippableTargets, userNamedTarget } from '../utils/terminalTargetMatch'
 import { INSECURE_KEY_TRANSPORT_MESSAGE, requestSendsKeyInsecurely } from '../utils/keyTransport'
 import { extractSuggestedCommandLines } from '../utils/suggestedCommands'
 import { agentOffCommandReply, isTypedCommand } from '../utils/typedCommand'
@@ -131,9 +131,16 @@ import {
     DeviceReadCount,
     deviceRejection,
     isClosingPlanUpdate,
+    multiDeviceAnswerHint,
     normalizeAgentTrail,
+    OUTPUT_CUT_HINT,
+    fitCaptured,
+    updatePartialOutputs,
+    withPartialOutputNote,
     normalizePlanSteps,
     stepDetail,
+    stepOutputs,
+    storedTrail,
     summarizeAgentSteps,
     targetList,
     toolArgumentsSignature,
@@ -142,6 +149,7 @@ import {
     toolUseLines,
     trimMiddle,
     withNothingReadNote,
+    withoutEchoedAppNote,
 } from '../utils/agentProgress'
 import { createGeminiProvider } from '../providers/gemini'
 import { createTabbyProvider, DEFAULT_TABBY_BASE_URL } from '../providers/tabby'
@@ -333,6 +341,8 @@ interface AgentRunProgress {
     trail: AgentTrail
     onTrail?: (trail: AgentTrail) => void
     deviceReads: DeviceReadCount
+    /** Terminals whose latest output lost lines to fit, for a note under the answer. */
+    partialOutputs: Set<string>
 }
 
 /**
@@ -578,6 +588,10 @@ const AGENT_DEFAULTS: AgentSettings = {
 
 const NETWORK_OUTPUT_MAX_CHARS = 6000
 const COMMAND_OUTPUT_MAX_CHARS = 8000
+// An agent run keeps far more: the model gets a fitted copy (fitOutput), which
+// can keep every interface of a large switch's show interfaces only if the
+// capture still has them. At 8000, all but the last few were dropped unseen.
+const AGENT_RUN_CAPTURE_MAX_CHARS = 400_000
 const RUNBOOK_OUTPUT_MAX_CHARS = 4000
 const COMMAND_ANALYSIS_DEBOUNCE_MS = 800
 // 8s was too short for Junos "show interfaces * extensive" on large
@@ -3446,7 +3460,7 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
             ...(message.model ? { model: message.model } : {}),
             ...(message.provider ? { provider: message.provider } : {}),
             ...(message.usage ? { usage: message.usage } : {}),
-            ...message.agentTrail ? { agentTrail: message.agentTrail } : {},
+            ...message.agentTrail ? { agentTrail: storedTrail(message.agentTrail) } : {},
             ...message.noRetry ? { noRetry: true } : {},
         }
     }
@@ -4557,10 +4571,10 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
         onStreamChunk?: (content: string) => void,
         onTrail?: (trail: AgentTrail) => void,
     ): Promise<string | null> {
-        const progress: AgentRunProgress = { trail: { plan: [], steps: [] }, onTrail, deviceReads: { tried: 0, read: 0 } }
+        const progress: AgentRunProgress = { trail: { plan: [], steps: [] }, onTrail, deviceReads: { tried: 0, read: 0 }, partialOutputs: new Set() }
         const startedAt = Date.now()
         const answer = await this.runAgentRounds(settings, progress, onStreamChunk)
-        return answer === null ? null : this.withPendingConfigNote(withNothingReadNote(answer, progress.deviceReads), startedAt)
+        return answer === null ? null : this.withPendingConfigNote(withPartialOutputNote(withNothingReadNote(answer, progress.deviceReads), progress.partialOutputs), startedAt)
     }
 
     /** The agent loop: model rounds and their tool calls, until an answer or a limit. */
@@ -4647,7 +4661,7 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
             if (!reply) {
                 return this.handleRawResponse(payloadText)
             }
-            let assistantText = reply.text
+            let assistantText = withoutEchoedAppNote(reply.text)
             let toolCalls = reply.toolCalls
             let writtenCall: { prose: string, name: string } | null = null
             let recoveredFromText = false
@@ -4838,8 +4852,13 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
             if (step) {
                 step.status = result.ok ? 'done' : 'failed'
                 step.detail = stepDetail(result.message)
+                const outputs = stepOutputs(result.data)
+                if (outputs.length) {
+                    step.outputs = outputs
+                }
             }
             countDeviceRead(progress.deviceReads, toolName, { ok: result.ok, isMcpTool: isMcpToolName(toolName) })
+            updatePartialOutputs(progress.partialOutputs, result.data)
             const { trailHints, ...forModel } = result
             for (const hint of trailHints ?? []) {
                 addTrailHint(progress.trail, hint)
@@ -5947,6 +5966,16 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
             }
             // Told to "use a name from this list", llama3.1 8B checked the open
             // switches instead of spine-07 and answered as if it had.
+            const skipped = skippableTargets(
+                lookups,
+                lookup => matchTerminalTarget(lookup, this.terminalMatchCandidates()).kind,
+                lookup => userNamedTarget(lookup, this.userTextForTargets()),
+            )
+            if (skipped && resolved.targets.length <= AGENT_MULTI_RUN_MAX_TERMINALS) {
+                const names = skipped.map(name => `"${name}"`).join(', ')
+                const result = await this.agentRunCommand(command, resolved.targets)
+                return { ...result, message: `${names} ${skipped.length === 1 ? 'is not an open terminal' : 'are not open terminals'}, so this ran on the other ${resolved.targets.length}. ${result.message}` }
+            }
             const notOpen = this.userNamedButNotOpen(lookups)
             if (notOpen.length) {
                 const names = notOpen.map(name => `"${name}"`).join(', ')
@@ -7453,7 +7482,7 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
                 terminal: run.target.title,
                 deviceType: this.getVariantLabel(variantOf.get(run.target)!),
                 sent: run.sent,
-                ...await this.captureCommandOutput(run.target.tab, run.sent),
+                ...await this.captureCommandOutput(run.target.tab, run.sent, { maxChars: AGENT_RUN_CAPTURE_MAX_CHARS }),
             }
         }))
         // It ran, but the device didn't take it: a failed step, and ok: false
@@ -7464,17 +7493,27 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
             }
         }
         const perTerminal = Math.floor((AGENT_TOOL_RESULT_MAX_CHARS - 1500) / Math.max(1, targets.length))
+        const fitted = captured.map(item => fitCaptured(item.output, perTerminal, item.headDropped))
+        const cut = captured.filter((_, index) => fitted[index].lost === 'lines').map(item => item.terminal)
         const results = [
-            ...captured.map(item => ({ terminal: item.terminal, deviceType: item.deviceType, sent: item.sent, status: item.status, output: trimMiddle(item.output, perTerminal) })),
+            ...captured.map((item, index) => ({ terminal: item.terminal, deviceType: item.deviceType, sent: item.sent, status: item.status, output: fitted[index].text })),
             ...offline.map(target => ({ terminal: target.title, sent: '', status: 'disconnected' as AgentRunStatus, output: '' })),
             ...held.map(target => ({ terminal: target.title, sent: '', status: 'not-shown' as AgentRunStatus, output: '' })),
         ]
         const ran = captured.some(item => item.status === 'done' || item.status === 'timeout')
         const rejected = captured.some(item => item.status === 'rejected')
+        const answered = captured.filter(item => (item.status === 'done' || item.status === 'timeout') && item.output.trim()).length
         return {
             ok: ran,
-            message: results.map(item => `${item.terminal}: ${describeRunOutcome(item.status, item.output)}`).join('; '),
-            data: { command, results, ...rejected ? { hint: DEVICE_REJECTED_HINT } : {} },
+            // Line counts from what the device sent, not the copy fitted for the model.
+            message: results.map((item, index) => `${item.terminal}: ${describeRunOutcome(item.status, captured[index]?.output ?? item.output)}`).join('; '),
+            data: {
+                command,
+                results,
+                ...rejected ? { hint: DEVICE_REJECTED_HINT } : {},
+                ...answered > 1 ? { answerHint: multiDeviceAnswerHint(answered) } : {},
+                ...cut.length ? { cut, cutHint: OUTPUT_CUT_HINT } : {},
+            },
         }
     }
 
@@ -7613,7 +7652,7 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
         tab: BaseTerminalTabComponent<any>,
         command: string,
         options: { wait?: CommandWaitOptions, cancelled?: () => boolean, maxChars?: number } = {},
-    ): Promise<{ output: string, status: AgentRunStatus }> {
+    ): Promise<{ output: string, status: AgentRunStatus, headDropped?: boolean }> {
         const running = this.terminalBusyWith(tab)
         if (running !== undefined) {
             return { output: running, status: 'busy' }
@@ -7623,13 +7662,15 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
             return { output: heldOutputMessage(tab.title || 'The terminal'), status: 'not-shown' }
         }
         const startedAt = Date.now()
-        const capture = { output: '', lastDataAt: startedAt, startedAt, command, promptBefore: this.atPrompt(tab) }
+        const capture = { output: '', lastDataAt: startedAt, startedAt, command, promptBefore: this.atPrompt(tab), headDropped: false }
+        const maxChars = options.maxChars ?? COMMAND_OUTPUT_MAX_CHARS
         // Keeps a control sequence split across two chunks out of the text.
         const cleaner = new TerminalTextCleaner()
         const subscription = tab.output$.subscribe(data => {
             const cleaned = cleaner.push(data)
             if (cleaned) {
-                capture.output = appendCapped(capture.output, cleaned, options.maxChars ?? COMMAND_OUTPUT_MAX_CHARS)
+                capture.headDropped ||= capture.output.length + cleaned.length > maxChars
+                capture.output = appendCapped(capture.output, cleaned, maxChars)
                 capture.lastDataAt = Date.now()
             }
         })
@@ -7646,7 +7687,7 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
             if (status === 'timeout' || status === 'stopped') {
                 this.markStillRunning(tab, command)
             }
-            return { output: cleanCapturedOutput(capture.output, command), status }
+            return { output: cleanCapturedOutput(capture.output, command), status, ...capture.headDropped ? { headDropped: true } : {} }
         } finally {
             subscription.unsubscribe()
         }

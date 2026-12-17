@@ -1,4 +1,4 @@
-import { describeTerminal, listOpenTerminals, matchTerminalTarget, TerminalCandidate, userNamedTarget } from '../src/utils/terminalTargetMatch'
+import { describeTerminal, listOpenTerminals, matchTerminalTarget, skippableTargets, TerminalCandidate, userNamedTarget } from '../src/utils/terminalTargetMatch'
 
 const tab = (id: string, title: string, host = ''): TerminalCandidate => ({ id, fields: [title, title, host, `profile-${id}`] })
 
@@ -120,3 +120,25 @@ describe('userNamedTarget', () => {
     })
 })
 
+
+describe('skippableTargets', () => {
+    const open = ['la-spine-01', 'la-leaf-01', 'la-leaf-02']
+    const kindOf = (lookup: string) => open.includes(lookup) ? 'match' as const : lookup === 'la' ? 'ambiguous' as const : 'none' as const
+
+    it('leaves out names seen only in output, so the open ones still run', () => {
+        const user = 'Check interface status and highlight any down links.'
+        expect(skippableTargets([...open, 'la-leaf-03', 'la-mgmt-01'], kindOf, name => userNamedTarget(name, user))).toEqual(['la-leaf-03', 'la-mgmt-01'])
+    })
+
+    it('fails as before when the user named a device that is not open', () => {
+        const user = 'check la-leaf-03 and la-spine-01'
+        expect(skippableTargets(['la-spine-01', 'la-leaf-03'], kindOf, name => userNamedTarget(name, user))).toBeUndefined()
+    })
+
+    it('fails as before when nothing matches, a name is ambiguous, or all match', () => {
+        const never = () => false
+        expect(skippableTargets(['qfx5130'], kindOf, never)).toBeUndefined()
+        expect(skippableTargets(['la', 'la-leaf-03'], kindOf, never)).toBeUndefined()
+        expect(skippableTargets(open, kindOf, never)).toBeUndefined()
+    })
+})

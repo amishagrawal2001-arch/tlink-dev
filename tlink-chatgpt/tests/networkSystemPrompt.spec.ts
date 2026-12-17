@@ -231,3 +231,10 @@ describe('open terminals in agent mode', () => {
     })
 })
 
+
+describe('answers that show data', () => {
+    it('asks for the rows, not only counts', () => {
+        const prompt = base()
+        expect(prompt).toContain('give the rows that answer it')
+    })
+})

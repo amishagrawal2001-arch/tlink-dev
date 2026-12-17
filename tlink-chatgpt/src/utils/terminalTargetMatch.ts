@@ -138,3 +138,27 @@ export function userNamedTarget (lookup: string, userText: string): boolean {
     }
     return userText.split(/\s+/).map(squash).some(word => word.length >= 4 && /\d/.test(word) && name.includes(word))
 }
+
+/**
+ * The names to leave out of a multi-terminal run so it still runs on the
+ * open terminals it names; undefined when it should fail as before. Only
+ * names that match no terminal and that the user never typed are left out
+ * (a device seen in output, such as an LLDP neighbor): llama3.1 8B added two,
+ * got nothing back, and made the output up. Nothing is left out when a name
+ * is ambiguous, none matches, or the user named a device that isn't open.
+ */
+export function skippableTargets (
+    lookups: string[],
+    kindOf: (lookup: string) => TerminalMatch['kind'],
+    userNamed: (lookup: string) => boolean,
+): string[] | undefined {
+    const kinds = lookups.map(kindOf)
+    if (kinds.includes('ambiguous') || !kinds.includes('match')) {
+        return undefined
+    }
+    const unknown = lookups.filter((_, index) => kinds[index] === 'none')
+    if (!unknown.length || unknown.some(userNamed)) {
+        return undefined
+    }
+    return unknown
+}
