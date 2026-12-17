@@ -332,15 +332,24 @@
                         </div>
 
                         <div class="tabby-guide-command">
-                            <div class="command-label">Installed models ({{ tabbyInstalledModels.length }})</div>
+                            <div class="command-label">Installed models ({{ tabbyInstalledModels.length }}{{ tabbyIncompleteModels.length ? ', ' + tabbyIncompleteModels.length + ' not ready' : '' }})</div>
                             <div class="tabby-installed-empty" *ngIf="!tabbyInstalledModelsLoading && tabbyInstalledModels.length === 0">
                                 No installed models found in <code>~/.tabby/models</code>.
                             </div>
                             <div class="tabby-installed-list" *ngIf="tabbyInstalledModels.length > 0">
-                                <span class="tabby-model-chip" *ngFor="let model of tabbyInstalledModels">
-                                    {{ model.vendor === 'TabbyML' ? model.id : (model.vendor + '/' + model.id) }}
-                                    <i class="fa" [ngClass]="model.hasGgml ? 'fa-check-circle' : 'fa-exclamation-circle'"></i>
+                                <span
+                                    class="tabby-model-chip"
+                                    *ngFor="let model of tabbyInstalledModels"
+                                    [class.tabby-model-chip-incomplete]="model.fileState !== 'ready'"
+                                    [title]="model.fileState === 'ready' ? 'Model file present' : (model.fileState === 'partial' ? 'Download not finished' : 'Model file missing')">
+                                    {{ tabbyInstalledModelLabel(model) }}
+                                    <span *ngIf="model.fileState === 'partial'">(download not finished)</span>
+                                    <span *ngIf="model.fileState === 'missing'">(file missing)</span>
+                                    <i class="fa" [ngClass]="model.fileState === 'ready' ? 'fa-check-circle' : 'fa-exclamation-circle'"></i>
                                 </span>
+                            </div>
+                            <div class="tabby-installed-empty" *ngIf="tabbyIncompleteModels.length > 0">
+                                Not ready: {{ tabbyIncompleteModelNames }}. A server already running keeps using {{ tabbyIncompleteModels.length === 1 ? 'it' : 'them' }} until it restarts, then downloads the file again. To download now, choose the model under <b>Active server models</b> and press <b>Install</b>.
                             </div>
                         </div>
 
@@ -365,23 +374,55 @@
                                     {{ isTabbyInstalledModel(tabbyActiveModels.completion) ? 'Installed' : 'Install' }}
                                 </button>
 
-                                <label for="tabby-chat-model">Chat</label>
+                                <label for="tabby-chat-source">Chat</label>
                                 <select
-                                    id="tabby-chat-model"
+                                    id="tabby-chat-source"
                                     class="tabby-model-input"
-                                    [(ngModel)]="tabbyActiveModels.chat">
-                                    <option *ngFor="let item of getTabbySelectableModels('chat')" [value]="item">
-                                        {{ item + (isTabbyInstalledModel(item) ? ' (installed)' : '') }}
-                                    </option>
+                                    [(ngModel)]="tabbyChatSource">
+                                    <option value="model">A model of this server</option>
+                                    <option value="server">Your own model server (Ollama, vLLM…)</option>
                                 </select>
-                                <button
-                                    type="button"
-                                    class="installer-action-btn tabby-install-inline-btn"
-                                    [disabled]="tabbyModelInstallInProgress || tabbyInstallInProgress || tabbyStartInProgress || tabbyRestartInProgress || tabbyStopInProgress || isTabbyInstalledModel(tabbyActiveModels.chat)"
-                                    (click)="installActiveTabbyModel('chat', $event)">
-                                    <i class="fa" [ngClass]="tabbyModelInstallInProgress ? 'fa-spinner fa-spin' : 'fa-download'"></i>
-                                    {{ isTabbyInstalledModel(tabbyActiveModels.chat) ? 'Installed' : 'Install' }}
-                                </button>
+                                <span></span>
+
+                                <ng-container *ngIf="tabbyChatSource === 'model'">
+                                    <label for="tabby-chat-model">Chat model</label>
+                                    <select
+                                        id="tabby-chat-model"
+                                        class="tabby-model-input"
+                                        [(ngModel)]="tabbyActiveModels.chat">
+                                        <option *ngFor="let item of getTabbySelectableModels('chat')" [value]="item">
+                                            {{ item + (isTabbyInstalledModel(item) ? ' (installed)' : '') }}
+                                        </option>
+                                    </select>
+                                    <button
+                                        type="button"
+                                        class="installer-action-btn tabby-install-inline-btn"
+                                        [disabled]="tabbyModelInstallInProgress || tabbyInstallInProgress || tabbyStartInProgress || tabbyRestartInProgress || tabbyStopInProgress || isTabbyInstalledModel(tabbyActiveModels.chat)"
+                                        (click)="installActiveTabbyModel('chat', $event)">
+                                        <i class="fa" [ngClass]="tabbyModelInstallInProgress ? 'fa-spinner fa-spin' : 'fa-download'"></i>
+                                        {{ isTabbyInstalledModel(tabbyActiveModels.chat) ? 'Installed' : 'Install' }}
+                                    </button>
+                                </ng-container>
+
+                                <ng-container *ngIf="tabbyChatSource === 'server'">
+                                    <label for="tabby-chat-server-endpoint">Server address</label>
+                                    <input
+                                        id="tabby-chat-server-endpoint"
+                                        type="text"
+                                        class="tabby-model-input"
+                                        [(ngModel)]="tabbyChatServer.endpoint"
+                                        placeholder="http://localhost:11434/v1">
+                                    <span></span>
+
+                                    <label for="tabby-chat-server-model">Model name</label>
+                                    <input
+                                        id="tabby-chat-server-model"
+                                        type="text"
+                                        class="tabby-model-input"
+                                        [(ngModel)]="tabbyChatServer.model"
+                                        placeholder="llama3.1:8b">
+                                    <span></span>
+                                </ng-container>
 
                                 <label for="tabby-embedding-model">Embedding</label>
                                 <select
@@ -423,6 +464,11 @@
 
                             <div class="tabby-guide-note">
                                 Pick a model for each role, click Install next to any that isn't installed yet, then Apply model config and Restart server.
+                            </div>
+                            <div class="tabby-guide-note" *ngIf="tabbyChatSource === 'server'">
+                                The server passes chat on to this model server, which must speak the OpenAI API (an address without a path gets <code>/v1</code>).
+                                AI Chat's Agent mode works when the model can call tools, such as <code>llama3.1</code> or <code>qwen2.5</code>.
+                                With Ollama, give the model a context of 16k tokens or more: the user guide's "Use your own model" section shows how.
                             </div>
                         </div>
 

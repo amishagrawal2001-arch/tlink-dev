@@ -20,6 +20,11 @@ export interface TabbyServeOptions {
     arm64: boolean;
     completionModel: string;
     chatModel: string;
+    /**
+     * Chat goes to another model server ([model.chat.http] in config.toml):
+     * no --chat-model, which would override that section.
+     */
+    chatFromConfig?: boolean;
 }
 
 export function quoteForPosixShell(raw: string): string {
@@ -63,13 +68,19 @@ export function homebrewTabbyServiceLines(action: TabbyServiceAction): string[] 
     ];
 }
 
+/** The Windows chat arguments (CPU): none when chat goes to another model server. */
+function windowsChatArgs(options: TabbyServeOptions): string {
+    return options.chatFromConfig ? '' : ` --chat-model ${escapeForPowerShellSingleQuote(options.chatModel)} --chat-device cpu`;
+}
+
 export function tabbyStartCommand(options: TabbyServeOptions, action: 'start' | 'restart' = 'start'): string {
     const { platform, completionModel, chatModel } = options;
 
     if (platform === 'darwin') {
         const deviceBackend = options.arm64 ? 'metal' : 'cpu';
         const escapedCompletionModel = quoteForPosixShell(completionModel);
-        const escapedChatModel = quoteForPosixShell(chatModel);
+        const chatArgs = options.chatFromConfig ? '' : ` --chat-model ${quoteForPosixShell(chatModel)}`;
+        const chatDevice = options.chatFromConfig ? '' : ` --chat-device ${deviceBackend}`;
         return [
             ...homebrewTabbyServiceLines(action),
             'TABBY_BIN="$(command -v tabby || true)"',
@@ -81,15 +92,14 @@ export function tabbyStartCommand(options: TabbyServeOptions, action: 'start' | 
             'pkill -f "llama-server -m $HOME/.tabby/models/TabbyML/" >/dev/null 2>&1 || true',
             'sleep 1',
             'if lsof -nP -iTCP:8080 -sTCP:LISTEN >/dev/null 2>&1; then echo "tabby already listening on 8080"; exit 0; fi',
-            `nohup "$TABBY_BIN" serve --model ${escapedCompletionModel} --chat-model ${escapedChatModel} --host 0.0.0.0 --port 8080 --device ${deviceBackend} --chat-device ${deviceBackend} > "$HOME/.tabby/tlink-tabby.log" 2>&1 < /dev/null &`,
+            `nohup "$TABBY_BIN" serve --model ${escapedCompletionModel}${chatArgs} --host 0.0.0.0 --port 8080 --device ${deviceBackend}${chatDevice} > "$HOME/.tabby/tlink-tabby.log" 2>&1 < /dev/null &`,
             'echo "Started the AI server: $TABBY_BIN"'
         ].join('\n');
     }
 
     if (platform === 'win32') {
         const escapedCompletionModel = escapeForPowerShellSingleQuote(completionModel);
-        const escapedChatModel = escapeForPowerShellSingleQuote(chatModel);
-        return `powershell -NoProfile -ExecutionPolicy Bypass -Command "$tabby=(Get-Command tabby -ErrorAction SilentlyContinue); if(-not $tabby){ throw 'tabby binary not found in PATH' }; $args='serve --model ${escapedCompletionModel} --chat-model ${escapedChatModel} --host 0.0.0.0 --port 8080 --device cpu --chat-device cpu'; Start-Process -FilePath $tabby.Source -ArgumentList $args -WindowStyle Hidden; Write-Output ('Started the AI server: ' + $tabby.Source)"`;
+        return `powershell -NoProfile -ExecutionPolicy Bypass -Command "$tabby=(Get-Command tabby -ErrorAction SilentlyContinue); if(-not $tabby){ throw 'tabby binary not found in PATH' }; $args='serve --model ${escapedCompletionModel}${windowsChatArgs(options)} --host 0.0.0.0 --port 8080 --device cpu'; Start-Process -FilePath $tabby.Source -ArgumentList $args -WindowStyle Hidden; Write-Output ('Started the AI server: ' + $tabby.Source)"`;
     }
 
     throw new Error('Starting the AI server automatically works on macOS and Windows. Start it manually on this OS.');
@@ -104,8 +114,7 @@ export function tabbyRestartCommand(options: TabbyServeOptions): string {
 
     if (platform === 'win32') {
         const completionModel = escapeForPowerShellSingleQuote(options.completionModel);
-        const chatModel = escapeForPowerShellSingleQuote(options.chatModel);
-        return `powershell -NoProfile -ExecutionPolicy Bypass -Command "Get-Process tabby -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue; Start-Sleep -Milliseconds 750; $tabby=(Get-Command tabby -ErrorAction SilentlyContinue); if(-not $tabby){ throw 'tabby binary not found in PATH' }; $args='serve --model ${completionModel} --chat-model ${chatModel} --host 0.0.0.0 --port 8080 --device cpu --chat-device cpu'; Start-Process -FilePath $tabby.Source -ArgumentList $args -WindowStyle Hidden; Write-Output ('Restarted the AI server: ' + $tabby.Source)"`;
+        return `powershell -NoProfile -ExecutionPolicy Bypass -Command "Get-Process tabby -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue; Start-Sleep -Milliseconds 750; $tabby=(Get-Command tabby -ErrorAction SilentlyContinue); if(-not $tabby){ throw 'tabby binary not found in PATH' }; $args='serve --model ${completionModel}${windowsChatArgs(options)} --host 0.0.0.0 --port 8080 --device cpu'; Start-Process -FilePath $tabby.Source -ArgumentList $args -WindowStyle Hidden; Write-Output ('Restarted the AI server: ' + $tabby.Source)"`;
     }
 
     throw new Error('Restarting the AI server automatically works on macOS and Windows. Restart it manually on this OS.');

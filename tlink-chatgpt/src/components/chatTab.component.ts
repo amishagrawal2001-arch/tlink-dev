@@ -152,7 +152,7 @@ import {
     withoutEchoedAppNote,
 } from '../utils/agentProgress'
 import { createGeminiProvider } from '../providers/gemini'
-import { createTabbyProvider, DEFAULT_TABBY_BASE_URL } from '../providers/tabby'
+import { cachedTabbyHealth, createTabbyProvider, DEFAULT_TABBY_BASE_URL, resolveTabbyModel, TABBY_EMPTY_REPLY_MESSAGE, tabbyAgentUnavailableMessage, tabbyAuthMessage, tabbyRootUrl } from '../providers/tabby'
 import { buildNetworkSystemPrompt } from '../prompts/networkSystemPrompt'
 
 const DEFAULT_OPENAI_MODEL = 'gpt-4o-mini'
@@ -1385,6 +1385,10 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
     missingApiKey = false
     agentModeSupported = true
     agentModeActive = false
+    /** Why Agent mode can't run on the current provider ('' when it can), shown where it's offered. */
+    agentUnsupportedReason = ''
+    /** Set while the Self-hosted AI server runs its chat model itself, which can't call tools. */
+    private selfHostedAgentBlock = ''
     /** Set when the model's name says it's small: shown in the header while the agent is on. */
     smallModelHint = ''
     /** Ollama context sizes this tab asked for, per model (see ollamaNative). */
@@ -4130,8 +4134,8 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
         this.effectiveBaseUrl = settings.baseUrl
         this.systemPromptSet = !!settings.systemPrompt || this.networkForm.enabled
         this.missingApiKey = settings.apiKeyRequired && !settings.apiKey
-        this.agentModeSupported = this.supportsAgentProvider(settings.provider)
-        this.agentModeActive = this.agentForm.enabled && this.agentModeSupported
+        this.updateAgentSupport(settings.provider)
+        void this.refreshSelfHostedAgentSupport(settings)
         this.smallModelHint = smallModelNote(settings.model)
 
         this.updateEnvStatus(providerDefinition)
@@ -4149,6 +4153,53 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
             || provider === 'ollama'
             || provider === 'tlink-agentic'
             || provider === 'anthropic'
+            // Only when it passes chat on to a model server (see tabby.ts).
+            || provider === 'tabby' && !this.selfHostedAgentBlock
+    }
+
+    /** Why Agent mode can't run on this provider; '' when it can. */
+    private agentUnavailableReason (provider: ChatProvider): string {
+        if (this.supportsAgentProvider(provider)) {
+            return ''
+        }
+        if (provider === 'tabby') {
+            return this.selfHostedAgentBlock
+        }
+        return `Agent mode isn't available for ${getProviderDefinition(provider).label}, so AI Chat answers in regular chat. It works with Ollama, Self-hosted AI, OpenAI-compatible servers, OpenAI, Groq, Anthropic and Tlink Agentic.`
+    }
+
+    private updateAgentSupport (provider: ChatProvider): void {
+        this.agentModeSupported = this.supportsAgentProvider(provider)
+        this.agentModeActive = this.agentForm.enabled && this.agentModeSupported
+        this.agentUnsupportedReason = this.agentUnavailableReason(provider)
+    }
+
+    /**
+     * Asks a Self-hosted AI server whether it runs its chat model itself:
+     * Tabby then answers any request that offers tools with an empty reply,
+     * so Agent mode isn't offered. A server that can't be reached doesn't
+     * block it; the chat request reports that problem itself.
+     */
+    private async refreshSelfHostedAgentSupport (settings: EffectiveChatSettings): Promise<void> {
+        if (settings.provider !== 'tabby') {
+            return
+        }
+        const health = await cachedTabbyHealth(settings)
+        const block = health?.chatRunsLocally ? tabbyAgentUnavailableMessage(health.chatModel) : ''
+        if (block !== this.selfHostedAgentBlock) {
+            this.selfHostedAgentBlock = block
+            this.updateAgentSupport(this.getEffectiveSettings().provider)
+        }
+    }
+
+    /** Tabby takes OpenAI's tool calls at /v1, and needs a real model name when it passes chat on. */
+    private async selfHostedAgentSettings (settings: EffectiveChatSettings): Promise<EffectiveChatSettings> {
+        const named = settings.model.trim() && settings.model.trim().toLowerCase() !== 'default'
+        return {
+            ...settings,
+            baseUrl: `${tabbyRootUrl(settings.baseUrl)}/v1`,
+            model: resolveTabbyModel(settings.model, named ? undefined : await cachedTabbyHealth(settings)),
+        }
     }
 
     private updateEnvStatus (providerDefinition: ProviderDefinition): void {
@@ -4303,12 +4354,13 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
         }
 
         if (this.agentForm.enabled) {
+            await this.refreshSelfHostedAgentSupport(settings)
             if (this.supportsAgentProvider(settings.provider)) {
                 this.lastAgentCompatibilityWarningForProvider = ''
                 return this.requestAgentCompletion(settings, onStreamChunk, onAgentTrail)
             }
             if (this.lastAgentCompatibilityWarningForProvider !== settings.provider) {
-                const warning = `Agent mode supports OpenAI-compatible and Anthropic providers. ${settings.providerLabel} will use regular chat mode.`
+                const warning = this.agentUnavailableReason(settings.provider)
                 this.notifications.notice(warning)
                 this.lastAgentCompatibilityWarningForProvider = settings.provider
             }
@@ -4391,7 +4443,7 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
             resetLastRequestFailureReason: () => {
                 this.lastRequestFailureReason = ''
             },
-            handleRawResponse: payloadText => this.handleRawResponse(payloadText),
+            handleRawResponse: (payloadText, emptyProblem) => this.handleRawResponse(payloadText, emptyProblem),
             getModelBlacklist: provider => this.modelBlacklist[provider] ?? [],
         }
     }
@@ -4579,10 +4631,17 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
 
     /** The agent loop: model rounds and their tool calls, until an answer or a limit. */
     private async runAgentRounds (
-        settings: EffectiveChatSettings,
+        profileSettings: EffectiveChatSettings,
         progress: AgentRunProgress,
         onStreamChunk?: (content: string) => void,
     ): Promise<string | null> {
+        const settings = profileSettings.provider === 'tabby' ? await this.selfHostedAgentSettings(profileSettings) : profileSettings
+        // Tabby says "needs its API token" with a 401, and "the model failed" with an empty reply.
+        const selfHosted = settings.provider === 'tabby'
+        const describeHttpError = selfHosted
+            ? (status: number) => status === 401 || status === 403 ? tabbyAuthMessage(tabbyRootUrl(settings.baseUrl), !!settings.apiKey.trim()) : undefined
+            : undefined
+        const emptyProblem = selfHosted ? TABBY_EMPTY_REPLY_MESSAGE : undefined
         const redactor = this.getRedactor(settings)
         const systemPrompt = this.buildEffectiveSystemPrompt(settings.systemPrompt, redactor)
         // The enabled MCP servers' tools join this run's (connecting them first).
@@ -4648,6 +4707,7 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
                 timeoutMs: CHAT_NONSTREAM_TIMEOUT_MS,
                 // Streamed rounds show their text while it is written.
                 ...wire.streaming && onStreamChunk ? { onStreamChunk } : {},
+                ...describeHttpError ? { describeHttpError } : {},
                 onStreamEvent: assembler.onEvent,
                 onAttempt: assembler.reset,
             })
@@ -4659,7 +4719,7 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
             // A server can ignore `stream: true` and answer with plain JSON.
             const reply = wire.parseRound(assembler.hasEvents() ? assembler.result() : parseJsonPayload(payloadText))
             if (!reply) {
-                return this.handleRawResponse(payloadText)
+                return this.handleRawResponse(payloadText, emptyProblem)
             }
             let assistantText = withoutEchoedAppNote(reply.text)
             let toolCalls = reply.toolCalls
@@ -4756,7 +4816,7 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
                 if (latestAssistantText.length) {
                     return lastRound ? `${latestAssistantText}\n\n_${limitNote}_` : latestAssistantText
                 }
-                return this.handleRawResponse(payloadText)
+                return this.handleRawResponse(payloadText, emptyProblem)
             }
 
             // Infinite-loop short-circuit: if THIS round's tool calls
@@ -8263,15 +8323,16 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
         await new Promise(resolve => window.setTimeout(resolve, milliseconds))
     }
 
-    private handleRawResponse (payloadText: string): string | null {
+    private handleRawResponse (payloadText: string, emptyProblem?: string): string | null {
         const result = interpretRawCompletion(payloadText)
         if ('text' in result) {
             return result.text
         }
         // An API envelope with no answer (empty content after a reasoning
         // loop, a content filter, a Gemini block) used to be shown raw.
-        this.appendMessage('error', result.problem)
-        this.notifications.error(result.problem)
+        const problem = emptyProblem && !payloadText.trim() ? emptyProblem : result.problem
+        this.appendMessage('error', problem)
+        this.notifications.error(problem)
         return null
     }
 

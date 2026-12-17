@@ -20,6 +20,42 @@ export interface TabbyHealthInfo {
     chatModel?: string
     completionModel?: string
     version?: string
+    /**
+     * True when Tabby runs the chat model itself (models.chat.local), false
+     * when it passes chat on to another server (models.chat.remote, such as
+     * Ollama or vLLM); undefined when /v1/health doesn't say (older Tabby).
+     */
+    chatRunsLocally?: boolean
+}
+
+/** A model name without the "TabbyML/" vendor prefix the server puts on its own models. */
+export function displayTabbyModel (model: string): string {
+    return model.replace(/^TabbyML\//i, '')
+}
+
+/**
+ * Agent mode isn't possible here: Tabby 0.32 answers a request that offers
+ * tools with an empty reply when it runs the chat model itself.
+ */
+export function tabbyAgentUnavailableMessage (chatModel: string | undefined): string {
+    return `Agent mode needs a Self-hosted AI server that passes chat on to a model server that can call tools (Ollama, vLLM…). This one runs ${chatModel ? displayTabbyModel(chatModel) : 'its chat model'} itself, so AI Chat answers in regular chat. The user guide's "Use your own model" section shows how to set that up.`
+}
+
+/** What to tell the user when Tabby answers with nothing at all. */
+export const TABBY_EMPTY_REPLY_MESSAGE = 'The Self-hosted AI server sent back an empty reply. Tabby does that when its chat model fails: check that the model name in this profile is one the server has (leave it as "default" to use the server\'s own), and for Agent mode that the model supports tool calling.'
+
+/**
+ * The model to ask for. Tabby passes the name on when it forwards chat to
+ * another server (Ollama answered "default" with an error, which Tabby
+ * turned into an empty reply), so "default" or nothing means the server's
+ * own chat model. A server that runs the model itself ignores the name.
+ */
+export function resolveTabbyModel (model: string, health: TabbyHealthInfo | undefined): string {
+    const trimmed = model.trim()
+    if (trimmed && trimmed.toLowerCase() !== 'default') {
+        return trimmed
+    }
+    return health?.chatModel ?? 'default'
 }
 
 /** Tabby's root URL from a configured base (drops /v1, /v1beta, /models). */
@@ -53,10 +89,14 @@ export function readTabbyHealth (body: unknown): TabbyHealthInfo {
     const rawVersion = info.version && typeof info.version === 'object'
         ? (info.version as Record<string, unknown>).git_describe
         : info.version
+    const models = info.models && typeof info.models === 'object' ? info.models as Record<string, unknown> : {}
+    const chat = models.chat && typeof models.chat === 'object' ? models.chat as Record<string, unknown> : {}
+    const chatRunsLocally = 'local' in chat ? true : 'remote' in chat || 'http' in chat ? false : undefined
     return {
         chatModel: modelName(info.chat_model),
         completionModel: modelName(info.model),
         version: typeof rawVersion === 'string' && rawVersion ? rawVersion : undefined,
+        ...chatRunsLocally === undefined ? {} : { chatRunsLocally },
     }
 }
 
@@ -75,7 +115,7 @@ function tabbyHeaders (apiKey: string): Record<string, string> {
     return headers
 }
 
-async function fetchTabbyHealth (settings: EffectiveChatSettings): Promise<TabbyHealthInfo> {
+export async function fetchTabbyHealth (settings: EffectiveChatSettings): Promise<TabbyHealthInfo> {
     const root = tabbyRootUrl(settings.baseUrl)
     assertSecureKeyTransport(root, settings.apiKey)
     const response = await fetch(`${root}/v1/health`, { method: 'GET', headers: tabbyHeaders(settings.apiKey) })
@@ -86,6 +126,32 @@ async function fetchTabbyHealth (settings: EffectiveChatSettings): Promise<Tabby
         throw new Error(`${root}/v1/health answered HTTP ${response.status}; is this the AI server?`)
     }
     return readTabbyHealth(await response.json())
+}
+
+const HEALTH_CACHE_MS = 60_000
+// A server that didn't answer is asked again sooner (it may just be starting).
+const HEALTH_FAILURE_CACHE_MS = 5_000
+const healthCache = new Map<string, { at: number, info: TabbyHealthInfo | undefined }>()
+
+/**
+ * /v1/health, kept for a minute per server and token (each chat message
+ * would otherwise ask first). Undefined when it can't be read; the chat
+ * request then reports the problem itself.
+ */
+export async function cachedTabbyHealth (settings: EffectiveChatSettings, now = Date.now()): Promise<TabbyHealthInfo | undefined> {
+    const key = `${tabbyRootUrl(settings.baseUrl)}\n${settings.apiKey.trim()}`
+    const cached = healthCache.get(key)
+    if (cached && now - cached.at < (cached.info ? HEALTH_CACHE_MS : HEALTH_FAILURE_CACHE_MS)) {
+        return cached.info
+    }
+    const info = await fetchTabbyHealth(settings).catch(() => undefined)
+    healthCache.set(key, { at: now, info })
+    return info
+}
+
+/** For tests. */
+export function clearTabbyHealthCache (): void {
+    healthCache.clear()
 }
 
 export function createTabbyProvider (deps: ChatProviderDeps): ChatProviderClient {
@@ -99,7 +165,7 @@ export function createTabbyProvider (deps: ChatProviderDeps): ChatProviderClient
             // Tabby answers with the chat model it was started with; the
             // model field is informational ("default" when unset).
             const body: Record<string, unknown> = {
-                model: settings.model.trim() || 'default',
+                model: resolveTabbyModel(settings.model, settings.model.trim() && settings.model.trim().toLowerCase() !== 'default' ? undefined : await cachedTabbyHealth(settings)),
                 stream: true,
                 messages: deps.buildOpenAiMessages(systemPrompt, redactor),
             }
@@ -132,7 +198,7 @@ export function createTabbyProvider (deps: ChatProviderDeps): ChatProviderClient
             } catch {
                 // A streamed reply is plain text, not JSON.
             }
-            return deps.handleRawResponse(payloadText)
+            return deps.handleRawResponse(payloadText, TABBY_EMPTY_REPLY_MESSAGE)
         },
 
         async diagnose (settings) {
@@ -142,8 +208,8 @@ export function createTabbyProvider (deps: ChatProviderDeps): ChatProviderClient
                 throw new Error(`The AI server at ${root} is running but has no chat model. Start it with --chat-model, or set [model.chat.local] in ~/.tabby/config.toml.`)
             }
             const version = info.version ? `AI server ${info.version}` : 'AI server'
-            // Without the "TabbyML/" vendor prefix the server puts on its own models.
-            return `Connection OK (${version}, chat model ${info.chatModel.replace(/^TabbyML\//i, '')})`
+            const where = info.chatRunsLocally === false ? ', passed on to another server: Agent mode can use it if that model calls tools' : info.chatRunsLocally ? ', run by the server itself: regular chat only' : ''
+            return `Connection OK (${version}, chat model ${displayTabbyModel(info.chatModel)}${where})`
         },
 
         async listModels (settings) {

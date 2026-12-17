@@ -61,10 +61,17 @@ import {
     tailOutput,
 } from '../../utils/tabby-commands.utils';
 import {
+    isTabbyModelPath,
     isValidTabbyModelId,
+    TabbyModelFileState,
+    tabbyModelFileState,
+    normalizeTabbyChatServerEndpoint,
+    parseTabbyChatServer,
     parseTabbyModelConfigToml,
     removeTabbyModelSections,
     renderTabbyModelSections,
+    TabbyChatServer,
+    tabbyChatServerProblem,
     TabbyModelConfigSelection,
     TabbyModelKind,
     tabbyModelKind,
@@ -79,7 +86,7 @@ interface TabbyInstalledModel {
     id: string;
     vendor: string;
     path: string;
-    hasGgml: boolean;
+    fileState: TabbyModelFileState;
 }
 
 @Component({
@@ -213,6 +220,11 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
         chat: 'Qwen2-1.5B-Instruct',
         embedding: 'Nomic-Embed-Text'
     };
+    /** Chat from one of the server's own models, or passed on to your own model server. */
+    tabbyChatSource: 'model' | 'server' = 'model';
+    tabbyChatServer: TabbyChatServer = { endpoint: 'http://localhost:11434/v1', model: '' };
+    /** The chat server in config.toml as last read or written: Start server then leaves out --chat-model. */
+    private tabbyConfigChatServer: TabbyChatServer | undefined;
     readonly tabbyCatalogModels: TabbyCatalogModel[] = [
         { id: 'StarCoder-1B', kind: 'completion' },
         { id: 'StarCoder-3B', kind: 'completion' },
@@ -966,7 +978,8 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
 
     private getPreferredTabbyCompletionModel(): string {
         const completion = String(this.tabbyActiveModels?.completion || '').trim();
-        if (completion && this.getTabbyModelKind(completion) === 'completion') {
+        // A folder of your own: its kind is the section it was picked for, not a guess from its name.
+        if (completion && (isTabbyModelPath(completion) || this.getTabbyModelKind(completion) === 'completion')) {
             return completion;
         }
 
@@ -980,7 +993,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
 
     private getPreferredTabbyChatModel(): string {
         const chat = String(this.tabbyActiveModels?.chat || '').trim();
-        if (chat && this.getTabbyModelKind(chat) === 'chat') {
+        if (chat && (isTabbyModelPath(chat) || this.getTabbyModelKind(chat) === 'chat')) {
             return chat;
         }
 
@@ -1006,7 +1019,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
         if (selectedCompletion && selectedCompletion !== resolvedCompletion) {
             warnings.push(`Completion "${selectedCompletion}" is not a completion model.`);
         }
-        if (selectedChat && selectedChat !== resolvedChat) {
+        if (selectedChat && selectedChat !== resolvedChat && !this.tabbyConfigChatServer) {
             warnings.push(`Chat "${selectedChat}" is not a chat model.`);
         }
 
@@ -1883,6 +1896,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             arm64: this.isArm64Arch(),
             completionModel: this.getPreferredTabbyCompletionModel(),
             chatModel: this.getPreferredTabbyChatModel(),
+            chatFromConfig: !!this.tabbyConfigChatServer,
         };
     }
 
@@ -2175,7 +2189,8 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
     private async tryStartTabbyDirectlyOnMac(): Promise<boolean> {
         this.toast.warning('Homebrew service start failed. Trying to launch the AI server directly...', 6000);
         const completionModel = quoteForPosixShell(this.getPreferredTabbyCompletionModel());
-        const chatModel = quoteForPosixShell(this.getPreferredTabbyChatModel());
+        // Chat passed on to your own model server comes from config.toml: no --chat-model.
+        const chatArgs = this.tabbyConfigChatServer ? '' : ` --chat-model ${quoteForPosixShell(this.getPreferredTabbyChatModel())} --chat-device cpu`;
 
         const command = [
             'TABBY_BIN="$(command -v tabby || true)"',
@@ -2183,7 +2198,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             'if [ -z "$TABBY_BIN" ] && [ -x "/usr/local/bin/tabby" ]; then TABBY_BIN="/usr/local/bin/tabby"; fi',
             'if [ -z "$TABBY_BIN" ]; then echo "tabby binary not found"; exit 1; fi',
             'mkdir -p "$HOME/.tabby"',
-            `nohup "$TABBY_BIN" serve --model ${completionModel} --chat-model ${chatModel} --host 0.0.0.0 --port 8080 --device cpu --chat-device cpu > "$HOME/.tabby/tlink-tabby.log" 2>&1 < /dev/null &`,
+            `nohup "$TABBY_BIN" serve --model ${completionModel}${chatArgs} --host 0.0.0.0 --port 8080 --device cpu > "$HOME/.tabby/tlink-tabby.log" 2>&1 < /dev/null &`,
             'echo "Started the AI server directly: $TABBY_BIN"'
         ].join('\n');
 
@@ -3561,14 +3576,33 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
     }
 
     /**
-     * Check whether a model appears to be installed locally in ~/.tabby/models.
+     * Whether a model's file is in ~/.tabby/models. A folder without its model
+     * file (deleted, or a download cut short) doesn't count: the server would
+     * download it again when it starts.
      */
     isTabbyInstalledModel(modelId: string | undefined): boolean {
         if (!modelId) {
             return false;
         }
+        // A folder of your own is on disk already: nothing to download.
+        if (isTabbyModelPath(modelId)) {
+            return true;
+        }
         const needle = modelId.trim().toLowerCase();
-        return this.tabbyInstalledModels.some(m => m.id.toLowerCase() === needle);
+        return this.tabbyInstalledModels.some(m => m.id.toLowerCase() === needle && m.fileState === 'ready');
+    }
+
+    /** Installed models whose file is missing or only partly downloaded. */
+    get tabbyIncompleteModels(): TabbyInstalledModel[] {
+        return this.tabbyInstalledModels.filter(m => m.fileState !== 'ready');
+    }
+
+    get tabbyIncompleteModelNames(): string {
+        return this.tabbyIncompleteModels.map(m => this.tabbyInstalledModelLabel(m)).join(', ');
+    }
+
+    tabbyInstalledModelLabel(model: TabbyInstalledModel): string {
+        return model.vendor === 'TabbyML' ? model.id : `${model.vendor}/${model.id}`;
     }
 
     getTabbySelectableModels(kind: TabbyModelKind): string[] {
@@ -3643,9 +3677,16 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             this.tabbyModelConfigPath = configPath;
 
             let parsed: Partial<TabbyModelConfigSelection> = {};
+            let chatServer: TabbyChatServer | undefined;
             if (fs.existsSync(configPath)) {
                 const content = String(fs.readFileSync(configPath, 'utf8') || '');
                 parsed = parseTabbyModelConfigToml(content);
+                chatServer = parseTabbyChatServer(content);
+            }
+            this.tabbyConfigChatServer = chatServer;
+            this.tabbyChatSource = chatServer ? 'server' : 'model';
+            if (chatServer) {
+                this.tabbyChatServer = { ...chatServer };
             }
 
             this.tabbyActiveModels.completion = String(parsed.completion || '').trim() || this.getDefaultTabbyModelForKind('completion');
@@ -3688,6 +3729,14 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
         const completion = String(this.tabbyActiveModels.completion || '').trim();
         const chat = String(this.tabbyActiveModels.chat || '').trim();
         const embedding = String(this.tabbyActiveModels.embedding || '').trim();
+        const chatServer: TabbyChatServer | undefined = this.tabbyChatSource === 'server'
+            ? { ...this.tabbyChatServer, endpoint: normalizeTabbyChatServerEndpoint(this.tabbyChatServer.endpoint), model: String(this.tabbyChatServer.model || '').trim() }
+            : undefined;
+        const chatServerProblem = chatServer ? tabbyChatServerProblem(chatServer) : '';
+        if (chatServerProblem) {
+            this.toast.error(chatServerProblem);
+            return;
+        }
 
         if (!completion || !chat || !embedding) {
             this.toast.error('Completion, chat, and embedding model values are required.');
@@ -3722,7 +3771,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
                 completion,
                 chat,
                 embedding
-            });
+            }, chatServer);
             const output = preservedContent
                 ? `${preservedContent}\n\n${modelBlock}\n`
                 : `${modelBlock}\n`;
@@ -3730,15 +3779,20 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             fs.writeFileSync(configPath, output, 'utf8');
 
             this.tabbyActiveModels = { completion, chat, embedding };
+            this.tabbyConfigChatServer = chatServer;
+            if (chatServer) {
+                this.tabbyChatServer = { ...chatServer };
+            }
             if (this.configs['tabby']) {
-                this.configs['tabby'].model = chat;
+                // The server passes this name on to your model server.
+                this.configs['tabby'].model = chatServer ? chatServer.model : chat;
             }
 
             this.toast.success('Updated ~/.tabby/config.toml model sections.');
             this.toast.info('Click Restart server to apply the new models.');
             this.logger.info('Tabby model config updated via Tlink UI', {
                 completion,
-                chat,
+                chat: chatServer ? `${chatServer.model} on ${chatServer.endpoint}` : chat,
                 embedding
             });
         } catch (error) {
@@ -3752,7 +3806,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
 
     private getDefaultTabbyModelForKind(kind: TabbyModelKind): string {
         if (kind === 'completion') {
-            const installedCompletion = this.tabbyInstalledModels.find(m => this.getTabbyModelKind(m.id) === 'completion')?.id;
+            const installedCompletion = this.tabbyInstalledModels.find(m => m.fileState === 'ready' && this.getTabbyModelKind(m.id) === 'completion')?.id;
             if (installedCompletion) {
                 return installedCompletion;
             }
@@ -3765,14 +3819,14 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             if (providerChat && providerChat.toLowerCase() !== 'default' && this.getTabbyModelKind(providerChat) === 'chat') {
                 return providerChat;
             }
-            const installedChat = this.tabbyInstalledModels.find(m => this.getTabbyModelKind(m.id) === 'chat')?.id;
+            const installedChat = this.tabbyInstalledModels.find(m => m.fileState === 'ready' && this.getTabbyModelKind(m.id) === 'chat')?.id;
             if (installedChat) {
                 return installedChat;
             }
             return 'Qwen2-1.5B-Instruct';
         }
 
-        const installedEmbedding = this.tabbyInstalledModels.find(m => this.getTabbyModelKind(m.id) === 'embedding')?.id;
+        const installedEmbedding = this.tabbyInstalledModels.find(m => m.fileState === 'ready' && this.getTabbyModelKind(m.id) === 'embedding')?.id;
         if (installedEmbedding) {
             return installedEmbedding;
         }
@@ -3786,6 +3840,24 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
     /**
      * Discover installed Tabby models by scanning ~/.tabby/models/<vendor>/<model>.
      */
+    private listTabbyModelFiles(fs: any, dir: string): { name: string; size: number }[] {
+        try {
+            return fs.readdirSync(dir, { withFileTypes: true })
+                .filter((entry: any) => entry?.isFile?.())
+                .map((entry: any) => {
+                    let size = 0;
+                    try {
+                        size = fs.statSync(`${dir}/${entry.name}`).size;
+                    } catch {
+                        // unreadable: counts as empty
+                    }
+                    return { name: entry.name, size };
+                });
+        } catch {
+            return [];
+        }
+    }
+
     async refreshInstalledTabbyModels(event?: Event, silent = false): Promise<void> {
         if (event) {
             event.preventDefault();
@@ -3827,12 +3899,11 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
                     modelDirs.forEach((modelEntry: any) => {
                         const id = modelEntry.name;
                         const modelPath = path.join(vendorPath, id);
-                        const hasGgml = fs.existsSync(path.join(modelPath, 'ggml'));
                         discovered.push({
                             id,
                             vendor,
                             path: modelPath,
-                            hasGgml
+                            fileState: tabbyModelFileState(this.listTabbyModelFiles(fs, path.join(modelPath, 'ggml')))
                         });
                     });
                 });
