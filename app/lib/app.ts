@@ -1,4 +1,4 @@
-import { app, ipcMain, Menu, Tray, shell, screen, globalShortcut, MenuItemConstructorOptions, WebContents, nativeImage } from 'electron'
+import { app, BrowserWindow as ElectronBrowserWindow, ipcMain, Menu, Tray, shell, screen, globalShortcut, MenuItemConstructorOptions, WebContents, nativeImage } from 'electron'
 import promiseIpc from 'electron-promise-ipc'
 import * as remote from '@electron/remote/main'
 import { exec } from 'mz/child_process'
@@ -40,13 +40,23 @@ export class Application {
         registerSafeStorage()
         this.initSessionSharing()
 
-        ipcMain.on('open-help-window', () => {
+        // An optional section id (and subsection title) opens the guide there:
+        // AI Chat's help answers link to the sections they came from.
+        ipcMain.on('open-help-window', (_event, section?: unknown, subsection?: unknown) => {
+            const hash = typeof section === 'string' && /^[a-z0-9-]{1,60}$/.test(section) ? section : undefined
+            const heading = hash && typeof subsection === 'string' && subsection.length <= 120 ? subsection : ''
             if (this.helpWindow && !this.helpWindow.isDestroyed()) {
+                if (hash) {
+                    this.showHelpSection(this.helpWindow, hash, heading)
+                }
                 this.helpWindow.focus()
                 return
             }
-            this.openHelpWindow()
+            this.openHelpWindow(hash, heading)
         })
+
+        // The guide's HTML, for AI Chat's help assistant to search.
+        ipcMain.handle('help:guide-html', async () => fs.promises.readFile(this.helpGuidePath(), 'utf8'))
 
         ipcMain.handle('app:save-config', async (event, config) => {
             await saveConfig(config)
@@ -616,10 +626,12 @@ export class Application {
         return window
     }
 
-    openHelpWindow (): void {
-        const { BrowserWindow } = require('electron')
+    helpGuidePath (): string {
+        return path.join(app.getAppPath(), 'assets', 'help.html')
+    }
 
-        const helpPath = path.join(app.getAppPath(), 'assets', 'help.html')
+    openHelpWindow (hash?: string, heading = ''): void {
+        const { BrowserWindow } = require('electron')
 
         const win = new BrowserWindow({
             width: 900,
@@ -630,13 +642,36 @@ export class Application {
                 contextIsolation: true,
             },
         })
-        win.loadFile(helpPath).catch(() => {
-            console.warn('Failed to load help file:', helpPath)
-        })
+        this.showHelpSection(win, hash, heading)
         win.setMenuBarVisibility(false)
         this.helpWindow = win
         win.on('closed', () => {
             this.helpWindow = null
+        })
+    }
+
+    /** Load the guide at a section, then scroll to one of its subsections (the h3s have no ids). */
+    private showHelpSection (win: ElectronBrowserWindow, hash?: string, heading = ''): void {
+        const helpPath = this.helpGuidePath()
+        win.loadFile(helpPath, hash ? { hash } : undefined).then(async () => {
+            if (!hash || !heading) {
+                return
+            }
+            // JSON.stringify keeps both values string literals in the script.
+            await win.webContents.executeJavaScript(`(() => {
+                let inSection = false
+                for (const heading of document.querySelectorAll('.content h2, .content h3')) {
+                    if (heading.tagName === 'H2') {
+                        if (inSection) { break }
+                        inSection = heading.id === ${JSON.stringify(hash)}
+                    } else if (inSection && heading.textContent.trim() === ${JSON.stringify(heading)}) {
+                        heading.scrollIntoView({ block: 'start' })
+                        break
+                    }
+                }
+            })()`)
+        }).catch(() => {
+            console.warn('Failed to load help file:', helpPath)
         })
     }
 
