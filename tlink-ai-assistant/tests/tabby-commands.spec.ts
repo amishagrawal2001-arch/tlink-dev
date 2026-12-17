@@ -61,6 +61,19 @@ describe('Tabby start / restart / stop', () => {
         expect(tabbyStopCommand('win32')).toContain('Stop-Process')
     })
 
+    test('chat passed on to your own model server: no --chat-model, which would override config.toml', () => {
+        const fromConfig = { ...serve('darwin'), chatFromConfig: true }
+        for (const command of [tabbyStartCommand(fromConfig), tabbyRestartCommand(fromConfig)]) {
+            expect(command).toContain(`--model 'Star'\\''Coder-1B' --host 0.0.0.0 --port 8080 --device metal >`)
+            expect(command).not.toContain('--chat-')
+        }
+        const windows = { ...serve('win32'), chatFromConfig: true }
+        for (const command of [tabbyStartCommand(windows), tabbyRestartCommand(windows)]) {
+            expect(command).toContain("$args='serve --model Star''Coder-1B --host 0.0.0.0 --port 8080 --device cpu'")
+        }
+        expect(tabbyStartCommand(serve('win32'))).toContain("$args='serve --model Star''Coder-1B --chat-model Qwen2-1.5B-Instruct --chat-device cpu --host 0.0.0.0 --port 8080 --device cpu'")
+    })
+
     test('other platforms are told to manage Tabby themselves', () => {
         expect(() => tabbyStartCommand(serve('linux'))).toThrow('Start it manually')
         expect(() => tabbyRestartCommand(serve('linux'))).toThrow('Restart it manually')

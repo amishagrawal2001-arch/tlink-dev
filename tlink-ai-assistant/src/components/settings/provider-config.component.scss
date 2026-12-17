@@ -917,6 +917,14 @@
             margin-top: 4px;
         }
 
+        .tabby-model-chip.tabby-model-chip-incomplete {
+            border-color: var(--ai-warning, #fcc419);
+
+            .fa-exclamation-circle {
+                color: var(--ai-warning, #fcc419);
+            }
+        }
+
         .tabby-installed-list {
             display: flex;
             flex-wrap: wrap;
