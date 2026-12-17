@@ -17,7 +17,7 @@
 // the ~140 individual sites belongs in a separate cleanup pass.
 import { AfterViewInit, Component, ElementRef, HostBinding, HostListener, Injector, NgZone, ViewChild } from '@angular/core'
 import { DomSanitizer, SafeHtml } from '@angular/platform-browser'
-import { webUtils } from 'electron'
+import { ipcRenderer, webUtils } from 'electron'
 import { existsSync, mkdirSync, promises as fs, readFileSync, statSync } from 'fs'
 import * as os from 'os'
 import * as path from 'path'
@@ -25,6 +25,7 @@ import { AppService, BaseTabComponent, isEncryptedSecret, NotificationsService, 
 import { chatExportTitle, isSafeChatLinkHref, renderChatMarkdown } from '../utils/markdown.utils'
 import { smallModelNote } from '../utils/modelSize'
 import { createOllamaContextMemory, ollamaChatFetch } from '../providers/ollamaNative'
+import { GuideChunk, helpAnswerSources, helpAnswerText, HELP_NOT_COVERED, HELP_USAGE, HelpSource, helpProviderDeps, helpSources, helpSystemPrompt, parseGuide, parseHelpCommand, pickHelpExcerpts, searchGuide } from '../utils/helpGuide'
 import { formatModelBytes, OLLAMA_UPLOAD_CONTEXTS, OLLAMA_UPLOAD_DEFAULT_CONTEXT, ollamaModelInstalled, ollamaModelNameProblem, ollamaRootFromBaseUrl, OllamaUploadProgress, OllamaUploadResult, suggestOllamaModelName, uploadOllamaModel } from '../providers/ollamaUpload'
 import { blockedCommandHint, canAutoRunCommand, checkCommandSafety as checkCommandSafetyForPrefixes, cleanModelCommand, CommandSafetyVerdict, intersectAllowlists, isConfigKeywordVerdict, matchesAllowedPrefix, RISK_ORDER, splitCodeSpanCommands } from '../utils/commandSafety'
 import { checkCliConfigLines, cliErrors, cliPromptKind, cliWarnings, CONFIG_PLATFORM_LABELS, configDiff, ConfigPlatform, configPlatformFor, EOS_DIFF_COMMAND, eosSessionName, eosStageCommands, eosTimer, extractUnifiedDiff, inConfigModeCommand, indentCliLines, IOS_ARCHIVE_COMMAND, IOS_LAST_CHANGE_COMMAND, IOS_TIMER_STATUS_COMMAND, iosArchiveReady, iosLastChange, iosRevertCommand, iosTimerPending, IOSXR_CONFIGURE_COMMAND, IOSXR_DIFF_COMMAND, IOSXR_MAX_CONFIRM_MINUTES, iosxrDiff, NXOS_CONFIGURE_COMMAND, NXOS_SAVE_COMMAND, nxosDualStagePrompt, platformConfirmMinutes, RUNNING_CONFIG_COMMAND, runningConfigLines, savedToStartup, selfUndoName, trialCommitCommand, trialCommitPlatform, trialCommitProblem, trialConfirmed } from '../utils/cliConfig'
@@ -240,6 +241,10 @@ interface ChatMessage {
     agentTrail?: AgentTrail
     /** An error that resending the prompt can't fix: no Retry button. */
     noRetry?: boolean
+    /** A /help question or its answer: kept out of the conversation the model sees. */
+    help?: boolean
+    /** The user guide sections a help answer came from. */
+    helpSources?: HelpSource[]
 }
 
 interface ChatProfile {
@@ -3444,6 +3449,14 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
             ...(usage ? { usage } : {}),
             ...agentTrail ? { agentTrail } : {},
             ...message.role === 'error' && message.noRetry === true ? { noRetry: true } : {},
+            ...message.help === true ? { help: true } : {},
+            ...message.role === 'assistant' && Array.isArray(message.helpSources)
+                ? {
+                    helpSources: message.helpSources
+                        .filter(source => typeof source?.sectionId === 'string' && typeof source.title === 'string')
+                        .map(source => ({ sectionId: source.sectionId, subTitle: typeof source.subTitle === 'string' ? source.subTitle : '', title: source.title })),
+                }
+                : {},
         }
     }
 
@@ -3480,6 +3493,8 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
             ...(message.usage ? { usage: message.usage } : {}),
             ...message.agentTrail ? { agentTrail: storedTrail(message.agentTrail) } : {},
             ...message.noRetry ? { noRetry: true } : {},
+            ...message.help ? { help: true } : {},
+            ...message.helpSources?.length ? { helpSources: message.helpSources } : {},
         }
     }
 
@@ -4458,6 +4473,10 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
                 if (message.role !== 'user' && message.role !== 'assistant') {
                     return false
                 }
+                // /help questions and answers are about the app, not the devices.
+                if (message.help) {
+                    return false
+                }
                 return message.content.trim().length > 0
             })
             .map(message => {
@@ -4549,8 +4568,7 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
      *      `src/providers/<name>.ts`
      *   3. add its row here
      */
-    private buildProviderRegistry (): ChatProviderRegistry {
-        const deps = this.buildProviderDeps()
+    private buildProviderRegistry (deps: ChatProviderDeps = this.buildProviderDeps()): ChatProviderRegistry {
         // OpenAI-shape client covers OpenAI, Groq, Ollama,
         // OpenAI-compatible, tlink-agentic — same /chat/completions
         // wire format, differentiated only by base URL + auth header.
@@ -8563,16 +8581,17 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
     private appendMessage (
         role: ChatMessage['role'],
         content: string,
-        options?: { parseCommands?: boolean, persist?: boolean, trust?: MessageTrust, noRetry?: boolean },
+        options?: { parseCommands?: boolean, persist?: boolean, trust?: MessageTrust, noRetry?: boolean, help?: boolean },
     ): string {
         const id = generateId()
         const entry: ChatMessage = {
             id,
             role,
-            label: role === 'user' ? 'You' : role === 'assistant' ? 'Assistant' : 'Error',
+            label: role === 'user' ? 'You' : role === 'assistant' ? (options?.help ? 'Help' : 'Assistant') : 'Error',
             content,
             ...(options?.trust ? { trust: options.trust } : {}),
             ...(options?.noRetry ? { noRetry: true } : {}),
+            ...(options?.help ? { help: true } : {}),
         }
         const replyAt = role !== 'user' && this.replyInProgressId ? this.messages.findIndex(message => message.id === this.replyInProgressId) : -1
         this.messages = replyAt < 0 ? [...this.messages, entry] : [...this.messages.slice(0, replyAt), entry, ...this.messages.slice(replyAt)]
@@ -10066,6 +10085,13 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
         // Include what another window added to this conversation.
         this.syncConversationFromStore()
 
+        // "/help <question>": answered from the user guide, not about the devices.
+        const helpQuestion = parseHelpCommand(prompt)
+        if (helpQuestion !== null) {
+            await this.answerHelpQuestion(prompt, helpQuestion)
+            return
+        }
+
         // Deterministic hallucination guard. If the user said just
         // "yea"/"yes"/"go" AND the last assistant message asked them
         // to run commands AND no new terminal output has arrived
@@ -10200,6 +10226,124 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
             // Used by the bare-confirmation guard on the NEXT send
             // to detect "user agreed but never ran a command".
             this.terminalOutputReceivedAtLastReply = this.terminalOutputReceived
+        } finally {
+            this.replyInProgressId = null
+            this.sending = false
+            this.activeRequestController = undefined
+            this.activeRequestAbortReason = null
+            this.scrollToBottom()
+            this.applyPendingConversationSwitch()
+        }
+    }
+
+    /** Start a /help question in the input ("Ask about NexTerm" chip). */
+    startHelpQuestion (): void {
+        if (!parseHelpCommand(this.draft) && !this.draft.trim()) {
+            this.draft = '/help '
+        } else if (parseHelpCommand(this.draft) === null) {
+            this.draft = `/help ${this.draft.trim()}`
+        }
+        setTimeout(() => {
+            const el = this.draftInputRef?.nativeElement
+            if (el) {
+                el.focus()
+                el.selectionStart = el.selectionEnd = el.value.length
+            }
+        }, 0)
+    }
+
+    /** Open the user guide window at a section, scrolled to its subsection. */
+    openGuideSection (source: HelpSource): void {
+        try {
+            ipcRenderer.send('open-help-window', source.sectionId, source.subTitle)
+        } catch {
+            this.notifications.error('Couldn\'t open the user guide')
+        }
+    }
+
+    private helpGuide: GuideChunk[] | null = null
+
+    private async loadHelpGuide (): Promise<GuideChunk[]> {
+        if (!this.helpGuide?.length) {
+            const html: unknown = await ipcRenderer.invoke('help:guide-html')
+            this.helpGuide = parseGuide(typeof html === 'string' ? html : '')
+        }
+        return this.helpGuide
+    }
+
+    /**
+     * Answer a question about NexTerm from the user guide: the best few
+     * sections and the question go to the profile's model (no tools, no
+     * conversation history), and the sections are listed under the answer.
+     * When the guide has nothing on it, the model isn't asked.
+     */
+    private async answerHelpQuestion (prompt: string, question: string): Promise<void> {
+        if (!question) {
+            this.appendMessage('user', prompt, { help: true })
+            this.appendMessage('assistant', HELP_USAGE, { help: true, parseCommands: false })
+            return
+        }
+        let guide: GuideChunk[] = []
+        try {
+            guide = await this.loadHelpGuide()
+        } catch (error) {
+            this.appendMessage('user', prompt, { help: true })
+            this.appendMessage('error', `Couldn't read the user guide: ${error instanceof Error ? error.message : String(error)}`, { noRetry: true })
+            return
+        }
+        const picked = pickHelpExcerpts(searchGuide(guide, question))
+        if (!picked.length) {
+            this.appendMessage('user', prompt, { help: true })
+            this.appendMessage('assistant', HELP_NOT_COVERED, { help: true, parseCommands: false })
+            return
+        }
+
+        const settings = this.getEffectiveSettings()
+        if (settings.apiKeyRequired && !settings.apiKey) {
+            this.appendMessage('user', prompt, { help: true })
+            this.appendMessage('error', `${settings.providerLabel} API key is not set`)
+            return
+        }
+        const scrubResult = await this.maybeScrubBeforeSend(question, settings)
+        if (scrubResult === 'cancelled') {
+            return
+        }
+        const outboundQuestion = scrubResult.outbound
+        const sources = helpSources(picked)
+        const system = helpSystemPrompt(picked.map(match => match.chunk))
+        this.turnUsage = undefined
+        const stopsAtStart = this.stopRequestCount
+        this.appendMessage('user', `/help ${outboundQuestion}`, { help: true, trust: this.buildUserTrust(settings, scrubResult) })
+        this.sending = true
+        const replyId = this.appendMessage('assistant', '', { parseCommands: false, persist: false, help: true, trust: this.buildAssistantTrust(settings) })
+        this.replyInProgressId = replyId
+        this.scrollToBottom()
+
+        // The provider's own request code, given the help prompt instead of the conversation.
+        const registry = this.buildProviderRegistry(helpProviderDeps(this.buildProviderDeps(), system, outboundQuestion))
+        const client = registry[settings.provider] ?? registry.openai
+        try {
+            const answer = await client.complete(settings, chunk => {
+                this.updateMessageContent(replyId, chunk, false)
+                this.scrollToBottom()
+            })
+            const partial = this.messages.find(message => message.id === replyId)?.content.trim() ?? ''
+            const text = answer?.trim() ? helpAnswerText(answer) : (partial
+                ? `${partial}\n\n${this.stopRequestCount !== stopsAtStart ? '_— stopped —_' : '_— response truncated (stream interrupted) —_'}`
+                : '')
+            if (!text) {
+                this.removeMessageById(replyId)
+                return
+            }
+            this.updateMessageContent(replyId, text, false)
+            const target = this.messages.find(message => message.id === replyId)
+            if (target) {
+                target.helpSources = helpAnswerSources(answer ?? '', sources)
+                if (this.turnUsage) { target.usage = this.turnUsage }
+                target.model = settings.model
+                target.provider = settings.provider
+            }
+            this.scheduleChatHistoryPersist()
         } finally {
             this.replyInProgressId = null
             this.sending = false

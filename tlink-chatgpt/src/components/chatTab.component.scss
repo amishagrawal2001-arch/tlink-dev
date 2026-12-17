@@ -3060,6 +3060,43 @@ svg[width='14'] { width: 14px; height: 14px; flex-shrink: 0; }
             opacity: 0.7;
         }
 
+        // Under a /help answer: the guide sections it came from.
+        .help-sources {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: 4px 6px;
+            margin-top: 6px;
+            font-size: 11.5px;
+            min-width: 0;
+
+            .help-sources-title {
+                color: var(--chat-muted);
+            }
+
+            .help-source {
+                display: inline-flex;
+                align-items: center;
+                gap: 5px;
+                max-width: 100%;
+                padding: 2px 8px;
+                font: inherit;
+                color: inherit;
+                background: transparent;
+                border: 1px solid var(--chat-border);
+                border-radius: 999px;
+                cursor: pointer;
+                overflow: hidden;
+                text-overflow: ellipsis;
+                white-space: nowrap;
+
+                // Coloured icon, plain text: accent text is hard to read on the light theme.
+                i { font-size: 10px; color: var(--chat-accent, #f5a623); }
+
+                &:hover { border-color: var(--chat-accent, #f5a623); }
+            }
+        }
+
         // Agent runs: the plan checklist and the list of tool calls,
         // above the answer. Compact and muted so the answer stays primary.
         .agent-trail {

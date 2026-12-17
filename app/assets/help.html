@@ -563,7 +563,7 @@ mark.current { background: #facc15; color: #1a1a2e; }
 <tr><td><b>Header</b></td><td>The profile and model, a status pill (online and response time), the <b>Agent</b> switch, the conversation picker, <kbd>+</kbd> (new conversation), search (filters the messages), the target terminal, the gear (settings, <kbd>Cmd/Ctrl+Shift+,</kbd>) and the trash can (<b>Clear conversation</b>).</td></tr>
 <tr><td><b>Each message</b></td><td><b>Copy</b> on every message; <b>Regenerate</b> on the last answer (drops it and asks again); <b>Retry</b> on an error; <b>Delete</b> takes one message out of the chat and out of what the AI sees from then on.</td></tr>
 <tr><td><b>Undo</b></td><td>After <b>Delete</b> or <b>Clear conversation</b>, a line under the messages says what went, with <b>Undo</b> to put it back. It stays until you send the next message or open another conversation.</td></tr>
-<tr><td><b>Under the input</b></td><td>Quick-question buttons (edit them in settings &rarr; <b>Shortcuts</b>); <b>Last cmd</b>, <b>Output</b> (the last ~80 lines) and <b>Selection</b> attach that part of the active terminal; <b>Export chat</b> copies the chat as Markdown; a session cost estimate.</td></tr>
+<tr><td><b>Under the input</b></td><td>Quick-question buttons (edit them in settings &rarr; <b>Shortcuts</b>); <b>Last cmd</b>, <b>Output</b> (the last ~80 lines) and <b>Selection</b> attach that part of the active terminal; <b>Export chat</b> copies the chat as Markdown; <b>Ask about NexTerm</b> starts a question about the app (see below); a session cost estimate.</td></tr>
 <tr><td><b>Typing</b></td><td><kbd>Enter</kbd> sends, <kbd>Shift+Enter</kbd> adds a line, <kbd>&uarr;</kbd>/<kbd>&darr;</kbd> recall earlier prompts. <b>Stop</b> appears while an answer is coming.</td></tr>
 <tr><td><b>Long chats</b></td><td>A chat opens at its newest message; <b>Jump to latest</b> appears when you scroll up.</td></tr>
 </table>
@@ -575,6 +575,16 @@ mark.current { background: #facc15; color: #1a1a2e; }
 <li>A terminal restored when the app started keeps what the device prints until you first open its tab. Before typing there, AI Chat shows that tab for a moment so the output comes back, then returns to where you were. If it can't, nothing is sent and it asks you to click the tab once.</li>
 <li>AI Chat doesn't type into a terminal that is still running a command. For a command that never ends on its own (a capture, a <code>monitor</code>), ask for it with a time limit, for example <code>timeout 20 &lt;command&gt;</code> (1&ndash;300 seconds).</li>
 <li>A command that fails the safety check (not on the device type's allowlist, or risky) shows a red <b>Run anyway</b>, which asks you first. It is never part of Run all and never runs on its own.</li>
+</ul>
+
+<h3>Questions about NexTerm</h3>
+<p>Ask how to do something in the app: type <code>/help</code> and your question, for example <code>/help how do I open a serial connection?</code>, or click <b>Ask about NexTerm</b> under the input.</p>
+<ul>
+<li>The answer comes from this user guide. AI Chat finds the sections that match your question and sends only those, with the question, to the profile's model. The conversation, the terminal and the agent's tools aren't part of it, and the model can't run anything.</li>
+<li>Under the answer, <b>From the user guide</b> lists the sections it came from. Click one to open the guide there.</li>
+<li>If no section matches, AI Chat says so without asking the model. Try other words, or use <a href="#report">Report a Problem</a>.</li>
+<li>The question goes where the profile's other messages go. With Ollama or Self-hosted AI it stays on your own computer or server.</li>
+<li><code>/help</code> questions and answers stay in the chat, but the AI doesn't see them in later questions about your devices.</li>
 </ul>
 
 <h3>Chat settings</h3>

@@ -1094,6 +1094,17 @@
             (click)='handleAssistantClick($event)'
         )
         .content(*ngIf='message.role !== "assistant"') {{ message.content }}
+        //- The guide sections a /help answer came from (the search's, not the model's).
+        .help-sources(*ngIf='message.helpSources?.length')
+            span.help-sources-title From the user guide:
+            button.help-source(
+                type='button',
+                *ngFor='let source of message.helpSources',
+                (click)='openGuideSection(source)',
+                title='Open the user guide at this section'
+            )
+                i.fas.fa-book-open(aria-hidden='true')
+                |  {{ source.title }}
         //- Per-turn token usage. Hidden when the provider didn't
             emit usage with the stream (older OpenAI-compat shims,
             vanilla Ollama). formatMessageUsage returns '' then.
@@ -1312,6 +1323,12 @@
             title='Copy the chat as a markdown transcript')
             i.fas.fa-file-export(aria-hidden='true')
             |  Export chat
+        //- Starts a /help question: answered from the user guide.
+        button.context-chip(type='button',
+            (click)='startHelpQuestion()',
+            title='Ask how to do something in NexTerm. The answer comes from the user guide, through this profile\'s model.')
+            i.fas.fa-question-circle(aria-hidden='true')
+            |  Ask about NexTerm
 
     .chat-input-box
         textarea.form-control(
@@ -1324,7 +1341,7 @@
             placeholder='Ask a question...'
         )
         .input-actions
-            .hint Shift+Enter for newline · ↑/↓ recall
+            .hint Shift+Enter for newline · ↑/↓ recall · /help asks the user guide
             .input-buttons
                 //- Stop while streaming — shows the moment sending starts
                 //- and goes back to the default Send state as soon as the
