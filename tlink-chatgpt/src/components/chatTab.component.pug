@@ -483,6 +483,76 @@
                             button.model-inline-warning-action(
                                 type='button',
                                 (click)='loadOllamaInstalledModels(true)') Re-check
+                        //- Upload your own model: a GGUF file you trained or fine-tuned,
+                            sent to this profile's Ollama server and made into a model.
+                        .own-model(*ngIf="profileForm.provider === 'ollama'")
+                            button.model-suggest-toggle(
+                                type='button',
+                                [attr.aria-expanded]='ownModelOpen',
+                                (click)='toggleOwnModel()')
+                                svg.model-suggest-chevron(
+                                    [class.is-open]='ownModelOpen',
+                                    aria-hidden='true',
+                                    xmlns='http://www.w3.org/2000/svg',
+                                    width='10', height='10',
+                                    viewBox='0 0 24 24',
+                                    fill='none', stroke='currentColor',
+                                    stroke-width='2.5', stroke-linecap='round', stroke-linejoin='round')
+                                    polyline(points='9 18 15 12 9 6')
+                                span Upload your own model
+                            .own-model-panel(*ngIf='ownModelOpen')
+                                .form-text Send a GGUF model file you trained or fine-tuned to this Ollama server ({{ ownModelTarget }}) and make a model of it. The user guide's "Use your own model" section shows how to get a GGUF file.
+                                .own-model-row
+                                    input.own-model-input(
+                                        #ownModelFileInput,
+                                        type='file',
+                                        accept='.gguf',
+                                        (change)='onOwnModelFilePicked($event)')
+                                    button.btn.btn-sm.btn-secondary(
+                                        type='button',
+                                        [disabled]='ownModelUploading',
+                                        (click)='ownModelFileInput.click()') {{ ownModelFile ? 'Choose another file…' : 'Choose GGUF file…' }}
+                                    span.own-model-file(*ngIf='ownModelFile', [title]='ownModelFile.path') {{ ownModelFile.name }} · {{ ownModelFileSize }}
+                                ng-container(*ngIf='ownModelFile')
+                                    .own-model-grid
+                                        label(for='own-model-name') Name
+                                        input#own-model-name.form-control(
+                                            type='text',
+                                            [(ngModel)]='ownModelName',
+                                            [disabled]='ownModelUploading')
+                                        label(for='own-model-template') Chat template
+                                        select#own-model-template.form-control(
+                                            [(ngModel)]='ownModelTemplateFrom',
+                                            [disabled]='ownModelUploading')
+                                            option(value='') The file's own
+                                            option(*ngFor='let name of ollamaInstalledModels', [value]='name') Copy from {{ name }}
+                                        label(for='own-model-context') Context
+                                        select#own-model-context.form-control(
+                                            [(ngModel)]='ownModelContext',
+                                            [disabled]='ownModelUploading')
+                                            option(*ngFor='let size of ownModelContexts', [ngValue]='size') {{ ownModelContextLabel(size) }}
+                                    .form-text.text-danger(*ngIf='ownModelNameProblem') {{ ownModelNameProblem }}
+                                    .form-text(*ngIf='!ownModelNameProblem && ownModelReplaces') Ollama already has a model named {{ ownModelName }}: uploading replaces it.
+                                    .form-text Agent mode needs a model that can call tools. If yours was fine-tuned from a model this server has (such as qwen2.5-coder or llama3.1), copy that model's chat template: a GGUF file's own template often has no tool calls.
+                                    .own-model-actions
+                                        button.btn.btn-sm.btn-primary(
+                                            *ngIf='!ownModelUploading',
+                                            type='button',
+                                            [disabled]='!!ownModelNameProblem',
+                                            (click)='uploadOwnModel()') Upload
+                                        button.btn.btn-sm.btn-secondary(
+                                            *ngIf='ownModelUploading',
+                                            type='button',
+                                            (click)='cancelOwnModelUpload()') Cancel
+                                .own-model-progress(*ngIf='ownModelProgress', role='status')
+                                    .own-model-bar
+                                        .own-model-bar-fill([style.width.%]='ownModelPercent')
+                                    span {{ ownModelProgressText }}
+                                .own-model-result(
+                                    *ngIf='ownModelResult',
+                                    role='status',
+                                    [class.ok]='ownModelResult.ok',
+                                    [class.err]='!ownModelResult.ok') {{ ownModelResult.text }}
                     .field.full
                         label.form-label Base URL
                         input.form-control(type='text', [(ngModel)]='profileForm.baseUrl', [placeholder]='envBaseUrl || providerDefaultsBaseUrl')
