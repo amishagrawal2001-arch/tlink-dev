@@ -597,7 +597,7 @@ mark.current { background: #facc15; color: #1a1a2e; }
 <table>
 <tr><th>Tool</th><th>What it does</th></tr>
 <tr><td><code>list_terminal_targets</code>, <code>select_terminal_target</code></td><td>See the open terminals and pick one.</td></tr>
-<tr><td><code>run_terminal_command</code>, <code>run_on_terminals</code></td><td>Run a command in one terminal, or the same command in several, and read the output.</td></tr>
+<tr><td><code>run_terminal_command</code>, <code>run_on_terminals</code></td><td>Run a command in one terminal, or the same command in several, and read the output. The agent is told which terminals are open. If it names one that isn't and you didn't name a device, the command runs on the terminal selected in the header, and the step says so; a device you named that isn't open is reported as not open.</td></tr>
 <tr><td><code>get_terminal_output</code></td><td>Read a terminal's recent output (or what its screen shows).</td></tr>
 <tr><td><code>open_connection</code>, <code>disconnect_connection</code></td><td>Open or close an SSH / Telnet / serial session (you confirm closing).</td></tr>
 <tr><td><code>update_plan</code>, <code>task_complete</code></td><td>Show its plan as steps, and finish with a summary.</td></tr>

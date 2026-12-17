@@ -94,3 +94,47 @@ export function describeTerminal (terminal: TerminalIdentity): string {
             return `${title} (${terminal.profileType})`
     }
 }
+
+/** An open terminal as the agent is told about it. */
+export interface OpenTerminal {
+    id: string
+    title: string
+    /** The terminal selected in AI Chat's header: run_terminal_command runs here. */
+    selected: boolean
+    connected: boolean
+}
+
+const LISTED_TERMINALS_MAX = 20
+
+/** `"r1" (id a1b2, selected), "r2" (id c3d4, not connected)`, or `none`. */
+export function listOpenTerminals (terminals: OpenTerminal[]): string {
+    if (!terminals.length) {
+        return 'none'
+    }
+    const shown = terminals.slice(0, LISTED_TERMINALS_MAX).map(terminal => {
+        const notes = [`id ${terminal.id}`, ...terminal.selected ? ['selected'] : [], ...terminal.connected ? [] : ['not connected']]
+        return `${JSON.stringify(plainTitle(terminal.title) || 'unnamed')} (${notes.join(', ')})`
+    })
+    const more = terminals.length - shown.length
+    return `${shown.join(', ')}${more > 0 ? `, and ${more} more (list_terminal_targets lists them all)` : ''}`
+}
+
+const squash = (value: string): string => value.toLowerCase().replace(/[^a-z0-9]+/g, '')
+
+/**
+ * Whether the user named this device: the name is in what they wrote, or
+ * one of their device-like words (letters and digits, such as spine-02) is
+ * in the name. Compared without punctuation, so spine02 and spine-02 match.
+ * A small model also makes names up (a switch model number such as
+ * qfx5130 for "check interfaces"); those are in neither.
+ */
+export function userNamedTarget (lookup: string, userText: string): boolean {
+    const name = squash(lookup)
+    if (!name) {
+        return false
+    }
+    if (squash(userText).includes(name)) {
+        return true
+    }
+    return userText.split(/\s+/).map(squash).some(word => word.length >= 4 && /\d/.test(word) && name.includes(word))
+}

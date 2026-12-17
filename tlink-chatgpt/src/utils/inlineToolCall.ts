@@ -50,11 +50,54 @@ function pythonLiteralsToJson (text: string): string {
     return out
 }
 
+/** The JSON object that starts at `start` (a `{`), by brace depth outside strings, or null. */
+function objectAt (text: string, start: number): string | null {
+    let depth = 0
+    let inString = false
+    for (let i = start; i < text.length; i++) {
+        const char = text[i]
+        if (inString) {
+            if (char === '\\') {
+                i++
+            } else if (char === '"') {
+                inString = false
+            }
+        } else if (char === '"') {
+            inString = true
+        } else if (char === '{') {
+            depth++
+        } else if (char === '}' && --depth === 0) {
+            return text.slice(start, i + 1)
+        }
+    }
+    return null
+}
+
+/**
+ * One JSON object written several times and nothing else, as that object:
+ * a 3B model repeated one tool call until it ran out of tokens, so the last
+ * copy may be cut off. Anything else: null.
+ */
+function onceIfRepeated (body: string): string | null {
+    const first = objectAt(body, 0)
+    if (!first) {
+        return null
+    }
+    let rest = body.slice(first.length).trimStart()
+    let copies = 1
+    while (rest.startsWith(first)) {
+        rest = rest.slice(first.length).trimStart()
+        copies++
+    }
+    return copies > 1 && (!rest || first.startsWith(rest)) ? first : null
+}
+
 /**
  * Small local models sometimes print a tool call as plain text
  * (`{"name": "<tool>", "parameters": {...}}`) instead of emitting
  * `tool_calls`. Accept that only when the JSON is the entire reply,
- * optionally inside one ```json fence. JSON found inside prose — e.g. the
+ * optionally inside one ```json fence (or the same call repeated, see
+ * onceIfRepeated). JSON found inside prose — e.g. the
  * model quoting a log line, interface description, or banner that contains
  * an injected tool call — is never executed.
  */
@@ -63,6 +106,9 @@ export function parseWholeReplyToolCall (text: string, knownTools: ReadonlySet<s
     const fenced = /^```(?:json)?\s*([\s\S]*?)\s*```$/i.exec(body)
     if (fenced) {
         body = fenced[1].trim()
+    }
+    if (body.startsWith('{')) {
+        body = onceIfRepeated(body) ?? body
     }
     if (!body.startsWith('{') || !body.endsWith('}')) {
         return null
@@ -116,28 +162,6 @@ export function trailingTextToolCall (text: string, knownTools: ReadonlySet<stri
 // How much of a reply to search for tool calls written as text.
 const WRITTEN_CALL_SCAN_CHARS = 20000
 
-/** The JSON object that starts at `start` (a `{`), by brace depth outside strings, or null. */
-function objectAt (text: string, start: number): string | null {
-    let depth = 0
-    let inString = false
-    for (let i = start; i < text.length; i++) {
-        const char = text[i]
-        if (inString) {
-            if (char === '\\') {
-                i++
-            } else if (char === '"') {
-                inString = false
-            }
-        } else if (char === '"') {
-            inString = true
-        } else if (char === '{') {
-            depth++
-        } else if (char === '}' && --depth === 0) {
-            return text.slice(start, i + 1)
-        }
-    }
-    return null
-}
 
 /**
  * Names of tool calls written as text anywhere in a reply, e.g. a plan with

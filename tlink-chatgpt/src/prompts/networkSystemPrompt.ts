@@ -36,6 +36,25 @@ export interface NetworkSystemPromptInput {
     autoRun?: boolean
     /** "Allow configuration changes" is on: the agent has the config tools. */
     configChanges?: { minutes: number }
+    /**
+     * Agent mode: the open terminals (see listOpenTerminals). Without them a
+     * small model skipped list_terminal_targets and named a terminal from a
+     * model number it guessed.
+     */
+    terminals?: { list: string, hasSelected: boolean }
+}
+
+function terminalsSentence ({ list, hasSelected }: { list: string, hasSelected: boolean }): string {
+    if (list === 'none') {
+        return 'No terminals are open: ask the user to open one, or use open_connection.'
+    }
+    return [
+        `Open terminals: ${list}.`,
+        'In run_on_terminals and select_terminal_target, name terminals exactly as listed (or by id), or pass ["all"].',
+        'A device name that only appears in output or in your own knowledge (an LLDP neighbor, a hostname in a log, a switch model) is not an open terminal.',
+        'If the user asks about a device that isn\'t open, say so instead of checking other devices.',
+        ...hasSelected ? ['When the user doesn\'t name a device, use run_terminal_command: it runs on the selected terminal.'] : [],
+    ].join(' ')
 }
 
 export function buildNetworkSystemPrompt (input: NetworkSystemPromptInput): string {
@@ -69,6 +88,7 @@ export function buildNetworkSystemPrompt (input: NetworkSystemPromptInput): stri
                 : 'Each command you call is shown to the user to approve before it runs, so call the tool instead of asking in text.',
             'A command that does not end on its own (monitor traffic or monitor interface, ping without a count) keeps that terminal busy until the user stops it, so give it a time limit: `timeout 20 <command>` at a shell prompt.',
             'run_terminal_command and run_on_terminals wait for the command to finish and return its output. To check several devices, call run_on_terminals once with all of them rather than selecting and running on each in turn.',
+            ...input.terminals ? [terminalsSentence(input.terminals)] : [],
             'For a task with several steps (for example, tracing a problem across devices), call update_plan first with 2 to 6 short steps, in the same turn as your first action, and update it as steps finish. Skip the plan for a single question.',
             'If a tool returns an error or empty output, say so plainly — do not fill the gap with imagined values.',
             'To quote output from an earlier reply\'s command again, run the command again rather than recalling it.',
