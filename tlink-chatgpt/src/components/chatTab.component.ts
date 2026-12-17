@@ -30,7 +30,7 @@ import { checkConfigLines, clampConfirmMinutes, cliCommand, COMMIT_CONFIRM_DEFAU
 import { parseWholeReplyToolCall, trailingTextToolCall, writtenToolCallNames } from '../utils/inlineToolCall'
 import { interpretRawCompletion } from '../utils/rawCompletion'
 import { adaptCommandWithFilters, currentPromptLine, FULL_SCREEN_NOT_SENT, isShellPrompt, showsFullScreenProgram } from '../utils/terminalMode'
-import { describeTerminal, matchTerminalTarget } from '../utils/terminalTargetMatch'
+import { describeTerminal, listOpenTerminals, matchTerminalTarget, OpenTerminal, userNamedTarget } from '../utils/terminalTargetMatch'
 import { INSECURE_KEY_TRANSPORT_MESSAGE, requestSendsKeyInsecurely } from '../utils/keyTransport'
 import { extractSuggestedCommandLines } from '../utils/suggestedCommands'
 import { agentOffCommandReply, isTypedCommand } from '../utils/typedCommand'
@@ -4650,6 +4650,7 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
             let assistantText = reply.text
             let toolCalls = reply.toolCalls
             let writtenCall: { prose: string, name: string } | null = null
+            let recoveredFromText = false
 
             // Small-model fallback: models below ~7B (qwen2.5-coder:3b was
             // the trigger case) sometimes "describe" a tool call by
@@ -4664,6 +4665,7 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
                 if (recovered) {
                     toolCalls = [recovered]
                     assistantText = ''
+                    recoveredFromText = true
                     // The JSON was already streamed to the screen.
                     onStreamChunk?.(latestAssistantText)
                 } else {
@@ -4689,7 +4691,11 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
             // Cut off or declined mid-turn, or a call whose arguments arrived
             // incomplete: never run a half-written call.
             const broken = incompleteToolCalls(toolCalls)
-            const stopNotice = reply.stopNotice ?? (broken.length
+            // A reply that only repeated one whole tool call until the token
+            // limit (see onceIfRepeated) is that call, not a cut-off reply:
+            // "raise Max Tokens" was the wrong advice for a model looping.
+            const repeatedToLimit = recoveredFromText && reply.stopNotice === openAiStopNotice('length')
+            const stopNotice = (repeatedToLimit ? undefined : reply.stopNotice) ?? (broken.length
                 ? `A tool call (${broken.join(', ')}) arrived incomplete, so nothing from this turn was run. The reply was probably cut off; resend to try again.`
                 : undefined)
             if (stopNotice) {
@@ -5837,7 +5843,7 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
         if (!selected) {
             return {
                 ok: false,
-                message: `No terminal target matched "${lookup}".`,
+                message: `No terminal target matched "${lookup}". ${this.openTerminalsHint('select')}`,
             }
         }
 
@@ -5934,10 +5940,22 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
         }
         const resolved = this.resolveAgentTargets(lookups)
         if (resolved.errors.length) {
-            return {
-                ok: false,
-                message: `${resolved.errors.join(' ')} Open terminals: ${this.terminalTargets.map(t => `"${t.title}" (${t.id})`).join(', ') || 'none'}.`,
+            const selected = this.selectedTargetForUnknownName(lookups)
+            if (selected) {
+                const result = await this.agentRunCommand(command, [selected])
+                return { ...result, message: `No open terminal is named "${lookups[0]}" and the user didn't name it, so this ran on the selected terminal "${selected.title}". ${result.message}` }
             }
+            // Told to "use a name from this list", llama3.1 8B checked the open
+            // switches instead of spine-07 and answered as if it had.
+            const notOpen = this.userNamedButNotOpen(lookups)
+            if (notOpen.length) {
+                const names = notOpen.map(name => `"${name}"`).join(', ')
+                return {
+                    ok: false,
+                    message: `${names} ${notOpen.length === 1 ? 'is not an open terminal' : 'are not open terminals'}. Tell the user, and that they can open it (or you can, with open_connection); don't run the command on other devices in its place. Open terminals: ${listOpenTerminals(this.openTerminals())}.`,
+                }
+            }
+            return { ok: false, message: `${resolved.errors.join(' ')} ${this.openTerminalsHint('run')}` }
         }
         if (resolved.targets.length > AGENT_MULTI_RUN_MAX_TERMINALS) {
             return { ok: false, message: `Too many terminals (${resolved.targets.length}); run on at most ${AGENT_MULTI_RUN_MAX_TERMINALS} at once.` }
@@ -5997,7 +6015,7 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
         if (lookup) {
             const resolved = this.resolveAgentTargets([lookup])
             if (resolved.errors.length || !resolved.targets.length) {
-                return { error: `${resolved.errors.join(' ')} Open terminals: ${this.terminalTargets.map(t => `"${t.title}" (${t.id})`).join(', ') || 'none'}.` }
+                return { error: `${resolved.errors.join(' ')} ${this.openTerminalsHint('config')}` }
             }
             return { target: resolved.targets[0] }
         }
@@ -8528,7 +8546,56 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
             inAgentMode: this.agentForm.enabled && this.agentModeSupported,
             autoRun: this.agentAutoRunsSafeCommands(),
             ...this.agentForm.allowConfigChanges ? { configChanges: { minutes: clampConfirmMinutes(this.agentForm.commitConfirmMinutes) } } : {},
+            terminals: { list: listOpenTerminals(this.openTerminals()), hasSelected: this.openTerminals().some(terminal => terminal.selected) },
         })
+    }
+
+    private openTerminals (): OpenTerminal[] {
+        return this.terminalTargets.map(target => ({
+            id: target.id,
+            title: target.title,
+            selected: target.id === this.activeTerminalId,
+            connected: !!target.tab.session?.open,
+        }))
+    }
+
+    /** After a terminal name that matched nothing: the names that do. */
+    private openTerminalsHint (tool: 'run' | 'select' | 'config'): string {
+        const next = {
+            run: 'Use a name or id from this list, or ["all"]; run_terminal_command runs on the selected terminal.',
+            select: 'Use a name or id from this list.',
+            config: 'Pass target as a name or id from this list, or leave it out for the selected terminal.',
+        }[tool]
+        return `Open terminals: ${listOpenTerminals(this.openTerminals())}. ${next}`
+    }
+
+    /**
+     * Small models make up a terminal name when the user named none (llama3.1
+     * 8B sent "qfx5130", a switch model, for "check interface status"). One
+     * name that matches no open terminal and that the user didn't write means
+     * the selected terminal. A device the user named that isn't open stays an
+     * error, and configuration changes never get here.
+     */
+    private userTextForTargets (): string {
+        return this.messages.filter(message => message.role === 'user').map(message => String(message.content ?? '')).join('\n')
+    }
+
+    /** Names the user wrote that match no open terminal. */
+    private userNamedButNotOpen (lookups: string[]): string[] {
+        const candidates = this.terminalMatchCandidates()
+        const userText = this.userTextForTargets()
+        return lookups.filter(lookup => matchTerminalTarget(lookup, candidates).kind === 'none' && userNamedTarget(lookup, userText))
+    }
+
+    private selectedTargetForUnknownName (lookups: string[]): TerminalTarget | undefined {
+        if (lookups.length !== 1 || matchTerminalTarget(lookups[0], this.terminalMatchCandidates()).kind !== 'none') {
+            return undefined
+        }
+        if (userNamedTarget(lookups[0], this.userTextForTargets())) {
+            return undefined
+        }
+        const selected = this.terminalTargets.find(target => target.id === this.activeTerminalId)
+        return selected?.tab.session?.open ? selected : undefined
     }
 
     /** Allowlisted (low-risk) agent commands run without a dialog. */

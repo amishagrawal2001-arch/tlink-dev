@@ -204,3 +204,29 @@ describe('buildNetworkSystemPrompt', () => {
         })
     })
 })
+
+describe('open terminals in agent mode', () => {
+    const terminals = { list: '"leaf-01" (id a1, selected), "leaf-02" (id b2)', hasSelected: true }
+
+    it('lists them, says output names are not terminals, and where an unnamed device runs', () => {
+        const prompt = base({ inAgentMode: true, terminals })
+        expect(prompt).toContain('Open terminals: "leaf-01" (id a1, selected), "leaf-02" (id b2).')
+        expect(prompt).toContain('name terminals exactly as listed')
+        expect(prompt).toContain('is not an open terminal')
+        expect(prompt).toContain('If the user asks about a device that isn\'t open, say so')
+        expect(prompt).toContain('When the user doesn\'t name a device, use run_terminal_command')
+    })
+
+    it('leaves out the selected-terminal rule when none is selected', () => {
+        expect(base({ inAgentMode: true, terminals: { list: '"leaf-02" (id b2)', hasSelected: false } })).not.toContain('When the user doesn\'t name a device')
+    })
+
+    it('says when no terminal is open', () => {
+        expect(base({ inAgentMode: true, terminals: { list: 'none', hasSelected: false } })).toContain('No terminals are open')
+    })
+
+    it('is not in chat-only mode, which has no tools', () => {
+        expect(base({ inAgentMode: false, terminals })).not.toContain('Open terminals:')
+    })
+})
+

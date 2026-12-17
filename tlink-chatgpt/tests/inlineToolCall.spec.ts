@@ -105,3 +105,26 @@ describe('writtenToolCallNames — calls written as text anywhere in a reply (ne
         expect(writtenToolCallNames('no braces at all', TOOLS)).toEqual([])
     })
 })
+
+describe('the same tool call written several times', () => {
+    const known = new Set(['run_terminal_command'])
+    const call = '{"name": "run_terminal_command", "arguments": {"command":"show interfaces terse | no-more"}}'
+
+    it('is that call once (a 3B model repeated it until out of tokens)', () => {
+        expect(parseWholeReplyToolCall([call, call, call].join('\n'), known)).toEqual({ name: 'run_terminal_command', args: { command: 'show interfaces terse | no-more' } })
+    })
+
+    it('allows the last copy to be cut off', () => {
+        expect(parseWholeReplyToolCall(`${call}\n${call}\n${call.slice(0, 30)}`, known)?.name).toBe('run_terminal_command')
+    })
+
+    it('is not a call when the copies differ', () => {
+        const other = call.replace('terse', 'extensive')
+        expect(parseWholeReplyToolCall(`${call}\n${other}`, known)).toBeNull()
+    })
+
+    it('is not a call with prose after the copies', () => {
+        expect(parseWholeReplyToolCall(`${call}\n${call}\nThe links are up.`, known)).toBeNull()
+    })
+})
+

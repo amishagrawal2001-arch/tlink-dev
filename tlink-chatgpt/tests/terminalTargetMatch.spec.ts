@@ -1,4 +1,4 @@
-import { describeTerminal, matchTerminalTarget, TerminalCandidate } from '../src/utils/terminalTargetMatch'
+import { describeTerminal, listOpenTerminals, matchTerminalTarget, TerminalCandidate, userNamedTarget } from '../src/utils/terminalTargetMatch'
 
 const tab = (id: string, title: string, host = ''): TerminalCandidate => ({ id, fields: [title, title, host, `profile-${id}`] })
 
@@ -72,3 +72,51 @@ describe('describeTerminal — what a confirmation names', () => {
         expect(describeTerminal({ title: 'x'.repeat(200), profileType: 'local' })).toBe(`${'x'.repeat(59)}… (local shell)`)
     })
 })
+
+describe('listOpenTerminals', () => {
+    it('lists names to copy, with id, the selected one and any not connected', () => {
+        expect(listOpenTerminals([
+            { id: 'a1', title: 'root@leaf-01:22', selected: true, connected: true },
+            { id: 'b2', title: 'leaf-02', selected: false, connected: false },
+        ])).toBe('"root@leaf-01:22" (id a1, selected), "leaf-02" (id b2, not connected)')
+    })
+
+    it('says none when nothing is open', () => {
+        expect(listOpenTerminals([])).toBe('none')
+    })
+
+    it('quotes a title with quotes or line breaks as one line', () => {
+        expect(listOpenTerminals([{ id: 'a1', title: 'say "hi"\nnow', selected: false, connected: true }])).toBe('"say \\"hi\\" now" (id a1)')
+    })
+
+    it('lists at most 20 and points to list_terminal_targets for the rest', () => {
+        const many = Array.from({ length: 23 }, (_, i) => ({ id: `t${i}`, title: `sw-${i}`, selected: false, connected: true }))
+        const text = listOpenTerminals(many)
+        expect(text).toContain('"sw-19"')
+        expect(text).not.toContain('"sw-20"')
+        expect(text).toMatch(/and 3 more \(list_terminal_targets lists them all\)$/)
+    })
+})
+
+describe('userNamedTarget', () => {
+    it('is false for a name the model made up (the reported case)', () => {
+        expect(userNamedTarget('qfx5130', 'Check interface status and highlight any down links.')).toBe(false)
+    })
+
+    it('is true when the user wrote the name', () => {
+        expect(userNamedTarget('spine-07', 'check interfaces on spine-07 please')).toBe(true)
+    })
+
+    it('ignores punctuation and case', () => {
+        expect(userNamedTarget('Spine07', 'check spine-07')).toBe(true)
+    })
+
+    it('is true when the model added to a device name the user wrote', () => {
+        expect(userNamedTarget('spine-07.lab.example', 'is spine-07 up?')).toBe(true)
+    })
+
+    it('does not count an ordinary word inside the name', () => {
+        expect(userNamedTarget('core-links-9', 'check the links')).toBe(false)
+    })
+})
+
