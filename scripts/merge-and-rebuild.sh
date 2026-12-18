@@ -3,11 +3,13 @@
 # latest main, and rebuild the dev app, so restarting the app shows the change.
 #
 #   scripts/merge-and-rebuild.sh 181          merge PR #181, then update and rebuild
-#   scripts/merge-and-rebuild.sh 181 --wait   wait for its CI checks to finish first
+#   scripts/merge-and-rebuild.sh 181 --wait   wait for its CI to finish first
 #   scripts/merge-and-rebuild.sh              only update to the latest main and rebuild
 #
 # Options:
-#   --wait     wait for CI checks that are still running, then merge if they pass
+#   --wait     wait until all of CI has finished, including the builds that only
+#              start once Lint passes, then merge if it passed. A PR whose CI
+#              hasn't started yet gets 2 minutes for it to start.
 #   --yes, -y  don't ask before merging. It still stops if CI failed, is still
 #              running or can't be read, and asks when the PR has no CI at all
 #              (a PR that only changes *.md or docs/ gets none).
@@ -49,25 +51,79 @@ checkout_ready () {  # on main with nothing uncommitted; $1 (optional) says what
 checkout_ready
 
 # --- 1. Merge the pull request ----------------------------------------------
-read_checks () {  # the PR's checks as "bucket<TAB>name" lines into CHECKS ('' = none); stops if GitHub can't tell
-    local out err why
+# CI is read in two ways: the PR's checks, and the workflow runs for its head
+# commit. A job that waits for another (the builds need Lint) has no check
+# until it starts, so the checks alone can look finished while the builds are
+# still to come; a workflow run stays in progress until all its jobs are done.
+try_read_ci () {  # sets CHECKS ("bucket<TAB>name") and RUNS ("status<TAB>conclusion<TAB>workflow"); returns 1 with WHY if GitHub can't tell
+    local out err checks
     err="$(mktemp)"
     # The "ok" line shows the read worked: gh's exit code can't tell a network
     # error from failed or still-running checks.
     out="$(gh pr checks "$PR" -R "$REPO" --json name,bucket -q '"ok", (.[] | "\(.bucket)\t\(.name)")' 2>"$err" || true)"
-    why="$(cat "$err")"
-    rm -f "$err"
+    WHY="$(cat "$err")"
     if [ "$(head -n 1 <<< "$out")" = ok ]; then
-        CHECKS="$(tail -n +2 <<< "$out")"
-    elif grep -q '^no checks reported' <<< "$why"; then
-        CHECKS=""
+        checks="$(tail -n +2 <<< "$out")"
+    elif grep -q '^no checks reported' <<< "$WHY"; then
+        checks=""
     else
-        fail "couldn't read the CI checks of PR #$PR, so it isn't merged${why:+:
-$(sed 's/^/    /' <<< "$why")}"
+        rm -f "$err"
+        return 1
     fi
+    out="$(gh run list -R "$REPO" --commit "$sha" -L 100 --json status,conclusion,workflowName \
+        -q '"ok", (.[] | "\(.status)\t\(.conclusion)\t\(.workflowName)")' 2>"$err" || true)"
+    WHY="$(cat "$err")"
+    rm -f "$err"
+    [ "$(head -n 1 <<< "$out")" = ok ] || return 1
+    CHECKS="$checks"
+    RUNS="$(tail -n +2 <<< "$out")"
+}
+read_ci () {  # try_read_ci, but stop when GitHub can't tell
+    try_read_ci || fail "couldn't read the CI of PR #$PR, so it isn't merged${WHY:+:
+$(sed 's/^/    /' <<< "$WHY")}"
 }
 checks_in () {  # names of the PR's checks in a state: pass, fail, pending, skipping, cancel
     [ -z "$CHECKS" ] || awk -F'\t' -v bucket="$1" '$1 == bucket { print $2 }' <<< "$CHECKS"
+}
+runs_running () {  # workflows with a run for the PR's head commit that hasn't finished
+    [ -z "$RUNS" ] || awk -F'\t' '$1 != "completed" { print $3 }' <<< "$RUNS"
+}
+ci_not_passed () {  # failed or cancelled checks, and finished workflow runs that didn't succeed
+    checks_in fail
+    checks_in cancel | sed 's/$/ (cancelled)/'
+    [ -z "$RUNS" ] || awk -F'\t' '$1 == "completed" && $2 != "success" && $2 != "skipped" && $2 != "neutral" {
+        print $3 " (workflow run: " $2 ")" }' <<< "$RUNS"
+}
+ci_state () {  # "<pending checks> check(s), <unfinished runs> workflow run(s)"
+    echo "$(checks_in pending | grep -c . || true) check(s) and $(runs_running | grep -c . || true) workflow run(s)"
+}
+wait_for_ci () {  # until nothing runs and nothing failed; a PR without CI gets 2 minutes for it to start
+    local poll="${TLINK_CI_POLL:-30}" started=$SECONDS misses=0 polls=0 now shown=""
+    while [ -z "$(ci_not_passed)" ]; do
+        if [ -n "$(checks_in pending)$(runs_running)" ]; then
+            now="$(ci_state)"
+            if [ -z "$shown" ]; then
+                say "Waiting for CI to finish, including jobs that only start after others (Ctrl-C stops waiting; nothing is merged yet)..."
+            fi
+            [ "$now" = "$shown" ] || printf '    %s  still running: %s\n' "$(date +%H:%M)" "$now"
+            shown="$now"
+        elif [ -z "$CHECKS$RUNS" ] && [ "$polls" -lt $((120 / poll)) ]; then
+            [ "$polls" -gt 0 ] || say "PR #$PR has no CI yet. Giving it 2 minutes to start (a PR that only changes *.md or docs/ never gets any)..."
+        else
+            return 0
+        fi
+        [ $((SECONDS - started)) -lt 5400 ] || fail "CI on PR #$PR has been running for 90 minutes, so it isn't merged. Check it on GitHub."
+        sleep "$poll"
+        polls=$((polls + 1))
+        if try_read_ci; then
+            misses=0
+        else
+            # A short network or GitHub hiccup shouldn't end a long wait.
+            misses=$((misses + 1))
+            [ $((misses * poll)) -lt 300 ] || fail "couldn't read the CI of PR #$PR for 5 minutes, so it isn't merged${WHY:+:
+$(sed 's/^/    /' <<< "$WHY")}"
+        fi
+    done
 }
 
 if [ -n "$PR" ]; then
@@ -84,29 +140,23 @@ if [ -n "$PR" ]; then
         [ "$base" = main ] || fail "PR #$PR targets '$base', not main."
         say "PR #$PR: $title"
 
-        read_checks
-        pending="$(checks_in pending | grep -c . || true)"
-        if [ "$pending" -gt 0 ] && [ "$WAIT" = 1 ]; then
-            say "Waiting for $pending CI check(s) to finish (Ctrl-C stops waiting; nothing is merged yet)..."
-            gh pr checks "$PR" -R "$REPO" --watch --fail-fast --interval 30 >/dev/null 2>&1 || true
-            read_checks
-            pending="$(checks_in pending | grep -c . || true)"
-        fi
-        failing="$(checks_in fail)"
-        [ -z "$failing" ] || fail "CI failed on PR #$PR, not merging:
-$(echo "$failing" | sed 's/^/    /')"
-        if [ "$pending" -gt 0 ]; then
-            # The wait can end early (for example when GitHub can't be reached):
-            # never merge then, and never let --yes answer this question.
-            [ "$WAIT" = 0 ] || fail "$pending CI check(s) on #$PR were still running when the wait ended, so it isn't merged. Run the same command again."
-            [ "$YES" = 0 ] || fail "$pending CI check(s) on #$PR are still running, and --yes doesn't merge before CI finishes. Add --wait to merge once CI passes."
-            confirm "$pending CI check(s) on #$PR are still running. Merge without waiting?" \
+        read_ci
+        [ "$WAIT" = 0 ] || wait_for_ci
+        notpassed="$(ci_not_passed)"
+        [ -z "$notpassed" ] || fail "CI didn't pass on PR #$PR, not merging:
+$(sed 's/^/    /' <<< "$notpassed")"
+        if [ -n "$(checks_in pending)$(runs_running)" ]; then
+            # Never merge with CI still running unless the user says so, and
+            # never let --yes answer that question.
+            [ "$WAIT" = 0 ] || fail "CI on #$PR was still running when the wait ended ($(ci_state)), so it isn't merged. Run the same command again."
+            [ "$YES" = 0 ] || fail "CI on #$PR is still running ($(ci_state)), and --yes doesn't merge before CI finishes. Add --wait to merge once CI passes."
+            confirm "CI on #$PR is still running ($(ci_state)). Merge without waiting?" \
                 || fail "not merged. Run again with --wait to merge once CI passes."
         fi
-        if [ -z "$CHECKS" ]; then
+        if [ -z "$CHECKS$RUNS" ]; then
             # Only *.md / docs/ changes get no CI, but so does a PR whose CI hasn't started yet.
-            [ "$YES" = 0 ] || fail "GitHub reports no CI checks on PR #$PR, and --yes doesn't merge without them. Run without --yes to decide."
-            confirm "GitHub reports no CI checks on PR #$PR (normal when it only changes *.md or docs/). Merge anyway?" \
+            [ "$YES" = 0 ] || fail "GitHub reports no CI on PR #$PR, and --yes doesn't merge without it. Run without --yes to decide."
+            confirm "GitHub reports no CI on PR #$PR (normal when it only changes *.md or docs/). Merge anyway?" \
                 || fail "not merged."
         fi
 
