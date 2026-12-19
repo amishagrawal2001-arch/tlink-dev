@@ -101,6 +101,7 @@ import { VSDevToolsProvider } from './shells/vs'
     ],
 })
 export default class ElectronModule {
+    // eslint-disable-next-line @typescript-eslint/max-params -- Angular dependency injection
     constructor (
         private config: ConfigService,
         private hostApp: ElectronHostAppService,
@@ -108,7 +109,7 @@ export default class ElectronModule {
         private hostWindow: ElectronHostWindow,
         touchbar: TouchbarService,
         docking: DockingService,
-        themeService: ThemesService,
+        private themeService: ThemesService,
         app: AppService,
         dockMenu: DockMenuService,
         private updater: UpdaterService,
@@ -125,7 +126,7 @@ export default class ElectronModule {
 
             // Check for What's New on startup
             if (config.store.showWhatsNew !== false && this.updater instanceof ElectronUpdaterService) {
-                const whatsNew = (this.updater as ElectronUpdaterService).checkWhatsNew()
+                const whatsNew = this.updater.checkWhatsNew()
                 if (whatsNew) {
                     console.info(`Updated to version ${whatsNew.version}`)
                 }
@@ -137,6 +138,8 @@ export default class ElectronModule {
         })
 
         themeService.themeChanged$.subscribe(theme => {
+            // Also fires when the OS switches light/dark with "auto" color scheme mode.
+            this.updateWindowControlsColor()
             if (hostApp.platform === Platform.macOS) {
                 hostWindow.setTrafficLightPosition(
                     theme.macOSWindowButtonsInsetX ?? 14,
@@ -182,7 +185,7 @@ export default class ElectronModule {
             item = typeof item === 'string' ? [item] : item
 
             try {
-                let electronKeySpec = item[0]
+                let [electronKeySpec] = item
                 electronKeySpec = electronKeySpec.replaceAll('Meta', 'Super')
                 electronKeySpec = electronKeySpec.replaceAll('⌘', 'Command')
                 electronKeySpec = electronKeySpec.replaceAll('⌥', 'Alt')
@@ -197,7 +200,7 @@ export default class ElectronModule {
     }
 
     private updateVibrancy () {
-        let vibrancyType = this.config.store.appearance.vibrancyType
+        let { vibrancyType } = this.config.store.appearance
         if (this.hostApp.platform === Platform.Windows && !isWindowsBuild(WIN_BUILD_FLUENT_BG_SUPPORTED)) {
             vibrancyType = null
         }
@@ -207,7 +210,7 @@ export default class ElectronModule {
     }
 
     private updateDarkMode () {
-        const colorSchemeMode = this.config.store.appearance.colorSchemeMode
+        const { colorSchemeMode } = this.config.store.appearance
         this.electron.ipcRenderer.send('window-set-dark-mode', colorSchemeMode)
     }
 
@@ -217,7 +220,10 @@ export default class ElectronModule {
             return
         }
 
-        this.electron.ipcRenderer.send('window-set-window-controls-color', this.config.store.terminal.colorScheme)
+        // Windows draws the minimize/maximize/close symbols in this scheme's foreground,
+        // over the app's own title bar. The app chrome uses the light scheme in light
+        // mode, so sending the dark terminal scheme drew pale symbols on a light bar.
+        this.electron.ipcRenderer.send('window-set-window-controls-color', this.themeService._getActiveColorScheme())
     }
 }
 
