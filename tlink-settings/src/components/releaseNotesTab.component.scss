@@ -4,7 +4,7 @@
     padding: 30px;
 }
 
-::ng-deep img {
+:host ::ng-deep img {
     max-width: 100%;
 }
 

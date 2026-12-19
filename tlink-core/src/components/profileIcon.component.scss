@@ -4,12 +4,14 @@
     max-width: 1.25rem;
 }
 
-::ng-deep img {
+// Keep `:host` in front: a bare `::ng-deep svg` compiles to a global `svg`
+// rule that resized every inline SVG in the app once a profile icon rendered.
+:host ::ng-deep img {
     max-width: 100%;
     max-height: 100%;
 }
 
-::ng-deep svg {
+:host ::ng-deep svg {
     width: 100%;
     height: 100%;
 }
