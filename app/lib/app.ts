@@ -1,4 +1,4 @@
-import { app, BrowserWindow as ElectronBrowserWindow, ipcMain, Menu, Tray, shell, screen, globalShortcut, MenuItemConstructorOptions, WebContents, nativeImage } from 'electron'
+import { app, BrowserWindow as ElectronBrowserWindow, clipboard, ClipboardItem, ipcMain, Menu, Tray, shell, screen, globalShortcut, MenuItemConstructorOptions, WebContents, nativeImage } from 'electron'
 import promiseIpc from 'electron-promise-ipc'
 import * as remote from '@electron/remote/main'
 import { exec } from 'mz/child_process'
@@ -76,6 +76,22 @@ export class Application {
 
         this.globalHotkey$.pipe(throttleTime(100)).subscribe(() => {
             this.onGlobalHotkey()
+        })
+
+        // Since Electron 44 renderers have no clipboard module; they ask here.
+        ipcMain.on('clipboard:read-text', event => {
+            void clipboard.readText().then(text => {
+                event.returnValue = text
+            }, () => {
+                event.returnValue = ''
+            })
+        })
+        ipcMain.handle('clipboard:write', (_event, content: { text: string, html?: string }) => {
+            const items: Record<string, string> = { 'text/plain': String(content.text) }
+            if (content.html) {
+                items['text/html'] = String(content.html)
+            }
+            return clipboard.write([new ClipboardItem(items)])
         })
 
         ;(promiseIpc as any).on('plugin-manager:install', (name, version) => {

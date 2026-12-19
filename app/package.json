@@ -36,7 +36,6 @@
     "yargs": "^17.7.2"
   },
   "optionalDependencies": {
-    "@tabby-gang/windows-blurbehind": "^3.1.0",
     "@tabby-gang/windows-process-tree": "^0.6.1",
     "bufferutil": "^4.1.0",
     "macos-native-processlist": "^2.1.0",
@@ -70,7 +69,7 @@
     "tlink-terminal": "*"
   },
   "resolutions": {
-    "node-abi": "4.9.0",
+    "node-abi": "4.43.0",
     "node-gyp": "^10.0.0",
     "nan": "2.22.2",
     "node-addon-api": "^8.3.0"

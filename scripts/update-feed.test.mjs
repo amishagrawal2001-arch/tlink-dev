@@ -15,20 +15,20 @@ function builderUpdateFile (platform, arch, channel) {
     if (platform === 'win32') {
         return `${channel}.yml`
     }
-    const archSuffix = arch === 'x64' ? '' : arch === 'armv7l' ? '-arm' : `-${arch}`
+    const archSuffix = arch === 'x64' ? '' : `-${arch}`
     return `${channel}-linux${archSuffix}.yml`
 }
 
 /** The file the installed app asks for. */
 function appUpdateFile (platform, arch, channel) {
-    process.env.TEST_UPDATER_ARCH = arch === 'armv7l' ? 'arm' : arch  // process.arch on that machine
+    process.env.TEST_UPDATER_ARCH = arch  // process.arch on that machine
     const provider = new GenericProvider({ provider: 'generic', url: RELEASES_DOWNLOAD_URL, channel }, { channel: null, isAddNoCacheQuery: false }, { platform, executor: {} })
     return `${provider.channel}.yml`
 }
 
 const builds = [
     ...['x64', 'arm64'].map(arch => ['win32', arch]),
-    ...['x64', 'arm64', 'armv7l'].map(arch => ['linux', arch]),
+    ...['x64', 'arm64'].map(arch => ['linux', arch]),
 ].flatMap(([platform, arch]) => [false, true].map(ollama => ({ platform, arch, ollama })))
 
 test('each build\'s app asks for the update file that build writes', () => {

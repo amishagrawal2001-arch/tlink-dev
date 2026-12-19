@@ -1,0 +1,26 @@
+diff --git a/node_modules/@luminati-io/socksv5/lib/client.js b/node_modules/@luminati-io/socksv5/lib/client.js
+index 2949bd2..834182d 100644
+--- a/node_modules/@luminati-io/socksv5/lib/client.js
++++ b/node_modules/@luminati-io/socksv5/lib/client.js
+@@ -106,7 +106,7 @@ Client.prototype._onConnect = function() {
+             self._sendRequest();
+           } else {
+             self._hadError = true;
+-            if (util.isError(result))
++            if (result instanceof Error)
+               self.emit('error', result);
+             else {
+               var err = new Error('Authentication failed');
+diff --git a/node_modules/@luminati-io/socksv5/lib/server.js b/node_modules/@luminati-io/socksv5/lib/server.js
+index bcac647..123bdcc 100644
+--- a/node_modules/@luminati-io/socksv5/lib/server.js
++++ b/node_modules/@luminati-io/socksv5/lib/server.js
+@@ -81,7 +81,7 @@ Server.prototype._onConnection = function(socket) {
+               parser.authed = true;
+               parser.start();
+             } else {
+-              if (util.isError(result))
++              if (result instanceof Error)
+                 self._debug && self._debug('Error: ' + result.message);
+               socket.end();
+             }
