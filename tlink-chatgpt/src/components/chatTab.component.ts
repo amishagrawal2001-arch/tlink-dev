@@ -22,7 +22,7 @@ import { existsSync, mkdirSync, promises as fs, readFileSync, statSync } from 'f
 import * as os from 'os'
 import * as path from 'path'
 import { AppService, BaseTabComponent, isEncryptedSecret, NotificationsService, openSecret, PartialProfile, PlatformService, Profile, ProfilesService, readableSecret, SplitTabComponent } from 'tlink-core'
-import { chatExportTitle, isSafeChatLinkHref, renderChatMarkdown } from '../utils/markdown.utils'
+import { chatExportTitle, configChangesMarkdown, isSafeChatLinkHref, renderChatMarkdown } from '../utils/markdown.utils'
 import { smallModelNote } from '../utils/modelSize'
 import { createOllamaContextMemory, ollamaChatFetch } from '../providers/ollamaNative'
 import { GuideChunk, helpAnswerSources, helpAnswerText, HELP_NOT_COVERED, HELP_USAGE, HelpSource, helpProviderDeps, helpSources, helpSystemPrompt, parseGuide, parseHelpCommand, pickHelpExcerpts, searchGuide } from '../utils/helpGuide'
@@ -12104,7 +12104,8 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
     /**
      * Copy the current chat as a self-contained markdown transcript
      * to the clipboard: `You:` / `<Assistant model>:` sections, with
-     * per-turn token/cost stamps. Easy to paste into tickets or share.
+     * per-turn token/cost stamps, then the configuration-change cards.
+     * Easy to paste into tickets or share.
      */
     async exportChatAsMarkdown (): Promise<void> {
         if (!this.messages.length) {
@@ -12135,13 +12136,27 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
                 lines.push('## Error', '', '```', message.content, '```', '')
             }
         }
+        lines.push(...configChangesMarkdown(this.configChanges.map(change => ({
+            terminal: change.terminal,
+            platform: CONFIG_PLATFORM_LABELS[change.platform],
+            status: CONFIG_STATUS_LABELS[change.status],
+            summary: change.summary,
+            diff: change.diff,
+            lines: change.lines,
+            checkMessages: change.checkMessages,
+            note: change.note,
+            createdAt: change.createdAt,
+            settledAt: change.settledAt,
+            settledBy: change.settledBy,
+        }))))
         const sessionCost = this.sessionCostEstimate
         if (sessionCost) {
             lines.push('---', `Session total: **${sessionCost}**`, '')
         }
+        const changes = this.configChanges.length
         try {
             this.platform.setClipboard({ text: lines.join('\n') })
-            this.notifications.notice(`Copied ${this.messages.length} message(s) to clipboard`)
+            this.notifications.notice(`Copied ${this.messages.length} message(s)${changes ? ` and ${changes} configuration change(s)` : ''} to clipboard`)
         } catch (err) {
             this.notifications.error(`Export failed: ${String(err)}`)
         }

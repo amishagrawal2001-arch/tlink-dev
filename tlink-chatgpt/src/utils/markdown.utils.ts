@@ -138,3 +138,77 @@ export function chatExportTitle (date: Date): string {
     const two = (n: number): string => String(n).padStart(2, '0')
     return `# AI Chat — ${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())} ${two(date.getHours())}:${two(date.getMinutes())}`
 }
+
+/** A configuration-change card, as the Markdown export shows it. */
+export interface ExportedConfigChange {
+    terminal: string
+    /** Junos, EOS, IOS, NX-OS or IOS XR. */
+    platform: string
+    /** The card's status line: Kept, Rolled back, Waiting for your approval, … */
+    status: string
+    summary: string
+    /** The change as a diff; empty when there is none (the lines are shown then). */
+    diff: string
+    lines: string[]
+    checkMessages: string
+    note?: string
+    createdAt: number
+    settledAt?: number
+    settledBy?: 'user' | 'agent' | 'device'
+}
+
+const SETTLED_BY_TEXT: Record<'user' | 'agent' | 'device', string> = {
+    user: 'by you',
+    agent: 'by the agent',
+    device: 'by the device',
+}
+
+/** Local time as HH:MM, as the rest of the export shows it. */
+function clockTime (ms: number): string {
+    const date = new Date(ms)
+    return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`
+}
+
+/** `text` in a code fence longer than any run of backticks inside it, so the fence can't close early. */
+function fenced (text: string, language = ''): string[] {
+    const longest = Math.max(0, ...(text.match(/`+/g) ?? []).map(run => run.length))
+    const fence = '`'.repeat(Math.max(3, longest + 1))
+    return [`${fence}${language}`, text, fence]
+}
+
+/**
+ * The "Configuration changes" part of a Markdown export: each change card,
+ * oldest first, with its device, status, when it was proposed and decided,
+ * and the diff (or the lines, when there is no diff). Nothing when there are
+ * no cards. The changes live on cards, not in the messages, so without this
+ * an export showed the agent talking about a change but not the change.
+ */
+export function configChangesMarkdown (changes: ExportedConfigChange[]): string[] {
+    if (!changes.length) {
+        return []
+    }
+    const lines = ['## Configuration changes', '']
+    for (const change of [...changes].sort((a, b) => a.createdAt - b.createdAt)) {
+        let { status } = change
+        if (change.settledAt !== undefined) {
+            const by = change.settledBy && !/\bby\b/.test(status) ? ` ${SETTLED_BY_TEXT[change.settledBy]}` : ''
+            status = `${status}${by} at ${clockTime(change.settledAt)}`
+        }
+        lines.push(`### ${change.terminal}`, '', `_${status} · ${change.platform} · proposed ${clockTime(change.createdAt)}_`, '')
+        if (change.summary.trim()) {
+            lines.push(change.summary.trim(), '')
+        }
+        if (change.diff.trim()) {
+            lines.push(...fenced(change.diff.replace(/\s+$/, ''), 'diff'), '')
+        } else if (change.lines.length) {
+            lines.push(...fenced(change.lines.join('\n')), '')
+        }
+        if (change.checkMessages.trim()) {
+            lines.push('Check:', '', ...fenced(change.checkMessages.trim()), '')
+        }
+        if (change.note?.trim()) {
+            lines.push(`Note: ${change.note.trim()}`, '')
+        }
+    }
+    return lines
+}
