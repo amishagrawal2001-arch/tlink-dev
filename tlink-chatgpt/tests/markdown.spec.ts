@@ -1,4 +1,4 @@
-import { chatExportTitle, isSafeChatLinkHref, renderChatMarkdown } from '../src/utils/markdown.utils'
+import { chatExportTitle, configChangesMarkdown, ExportedConfigChange, isSafeChatLinkHref, renderChatMarkdown } from '../src/utils/markdown.utils'
 
 // The chat tab renders this output with bypassSecurityTrustHtml in a
 // window with Node integration, so any live tag or handler here is code
@@ -135,5 +135,67 @@ describe('chatExportTitle', () => {
         const date = new Date(2026, 11, 16, 20, 16, 59)
         expect(chatExportTitle(date)).toBe('# AI Chat — 2026-12-16 20:16')
         expect(chatExportTitle(new Date(2026, 0, 5, 7, 3))).toBe('# AI Chat — 2026-01-05 07:03')
+    })
+})
+
+describe('configChangesMarkdown', () => {
+    const at = (h: number, m: number): number => new Date(2026, 11, 16, h, m).getTime()
+    const change = (overrides: Partial<ExportedConfigChange> = {}): ExportedConfigChange => ({
+        terminal: 'sw-fake-01',
+        platform: 'Junos',
+        status: 'Kept',
+        summary: 'Describe et-0/0/1.',
+        diff: '[edit interfaces et-0/0/1]\n+   description uplink;',
+        lines: ['set interfaces et-0/0/1 description uplink'],
+        checkMessages: '',
+        createdAt: at(14, 3),
+        ...overrides,
+    })
+
+    test('nothing when there are no cards', () => {
+        expect(configChangesMarkdown([])).toEqual([])
+    })
+
+    test('a kept change: device, who kept it and when, platform, summary and the diff', () => {
+        const text = configChangesMarkdown([change({ settledAt: at(14, 5), settledBy: 'user' })]).join('\n')
+        expect(text).toContain('## Configuration changes')
+        expect(text).toContain('### sw-fake-01')
+        expect(text).toContain('_Kept by you at 14:05 · Junos · proposed 14:03_')
+        expect(text).toContain('Describe et-0/0/1.')
+        expect(text).toContain('```diff\n[edit interfaces et-0/0/1]\n+   description uplink;\n```')
+    })
+
+    test('the device\'s own rollback is not said twice', () => {
+        const text = configChangesMarkdown([change({ status: 'Rolled back by the device', settledAt: at(14, 13), settledBy: 'device' })]).join('\n')
+        expect(text).toContain('_Rolled back by the device at 14:13 · Junos · proposed 14:03_')
+    })
+
+    test('an open change shows its status and no decision time', () => {
+        const text = configChangesMarkdown([change({ status: 'Waiting for your approval' })]).join('\n')
+        expect(text).toContain('_Waiting for your approval · Junos · proposed 14:03_')
+    })
+
+    test('without a diff the lines are shown; check output and the note follow', () => {
+        const text = configChangesMarkdown([change({
+            platform: 'IOS', diff: '', lines: ['interface Gi1/0/1', ' description uplink'],
+            checkMessages: '% Invalid input detected', note: 'The device refused the change.', status: 'Not committed',
+        })]).join('\n')
+        expect(text).toContain('```\ninterface Gi1/0/1\n description uplink\n```')
+        expect(text).not.toContain('```diff')
+        expect(text).toContain('Check:\n\n```\n% Invalid input detected\n```')
+        expect(text).toContain('Note: The device refused the change.')
+    })
+
+    test('oldest change first, whatever order the cards are in', () => {
+        const text = configChangesMarkdown([
+            change({ terminal: 'sw-fake-02', createdAt: at(15, 0) }),
+            change({ terminal: 'sw-fake-01', createdAt: at(14, 0) }),
+        ]).join('\n')
+        expect(text.indexOf('### sw-fake-01')).toBeLessThan(text.indexOf('### sw-fake-02'))
+    })
+
+    test('backticks in the configuration can\'t close the code fence early', () => {
+        const text = configChangesMarkdown([change({ diff: '+ set system login message "```"' })]).join('\n')
+        expect(text).toContain('````diff\n+ set system login message "```"\n````')
     })
 })
