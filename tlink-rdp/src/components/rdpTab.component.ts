@@ -5,17 +5,24 @@ import { BaseTabComponent, ConfigService, PlatformService, TranslateService, Not
 import { RDPProfile } from '../api'
 import { RDPSession } from '../session/rdp'
 import { RDPService } from '../services/rdp.service'
+import { scrubFreeRDPOutput } from '../services/freerdpLaunch'
 import { RDPPasswordStorageService } from '../services/passwordStorage.service'
 import { RDPSessionLoggerService, SessionLogHandle } from '../services/sessionLogger.service'
 import { SCANCODE_MAP, isExtendedScancode, getRawScancode } from '../session/scancodes'
 
-/** FreeRDP ERRCONNECT code → user-friendly message */
+const NTLM_UNAVAILABLE = 'FreeRDP can\'t sign in with NLA: its OpenSSL legacy module (MD4, needed for NTLM) didn\'t load. Update NexTerm, or set this profile\'s RDP Client to "System RDP Client".'
+
+/** FreeRDP ERRCONNECT code → user-friendly message (first match wins) */
 const FREERDP_ERROR_MAP: Record<string, string> = {
     'LOGON_FAILURE': 'Login failed. Check username, password, and domain.',
     'ACCOUNT_LOCKED_OUT': 'Account is locked out. Contact your administrator.',
-    'CONNECT_TRANSPORT_FAILED': 'Cannot reach the server. Check hostname and port.',
     'DNS_NAME_NOT_RESOLVED': 'Hostname not found. Check the server address.',
     'DNS_ERROR': 'DNS lookup failed. Check network and server address.',
+    // Ahead of CONNECT_TRANSPORT_FAILED: OpenSSL without its legacy provider has
+    // no MD4, NTLM (NLA sign-in) needs it, and the server then just drops the link.
+    'NTLM support not available': NTLM_UNAVAILABLE,
+    'LEGACY provider failed to load': NTLM_UNAVAILABLE,
+    'CONNECT_TRANSPORT_FAILED': 'Cannot reach the server. Check hostname and port.',
     'CONNECT_FAILED': 'Connection failed. Ensure RDP is enabled on the remote machine.',
     'CONNECT_CANCELLED': 'Connection cancelled by the server.',
     'TLS_CONNECT_FAILED': 'TLS handshake failed. The server may have rejected the connection.',
@@ -44,6 +51,8 @@ export class RDPTabComponent extends BaseTabComponent implements AfterViewInit, 
     connecting = false
     connected = false
     connectionError: string|null = null
+    /** FreeRDP's own output behind connectionError, for "Copy error" (password scrubbed). */
+    connectionErrorDetails: string|null = null
     private ctx: CanvasRenderingContext2D | null = null
     private rdpSession: RDPSession | null = null
     private imageData: ImageData | null = null
@@ -245,12 +254,17 @@ export class RDPTabComponent extends BaseTabComponent implements AfterViewInit, 
         if (!this.connectionError) {
             return
         }
+        // The friendly line alone doesn't say why; include what FreeRDP printed.
+        const details = this.connectionErrorDetails?.trim()
+        const text = details && details !== this.connectionError.trim()
+            ? `${this.connectionError}\n\nFreeRDP output:\n${details}`
+            : this.connectionError
         try {
-            navigator.clipboard?.writeText(this.connectionError)
+            navigator.clipboard?.writeText(text)
             this.notifications.info(this.translate.instant('Copied error message'))
         } catch {
             const textarea = document.createElement('textarea')
-            textarea.value = this.connectionError
+            textarea.value = text
             document.body.appendChild(textarea)
             textarea.select()
             try { document.execCommand('copy') } catch { /* ignore */ }
@@ -416,6 +430,7 @@ export class RDPTabComponent extends BaseTabComponent implements AfterViewInit, 
         if (clientType === 'rdp-file') {
             this.connecting = true
             this.connectionError = null
+            this.connectionErrorDetails = null
             this.usingExternalClient = true
 
             try {
@@ -445,11 +460,13 @@ export class RDPTabComponent extends BaseTabComponent implements AfterViewInit, 
         if (clientType === 'xfreerdp') {
             this.connecting = true
             this.connectionError = null
+            this.connectionErrorDetails = null
             this.usingExternalClient = true
 
+            let password: string | undefined = undefined
             try {
                 const parentWindow = this.getNativeWindowHandleHex()
-                const password = await this.resolvePassword()
+                password = await this.resolvePassword()
                 await this.rdpService.launchFreeRDP(this.profile, parentWindow, password)
                 this.connected = true
                 this.setStatusConnected()
@@ -463,6 +480,7 @@ export class RDPTabComponent extends BaseTabComponent implements AfterViewInit, 
                 } else {
                     const rawMessage = error?.message ?? 'Failed to launch FreeRDP'
                     this.connectionError = this.summarizeExternalError(rawMessage)
+                    this.connectionErrorDetails = scrubFreeRDPOutput(rawMessage, password)
                     this.notifications.error(this.connectionError || 'Failed to launch FreeRDP')
                 }
                 this.connected = false
@@ -476,6 +494,7 @@ export class RDPTabComponent extends BaseTabComponent implements AfterViewInit, 
         // Use node-rdpjs (embedded client)
         this.connecting = true
         this.connectionError = null
+        this.connectionErrorDetails = null
         this.usingExternalClient = false
 
         try {
@@ -564,12 +583,14 @@ export class RDPTabComponent extends BaseTabComponent implements AfterViewInit, 
     private async connectWithFreeRDP (): Promise<void> {
         this.connecting = true
         this.connectionError = null
+        this.connectionErrorDetails = null
         this.usingExternalClient = true
         this.setStatusConnecting()
 
+        let password: string | undefined = undefined
         try {
             const parentWindow = this.getNativeWindowHandleHex()
-            const password = await this.resolvePassword()
+            password = await this.resolvePassword()
             await this.rdpService.launchFreeRDP(this.profile, parentWindow, password)
             this.connected = true
             this.setStatusConnected()
@@ -609,7 +630,7 @@ export class RDPTabComponent extends BaseTabComponent implements AfterViewInit, 
             // On macOS, fall back to .rdp file launch if FreeRDP fails
             if (this.hostApp.platform === Platform.macOS) {
                 try {
-                    const password = await this.resolvePassword()
+                    password ??= await this.resolvePassword()
                     await this.rdpService.launchRDPFile(this.profile, password)
                     this.connected = true
                     this.usingExternalClient = true
@@ -627,6 +648,7 @@ export class RDPTabComponent extends BaseTabComponent implements AfterViewInit, 
 
             const rawMessage = error?.message ?? 'Failed to launch FreeRDP'
             this.connectionError = this.summarizeExternalError(rawMessage)
+            this.connectionErrorDetails = scrubFreeRDPOutput(rawMessage, password)
             this.notifications.error(this.connectionError || 'Failed to launch FreeRDP')
             this.connected = false
             this.setStatusError()

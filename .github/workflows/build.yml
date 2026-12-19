@@ -94,6 +94,9 @@ jobs:
     - name: SSH plugin tests
       run: yarn --cwd tlink-ssh run test
 
+    - name: RDP plugin tests
+      run: yarn --cwd tlink-rdp run test
+
   macOS-Build:
     # macos-15 runners are billed at 10× the Linux rate. Tightened to
     # tag pushes ONLY — main-branch pushes no longer trigger macOS

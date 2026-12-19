@@ -5,7 +5,7 @@ import * as path from 'path'
 import * as fs from 'fs'
 import { HostAppService, Platform, readableSecret } from 'tlink-core'
 import { RDPProfile } from '../api'
-import { argsFromStdinInput, FREERDP_ARGS_FROM_STDIN, FREERDP_STATE_LOG_FILTER, helpListsArgsFrom, waitForFreeRDPSession } from './freerdpLaunch'
+import { argsFromStdinInput, bundledFreeRDPEnv, FREERDP_ARGS_FROM_STDIN, FREERDP_STATE_LOG_FILTER, helpListsArgsFrom, mostInformativeFailure, waitForFreeRDPSession } from './freerdpLaunch'
 
 @Injectable({ providedIn: 'root' })
 export class RDPService {
@@ -437,7 +437,11 @@ export class RDPService {
     /**
      * Build environment variables for xfreerdp launch
      */
-    private buildFreeRDPEnv (macPluginPath?: string, audioDisabled = false): typeof process.env {
+    private buildFreeRDPEnv (macPluginPath?: string, audioDisabled = false, freerdpPath?: string): typeof process.env {
+        if (this.hostApp.platform === Platform.macOS && freerdpPath && freerdpPath === this.getBundledXFreeRDPPath()) {
+            // The bundled build: its own libraries and OpenSSL modules, no Homebrew paths.
+            return bundledFreeRDPEnv(freerdpPath, process.env, { audioDisabled, exists: fs.existsSync })
+        }
         if (this.hostApp.platform === Platform.macOS) {
             const brewPrefix = process.env.HOMEBREW_PREFIX ?? '/opt/homebrew'
             const prefixes = [brewPrefix, '/usr/local']
@@ -671,7 +675,7 @@ export class RDPService {
             ? [undefined]  // single attempt with profile settings
             : ['nla', undefined, 'tls', 'rdp']
 
-        let lastError: Error | null = null
+        const failures: Error[] = []
         // FreeRDP 3 gets all its arguments on stdin, so the password isn't on
         // its command line. FreeRDP 2 has no way to take them there and still
         // gets the password as an argument.
@@ -687,7 +691,7 @@ export class RDPService {
                 args.push(`/p:${effectivePassword}`)
             }
 
-            const env = this.buildFreeRDPEnv(macPluginPath, audioDisabled)
+            const env = this.buildFreeRDPEnv(macPluginPath, audioDisabled, xfreerdpPath)
 
             try {
                 const isSDL = xfreerdpPath.includes('sdl-freerdp')
@@ -723,7 +727,7 @@ export class RDPService {
                     )
                 }
 
-                lastError = error
+                failures.push(error)
 
                 // Only retry with fallback sec mode if it was a negotiation failure
                 const isNegotiationFailure =
@@ -742,7 +746,8 @@ export class RDPService {
             }
         }
 
-        // All attempts exhausted
-        throw lastError!
+        // All attempts exhausted: report the one that says why, not just the last
+        // (legacy RDP security, which Windows refuses with a bland transport error).
+        throw mostInformativeFailure(failures)!
     }
 }
