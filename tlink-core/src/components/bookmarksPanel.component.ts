@@ -4,7 +4,7 @@ import { BookmarksService, Bookmark } from '../services/bookmarks.service'
 import { AppService } from '../services/app.service'
 import { NotificationsService } from '../services/notifications.service'
 import { BookmarkEditModalComponent } from './bookmarkEditModal.component'
-import { SplitTabComponent, BaseTabComponent } from '../api'
+import { NO_TERMINAL_FOR_BOOKMARK, runBookmarkCommand } from '../bookmarkRun'
 import { readHelpOpen, writeHelpOpen } from '../panelHelp'
 
 @Component({
@@ -67,14 +67,8 @@ export class BookmarksPanelComponent {
     }
 
     executeBookmark (bookmark: Bookmark): void {
-        const terminal = this.getActiveTerminal()
-        if (!terminal) {
-            this.notifications.error('No active terminal to execute command')
-            return
-        }
-        const { session } = terminal as any
-        if (session?.write) {
-            session.write(bookmark.command + '\n')
+        if (!runBookmarkCommand(this.app.activeTab, bookmark.command)) {
+            this.notifications.error(NO_TERMINAL_FOR_BOOKMARK)
         }
     }
 
@@ -117,16 +111,5 @@ export class BookmarksPanelComponent {
         event.stopPropagation()
         this.bookmarksService.remove(bookmark.id)
         this.refresh()
-    }
-
-    private getActiveTerminal (): BaseTabComponent | null {
-        const tab = this.app.activeTab
-        if (!tab) {
-            return null
-        }
-        if (tab instanceof SplitTabComponent) {
-            return tab.getFocusedTab()
-        }
-        return tab
     }
 }
