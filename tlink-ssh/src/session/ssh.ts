@@ -566,7 +566,9 @@ export class SSHSession {
         if (this.profile.options.proxyCommand) {
             this.emitServiceMessage(colors.bgBlue.black(' Proxy command ') + ` Using ${this.profile.options.proxyCommand}`)
 
-            const argv = shellQuote.parse(this.profile.options.proxyCommand)
+            // parse() can also return operator objects (|, &&). The proxy command runs
+            // without a shell, so only a plain command line is supported here.
+            const argv = shellQuote.parse(this.profile.options.proxyCommand) as string[]
             transport = await russh.SshTransport.newCommand(argv[0], argv.slice(1))
         } else if (this.jumpChannel) {
             transport = await russh.SshTransport.newSshChannel(this.jumpChannel.take())

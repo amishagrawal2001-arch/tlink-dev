@@ -4,6 +4,7 @@ import { CLIHandler, CLIEvent, HostWindowService } from 'tlink-core'
 import { TerminalManagerService } from './services/terminal/terminal-manager.service'
 import { ConfigProviderService } from './services/core/config-provider.service'
 import { LoggerService } from './services/core/logger.service'
+import { expandHomeDir } from './utils/home-path.utils'
 
 @Injectable()
 export class AiAssistantCLIHandler extends CLIHandler {
@@ -42,14 +43,16 @@ export class AiAssistantCLIHandler extends CLIHandler {
     private runAgent (event: CLIEvent): boolean {
         const argv = event.argv ?? {}
         const positional = (argv._ ?? []) as string[]
-        const agentName = positional[3] || argv.name || argv.agent
+        const home = this.getHomeDir()
+        const agentName = expandHomeDir(String(positional[3] || argv.name || argv.agent || ''), home)
 
         if (!agentName) {
             this.printUsage()
             return true
         }
 
-        const workdir = (argv.workdir || argv.cwd || this.config.get<string>('agentWorkingDir', '') || event.cwd || '') as string
+        // Expand ~ here: the path is shell-quoted below, which keeps a leading ~ literal.
+        const workdir = expandHomeDir(String(argv.workdir || argv.cwd || this.config.get<string>('agentWorkingDir', '') || event.cwd || ''), home)
         const headless = !!(argv.headless || argv.h)
         const prompt = this.extractPrompt(argv, positional)
         const extraArgs = this.normalizeExtraArgs(argv)
@@ -248,5 +251,9 @@ export class AiAssistantCLIHandler extends CLIHandler {
 
     private getPath (): any {
         return (window as any)?.require?.('path')
+    }
+
+    private getHomeDir (): string | undefined {
+        return (window as any)?.require?.('os')?.homedir?.()
     }
 }
