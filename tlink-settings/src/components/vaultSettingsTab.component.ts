@@ -6,6 +6,7 @@ import { SetVaultPassphraseModalComponent } from './setVaultPassphraseModal.comp
 import { ShowSecretModalComponent } from './showSecretModal.component'
 
 // Guard against missing core export to avoid renderer crash
+// eslint-disable-next-line @typescript-eslint/no-unnecessary-condition, @typescript-eslint/no-extraneous-class -- the types say the export exists; this guards the runtime case they can't see
 const BaseComponent: any = CoreBaseComponent ?? class {}
 
 /** @hidden */
@@ -19,6 +20,7 @@ export class VaultSettingsTabComponent extends BaseComponent {
 
     @HostBinding('class.content-box') true
 
+    // eslint-disable-next-line @typescript-eslint/max-params -- Angular dependency injection
     constructor (
         public vault: VaultService,
         public config: ConfigService,
@@ -46,10 +48,12 @@ export class VaultSettingsTabComponent extends BaseComponent {
     }
 
     async disableVault () {
+        const configEncrypted = !!this.config.store.encrypted
         if ((await this.platform.showMessageBox(
             {
                 type: 'warning',
                 message: this.translate.instant('Delete vault contents?'),
+                detail: configEncrypted ? this.translate.instant('"Encrypt config file" is on, so NexTerm first saves its settings as a normal file again.') : undefined,
                 buttons: [
                     this.translate.instant('Delete'),
                     this.translate.instant('Keep'),
@@ -58,6 +62,17 @@ export class VaultSettingsTabComponent extends BaseComponent {
                 cancelId: 1,
             },
         )).response === 0) {
+            if (configEncrypted) {
+                // An encrypted config lives in the vault. Save it unencrypted first, or the save
+                // after erasing has no vault to encrypt into and the old encrypted file stays.
+                this.config.store.encrypted = false
+                try {
+                    await this.config.save()
+                } catch (e) {
+                    this.config.store.encrypted = true
+                    throw e
+                }
+            }
             await this.vault.setEnabled(false)
         }
     }
