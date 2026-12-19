@@ -464,10 +464,11 @@ mark.current { background: #facc15; color: #1a1a2e; }
 <tr><td><b>Target</b></td><td>Host, port, vendor (Arista EOS, Cisco IOS-XR, Juniper Junos, Nokia SR Linux, Nokia SR OS or Other), encoding, and <b>Test Connection</b>.</td></tr>
 <tr><td><b>Auth</b></td><td>Username and password.</td></tr>
 <tr><td><b>Security</b></td><td>TLS, mutual TLS, TLS without checking the certificate, or no TLS, with the certificate files.</td></tr>
+<tr><td><b>Changes</b></td><td><b>Allow changes (gNMI Set)</b>: off unless you turn it on.</td></tr>
 </table>
 <p>The gNMI tab has three parts:</p>
 <ul>
-<li><b>RPC</b> builds a request: <b>Subscribe</b> in STREAM, ONCE or POLL mode, sampled or <b>ON_CHANGE</b>, with paths from <b>Add path</b> and its catalog. <b>Get</b> reads a path once; <b>Capabilities</b> shows what the device supports.</li>
+<li><b>RPC</b> builds a request: <b>Subscribe</b> in STREAM, ONCE or POLL mode, sampled or <b>ON_CHANGE</b>, with paths from <b>Add path</b> and its catalog. <b>Get</b> reads a path once; <b>Capabilities</b> shows what the device supports. When the profile allows changes, <b>Change&hellip;</b> sets a value at the path (update, replace or delete): <b>Review change</b> shows the current value next to the new one, and nothing is sent until <b>Apply change</b>. Every change is written to the change log (the clock icon).</li>
 <li><b>LIVE STREAM</b> shows the updates as <b>Wire</b> (raw), <b>Latest</b> (one row per path) or <b>Graphical</b> (charts), with a filter, pause, and JSONL or CSV export.</li>
 <li><b>SUBSCRIPTIONS</b> lists the running subscriptions. Star one to save it, pause or remove it, <b>Save all</b>, or make a <b>Report</b>. Saved subscriptions marked <b>Auto</b> start when the tab opens.</li>
 </ul>

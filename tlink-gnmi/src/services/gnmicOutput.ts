@@ -1,4 +1,4 @@
-import { GnmiNotification } from '../api/interfaces'
+import { GnmiEncoding, GnmiNotification, GnmiSetChange, GnmiSetResult } from '../api/interfaces'
 
 /**
  * Reading gnmic's JSON output into notifications. Pure functions, shared
@@ -109,4 +109,112 @@ export function getArgs (paths: string[], dataType: GnmiGetDataType): string[] {
         '--type', dataType,
         '--format', 'json',
     ]
+}
+
+/**
+ * The value a user typed for a Set: JSON when it parses (`"text"`, `1500`,
+ * `true`, `{"mtu": 9000}`), otherwise the text itself as a string, so a
+ * plain description doesn't need quotes. Surrounding whitespace is
+ * dropped in both cases.
+ */
+export function parseSetValue (text: string): unknown {
+    const trimmed = text.trim()
+    try {
+        return JSON.parse(trimmed)
+    } catch {
+        return trimmed
+    }
+}
+
+/**
+ * Checks Set changes before anything is sent: every change needs a path
+ * starting with `/`, and updates and replaces need a value. Returns the
+ * changes with their paths trimmed; throws a message for the user.
+ */
+export function validateSetChanges (changes: GnmiSetChange[]): GnmiSetChange[] {
+    if (!changes.length) {
+        throw new Error('Nothing to change.')
+    }
+    return changes.map(change => {
+        const path = change.path.trim()
+        if (!path.startsWith('/') || path === '/') {
+            throw new Error(`Enter a full path that starts with / (got "${change.path}").`)
+        }
+        if (!['update', 'replace', 'delete'].includes(change.op)) {
+            throw new Error(`Unknown change "${change.op}".`)
+        }
+        if (change.op !== 'delete' && (change.value === undefined || change.value === '')) {
+            throw new Error(`Enter the new value for ${path}.`)
+        }
+        return change.op === 'delete' ? { op: 'delete', path } : { op: change.op, path, value: change.value }
+    })
+}
+
+/**
+ * The `gnmic … set` arguments after the connection flags. Values go as
+ * JSON (the request uses a JSON encoding), so a string arrives as a
+ * string and `1500` as a number.
+ */
+export function setArgs (changes: GnmiSetChange[]): string[] {
+    const args = ['set']
+    for (const change of changes) {
+        if (change.op === 'delete') {
+            args.push('--delete', change.path)
+        } else {
+            args.push(`--${change.op}-path`, change.path, `--${change.op}-value`, JSON.stringify(change.value))
+        }
+    }
+    args.push('--format', 'json')
+    return args
+}
+
+/**
+ * A `gnmic set --format json` response: `{ results: [{ operation, path }],
+ * timestamp }`, or an array of those (one per target).
+ */
+export function parseSetResponse (raw: string): GnmiSetResult {
+    const text = raw.trim()
+    // eslint-disable-next-line @typescript-eslint/init-declarations
+    let parsed: unknown
+    try {
+        parsed = JSON.parse(text)
+    } catch {
+        throw new Error(`Set response was not JSON: ${text.slice(0, 200)}`)
+    }
+    const doc = (Array.isArray(parsed) ? parsed[0] : parsed) as { results?: { operation?: string, path?: string }[], timestamp?: number } | undefined
+    return {
+        results: (doc?.results ?? []).map(r => ({
+            op: String(r.operation ?? '').toLowerCase(),
+            path: joinGnmiPath('', String(r.path ?? '')),
+        })),
+        timestampNs: typeof doc?.timestamp === 'number' ? doc.timestamp : undefined,
+    }
+}
+
+/**
+ * The encoding a Set is sent with. Values are JSON, so JSON when the
+ * profile asks for it and JSON_IETF otherwise (PROTO, ASCII and BYTES
+ * can't carry a JSON value).
+ */
+export function setEncoding (profileEncoding: GnmiEncoding | undefined): 'JSON' | 'JSON_IETF' {
+    return profileEncoding === 'JSON' ? 'JSON' : 'JSON_IETF'
+}
+
+/** The gRPC status code and the device's reason in a gnmic error, if it printed them. */
+export function gnmicRpcError (message: string): { code: string, desc: string } | null {
+    const match = /code = (\w+) desc = (.+)/.exec(message)
+    return match ? { code: match[1], desc: match[2].trim() } : null
+}
+
+/**
+ * gnmic's error for a refused Set, as one sentence: the gRPC code and the
+ * device's own reason when gnmic printed them, otherwise its last line.
+ */
+export function describeSetError (message: string): string {
+    const rpc = gnmicRpcError(message)
+    if (rpc) {
+        return `The device refused the change (${rpc.code}): ${rpc.desc}`
+    }
+    const lines = message.trim().split('\n').filter(line => line.trim() && line.trim() !== 'Error: one or more requests failed')
+    return lines.at(-1)?.trim() ?? message.trim()
 }

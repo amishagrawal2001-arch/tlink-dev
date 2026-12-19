@@ -1,20 +1,29 @@
 /* eslint-disable @typescript-eslint/explicit-module-boundary-types */
 import { ChangeDetectionStrategy, ChangeDetectorRef, Component, Injector, Input, NgZone, OnDestroy } from '@angular/core'
 import { Subscription } from 'rxjs'
-import { BaseTabComponent, NotificationsService, ProfilesService, TelemetrySample, TelemetrySourceRef } from 'tlink-core'
-import { GnmiCapabilities, GnmiNotification, GnmiProfile, GnmiSavedSubscription, GnmiStreamMode, GnmiSubscribeMode } from '../api'
+import { BaseTabComponent, NotificationsService, PlatformService, ProfilesService, TelemetrySample, TelemetrySourceRef } from 'tlink-core'
+import { GnmiCapabilities, GnmiNotification, GnmiProfile, GnmiSavedSubscription, GnmiSetOperation, GnmiStreamMode, GnmiSubscribeMode } from '../api'
 import { GnmiService } from '../services/gnmi.service'
 import { GnmiTelemetryBroker } from '../services/telemetryBroker.service'
 import { FormattedValue, GnmiValueFormatterService } from '../services/valueFormatter.service'
 import { GnmiCatalogEntry, GnmiCatalogGroup, GnmiPathCatalogService } from '../services/pathCatalog.service'
 import { GnmiHistoryRetentionService } from '../services/historyRetention.service'
-import { GnmiGetDataType } from '../services/gnmicOutput'
+import { GnmiGetDataType, gnmicRpcError, parseSetValue, validateSetChanges } from '../services/gnmicOutput'
+import { GnmiChangeLogService, GnmiValueBefore } from '../services/changeLog.service'
 
 /** Center-pane view mode. Wire is the original per-notification log. */
 export type ViewMode = 'wire' | 'latest' | 'graphical'
 
 /** The Get data types offered in the RPC pane (gnmic `--type`). */
 const GET_DATA_TYPES: GnmiGetDataType[] = ['ALL', 'CONFIG', 'STATE', 'OPERATIONAL']
+const SET_OPERATIONS: { value: GnmiSetOperation, label: string }[] = [
+    { value: 'update', label: 'Update (merge)' },
+    { value: 'replace', label: 'Replace' },
+    { value: 'delete', label: 'Delete' },
+]
+
+/** Where the Change panel is: editing, reading the current value, reviewing, sending, done. */
+type SetStage = 'edit' | 'reading' | 'review' | 'applying' | 'done'
 
 /** Most Get values the RPC pane lists; Copy as JSON has them all. */
 const GET_ROWS_SHOWN = 200
@@ -356,6 +365,16 @@ export class GnmiSessionTabComponent extends BaseTabComponent implements OnDestr
     getLoading = false
     getError = ''
     getResult: GetResult | null = null
+    setOperations = SET_OPERATIONS
+    setOpen = false
+    setStage: SetStage = 'edit'
+    setOp: GnmiSetOperation = 'update'
+    setPath = ''
+    setValueText = ''
+    setError = ''
+    /** What the review shows: the value read from the device and the new one. */
+    setReview: { op: GnmiSetOperation, path: string, value?: unknown, before: GnmiValueBefore, beforeText: string, newText: string } | null = null
+    setDone: { summary: string, afterText: string } | null = null
 
     // ─── Center pane state ──────────────────────────────────────────
     /** Which view is showing in the center pane. */
@@ -438,6 +457,8 @@ export class GnmiSessionTabComponent extends BaseTabComponent implements OnDestr
     private profilesService: ProfilesService
     private catalog: GnmiPathCatalogService
     private retention: GnmiHistoryRetentionService
+    private changeLog: GnmiChangeLogService
+    private platform: PlatformService
     private zone: NgZone
     private cdr: ChangeDetectorRef
 
@@ -469,6 +490,8 @@ export class GnmiSessionTabComponent extends BaseTabComponent implements OnDestr
         this.profilesService = injector.get(ProfilesService)
         this.catalog = injector.get(GnmiPathCatalogService)
         this.retention = injector.get(GnmiHistoryRetentionService)
+        this.changeLog = injector.get(GnmiChangeLogService)
+        this.platform = injector.get(PlatformService)
         this.zone = injector.get(NgZone)
         this.cdr = injector.get(ChangeDetectorRef)
         // NB: title is set in ngOnInit, deferred a microtask, to sidestep
@@ -1105,6 +1128,142 @@ export class GnmiSessionTabComponent extends BaseTabComponent implements OnDestr
     clearGetResult (): void {
         this.getResult = null
         this.getError = ''
+    }
+
+    // ─── Right pane: Change (Set) ───────────────────────────────────
+
+    /**
+     * Whether this target's profile allows changes, read from the saved
+     * profile so turning it on or off applies without reopening the tab.
+     * Quick-connect targets aren't saved and never allow changes.
+     */
+    get writesEnabled (): boolean {
+        const saved = (this.config.store.profiles as GnmiProfile[] | undefined)?.find(p => p.id === this.profile.id)
+        return !!saved?.options.writesEnabled
+    }
+
+    get targetAddress (): string {
+        const o = this.profile.options
+        return o.port ? `${o.host}:${o.port}` : o.host
+    }
+
+    openSet (): void {
+        this.setOpen = true
+        this.setPath = this.newSubPath.trim() || this.setPath
+        this.setStage = 'edit'
+        this.setError = ''
+        this.setReview = null
+        this.setDone = null
+    }
+
+    closeSet (): void {
+        if (this.setStage === 'applying') { return }
+        this.setOpen = false
+        this.setReview = null
+        this.setDone = null
+        this.setError = ''
+    }
+
+    /** Back from the review (or from a finished change) to editing. */
+    editSet (): void {
+        if (this.setStage === 'applying') { return }
+        this.setStage = 'edit'
+        this.setReview = null
+        this.setDone = null
+    }
+
+    /**
+     * Read the path's current value with a Get, then show it next to the
+     * new value. Nothing is sent to the device until "Apply change".
+     */
+    async reviewSet (): Promise<void> {
+        if (this.setStage !== 'edit') { return }
+        const op = this.setOp
+        const value = op === 'delete' ? undefined : parseSetValue(this.setValueText)
+        this.setError = ''
+        const path = this.checkedSetPath(op, value)
+        if (!path) {
+            this.scheduleCheck()
+            return
+        }
+        this.setStage = 'reading'
+        this.scheduleCheck()
+        const before = await this.readForChange(path)
+        this.setReview = {
+            op, path, value, before,
+            beforeText: this.valueBeforeText(before),
+            newText: op === 'delete' ? '(removed)' : this.getValueText(value),
+        }
+        this.setStage = 'review'
+        this.scheduleCheck()
+    }
+
+    /** Send the reviewed change, then read the path again to show the result. */
+    async applySet (): Promise<void> {
+        const review = this.setReview
+        if (this.setStage !== 'review' || !review) { return }
+        this.setStage = 'applying'
+        this.scheduleCheck()
+        const target = { ...this.profile, options: { ...this.profile.options, writesEnabled: this.writesEnabled } }
+        try {
+            const result = await this.gnmi.set(target, [{ op: review.op, path: review.path, value: review.value }], [review.before])
+            const after = await this.readForChange(review.path)
+            this.setDone = {
+                summary: result.results.length
+                    ? result.results.map(r => `${r.op} ${r.path}`).join(', ')
+                    : `${review.op} ${review.path}`,
+                afterText: this.valueBeforeText(after),
+            }
+            this.setStage = 'done'
+            this.notifications.info(`Change applied to ${this.profile.name}`)
+        } catch (err) {
+            this.setError = (err as Error).message
+            this.setStage = 'edit'
+            this.setReview = null
+        } finally {
+            this.scheduleCheck()
+        }
+    }
+
+    /** Reveal this target's change log file. */
+    showChangeLog (): void {
+        if (!this.changeLog.read(this.profile, 1).length) {
+            this.notifications.notice('No changes have been sent to this target yet.')
+            return
+        }
+        this.platform.showItemInFolder(this.changeLog.fileFor(this.profile))
+    }
+
+    /** The trimmed path when the change is complete, otherwise null and the reason in setError. */
+    private checkedSetPath (op: GnmiSetOperation, value: unknown): string | null {
+        try {
+            const [change] = validateSetChanges([{ op, path: this.setPath, value }])
+            return change.path
+        } catch (err) {
+            this.setError = (err as Error).message
+            return null
+        }
+    }
+
+    /** The value at a path as one JSON value (a leaf, or path → value for several). */
+    private async readForChange (path: string): Promise<GnmiValueBefore> {
+        try {
+            const notifications = (await this.gnmi.get(this.profile, [path], 'ALL')).filter(n => n.kind === 'update')
+            if (!notifications.length) { return { path, missing: true } }
+            if (notifications.length === 1) { return { path, value: notifications[0].value } }
+            return { path, value: Object.fromEntries(notifications.map(n => [n.path, n.value])) }
+        } catch (err) {
+            const { message } = err as Error
+            const rpc = gnmicRpcError(message)
+            if (rpc?.code === 'NotFound') { return { path, missing: true } }
+            return { path, error: rpc ? `${rpc.code}: ${rpc.desc}` : message.split('\n').find(Boolean) ?? 'unknown error' }
+        }
+    }
+
+    private valueBeforeText (read: GnmiValueBefore): string {
+        if (read.missing) { return '(not set)' }
+        if (read.error) { return `(couldn't read it: ${read.error})` }
+        return this.getValueText(read.value)
     }
 
     /** A Get value as text: strings as they are, everything else as JSON. */

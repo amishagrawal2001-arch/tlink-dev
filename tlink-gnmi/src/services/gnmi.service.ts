@@ -6,11 +6,24 @@ import {
     GnmiCapabilities,
     GnmiNotification,
     GnmiProfile,
+    GnmiSetChange,
+    GnmiSetResult,
     GnmiSubscribeRequest,
 } from '../api/interfaces'
 import { GnmicDiscoveryService } from './gnmicDiscovery.service'
 import { gnmicEnv } from './gnmicCredentials'
-import { GnmiGetDataType, getArgs, notificationsFromEvent, parseGetResponse } from './gnmicOutput'
+import { GnmiChangeLogService, GnmiValueBefore } from './changeLog.service'
+import {
+    describeSetError,
+    GnmiGetDataType,
+    getArgs,
+    notificationsFromEvent,
+    parseGetResponse,
+    parseSetResponse,
+    setArgs,
+    setEncoding,
+    validateSetChanges,
+} from './gnmicOutput'
 
 /**
  * Top-level façade over `gnmic` for the four gNMI RPCs the plugin
@@ -23,9 +36,9 @@ import { GnmiGetDataType, getArgs, notificationsFromEvent, parseGetResponse } fr
  *   Reimplementing those in pure JS is ~5x the code with no user-
  *   visible benefit. See docs/code-graph.md for the deploy plan.
  *
- * Capabilities, Get and Subscribe work; Set is still a stub. Reading
- * gnmic's JSON output lives in ./gnmicOutput (shared by Get and
- * Subscribe).
+ * Set only runs for targets whose profile allows changes, and every
+ * Set is written to the change log (./changeLog.service). Reading
+ * gnmic's JSON output lives in ./gnmicOutput.
  */
 @Injectable({ providedIn: 'root' })
 export class GnmiService {
@@ -34,6 +47,7 @@ export class GnmiService {
     constructor (
         log: LogService,
         private discovery: GnmicDiscoveryService,
+        private changeLog: GnmiChangeLogService,
     ) {
         this.logger = log.create('gnmi')
     }
@@ -204,19 +218,31 @@ export class GnmiService {
     }
 
     /**
-     * Apply a set of updates/replaces/deletes atomically per gNMI spec.
-     * Arrives in M3 behind a per-target "writes enabled" gate — Set is
-     * the highest-risk RPC (can brick production devices) and always
-     * needs confirm-before-commit UX plus an audit log.
+     * Change the target's configuration with one Set RPC: the updates,
+     * replaces and deletes in `changes`, which the target applies all
+     * together or not at all. Refused unless the profile allows changes
+     * (`writesEnabled`); checked here, before anything is spawned. The
+     * caller shows the change for review first and passes the values it
+     * read (`before`), which go into the change log with the outcome.
      */
-    async set (
-        target: GnmiProfile,
-        _ops: unknown[],
-    ): Promise<void> {
+    async set (target: GnmiProfile, changes: GnmiSetChange[], before?: GnmiValueBefore[]): Promise<GnmiSetResult> {
+        if (!target.options.writesEnabled) {
+            throw new Error(`Changes are turned off for ${target.name}. Turn on "Allow changes" in its profile first.`)
+        }
         this.assertGnmicAvailable()
-        // TODO(M3): spawn `gnmic -a host:port set --update-path … --update-value …`
-        //           enforce per-target "writes enabled" flag BEFORE spawn.
-        throw new Error(`GnmiService.set not implemented (M3). Target: ${target.name}`)
+        const wanted = validateSetChanges(changes)
+        const args = [...this.commonArgs(target, false), '-e', setEncoding(target.options.encoding), ...setArgs(wanted)]
+        const timeout = Math.max(30_000, (target.options.timeoutMs ?? 10_000) * 3)
+        const id = this.changeLog.begin(target, wanted, before)
+        try {
+            const result = parseSetResponse(await this.runOneShot(args, timeout, gnmicEnv(target.options.password)))
+            this.changeLog.finish(target, id, { applied: result.results })
+            return result
+        } catch (err) {
+            const message = describeSetError((err as Error).message)
+            this.changeLog.finish(target, id, { error: message })
+            throw new Error(message)
+        }
     }
 
     /**

@@ -218,4 +218,19 @@ ul.nav-tabs(ngbNav, #nav='ngbNav')
                         span(*ngIf='!clearHistoryConfirming') Clear all history
                         span(*ngIf='clearHistoryConfirming') Really? Click again to delete
 
+    li(ngbNavItem)
+        a(ngbNavLink, translate) Changes
+        ng-template(ngbNavContent)
+            .form-line
+                .header
+                    .title(translate) Allow changes (gNMI Set)
+                    .description(translate) Lets this target's session tab change its configuration. You see the current and the new value before anything is sent, and every change goes into the change log.
+                toggle([(ngModel)]='profile.options.writesEnabled')
+            .alert.alert-warning.mt-3(*ngIf='profile.options.writesEnabled')
+                i.fas.fa-exclamation-triangle.me-2
+                span(translate) A device applies a Set right away, and gNMI has no undo. Try changes on a lab device first.
+            small.form-text.text-muted
+                | Change log: gnmi-changes/&lt;profile&gt;.jsonl in the app's data folder.
+                | Each request is logged before it is sent, then its outcome.
+
 div([ngbNavOutlet]='nav')
