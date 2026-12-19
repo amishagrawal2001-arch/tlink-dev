@@ -11,6 +11,8 @@ import { BookmarksService } from './services/bookmarks.service'
 import { HomeBaseService } from './services/homeBase.service'
 import { SidePanelService } from './services/sidePanel.service'
 import { BookmarksPanelComponent } from './components/bookmarksPanel.component'
+import { NotificationsService } from './services/notifications.service'
+import { NO_TERMINAL_FOR_BOOKMARK, runBookmarkCommand } from './bookmarkRun'
 // import { CodeEditorTabComponent } from './components/codeEditorTab.component' // Tlink Studio - deactivated
 
 /** @hidden */
@@ -113,10 +115,13 @@ export class BookmarksCommandProvider extends CommandProvider {
         width: 280,
     }
 
+    // eslint-disable-next-line @typescript-eslint/max-params -- Angular dependency injection
     constructor (
         private bookmarksService: BookmarksService,
         private sidePanel: SidePanelService,
         private translate: TranslateService,
+        private app: AppService,
+        private notifications: NotificationsService,
     ) {
         super()
         this.sidePanel.register(this.bookmarksPanelReg)
@@ -142,7 +147,9 @@ export class BookmarksCommandProvider extends CommandProvider {
                 sublabel: bookmark.command,
                 icon: 'fas fa-bookmark',
                 run: async () => {
-                    // Execution handled when selected from palette
+                    if (!runBookmarkCommand(this.app.activeTab, bookmark.command)) {
+                        this.notifications.error(this.translate.instant(NO_TERMINAL_FOR_BOOKMARK))
+                    }
                 },
             })
         }
