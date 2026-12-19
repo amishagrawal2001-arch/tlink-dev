@@ -102,6 +102,30 @@ export interface GnmiProfileOptions {
      * than N days are pruned when the tab opens.
      */
     savedHistoryDays?: number
+
+    /**
+     * Lets the session tab change this target's configuration with Set
+     * RPCs. Off unless the user turns it on. Even then every change is
+     * shown for review (current value next to the new one) before it is
+     * sent, and written to the change log (GnmiChangeLogService).
+     */
+    writesEnabled?: boolean
+}
+
+/** What one Set change does (gNMI update / replace / delete). */
+export type GnmiSetOperation = 'update' | 'replace' | 'delete'
+
+/** One change in a Set request. `value` is ignored for deletes. */
+export interface GnmiSetChange {
+    op: GnmiSetOperation
+    path: string
+    value?: unknown
+}
+
+/** What the target answered to a Set: one entry per change it applied. */
+export interface GnmiSetResult {
+    results: { op: string, path: string }[]
+    timestampNs?: number
 }
 
 /**

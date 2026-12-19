@@ -451,7 +451,8 @@
             button.ctrl-primary((click)='addSubscription()', [disabled]='!newSubPath.trim()')
                 i.fas.fa-plus.me-1
                 span Subscribe
-            //- Get reads the path once (read-only); Set isn't offered.
+            //- Get reads the path once (read-only). Change (Set) only when
+            //- the target's profile allows changes.
             .get-controls
                 select.ctrl-input.get-type(
                     [(ngModel)]='getDataType',
@@ -465,6 +466,98 @@
                 )
                     i.fas.fa-download.me-1
                     span Get
+                button.ctrl-secondary(
+                    *ngIf='writesEnabled',
+                    (click)='openSet()',
+                    [disabled]='setOpen',
+                    title='Change the configuration at this path with a Set RPC. You see the current and the new value before anything is sent.'
+                )
+                    i.fas.fa-pen.me-1
+                    span Change…
+            .set-off(
+                *ngIf='!writesEnabled',
+                title='Turn on "Allow changes" in this target\'s profile (Changes tab) to change its configuration with Set.'
+            ) Changes (Set) are off for this target.
+
+        //- Change (Set): edit → review (current vs new, read with a Get) →
+        //- apply. Every request is written to the change log.
+        .ctrl-block.set-block(*ngIf='setOpen && writesEnabled')
+            .ctrl-label
+                span Change configuration
+                span.get-actions
+                    a.ctrl-refresh(
+                        href='javascript:void(0)',
+                        (click)='showChangeLog()',
+                        title='Show the change log of this target'
+                    )
+                        i.fas.fa-history
+                    a.ctrl-refresh(
+                        *ngIf='setStage !== "applying"',
+                        href='javascript:void(0)',
+                        (click)='closeSet()',
+                        title='Close'
+                    )
+                        i.fas.fa-times
+
+            ng-container(*ngIf='setStage === "edit" || setStage === "reading"')
+                select.ctrl-input([(ngModel)]='setOp', [disabled]='setStage === "reading"')
+                    option(*ngFor='let o of setOperations', [value]='o.value') {{ o.label }}
+                input.ctrl-input(
+                    type='text',
+                    placeholder='/interfaces/interface[name=…]/config/description',
+                    [(ngModel)]='setPath',
+                    [disabled]='setStage === "reading"'
+                )
+                textarea.ctrl-input.set-value(
+                    *ngIf='setOp !== "delete"',
+                    rows='3',
+                    placeholder='New value: text, 1500, true, or JSON such as {"mtu": 9000}',
+                    [(ngModel)]='setValueText',
+                    [disabled]='setStage === "reading"'
+                )
+                .set-hint(*ngIf='setOp === "update"') Update merges the value into what is there.
+                .set-hint(*ngIf='setOp === "replace"') Replace also removes whatever at this path isn't in the new value.
+                .set-hint(*ngIf='setOp === "delete"') Delete removes this path from the configuration.
+                .capabilities-error(*ngIf='setError')
+                    strong Not applied
+                    .err-detail {{ setError }}
+                button.ctrl-primary(
+                    (click)='reviewSet()',
+                    [disabled]='!setPath.trim() || (setOp !== "delete" && !setValueText.trim()) || setStage === "reading"'
+                )
+                    i.fas.me-1([class.fa-search]='setStage !== "reading"', [class.fa-spinner]='setStage === "reading"', [class.fa-spin]='setStage === "reading"')
+                    span(*ngIf='setStage !== "reading"') Review change
+                    span(*ngIf='setStage === "reading"') Reading the current value…
+
+            ng-container(*ngIf='setReview && (setStage === "review" || setStage === "applying")')
+                .set-review
+                    .set-review-head
+                        span.set-op {{ setReview.op }}
+                        span.get-summary-path {{ setReview.path }}
+                    .set-review-target {{ profile.name }} · {{ targetAddress }}
+                    .set-review-label Now
+                    pre.get-value {{ setReview.beforeText }}
+                    .set-review-label After
+                    pre.get-value.set-new {{ setReview.newText }}
+                .set-warning
+                    i.fas.fa-exclamation-triangle.me-1
+                    span The device applies this as soon as you click Apply. gNMI has no undo.
+                .set-buttons
+                    button.ctrl-secondary((click)='editSet()', [disabled]='setStage === "applying"') Back
+                    button.ctrl-primary.set-apply((click)='applySet()', [disabled]='setStage === "applying"')
+                        i.fas.me-1([class.fa-check]='setStage !== "applying"', [class.fa-spinner]='setStage === "applying"', [class.fa-spin]='setStage === "applying"')
+                        span(*ngIf='setStage !== "applying"') Apply change
+                        span(*ngIf='setStage === "applying"') Applying…
+
+            ng-container(*ngIf='setStage === "done" && setDone')
+                .set-done
+                    i.fas.fa-check-circle.me-1
+                    span Applied: {{ setDone.summary }}
+                .set-review
+                    .set-review-label Now on the device
+                    pre.get-value {{ setDone.afterText }}
+                .set-buttons
+                    button.ctrl-secondary((click)='editSet()') Another change
 
         .ctrl-block.get-block(*ngIf='getLoading || getError || getResult')
             .ctrl-label

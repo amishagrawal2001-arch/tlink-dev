@@ -17,6 +17,7 @@ Subscribe to streaming telemetry from network devices — Arista, Cisco IOS-XR, 
 4. **Add a path.** Either type a gNMI path directly (`/interfaces/interface/state/counters`) or click the 📖 icon next to *Add path* to browse the built-in catalog — CPU, Memory, Interfaces, System, BGP, LLDP, Routing, Junos-native.
 5. **Subscribe.** Notifications stream into the center pane.
 6. **Or Get.** To read a path once instead, pick a data type (ALL, CONFIG, STATE, OPERATIONAL) under *Subscribe* and press **Get**. The values show under the path box; copy them as JSON. Get is read-only: nothing on the device changes.
+7. **Change (Set).** Off unless the profile's **Changes** tab has **Allow changes** on. Then **Change…** next to Get opens a form: Update (merge), Replace or Delete, the path, and the new value (text, a number, `true`, or JSON). **Review change** reads the current value and shows it next to the new one; nothing is sent until **Apply change**. The value is then read back. Every request is logged before it is sent, then its outcome, in `gnmi-changes/<profile>.jsonl` in the app's data folder (the clock icon opens it); passwords are never logged.
 
 ## View modes
 
@@ -89,12 +90,13 @@ The plugin spawns [`gnmic`](https://github.com/openconfig/gnmic) (Apache-2.0) as
 
 - **Subscribe** uses `--format json` — one JSON document per notification; a brace-depth accumulator handles multi-line output.
 - **Get** runs `gnmic get --path <p> --type <type> --format json` once and reads the notifications it prints with the same parser as Subscribe (`src/services/gnmicOutput.ts`).
+- **Set** runs `gnmic set --update-path/--update-value | --replace-path/--replace-value | --delete … --format json` with JSON values and a JSON encoding (JSON_IETF unless the profile says JSON). `GnmiService.set` refuses before spawning unless the saved profile allows changes, and `GnmiChangeLogService` must write the `sending` line first.
 - **Rate mode** computes `(v[i] − v[i-1]) / (t[i] − t[i-1])` between consecutive samples; skips negative deltas (counter reset on interface flap) rather than plotting a downward spike.
 - **Change detection** runs OnPush at 10 Hz max regardless of notification rate (throttled `detectChanges()`) — a 51-way subscribe emitting 5-10 notif/sec was previously running 250-500 CD passes per second and hanging the tab. Now capped at 10.
 
 ## Not yet supported
 
-- **Set** RPC (writing config). It needs a per-profile write switch, a confirmation step and an audit log first.
+- **Several changes in one Set** from the UI (the service takes a list; the form sends one change at a time).
 - **Persistent background subscriptions** across tabs / dashboards (planned for v2.0.0).
 - **Cross-session queries** on retained history (a real time-series store; not on the roadmap).
 
