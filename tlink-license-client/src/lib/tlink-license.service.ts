@@ -208,6 +208,11 @@ export class TlinkLicenseService implements OnDestroy {
         if (primary && primary !== this) {
             // Secondary instance: shadow the primary's state, forward writes.
             this.proxy = primary
+            // Use the primary's build-time config as well. This copy is built
+            // without TLINK_LICENSE_CONFIG (each bundle has its own token), so its
+            // own config is the library defaults, whose serverUrl is a local dev
+            // server: Settings › License showed that address, and Save stored it.
+            this.config = primary.config
             const apply = (info: LicenseInfo) => {
                 this.licenseStatus = info.status
                 this.userEmail = info.userEmail
@@ -228,6 +233,27 @@ export class TlinkLicenseService implements OnDestroy {
             primary.licenseInfo$.subscribe(apply)
         } else {
             g.__tlinkLicenseServicePrimary = this
+            this.forgetSavedLibraryDefaultServerUrl()
+        }
+    }
+
+    /**
+     * Until the fix above, Settings › License in release builds showed the
+     * library's local dev server as the server URL, and pressing Save stored it,
+     * which sent sign-in to 127.0.0.1. Once, drop a saved URL that is exactly
+     * that address when this build's own default is a different server.
+     */
+    private forgetSavedLibraryDefaultServerUrl (): void {
+        const libraryDefault = DEFAULT_LICENSE_CONFIG.serverUrl
+        const doneKey = 'tlink-license-server-url-library-default-checked'
+        try {
+            if (this.config.serverUrl === libraryDefault || localStorage.getItem(doneKey)) {return}
+            localStorage.setItem(doneKey, '1')
+            if (localStorage.getItem(STORAGE_KEY_SERVER_URL)?.trim() === libraryDefault) {
+                localStorage.removeItem(STORAGE_KEY_SERVER_URL)
+            }
+        } catch {
+            // No localStorage (tests, odd hosts): nothing saved to fix.
         }
     }
 
@@ -1284,7 +1310,7 @@ export class TlinkLicenseService implements OnDestroy {
         if (this.proxy) {return this.proxy.testServerConnection(url)}
         const raw = (url ?? this.serverUrl).trim()
         if (!/^https?:\/\/[^/\s]+/i.test(raw)) {
-            return { reachable: false, message: 'URL must start with http:// or https:// (e.g. http://127.0.0.1:8000/api/v1)' }
+            return { reachable: false, message: 'URL must start with http:// or https:// (e.g. https://license.example.com/api/v1)' }
         }
         const healthUrl = this.healthEndpoint(raw)
         // A CSP block surfaces from fetch() as a bare "Failed to fetch",

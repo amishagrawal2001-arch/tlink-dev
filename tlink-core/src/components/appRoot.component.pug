@@ -314,6 +314,18 @@ title-bar(
                         i.fas.fa-arrow-up-right-from-square.me-1
                         | Upgrade
 
+                //- "Update license" pill — next to Upgrade during any trial, so
+                //- someone who already has a license or an activation code can
+                //- enter it without opening the trial menu.
+                .license-dock-banner.license-dock-update(
+                    *ngIf='licenseSvc.licenseStatus === "active" && (licenseSvc.isLocalTrial || licenseSvc.billingType === "TRIAL")',
+                    (click)='updateLicense()',
+                    title='Already have a license? Sign in or enter an activation code'
+                )
+                    span.license-dock-badge.dock-update
+                        i.fas.fa-key.me-1
+                        | Update license
+
                 //- "Reactivate" banner — shown when the license is in
                 //- read-only mode (expired or invalid). Soft fail: the
                 //- app keeps working, existing tabs stay viewable, only

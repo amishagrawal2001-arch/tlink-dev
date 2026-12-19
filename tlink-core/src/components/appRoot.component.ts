@@ -527,6 +527,23 @@ export class AppRootComponent implements OnInit {
         }
     }
 
+    /**
+     * The "Update license" pill shown during a trial. A signed-in trial account
+     * may have been upgraded since the last check, so ask the server first. If
+     * it's still a trial, or this is the local trial with no account, open the
+     * dialog for signing in or entering an activation code.
+     */
+    async updateLicense (): Promise<void> {
+        if (!this.licenseSvc.isLocalTrial && this.licenseSvc.userEmail) {
+            const result = await this.licenseSvc.refreshLicense()
+            if (result.success && this.licenseSvc.billingType !== 'TRIAL') {
+                this.notifications.info('License updated')
+                return
+            }
+        }
+        this.showLicenseActivation = true
+    }
+
     openProfilesAndConnections (): void {
         try {
             const { SettingsTabComponent } = window['nodeRequire']('tlink-settings')

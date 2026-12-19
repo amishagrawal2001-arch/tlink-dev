@@ -711,6 +711,7 @@ hotkey-hint {
 }
 ::ng-deep .license-dock-signin,
 ::ng-deep .license-dock-upgrade,
+::ng-deep .license-dock-update,
 ::ng-deep .license-dock-reactivate { margin-right: 6px; }
 
 // License dock banner (centered in bottom bar)
@@ -745,6 +746,8 @@ hotkey-hint {
     // blue — this is "optional, when you're ready", not "action
     // required now". Shown next to the trial-days countdown.
     &.dock-upgrade { background: #16a34a; }
+    // In-app license entry next to Upgrade, blue like the other sign-in CTA.
+    &.dock-update { background: #2563eb; }
 }
 
 // When the banner wraps a dock-expired/dock-signin/dock-upgrade badge
@@ -752,6 +755,7 @@ hotkey-hint {
 // not info chips.
 ::ng-deep .license-dock-signin .license-dock-banner,
 ::ng-deep .license-dock-upgrade,
+::ng-deep .license-dock-update,
 ::ng-deep .license-dock-reactivate,
 ::ng-deep .license-dock-banner:has(.dock-expired),
 ::ng-deep .license-dock-banner:has(.dock-signin),
