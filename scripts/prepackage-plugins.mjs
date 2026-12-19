@@ -82,6 +82,14 @@ function isUsableMainEntrypoint(mainPath) {
     }
 }
 
+function describeFile(filePath) {
+    try {
+        return `${fs.statSync(filePath).size} bytes`
+    } catch {
+        return 'missing'
+    }
+}
+
 function buildSinglePluginArtifacts(pluginName) {
     const configPath = pluginName.startsWith(STAGED_PLUGIN_PREFIX)
         ? `../${pluginName}/webpack.config.mjs`
@@ -106,6 +114,20 @@ function ensureMainEntrypoint(pluginName, destination) {
     }
 
     if (!criticalMainPlugins.has(pluginName)) {
+        // v2.1.18's Windows build shipped tlink-ai-assistant without its bundle,
+        // so the app skipped the add-on. Copy the built output again, and log
+        // what was there so a repeat can be traced.
+        const sourceMainPath = resolveMainPath(path.join(repoRoot, pluginName), pkg)
+        log.warn('build', `${pluginName}: ${pkg.main} unusable after staging (built: ${describeFile(sourceMainPath)}, staged: ${describeFile(mainPath)})`)
+        if (isUsableMainEntrypoint(sourceMainPath)) {
+            fs.cpSync(path.dirname(sourceMainPath), path.dirname(mainPath), { recursive: true })
+        }
+        if (isUsableMainEntrypoint(mainPath)) {
+            log.info('build', `${pluginName}: copied the built ${pkg.main} into the staged plugin`)
+            return
+        }
+        // Shown on the workflow run's summary page.
+        console.log(`::warning title=Plugin without its bundle::${pluginName} is packaged without ${pkg.main}; the app will skip it`)
         log.warn('build', `${pluginName}: leaving invalid optional entrypoint ${pkg.main}`)
         return
     }

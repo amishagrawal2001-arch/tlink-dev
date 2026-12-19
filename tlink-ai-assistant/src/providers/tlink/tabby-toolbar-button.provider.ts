@@ -32,7 +32,8 @@ export function openSelfHostedAiSettings(app: AppService, logger: LoggerService)
         for (const tab of app.tabs) {
             // Only split tabs hold other tabs (AI Chat also has a getAllTabs()).
             const inner = tab instanceof SplitTabComponent ? tab.getAllTabs() : [tab];
-            const settings = inner.find((t: any) => t instanceof SettingsTabComponent);
+            // SettingsTabComponent comes from nodeRequire, so TypeScript can't narrow to it.
+            const settings: any = inner.find((t: any) => t instanceof SettingsTabComponent);
             if (settings) {
                 app.selectTab(tab);
                 if (tab instanceof SplitTabComponent) {
