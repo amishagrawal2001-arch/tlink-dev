@@ -1,4 +1,5 @@
 import type { EventEmitter } from 'events'
+import * as path from 'path'
 import type { Readable } from 'stream'
 
 /** FreeRDP log tag/level that prints `STATE_A --> STATE_B` connection transitions (stdout). */
@@ -28,6 +29,72 @@ export function argsFromStdinInput (args: readonly string[]): string {
         }
     }
     return args.join('\n') + '\n'
+}
+
+/** OpenSSL provider modules shipped next to the bundled FreeRDP (lib/ossl-modules/legacy.dylib). */
+export function bundledOpenSSLModulesDir (freerdpPath: string): string {
+    return path.join(path.dirname(freerdpPath), 'lib', 'ossl-modules')
+}
+
+/**
+ * Environment for the FreeRDP shipped with the app (macOS).
+ *
+ * - OPENSSL_MODULES points its OpenSSL at the bundled legacy provider. Without
+ *   it OpenSSL looks in the build machine's Homebrew folder (a versioned Cellar
+ *   path), finds nothing, and has no MD4. NTLM needs MD4, so NLA sign-in fails
+ *   with ERRCONNECT_CONNECT_TRANSPORT_FAILED ("Cannot reach the server").
+ * - No DYLD_LIBRARY_PATH: the binary is self-contained (@executable_path/lib).
+ *   Homebrew folders there made it load Homebrew's copies of its libraries next
+ *   to its own (two OpenSSLs in one process).
+ */
+export function bundledFreeRDPEnv (
+    freerdpPath: string,
+    baseEnv: Record<string, string | undefined>,
+    { audioDisabled, exists }: { audioDisabled: boolean, exists: (p: string) => boolean },
+): Record<string, string | undefined> {
+    const env = { ...baseEnv }
+    delete env.DYLD_LIBRARY_PATH
+    const modules = bundledOpenSSLModulesDir(freerdpPath)
+    if (exists(path.join(modules, 'legacy.dylib'))) {
+        env.OPENSSL_MODULES = modules
+    }
+    if (audioDisabled) {
+        env.FREERDP_AUDIO_DISABLE = '1'
+    }
+    return env
+}
+
+/** FreeRDP output that says more than "the connection failed". */
+const SPECIFIC_FAILURE_MARKERS = [
+    'NTLM support not available',
+    'LEGACY provider failed to load',
+    'LOGON_FAILURE',
+    'WRONG_PASSWORD',
+    'ACCOUNT_',
+    'PASSWORD_',
+    'AUTHENTICATION_FAILED',
+    'INSUFFICIENT_PRIVILEGES',
+    'DNS_NAME_NOT_RESOLVED',
+    'DNS_ERROR',
+]
+
+/**
+ * The failure to report after trying several security modes (NLA first, then
+ * auto, TLS and legacy RDP). The last one is usually legacy RDP security, which
+ * Windows servers refuse with a bland transport error, hiding why NLA failed. So:
+ * the first attempt whose output names a specific cause, else the first attempt.
+ */
+export function mostInformativeFailure<T extends { message?: string }> (failures: readonly T[]): T | undefined {
+    return failures.find(f => SPECIFIC_FAILURE_MARKERS.some(m => f.message?.includes(m))) ?? failures[0]
+}
+
+/** FreeRDP output for "Copy error", without a password that FreeRDP 2 got on its command line. */
+export function scrubFreeRDPOutput (output: string, password?: string): string {
+    let text = output.replace(/\/p:\S*/g, '/p:***')
+    if (password) {
+        text = text.split(password).join('***')
+    }
+    return text
 }
 
 const SESSION_ACTIVE_MARKER = '--> CONNECTION_STATE_ACTIVE'
