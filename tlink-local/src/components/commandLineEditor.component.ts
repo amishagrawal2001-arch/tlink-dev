@@ -32,7 +32,9 @@ export class CommandLineEditorComponent {
     }
 
     parseCommand () {
-        const args = shellQuote.parse(this.command)
+        // parse() can also return operator objects (|, &&). The command runs without
+        // a shell, so only a plain command line is supported here.
+        const args = shellQuote.parse(this.command) as string[]
         this.model.command = args[0] ?? ''
         this.model.args = args.slice(1)
     }
