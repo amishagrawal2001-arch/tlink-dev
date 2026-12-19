@@ -1,21 +1,22 @@
 import { ipcMain, safeStorage } from 'electron'
 
-function usable (): boolean {
-    if (!safeStorage.isEncryptionAvailable()) {
+async function usable (): Promise<boolean> {
+    if (!await safeStorage.isAsyncEncryptionAvailable()) {
         return false
     }
     return process.platform !== 'linux' || safeStorage.getSelectedStorageBackend() !== 'basic_text'
 }
 
-function run (op: 'encrypt' | 'decrypt', value: string): string | null {
+async function run (op: 'encrypt' | 'decrypt', value: string): Promise<string | null> {
     try {
-        if (typeof value !== 'string' || !usable()) {
+        if (typeof value !== 'string' || !await usable()) {
             return null
         }
         if (op === 'encrypt') {
-            return safeStorage.encryptString(value).toString('base64')
+            return (await safeStorage.encryptStringAsync(value)).toString('base64')
         }
-        return safeStorage.decryptString(Buffer.from(value, 'base64'))
+        // Also reads what the synchronous API (Electron 38) wrote.
+        return (await safeStorage.decryptStringAsync(Buffer.from(value, 'base64'))).result
     } catch {
         return null
     }
@@ -25,7 +26,8 @@ function run (op: 'encrypt' | 'decrypt', value: string): string | null {
  * Encrypts API keys and tokens for the config files (tlink-core secrets.ts),
  * with the key in the OS keychain: macOS Keychain ("NexTerm Safe Storage"),
  * Windows DPAPI, Linux Secret Service / KWallet. Synchronous IPC, because
- * some renderer code reads and writes its files synchronously.
+ * some renderer code reads and writes its files synchronously; the reply
+ * comes once the async safeStorage call (Electron 45) has finished.
  *
  * Replies null when it can't: before the keychain is available, when the
  * user denies access, for data encrypted elsewhere, and on Linux without a
@@ -34,6 +36,8 @@ function run (op: 'encrypt' | 'decrypt', value: string): string | null {
  */
 export function registerSafeStorage (): void {
     ipcMain.on('app:safe-storage', (event, op: 'encrypt' | 'decrypt', value: string) => {
-        event.returnValue = run(op, value)
+        void run(op, value).then(result => {
+            event.returnValue = result
+        })
     })
 }

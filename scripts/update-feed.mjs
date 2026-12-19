@@ -10,12 +10,14 @@
 // variant:
 //
 //   Windows  latest-x64.yml, latest-arm64-ollama.yml, ...
-//   Linux    latest-linux.yml, latest-ollama-linux-arm64.yml, latest-linux-arm.yml, ...
+//   Linux    latest-linux.yml, latest-ollama-linux-arm64.yml, ...
 //            (electron-builder adds -linux and the architecture itself)
 //
 // electron-builder writes the channel into the app's app-update.yml, and
 // electron-updater's generic provider asks for exactly that file.
 // macOS builds get no feed: updates there need a signed, notarized app.
+// No 32-bit ARM Linux builds since Electron 44; installed armv7l apps keep
+// asking for latest[-ollama]-linux-arm.yml, find none and stay as they are.
 
 export const RELEASES_DOWNLOAD_URL = 'https://github.com/amishagrawal2001-arch/tlink-dev/releases/latest/download'
 
@@ -51,8 +53,8 @@ export function updateFeed ({ platform, arch, ollama, keygenConfig, keygenToken 
 if (import.meta.url === `file://${process.argv[1]}`) {
     const updateFile = (platform, arch, channel) => platform === 'win32'
         ? `${channel}.yml`
-        : `${channel}-linux${arch === 'x64' ? '' : arch === 'armv7l' ? '-arm' : `-${arch}`}.yml`
-    for (const [platform, archs] of [['win32', ['x64', 'arm64']], ['linux', ['x64', 'arm64', 'armv7l']]]) {
+        : `${channel}-linux${arch === 'x64' ? '' : `-${arch}`}.yml`
+    for (const [platform, archs] of [['win32', ['x64', 'arm64']], ['linux', ['x64', 'arm64']]]) {
         for (const arch of archs) {
             for (const ollama of [false, true]) {
                 const channel = updateChannel({ platform, arch, ollama })

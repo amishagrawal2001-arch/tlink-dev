@@ -83,12 +83,17 @@ export class ElectronPlatformService extends PlatformService {
         return root
     }
 
+    // Since Electron 44 the clipboard lives only in the main process
+    // (app/lib/app.ts). Synchronous IPC keeps this API synchronous for
+    // callers and plugins; reading text takes about a millisecond.
     readClipboard (): string {
-        return this.electron.clipboard.readText()
+        return this.electron.ipcRenderer.sendSync('clipboard:read-text') ?? ''
     }
 
     setClipboard (content: ClipboardContent): void {
-        require('@electron/remote').clipboard.write(content)
+        this.electron.ipcRenderer.invoke('clipboard:write', { text: content.text, html: content.html }).catch(error => {
+            console.error('Could not write to the clipboard:', error)
+        })
     }
 
     async installPlugin (name: string, version: string): Promise<void> {

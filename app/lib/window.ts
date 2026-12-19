@@ -4,19 +4,12 @@ import { Subject, Observable, debounceTime } from 'rxjs'
 import { BrowserWindow, app, ipcMain, Rectangle, Menu, screen, BrowserWindowConstructorOptions, TouchBar, nativeImage, WebContents, nativeTheme } from 'electron'
 const ElectronConfig: any = require('electron-config')
 import { enable as enableRemote } from '@electron/remote/main'
-import * as os from 'os'
 import * as path from 'path'
 import macOSRelease from 'macos-release'
 import { compare as compareVersions } from 'compare-versions'
 
 import type { Application } from './app'
 import { parseArgs } from './cli'
-
-let DwmEnableBlurBehindWindow: any = null
-if (process.platform === 'win32') {
-    const { DwmEnableBlurBehindWindow: blurBehind } = require('@tabby-gang/windows-blurbehind')
-    DwmEnableBlurBehindWindow = blurBehind
-}
 
 export interface WindowOptions {
     hidden?: boolean
@@ -230,16 +223,13 @@ export class Window {
             this.lastVibrancy = { enabled, type }
         }
         if (process.platform === 'win32') {
-            if (parseFloat(os.release()) >= 10) {
-                this.window.blurType = enabled ? type === 'fluent' ? 'acrylic' : 'blurbehind' : null
-                try {
-                    this.window.setBlur(enabled)
-                    this.isFluentVibrancy = enabled && type === 'fluent'
-                } catch (error) {
-                    console.error('Failed to set window blur', error)
-                }
-            } else {
-                DwmEnableBlurBehindWindow(this.window.getNativeWindowHandle(), enabled)
+            // Electron runs on Windows 10 and later only.
+            this.window.blurType = enabled ? type === 'fluent' ? 'acrylic' : 'blurbehind' : null
+            try {
+                this.window.setBlur(enabled)
+                this.isFluentVibrancy = enabled && type === 'fluent'
+            } catch (error) {
+                console.error('Failed to set window blur', error)
             }
         } else if (process.platform === 'linux') {
             this.window.setBackgroundColor(enabled ? '#00000000' : '#131d27')
