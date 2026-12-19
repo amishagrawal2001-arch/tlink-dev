@@ -12,9 +12,9 @@
         "resolveJsonModule": true,
         "paths": {
             "@/*": ["*"],
-            "tlink-core": ["../../tlink-core/typings"],
+            "tlink-core": ["../../tlink-core/typings/tlink-core/src", "../../tlink-core/typings"],
             "tlink-terminal": ["../../tlink-terminal/typings"],
-            "tlink-settings": ["../../tlink-settings/typings"]
+            "tlink-settings": ["../../tlink-settings/typings/tlink-settings/src", "../../tlink-settings/typings"]
         },
         "typeRoots": [
             "../types",
