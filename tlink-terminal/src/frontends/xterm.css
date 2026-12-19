@@ -1,4 +1,6 @@
-@import url("../../node_modules/@xterm/xterm/css/xterm.css");
+/* The root copy: plugin bundles take @xterm/xterm's JavaScript from the root
+   node_modules (tsconfig paths), so the stylesheet comes from the same copy. */
+@import url("../../../node_modules/@xterm/xterm/css/xterm.css");
 
 @font-face {
     font-family: "monospace-fallback";

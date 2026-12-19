@@ -201,7 +201,6 @@ export class XTermFrontend extends Frontend {
             try {
                 if (this.xterm.element && getComputedStyle(this.xterm.element).getPropertyValue('height') !== 'auto') {
                     this.fitAddon.fit()
-                    this.xtermCore.viewport?._refresh()
                 }
             } catch (e) {
                 // tends to throw when element wasn't shown yet
@@ -404,8 +403,7 @@ export class XTermFrontend extends Frontend {
 
         setImmediate(() => {
             if (this.xterm.cols && this.xterm.rows) {
-                this.xtermCore.charMeasure?.measure(this.xtermCore.options)
-                this.xtermCore.renderer?._updateDimensions()
+                // xterm re-measures the cell size itself when font options change.
                 this.resizeHandler()
             }
         })
