@@ -21,7 +21,10 @@ div(*ngIf='vault.isEnabled()')
     div(*ngIf='vaultContents')
         .text-center(*ngIf='!vaultContents.secrets.length')
             i.fas.fa-empty-set.fa-3x
-            h3.m-3(translate) Vault is empty
+            h3.m-3(*ngIf='!config.store.encrypted', translate) Vault is empty
+            //- With "Encrypt config file" on, the settings are in the vault, so it isn't empty and NexTerm asks for the passphrase at startup.
+            h3.m-3(*ngIf='config.store.encrypted', translate) No saved secrets
+            .text-muted.vault-holds-config(*ngIf='config.store.encrypted', translate) The vault still holds all of NexTerm's settings, because "Encrypt config file" is on. That's why NexTerm asks for the master passphrase when it starts.
 
         .list-group
             .list-group-item.d-flex.align-items-center.p-1.ps-3(*ngFor='let secret of vaultContents.secrets')
@@ -64,7 +67,7 @@ div(*ngIf='vault.isEnabled()')
         .form-line
             .header
                 .title(translate) Encrypt config file
-                .description(translate) Puts all of Tlink's configuration into the vault
+                .description(translate) Stores all of NexTerm's settings in the vault. NexTerm then asks for the master passphrase every time it starts.
             toggle(
                 [ngModel]='config.store.encrypted',
                 (click)='toggleConfigEncrypted()',
