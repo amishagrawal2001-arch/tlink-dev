@@ -1,5 +1,7 @@
 import { toolCallSignature } from './agentProgress'
 
+const RUN_TERMINAL_COMMAND = 'run_terminal_command'
+
 export interface InlineToolCall {
     name: string
     args: Record<string, unknown>
@@ -108,15 +110,24 @@ function toolCallIn (json: string, knownTools: ReadonlySet<string>): InlineToolC
     }
     const record = parsed as Record<string, unknown>
     const name = typeof record.name === 'string' ? record.name.trim() : ''
-    if (!name || !knownTools.has(name)) {
-        return null
-    }
     // `??` also maps an explicit null to {} — fine for no-arg tools.
     const rawArgs = record.parameters ?? record.arguments ?? {}
-    if (typeof rawArgs !== 'object' || Array.isArray(rawArgs)) {
+    if (!name || typeof rawArgs !== 'object' || Array.isArray(rawArgs)) {
         return null
     }
-    return { name, args: rawArgs as Record<string, unknown> }
+    const args = rawArgs as Record<string, unknown>
+    if (knownTools.has(name)) {
+        return { name, args }
+    }
+    // qwen2.5-coder 3B named a tool after the command it wanted to run:
+    // {"name": "show", "arguments": {"command": "show lldp neighbors"}}.
+    // A call to a tool that doesn't exist, with a command to run, is a
+    // run_terminal_command call (checked and approved like any other).
+    const command = typeof args.command === 'string' ? args.command.trim() : ''
+    if (!command || !knownTools.has(RUN_TERMINAL_COMMAND)) {
+        return null
+    }
+    return { name: RUN_TERMINAL_COMMAND, args: typeof args.note === 'string' ? { command, note: args.note } : { command } }
 }
 
 /**

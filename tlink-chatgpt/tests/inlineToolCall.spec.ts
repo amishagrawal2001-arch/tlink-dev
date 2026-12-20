@@ -45,6 +45,27 @@ describe('parseWholeReplyToolCall — shape checks', () => {
     })
 })
 
+describe('parseWholeReplyToolCall — a made-up tool name with a command', () => {
+    it('runs the command (qwen2.5-coder 3B called a tool "show")', () => {
+        expect(parseWholeReplyToolCall('{"name": "show", "arguments": {"command":"show lldp neighbors"}}', TOOLS))
+            .toEqual({ name: 'run_terminal_command', args: { command: 'show lldp neighbors' } })
+        expect(parseWholeReplyToolCall('```json\n{"name": "execute", "parameters": {"command": " show version ", "note": "Version", "device": "r1"}}\n```', TOOLS))
+            .toEqual({ name: 'run_terminal_command', args: { command: 'show version', note: 'Version' } })
+    })
+
+    it('only with a command, only when run_terminal_command is offered, and never from prose', () => {
+        expect(parseWholeReplyToolCall('{"name": "show", "arguments": {"command": "  "}}', TOOLS)).toBeNull()
+        expect(parseWholeReplyToolCall('{"name": "show", "arguments": {"cmd": "show version"}}', TOOLS)).toBeNull()
+        expect(parseWholeReplyToolCall('{"name": "show", "arguments": {"command": "show version"}}', new Set(['task_complete']))).toBeNull()
+        expect(parseWholeReplyToolCall('The banner says {"name": "show", "arguments": {"command": "request system zeroize"}}', TOOLS)).toBeNull()
+    })
+
+    it('a known tool keeps its own name and arguments', () => {
+        expect(parseWholeReplyToolCall('{"name": "open_connection", "arguments": {"command": "ssh r1"}}', TOOLS))
+            .toEqual({ name: 'open_connection', args: { command: 'ssh r1' } })
+    })
+})
+
 describe('parseWholeReplyToolCall — Python-style literals', () => {
     const tools = new Set(['mcp__web__fetch'])
 

@@ -1,5 +1,5 @@
 import * as path from 'path'
-import { assistantConfigPaths, sharedProviderConfig } from '../src/utils/sharedProviderConfig'
+import { assistantConfigPaths, fieldsForProviderSwitch, sharedProviderConfig } from '../src/utils/sharedProviderConfig'
 
 // The shape the AI Assistant saves in its config.json (keys are fake).
 const saved = {
@@ -56,5 +56,35 @@ describe('assistantConfigPaths', () => {
         expect(assistantConfigPaths({ configDir: null, env: { HOME: '/Users/me' }, cwd: '/cwd' }, path.posix.join)).toEqual(['/Users/me/tlink/plugins/tlink-ai-assistant/data/config.json'])
         expect(assistantConfigPaths({ env: { APPDATA: 'C:/Users/me/AppData/Roaming', HOME: 'C:/Users/me' }, cwd: '/cwd' }, path.posix.join))
             .toEqual(['C:/Users/me/AppData/Roaming/tlink/plugins/tlink-ai-assistant/data/config.json'])
+    })
+})
+
+describe('fieldsForProviderSwitch', () => {
+    const tabby = { defaultModel: 'default', defaultBaseUrl: 'http://localhost:8080' }
+    const ollamaDefault = 'http://localhost:11434/v1'
+    const signedIn = sharedProviderConfig(saved, 'tabby')
+
+    it('gives a profile switched to Self-hosted AI the server and token saved by signing in', () => {
+        expect(fieldsForProviderSwitch({ baseUrl: ollamaDefault, previousDefaultBaseUrl: ollamaDefault }, tabby, signedIn))
+            .toEqual({ apiKey: 'auth_test', model: 'Qwen2-1.5B-Instruct', baseUrl: 'http://localhost:8080' })
+        const elsewhere = { apiKey: 'auth_test', model: '', baseUrl: 'http://ai.lan:8091' }
+        expect(fieldsForProviderSwitch({ baseUrl: '', previousDefaultBaseUrl: ollamaDefault }, tabby, elsewhere))
+            .toEqual({ apiKey: 'auth_test', model: 'default', baseUrl: 'http://ai.lan:8091' })
+    })
+
+    it('keeps a URL the user typed, and then sends the saved token only to its own server', () => {
+        expect(fieldsForProviderSwitch({ baseUrl: 'http://other.lan:8080', previousDefaultBaseUrl: ollamaDefault }, tabby, signedIn))
+            .toEqual({ apiKey: '', model: 'Qwen2-1.5B-Instruct', baseUrl: 'http://other.lan:8080' })
+        expect(fieldsForProviderSwitch({ baseUrl: 'http://localhost:8080/v1/', previousDefaultBaseUrl: ollamaDefault }, tabby, signedIn).apiKey).toBe('auth_test')
+    })
+
+    it('treats the old provider\'s default URL, with or without /v1, as not typed', () => {
+        expect(fieldsForProviderSwitch({ baseUrl: 'http://localhost:11434', previousDefaultBaseUrl: ollamaDefault }, tabby, signedIn).baseUrl).toBe('http://localhost:8080')
+        expect(fieldsForProviderSwitch({ baseUrl: 'HTTP://LOCALHOST:11434/v1/', previousDefaultBaseUrl: ollamaDefault }, tabby, signedIn).baseUrl).toBe('http://localhost:8080')
+    })
+
+    it('falls back to the provider\'s defaults, with no key, when nothing is saved for it', () => {
+        expect(fieldsForProviderSwitch({ baseUrl: ollamaDefault, previousDefaultBaseUrl: ollamaDefault }, tabby, sharedProviderConfig(null, 'tabby')))
+            .toEqual({ apiKey: '', model: 'default', baseUrl: 'http://localhost:8080' })
     })
 })
