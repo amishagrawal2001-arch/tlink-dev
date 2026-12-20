@@ -183,6 +183,7 @@ jobs:
     - run: ln -s ../../node_modules/electron app/node_modules
 
     - name: Build and sign packages
+      id: signed
       run: scripts/build-macos.mjs
       if: github.event_name == 'push' && (github.ref_protected || startsWith(github.ref, 'refs/tags'))
       continue-on-error: true
@@ -199,7 +200,11 @@ jobs:
         USE_HARD_LINKS: false
         # DEBUG: electron-builder,electron-builder:*
 
+    # Only when the signed build didn't succeed (or didn't run): the script
+    # empties dist/ first, so running it after a successful signed build
+    # would replace the signed packages with unsigned ones.
     - name: Build packages without signing
+      if: steps.signed.outcome != 'success'
       run: scripts/build-macos.mjs
       env:
         ARCH: ${{matrix.arch}}
@@ -589,6 +594,7 @@ jobs:
       shell: bash
 
     - name: Build and sign packages
+      id: signed
       if: github.event_name == 'push' && (startsWith(github.ref, 'refs/tags')) && vars.SM_HOST != ''
       continue-on-error: true
       shell: powershell
@@ -626,7 +632,9 @@ jobs:
         SM_KEYPAIR_ALIAS: ${{ vars.SM_KEYPAIR_ALIAS }}
         # DEBUG: electron-builder,electron-builder:*
 
+    # As on macOS: not after a signed build that succeeded (dist/ is emptied first).
     - name: Build packages without signing
+      if: steps.signed.outcome != 'success'
       shell: bash
       run: node scripts/build-windows.mjs
       env:
