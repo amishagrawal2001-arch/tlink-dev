@@ -346,7 +346,20 @@
                                     <span *ngIf="model.fileState === 'partial'">(download not finished)</span>
                                     <span *ngIf="model.fileState === 'missing'">(file missing)</span>
                                     <i class="fa" [ngClass]="model.fileState === 'ready' ? 'fa-check-circle' : 'fa-exclamation-circle'"></i>
+                                    <button
+                                        type="button"
+                                        class="tabby-model-remove"
+                                        [class.tabby-model-remove-blocked]="!!tabbyModelRemovalBlocker(model)"
+                                        [attr.aria-label]="'Remove ' + tabbyInstalledModelLabel(model)"
+                                        [title]="tabbyModelRemoveTitle(model)"
+                                        [disabled]="tabbyModelRemoveDisabled"
+                                        (click)="removeTabbyModel(model, $event)">
+                                        <i class="fa" [ngClass]="isRemovingTabbyModel(model) ? 'fa-spinner fa-spin' : 'fa-times'"></i>
+                                    </button>
                                 </span>
+                            </div>
+                            <div class="tabby-installed-empty" *ngIf="tabbyInstalledModels.length > 0">
+                                Press <i class="fa fa-times"></i> on a model to remove it and free its disk space. Models in use under Active server models can't be removed until you replace them.
                             </div>
                             <div class="tabby-installed-empty" *ngIf="tabbyIncompleteModels.length > 0">
                                 Not ready: {{ tabbyIncompleteModelNames }}. A server already running keeps using {{ tabbyIncompleteModels.length === 1 ? 'it' : 'them' }} until it restarts, then downloads the file again. To download now, choose the model under <b>Active server models</b> and press <b>Install</b>.
@@ -362,7 +375,7 @@
                                     class="tabby-model-input"
                                     [(ngModel)]="tabbyActiveModels.completion">
                                     <option *ngFor="let item of getTabbySelectableModels('completion')" [value]="item">
-                                        {{ item + (isTabbyInstalledModel(item) ? ' (installed)' : '') }}
+                                        {{ tabbyModelOption(item, 'completion') }}
                                     </option>
                                 </select>
                                 <button
@@ -373,6 +386,7 @@
                                     <i class="fa" [ngClass]="isInstallingTabbyModelFrom('completion') ? 'fa-spinner fa-spin' : (isTabbyInstalledModel(tabbyActiveModels.completion) ? 'fa-check' : 'fa-download')"></i>
                                     {{ isInstallingTabbyModelFrom('completion') ? 'Installing...' : (isTabbyInstalledModel(tabbyActiveModels.completion) ? 'Installed' : 'Install') }}
                                 </button>
+                                <div class="tabby-role-note">{{ tabbyRoleNotes.completion }}</div>
 
                                 <label for="tabby-chat-source">Chat</label>
                                 <select
@@ -383,6 +397,7 @@
                                     <option value="server">Your own model server (Ollama, vLLM…)</option>
                                 </select>
                                 <span></span>
+                                <div class="tabby-role-note">{{ tabbyRoleNotes['chat-source'] }}</div>
 
                                 <ng-container *ngIf="tabbyChatSource === 'model'">
                                     <label for="tabby-chat-model">Chat model</label>
@@ -391,7 +406,7 @@
                                         class="tabby-model-input"
                                         [(ngModel)]="tabbyActiveModels.chat">
                                         <option *ngFor="let item of getTabbySelectableModels('chat')" [value]="item">
-                                            {{ item + (isTabbyInstalledModel(item) ? ' (installed)' : '') }}
+                                            {{ tabbyModelOption(item, 'chat') }}
                                         </option>
                                     </select>
                                     <button
@@ -402,6 +417,13 @@
                                         <i class="fa" [ngClass]="isInstallingTabbyModelFrom('chat') ? 'fa-spinner fa-spin' : (isTabbyInstalledModel(tabbyActiveModels.chat) ? 'fa-check' : 'fa-download')"></i>
                                         {{ isInstallingTabbyModelFrom('chat') ? 'Installing...' : (isTabbyInstalledModel(tabbyActiveModels.chat) ? 'Installed' : 'Install') }}
                                     </button>
+                                    <div class="tabby-role-note">
+                                        {{ tabbyRoleNotes.chat }}
+                                        <span class="tabby-recommended">
+                                            ★ For this computer: <b>{{ tabbyRecommendedModel('chat') }}</b> ({{ tabbyModelSize(tabbyRecommendedModel('chat')) }}).
+                                            <a href="#" *ngIf="tabbyActiveModels.chat !== tabbyRecommendedModel('chat')" (click)="useRecommendedTabbyModel('chat', $event)">Use it</a>
+                                        </span>
+                                    </div>
                                 </ng-container>
 
                                 <ng-container *ngIf="tabbyChatSource === 'server'">
@@ -430,7 +452,7 @@
                                     class="tabby-model-input"
                                     [(ngModel)]="tabbyActiveModels.embedding">
                                     <option *ngFor="let item of getTabbySelectableModels('embedding')" [value]="item">
-                                        {{ item + (isTabbyInstalledModel(item) ? ' (installed)' : '') }}
+                                        {{ tabbyModelOption(item, 'embedding') }}
                                     </option>
                                 </select>
                                 <button
@@ -441,6 +463,12 @@
                                     <i class="fa" [ngClass]="isInstallingTabbyModelFrom('embedding') ? 'fa-spinner fa-spin' : (isTabbyInstalledModel(tabbyActiveModels.embedding) ? 'fa-check' : 'fa-download')"></i>
                                     {{ isInstallingTabbyModelFrom('embedding') ? 'Installing...' : (isTabbyInstalledModel(tabbyActiveModels.embedding) ? 'Installed' : 'Install') }}
                                 </button>
+                                <div class="tabby-role-note">{{ tabbyRoleNotes.embedding }}</div>
+                            </div>
+
+                            <div class="tabby-guide-note tabby-memory-note" *ngIf="tabbyMemoryNote as memory" [class.tabby-memory-warn]="memory.warn">
+                                <i class="fa" [ngClass]="memory.warn ? 'fa-exclamation-triangle' : 'fa-microchip'"></i>
+                                {{ memory.text }}
                             </div>
 
                             <div class="tabby-model-actions">
@@ -463,7 +491,7 @@
                             </div>
 
                             <div class="tabby-guide-note">
-                                Pick a model for each role, click Install next to any that isn't installed yet, then Apply model config and Restart server.
+                                Pick a model for each role (★ marks the one recommended for this computer; sizes are downloads), click Install next to any that isn't installed yet, then Apply model config and Restart server.
                             </div>
                             <div class="tabby-guide-note" *ngIf="tabbyChatSource === 'server'">
                                 The server passes chat on to this model server, which must speak the OpenAI API (an address without a path gets <code>/v1</code>).

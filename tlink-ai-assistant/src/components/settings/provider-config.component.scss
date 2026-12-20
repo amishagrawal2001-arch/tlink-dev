@@ -971,6 +971,68 @@
             justify-content: center;
         }
 
+        // What a role is for, under its row (in line with the dropdown).
+        .tabby-role-note {
+            grid-column: 2 / -1;
+            margin: -2px 0 6px;
+            font-size: 11px;
+            line-height: 1.45;
+            color: var(--ai-text-secondary);
+
+            .tabby-recommended {
+                display: block;
+                margin-top: 2px;
+                color: var(--ai-text-primary);
+            }
+
+            a {
+                margin-left: 4px;
+                color: var(--ai-primary);
+            }
+        }
+
+        .tabby-memory-note {
+            display: flex;
+            gap: 6px;
+            align-items: baseline;
+
+            &.tabby-memory-warn {
+                color: #ff9800;
+            }
+        }
+
+        // The x on an installed model's chip.
+        .tabby-model-remove {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            width: 18px;
+            height: 18px;
+            margin: 0 -4px 0 0;
+            padding: 0;
+            border: none;
+            border-radius: 50%;
+            background: transparent;
+            color: var(--ai-text-secondary);
+            cursor: pointer;
+
+            &:hover:not(:disabled) {
+                background: rgba(244, 67, 54, 0.15);
+                color: #f44336;
+            }
+
+            &.tabby-model-remove-blocked,
+            &:disabled {
+                opacity: 0.4;
+                cursor: not-allowed;
+            }
+
+            &.tabby-model-remove-blocked:hover:not(:disabled) {
+                background: transparent;
+                color: var(--ai-text-secondary);
+            }
+        }
+
         .tabby-model-input {
             width: 100%;
             min-width: 0;
@@ -1177,6 +1239,10 @@
         @container (max-width: 520px) {
             .tabby-model-control-grid {
                 grid-template-columns: 1fr;
+            }
+
+            .tabby-role-note {
+                grid-column: 1 / -1;
             }
         }
     }
