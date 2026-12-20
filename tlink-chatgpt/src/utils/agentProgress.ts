@@ -231,6 +231,30 @@ export function toolArgumentsSignature (args: unknown): string {
     return JSON.stringify(sortedKeys(value ?? ''))
 }
 
+// Arguments that only label a step: run_terminal_command's `note`.
+const LABEL_ARGUMENTS = new Map([['run_terminal_command', ['note']]])
+
+/**
+ * One tool call as a comparable string. The same command with another
+ * note is the same call: qwen2.5-coder 3B wrote one command twice in a
+ * reply, with two notes, and ran it again with a third.
+ */
+export function toolCallSignature (name: string, args: unknown): string {
+    let value = args
+    if (typeof value === 'string') {
+        try {
+            value = JSON.parse(value)
+        } catch {
+            return `${name}:${value}`
+        }
+    }
+    const labels = LABEL_ARGUMENTS.get(name)
+    if (labels && isRecord(value)) {
+        value = Object.fromEntries(Object.entries(value).filter(([key]) => !labels.includes(key)))
+    }
+    return `${name}:${toolArgumentsSignature(value)}`
+}
+
 // "I will check …", "Let me run …", "Next, I'll look at …", but not "Let me know …".
 const NEXT_STEP = /\b(?:I(?:'ll|’ll| will| am going to|'m going to)|let me(?! know)|next,? I)\b[^.!?]*\b(?:check|run|call|look|try|get|query|execute|issue|verify|pull)\b/i
 

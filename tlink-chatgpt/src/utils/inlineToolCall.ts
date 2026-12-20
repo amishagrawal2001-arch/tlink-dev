@@ -1,3 +1,5 @@
+import { toolCallSignature } from './agentProgress'
+
 export interface InlineToolCall {
     name: string
     args: Record<string, unknown>
@@ -92,28 +94,15 @@ function onceIfRepeated (body: string): string | null {
     return copies > 1 && (!rest || first.startsWith(rest)) ? first : null
 }
 
-/**
- * Small local models sometimes print a tool call as plain text
- * (`{"name": "<tool>", "parameters": {...}}`) instead of emitting
- * `tool_calls`. Accept that only when the JSON is the entire reply,
- * optionally inside one ```json fence (or the same call repeated, see
- * onceIfRepeated). JSON found inside prose — e.g. the
- * model quoting a log line, interface description, or banner that contains
- * an injected tool call — is never executed.
- */
-export function parseWholeReplyToolCall (text: string, knownTools: ReadonlySet<string>): InlineToolCall | null {
-    let body = text.trim()
-    const fenced = /^```(?:json)?\s*([\s\S]*?)\s*```$/i.exec(body)
-    if (fenced) {
-        body = fenced[1].trim()
-    }
-    if (body.startsWith('{')) {
-        body = onceIfRepeated(body) ?? body
-    }
-    if (!body.startsWith('{') || !body.endsWith('}')) {
-        return null
-    }
-    const parsed = parseJsonOrNull(body) ?? parseJsonOrNull(pythonLiteralsToJson(body))
+/** The text inside one ```json fence around the whole of it, or the text. */
+function withoutFence (text: string): string {
+    const fenced = /^```(?:json)?\s*([\s\S]*?)\s*```$/i.exec(text)
+    return fenced ? fenced[1].trim() : text
+}
+
+/** The call one JSON object (`{"name": …, "parameters"|"arguments": {…}}`) makes, with a known tool name and object args. */
+function toolCallIn (json: string, knownTools: ReadonlySet<string>): InlineToolCall | null {
+    const parsed = parseJsonOrNull(json) ?? parseJsonOrNull(pythonLiteralsToJson(json))
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
         return null
     }
@@ -128,6 +117,57 @@ export function parseWholeReplyToolCall (text: string, knownTools: ReadonlySet<s
         return null
     }
     return { name, args: rawArgs as Record<string, unknown> }
+}
+
+/**
+ * Small local models sometimes print a tool call as plain text
+ * (`{"name": "<tool>", "parameters": {...}}`) instead of emitting
+ * `tool_calls`. Accept that only when the JSON is the entire reply,
+ * optionally inside one ```json fence (or the same call repeated, see
+ * onceIfRepeated). JSON found inside prose — e.g. the
+ * model quoting a log line, interface description, or banner that contains
+ * an injected tool call — is never executed.
+ */
+export function parseWholeReplyToolCall (text: string, knownTools: ReadonlySet<string>): InlineToolCall | null {
+    let body = withoutFence(text.trim())
+    if (body.startsWith('{')) {
+        body = onceIfRepeated(body) ?? body
+    }
+    if (!body.startsWith('{') || !body.endsWith('}')) {
+        return null
+    }
+    return toolCallIn(body, knownTools)
+}
+
+/**
+ * Tool calls written as text that make up the entire reply: one (see
+ * parseWholeReplyToolCall) or several, one after another. qwen2.5-coder 3B
+ * wrote update_plan and then run_terminal_command, and one command twice
+ * with two notes (that is one call, see toolCallSignature). Anything else
+ * in the reply, or one object that isn't a known tool's call: null.
+ */
+export function parseWholeReplyToolCalls (text: string, knownTools: ReadonlySet<string>): InlineToolCall[] | null {
+    const one = parseWholeReplyToolCall(text, knownTools)
+    if (one) {
+        return [one]
+    }
+    let rest = withoutFence(text.trim())
+    const calls: InlineToolCall[] = []
+    const seen = new Set<string>()
+    while (rest.startsWith('{')) {
+        const object = objectAt(rest, 0)
+        const call = object ? toolCallIn(object, knownTools) : null
+        if (!object || !call) {
+            return null
+        }
+        const signature = toolCallSignature(call.name, call.args)
+        if (!seen.has(signature)) {
+            seen.add(signature)
+            calls.push(call)
+        }
+        rest = rest.slice(object.length).trimStart()
+    }
+    return !rest && calls.length ? calls : null
 }
 
 // How far back from the end a written tool call may start.
@@ -157,6 +197,17 @@ export function trailingTextToolCall (text: string, knownTools: ReadonlySet<stri
         }
     }
     return null
+}
+
+/**
+ * A reply that starts with a tool call written as text (inside a ```json
+ * fence or not), whatever follows: qwen2.5-coder 3B wrote calls, each
+ * command longer than the last, until the token limit cut it off.
+ */
+export function startsWithToolCall (text: string, knownTools: ReadonlySet<string>): boolean {
+    const body = text.trim().replace(/^```(?:json)?\s*/i, '')
+    const object = body.startsWith('{') ? objectAt(body, 0) : null
+    return !!object && !!toolCallIn(object, knownTools)
 }
 
 // How much of a reply to search for tool calls written as text.
