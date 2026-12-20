@@ -161,6 +161,8 @@ import {
     configLines,
     withoutEchoedAppNote,
 } from '../utils/agentProgress'
+import { analyzeHealth, followUpCommands, formatFindings, HEALTH_CHECKS, HealthCheck, HealthCommand, healthCommands } from '../utils/networkHealth'
+import { buildTopology, DEFAULT_PLAN_OPTIONS, formatPlan, formatTopology, hostnameFromPrompt, parseJunosDeviceConfig, parseLldpLocal, parseLldpNeighbors, planUnderlay, PlanOptions, TopologyDevice, TopologyLink } from '../utils/topology'
 import { createGeminiProvider } from '../providers/gemini'
 import { cachedTabbyHealth, createTabbyProvider, DEFAULT_TABBY_BASE_URL, resolveTabbyModel, TABBY_EMPTY_REPLY_MESSAGE, tabbyAgentUnavailableMessage, tabbyAuthMessage, tabbyRootUrl, tabbyUnreachableMessage } from '../providers/tabby'
 import { buildNetworkSystemPrompt } from '../prompts/networkSystemPrompt'
@@ -510,6 +512,17 @@ interface TerminalTarget {
     id: string
     title: string
     tab: BaseTerminalTabComponent<any>
+}
+
+/** One terminal's part of a check_network_health / discover_topology run. */
+interface CommandSetRun {
+    target: TerminalTarget
+    variant: DeviceVariant
+    platform?: ConfigPlatform
+    /** Output by command key; a command not run has no entry. */
+    outputs: Record<string, string>
+    /** Why some or all of it didn't run. */
+    notes: string[]
 }
 
 interface DirectConnectionRequest {
@@ -1592,6 +1605,8 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
     private lastConnectCancelled = false
     /** Bumped on every Stop; lets a local intent detect Stop during its extractor call. */
     private stopRequestCount = 0
+    /** discover_topology's last underlay plan: config lines by terminal title, for propose_config_change from_plan. */
+    private topologyPlan = new Map<string, string[]>()
     private tabClosed = false
     /** The configuration change panel shows only its bar; it opens again when a change needs the user. */
     configPanelFolded = false
@@ -4799,6 +4814,64 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
             {
                 type: 'function',
                 'function': {
+                    name: 'check_network_health',
+                    description: 'Troubleshoot devices: runs read-only checks on each and returns the problems found, worked out from the output by the app. links: ports down but configured, flapping, error counters, and optics of down ports; bgp: peers not established or flapping, with the link they use and the last error; alarms: chassis and system alarms; routes: route churn over 10 s, hidden and holddown routes, kernel queue; forwarding: routing table vs forwarding table vs PFE. Junos and Junos EVO get all checks; EOS, IOS, NX-OS and IOS XR get links, bgp and routes.',
+                    parameters: {
+                        type: 'object',
+                        properties: {
+                            targets: {
+                                type: 'array',
+                                description: 'Terminal ids, titles, or hosts; ["all"] for every open terminal. Default: the selected terminal.',
+                                items: { type: 'string' },
+                                maxItems: AGENT_MULTI_RUN_MAX_TERMINALS,
+                            },
+                            checks: {
+                                type: 'array',
+                                description: 'Default: all of them.',
+                                items: { type: 'string', 'enum': [...HEALTH_CHECKS] },
+                            },
+                        },
+                        additionalProperties: false,
+                    },
+                },
+            },
+            {
+                type: 'function',
+                'function': {
+                    name: 'discover_topology',
+                    description: 'Map the cabling between the open terminals from their LLDP neighbors: the links between them, and neighbors with no open terminal. With plan: true (Junos), also plan an eBGP underlay over those links: /31 addresses, loopbacks and AS numbers, keeping what the devices already have and leaving out ports that are in use; apply it with propose_config_change and from_plan: true. Pass links instead of using LLDP when the user gives the cabling.',
+                    parameters: {
+                        type: 'object',
+                        properties: {
+                            targets: {
+                                type: 'array',
+                                description: 'Terminal ids, titles, or hosts. Default: ["all"].',
+                                items: { type: 'string' },
+                                maxItems: AGENT_MULTI_RUN_MAX_TERMINALS,
+                            },
+                            plan: { type: 'boolean', description: 'Also plan the underlay configuration.' },
+                            links: {
+                                type: 'array',
+                                description: 'Cabling given by the user, instead of LLDP: device names as the terminals are titled.',
+                                items: {
+                                    type: 'object',
+                                    properties: { a: { type: 'string' }, a_port: { type: 'string' }, b: { type: 'string' }, b_port: { type: 'string' } },
+                                    required: ['a', 'a_port', 'b', 'b_port'],
+                                    additionalProperties: false,
+                                },
+                            },
+                            p2p_pool: { type: 'string', description: `Prefix for the link /31s. Default ${DEFAULT_PLAN_OPTIONS.p2pPool}.` },
+                            loopback_pool: { type: 'string', description: `Prefix for loopbacks. Default ${DEFAULT_PLAN_OPTIONS.loopbackPool}.` },
+                            asn_start: { type: 'integer', description: `First AS number for devices without one. Default ${DEFAULT_PLAN_OPTIONS.asnStart}.` },
+                            bgp_group: { type: 'string', description: `BGP group name. Default ${DEFAULT_PLAN_OPTIONS.group}.` },
+                        },
+                        additionalProperties: false,
+                    },
+                },
+            },
+            {
+                type: 'function',
+                'function': {
                     name: 'update_plan',
                     description: 'Show the user your plan for a task with several steps, and update it as steps finish. Call it first (in the same turn as your first action) when the task needs 3 or more steps, e.g. a problem to check across devices; skip it for a single question.',
                     parameters: {
@@ -5403,6 +5476,8 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
         'get_terminal_output',
         'run_terminal_command',
         'run_on_terminals',
+        'check_network_health',
+        'discover_topology',
         'open_connection',
         'disconnect_connection',
         'update_plan',
@@ -5449,12 +5524,18 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
                     return await this.agentToolRunTerminalCommand(args)
                 case 'run_on_terminals':
                     return await this.agentToolRunOnTerminals(args)
+                case 'check_network_health':
+                    return await this.agentToolCheckNetworkHealth(args)
+                case 'discover_topology':
+                    return await this.agentToolDiscoverTopology(args)
                 case 'open_connection':
                     return await this.agentToolOpenConnection(args)
                 case 'disconnect_connection':
                     return await this.agentToolDisconnectConnection(args)
-                case 'propose_config_change':
-                    return await this.agentToolProposeConfig(args)
+                case 'propose_config_change': {
+                    const planned = this.withPlannedLines(args)
+                    return 'error' in planned ? { ok: false, message: planned.error } : await this.agentToolProposeConfig(planned.args)
+                }
                 case 'confirm_config_change':
                     return await this.agentToolConfirmConfig(args)
                 case 'rollback_config_change':
@@ -6360,15 +6441,16 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
                         properties: {
                             lines: {
                                 type: 'array',
-                                description: 'The lines in order. Junos: "delete interfaces et-0/0/1 unit 0 family ethernet-switching", "set interfaces et-0/0/1 unit 0 family inet address 192.0.2.1/31". EOS / IOS: "interface Ethernet1", "no switchport", "ip address 192.0.2.1/31", "exit".',
+                                description: 'The lines in order (required unless from_plan is true). Junos: "delete interfaces et-0/0/1 unit 0 family ethernet-switching", "set interfaces et-0/0/1 unit 0 family inet address 192.0.2.1/31". EOS / IOS: "interface Ethernet1", "no switchport", "ip address 192.0.2.1/31", "exit".',
                                 items: { type: 'string' },
                                 minItems: 1,
                                 maxItems: CONFIG_MAX_LINES,
                             },
+                            from_plan: { type: 'boolean', description: 'true to apply the lines discover_topology planned for this target, instead of lines.' },
                             summary: { type: 'string', description: 'One line for the user (and the Junos commit comment), e.g. "IPv4 on et-0/0/1, drop VLAN v100".' },
                             target,
                         },
-                        required: ['lines', 'summary'],
+                        required: ['summary'],
                         additionalProperties: false,
                     },
                 },
@@ -6407,6 +6489,28 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
             return { error: 'No terminal selected. Pass target, or ask the user to pick the device\'s terminal in the header.' }
         }
         return { target: this.terminalTargets.find(candidate => candidate.tab === terminal) ?? { id: '', title: terminal.title || 'Terminal', tab: terminal } }
+    }
+
+    /**
+     * propose_config_change's arguments with from_plan resolved: the lines
+     * discover_topology planned for the target, exactly as planned (lines the
+     * model also sent are ignored, so a small model can't garble them).
+     */
+    private withPlannedLines (args: Record<string, any>): { args: Record<string, any> } | { error: string } {
+        if (args.from_plan !== true) {
+            return { args }
+        }
+        const { target, error } = this.configTarget(args)
+        if (!target) {
+            return { error: error ?? 'No terminal.' }
+        }
+        const lines = this.topologyPlan.get(target.title)
+        if (!lines) {
+            const planned = [...this.topologyPlan.keys()]
+            return { error: `No planned lines for ${target.title}. ${planned.length ? `The plan covers ${planned.join(', ')}: pass one of them as target.` : 'Run discover_topology with plan: true first.'}` }
+        }
+        const summary = typeof args.summary === 'string' && args.summary.trim() ? args.summary : 'Underlay links and BGP (discover_topology plan)'
+        return { args: { ...args, lines, summary } }
     }
 
     /** The change on `tab` that is still being made or waits for confirmation. */
@@ -7873,6 +7977,282 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
                 ...rejected ? { hint: DEVICE_REJECTED_HINT } : {},
                 ...answered > 1 ? { answerHint: multiDeviceAnswerHint(answered) } : {},
                 ...cut.length ? { cut, cutHint: OUTPUT_CUT_HINT } : {},
+            },
+        }
+    }
+
+    /** Terminals named in a tool's `targets`, or `fallback` when none are. */
+    private agentToolTargets (args: Record<string, any>, fallback: 'selected' | 'all'): { targets: TerminalTarget[], error?: string } {
+        const lookups = targetList(args.targets)
+        if (!lookups.length && fallback === 'selected') {
+            const terminal = this.getTerminalForRun()
+            if (!terminal) {
+                return { targets: [], error: 'No terminal selected. Pass targets (terminal titles, or ["all"]).' }
+            }
+            return { targets: [this.terminalTargets.find(candidate => candidate.tab === terminal) ?? { id: '', title: terminal.title || 'Terminal', tab: terminal }] }
+        }
+        const resolved = this.resolveAgentTargets(lookups.length ? lookups : ['all'])
+        if (resolved.errors.length) {
+            return { targets: [], error: `${resolved.errors.join(' ')} ${this.openTerminalsHint('run')}` }
+        }
+        if (resolved.targets.length > AGENT_MULTI_RUN_MAX_TERMINALS) {
+            return { targets: [], error: `Too many terminals (${resolved.targets.length}); use at most ${AGENT_MULTI_RUN_MAX_TERMINALS}.` }
+        }
+        return { targets: resolved.targets }
+    }
+
+    /**
+     * Runs a set of read-only commands on each terminal (its own set for its
+     * device type), one after another per terminal and the terminals in
+     * parallel, for tools that read the output in code. Same gates as
+     * run_on_terminals: "Allow command run", dry run, the allowlist, and one
+     * approval for everything (`also` lists commands a second round may add).
+     * A later round of the same run passes `approved` and isn't asked again.
+     */
+    private async agentRunCommandSet (
+        targets: TerminalTarget[],
+        commandsFor: (platform: ConfigPlatform, run: CommandSetRun) => HealthCommand[],
+        options: { also?: string[], approved?: boolean, runs?: CommandSetRun[] } = {},
+    ): Promise<{ runs: CommandSetRun[] } | { error: string }> {
+        if (!this.networkForm.allowCommandRun) {
+            return { error: 'Not run: "Allow command run" is off in settings. Tell the user.' }
+        }
+        if (this.networkForm.dryRunCommandMode) {
+            return { error: 'Dry-run mode is on, so nothing was run and there is no output to check. Tell the user.' }
+        }
+        for (const target of targets) {
+            await this.ensureTerminalOutput(target.tab)
+        }
+        const runs = options.runs ?? targets.map(target => {
+            const variant = this.variantForTerminal(target.tab)
+            return { target, variant, platform: configPlatformFor(variant), outputs: {}, notes: [] } as CommandSetRun
+        })
+        const plans: { run: CommandSetRun, commands: HealthCommand[] }[] = []
+        let worstSafety: CommandSafetyVerdict | undefined
+        for (const run of runs) {
+            if (!run.platform) {
+                if (!options.runs) {
+                    run.notes.push(`${run.target.title} runs ${this.getVariantLabel(run.variant)}; these checks support Junos, Junos EVO, EOS, IOS / IOS XE, NX-OS and IOS XR.`)
+                }
+                continue
+            }
+            if (!run.target.tab.session?.open) {
+                if (!options.runs) {
+                    run.notes.push(`${run.target.title} is disconnected.`)
+                }
+                continue
+            }
+            if (terminalOutputHeld(run.target.tab)) {
+                run.notes.push(heldOutputMessage(run.target.title))
+                continue
+            }
+            const deviceCli = isDeviceCliPrompt(this.terminalPromptLine(run.target.tab))
+            const allowed: HealthCommand[] = []
+            for (const item of commandsFor(run.platform, run)) {
+                const safety = checkCommandSafetyForPrefixes(item.command, this.allowlistForTerminal(run.variant), { deviceCli })
+                if (!safety.safe) {
+                    run.notes.push(`Not run on ${run.target.title} (${safety.reason || 'not allowed'}): ${item.command}`)
+                    continue
+                }
+                if (!worstSafety || RISK_ORDER[safety.risk] > RISK_ORDER[worstSafety.risk]) {
+                    worstSafety = safety
+                }
+                allowed.push(item)
+            }
+            if (allowed.length) {
+                plans.push({ run, commands: allowed })
+            }
+        }
+        if (!plans.length || !worstSafety) {
+            return { runs }
+        }
+        const autoRun = canAutoRunCommand({
+            autoRunSafeCommands: this.agentForm.autoRunSafeCommands,
+            allowCommandRun: this.networkForm.allowCommandRun,
+            dryRunCommandMode: this.networkForm.dryRunCommandMode,
+            risk: worstSafety.risk,
+        })
+        if (!options.approved && !autoRun) {
+            const commands = [...plans.flatMap(plan => plan.commands.map(item => item.command)), ...options.also ?? []]
+            if (!await this.confirmAgentRun(commands, plans.map(plan => plan.run.target), worstSafety)) {
+                return { error: 'The user declined to run the checks.' }
+            }
+        }
+        const stopsAtStart = this.stopRequestCount
+        const cancelled = () => this.tabClosed || this.stopRequestCount !== stopsAtStart
+        await Promise.all(plans.map(async ({ run, commands }) => {
+            for (const item of commands) {
+                if (cancelled()) {
+                    run.notes.push('Stopped by the user.')
+                    return
+                }
+                if (item.delayMs) {
+                    const until = Date.now() + item.delayMs
+                    while (Date.now() < until && !cancelled()) {
+                        await new Promise(resolve => setTimeout(resolve, Math.min(250, until - Date.now())))
+                    }
+                    if (cancelled()) {
+                        continue
+                    }
+                }
+                const sent = this.prepareCommandFor(run.target.tab, item.command, run.variant)
+                this.addActivity('command', `Agent run: ${sent}`, `Terminal: ${run.target.title}`)
+                const captured = await this.captureCommandOutput(run.target.tab, sent, { maxChars: AGENT_RUN_CAPTURE_MAX_CHARS, cancelled })
+                if (captured.status === 'busy' || captured.status === 'not-shown') {
+                    run.notes.push(`${run.target.title} was busy, so the rest wasn't run.`)
+                    return
+                }
+                run.outputs[item.key] = captured.output
+            }
+        }))
+        return { runs }
+    }
+
+    private async agentToolCheckNetworkHealth (args: Record<string, any>): Promise<AgentToolExecutionResult> {
+        const { targets, error } = this.agentToolTargets(args, 'selected')
+        if (error) {
+            return { ok: false, message: error }
+        }
+        const asked = Array.isArray(args.checks) ? args.checks.filter((item: unknown): item is HealthCheck => HEALTH_CHECKS.includes(item as HealthCheck)) : []
+        const checks = asked.length ? asked : HEALTH_CHECKS
+        const also = [
+            ...checks.includes('bgp') ? ['show bgp neighbor <peer> (for each BGP peer found down, Junos)'] : [],
+            ...checks.includes('links') ? ['show interfaces diagnostics optics <port> (for each configured port found down, Junos)'] : [],
+        ]
+        const first = await this.agentRunCommandSet(targets, platform => healthCommands(platform, checks), { also })
+        if ('error' in first) {
+            return { ok: false, message: first.error }
+        }
+        const second = await this.agentRunCommandSet(targets, (platform, run) => followUpCommands(platform, checks, run.outputs), { approved: true, runs: first.runs })
+        const runs = 'error' in second ? first.runs : second.runs
+        const reports: string[] = []
+        const summary: { terminal: string, problems: number, warnings: number }[] = []
+        for (const run of runs) {
+            if (!run.platform || !Object.keys(run.outputs).length) {
+                reports.push(`${run.target.title}: not checked. ${run.notes.join(' ')}`.trim())
+                continue
+            }
+            const findings = analyzeHealth(run.platform, checks, run.outputs)
+            reports.push([formatFindings(run.target.title, this.getVariantLabel(run.variant), findings), ...run.notes.map(note => `- NOTE ${note}`)].join('\n'))
+            summary.push({
+                terminal: run.target.title,
+                problems: findings.filter(item => item.severity === 'problem').length,
+                warnings: findings.filter(item => item.severity === 'warning').length,
+            })
+        }
+        const checked = summary.length
+        return {
+            ok: checked > 0,
+            message: checked
+                ? summary.map(item => `${item.terminal}: ${item.problems} problem${item.problems === 1 ? '' : 's'}, ${item.warnings} warning${item.warnings === 1 ? '' : 's'}`).join('; ')
+                : 'Nothing was checked.',
+            data: {
+                checks,
+                output: reports.join('\n\n'),
+                hint: 'Report the PROBLEM lines first, naming the device and the port or peer, then the WARNING lines; say what was fine in one line. These findings come from the devices\' output. Use run_terminal_command to look closer at a problem.',
+            },
+        }
+    }
+
+    private async agentToolDiscoverTopology (args: Record<string, any>): Promise<AgentToolExecutionResult> {
+        const given: { a: string, a_port: string, b: string, b_port: string }[] = Array.isArray(args.links)
+            ? args.links.filter((item: any) => item && ['a', 'a_port', 'b', 'b_port'].every(key => typeof item[key] === 'string' && item[key].trim()))
+            : []
+        const plan = args.plan === true
+        let { targets, error } = this.agentToolTargets(args, 'all')
+        let links: TopologyLink[] = []
+        if (given.length) {
+            // The devices named in the links, as terminals.
+            const named = this.resolveAgentTargets([...new Set(given.flatMap(link => [link.a.trim(), link.b.trim()]))])
+            if (named.errors.length) {
+                return { ok: false, message: `${named.errors.join(' ')} Links must name open terminals. ${this.openTerminalsHint('run')}` }
+            }
+            targets = named.targets
+            error = undefined
+            const titleOf = (name: string) => this.resolveAgentTargets([name.trim()]).targets[0].title
+            links = given.map(link => ({ a: titleOf(link.a), aPort: link.a_port.trim(), b: titleOf(link.b), bPort: link.b_port.trim(), bothEnds: false }))
+        }
+        if (error) {
+            return { ok: false, message: error }
+        }
+        if (!given.length && targets.length < 2) {
+            return { ok: false, message: 'A topology needs at least two open terminals. Open the other devices\' sessions (or open_connection), or pass links.' }
+        }
+        const options: PlanOptions = {
+            p2pPool: typeof args.p2p_pool === 'string' && args.p2p_pool.trim() ? args.p2p_pool.trim() : DEFAULT_PLAN_OPTIONS.p2pPool,
+            loopbackPool: typeof args.loopback_pool === 'string' && args.loopback_pool.trim() ? args.loopback_pool.trim() : DEFAULT_PLAN_OPTIONS.loopbackPool,
+            asnStart: Number.isInteger(args.asn_start) && args.asn_start > 0 ? args.asn_start : DEFAULT_PLAN_OPTIONS.asnStart,
+            group: typeof args.bgp_group === 'string' && args.bgp_group.trim() ? args.bgp_group.trim() : DEFAULT_PLAN_OPTIONS.group,
+        }
+        const result = await this.agentRunCommandSet(targets, platform => [
+            ...given.length ? [] : platform === 'junos'
+                ? [{ key: 'lldpLocal', command: 'show lldp local-information' }, { key: 'lldp', command: 'show lldp neighbors' }]
+                : [{ key: 'lldp', command: 'show lldp neighbors' }],
+            ...plan && platform === 'junos'
+                ? [
+                    { key: 'cfgInterfaces', command: 'show configuration interfaces | display set' },
+                    { key: 'cfgRouting', command: 'show configuration routing-options | display set' },
+                    { key: 'cfgBgp', command: 'show configuration protocols bgp | display set' },
+                    { key: 'cfgPolicies', command: 'show configuration policy-options | display set' },
+                ]
+                : [],
+        ])
+        if ('error' in result) {
+            return { ok: false, message: result.error }
+        }
+        const notes = result.runs.flatMap(run => run.notes)
+        let text: string
+        if (!given.length) {
+            const devices: TopologyDevice[] = result.runs.filter(run => run.outputs.lldp !== undefined).map(run => {
+                const local = parseLldpLocal(run.outputs.lldpLocal)
+                const prompt = hostnameFromPrompt(this.terminalPromptLine(run.target.tab))
+                const profile = run.target.tab.profile as PartialProfile<Profile> | undefined
+                return {
+                    terminal: run.target.title,
+                    platform: run.platform,
+                    names: [run.target.title, profile?.name, profile?.options?.host, prompt, local.systemName].filter((item): item is string => typeof item === 'string' && !!item.trim()),
+                    chassisId: local.chassisId,
+                    neighbors: parseLldpNeighbors(run.outputs.lldp),
+                }
+            })
+            const noLldp = devices.filter(device => !device.neighbors.length).map(device => device.terminal)
+            if (noLldp.length) {
+                notes.push(`No LLDP neighbors read on ${noLldp.join(', ')} (LLDP off, or output not recognized).`)
+            }
+            const topology = buildTopology(devices)
+            links = topology.links
+            text = formatTopology(topology, devices.map(device => device.terminal))
+        } else {
+            text = [`Topology from the links given (${links.length}):`, ...links.map(link => `- ${link.a} ${link.aPort} ↔ ${link.b} ${link.bPort}`)].join('\n')
+        }
+        let planned = false
+        if (plan) {
+            const configs = new Map(result.runs.filter(run => run.platform === 'junos' && run.outputs.cfgInterfaces !== undefined).map(run => [run.target.title, parseJunosDeviceConfig({
+                interfaces: run.outputs.cfgInterfaces,
+                routingOptions: run.outputs.cfgRouting,
+                bgp: run.outputs.cfgBgp,
+                policies: run.outputs.cfgPolicies,
+            })]))
+            const underlay = planUnderlay(links, configs, options)
+            if ('error' in underlay) {
+                text += `\n\nNo plan: ${underlay.error}`
+            } else {
+                this.topologyPlan = new Map(underlay.devices.filter(device => device.lines.length).map(device => [device.terminal, device.lines]))
+                planned = this.topologyPlan.size > 0
+                text += `\n\n${formatPlan(underlay, options)}`
+                if (result.runs.some(run => run.platform && run.platform !== 'junos')) {
+                    text += '\nThe plan covers Junos devices only; links to other devices are left out.'
+                }
+            }
+        }
+        return {
+            ok: true,
+            message: `${links.length} link${links.length === 1 ? '' : 's'} between the open devices${plan ? planned ? '; underlay plan ready' : '; nothing to plan' : ''}.`,
+            data: {
+                output: [text, ...notes.map(note => `Note: ${note}`)].join('\n'),
+                ...planned
+                    ? { apply: `Show the user the plan. To apply it, call propose_config_change with from_plan: true and target set to each device in turn (${[...this.topologyPlan.keys()].join(', ')}), confirming each one after it works. Then check_network_health with checks ["bgp", "links"] on all of them.` }
+                    : {},
             },
         }
     }

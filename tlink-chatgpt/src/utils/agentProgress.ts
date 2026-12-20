@@ -284,7 +284,7 @@ export function asksToRunCommands (text: string): boolean {
 }
 
 // Agent tools that run a command on a device.
-const DEVICE_COMMAND_TOOLS = new Set(['run_terminal_command', 'run_on_terminals'])
+const DEVICE_COMMAND_TOOLS = new Set(['run_terminal_command', 'run_on_terminals', 'check_network_health', 'discover_topology'])
 
 // Not "made up": a model can also quote a terminal's earlier screen, sent along as context.
 export const NOTHING_READ_NOTE = 'No command succeeded on a device in this run, so any device output shown above isn\'t from this run.'
@@ -377,6 +377,17 @@ export function describeAgentToolCall (name: string, args: Record<string, unknow
             const all = targets.length === 1 && /^(all|\*)$/i.test(targets[0].trim())
             const where = all ? 'all terminals' : `${targets.length} terminal${targets.length === 1 ? '' : 's'}`
             return { text: `Run on ${where}:`, code: command }
+        }
+        case 'check_network_health':
+        case 'discover_topology': {
+            const targets = targetList(args.targets)
+            const all = !targets.length || (targets.length === 1 && /^(all|\*)$/i.test(targets[0].trim()))
+            const where = all ? 'all terminals' : targets.join(', ')
+            if (name === 'discover_topology') {
+                return { text: `${args.plan === true ? 'Map links and plan the underlay' : 'Map links (LLDP)'} on ${where}` }
+            }
+            const checks = Array.isArray(args.checks) && args.checks.length ? ` (${args.checks.filter(item => typeof item === 'string').join(', ')})` : ''
+            return { text: `Health check on ${where}${checks}` }
         }
         case 'open_connection':
             // Never show the password argument.
