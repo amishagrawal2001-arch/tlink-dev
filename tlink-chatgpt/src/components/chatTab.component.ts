@@ -58,7 +58,7 @@ import { claimConfigChanges, ConfigChangeOwner, ConfigChangeSettledBy, ConfigCha
 import { BatchCommandResult, BatchCommandStatus, batchHasOutput, batchRejectedByShell, buildBatchAnalysisPrompt, cleanCapturedOutput, commandFinished, CommandWaitOptions, describeRunTarget, noResponse, shellRejectedCommand } from '../utils/runAll'
 import { stripTerminalControls, TerminalTextCleaner } from '../utils/terminalText'
 import { RemovedItem, removeItems, restoreItems } from '../utils/removeUndo'
-import { assistantConfigPaths, SharedProviderConfig, sharedProviderConfig } from '../utils/sharedProviderConfig'
+import { assistantConfigPaths, fieldsForProviderSwitch, SharedProviderConfig, sharedProviderConfig } from '../utils/sharedProviderConfig'
 import { applyReasoningEffort, normalizeReasoningEffort, REASONING_EFFORT_LEVELS, supportsReasoningEffort } from '../providers/reasoning'
 import { addUsage, describeStreamEnd, readEventStream as readChatEventStream, StreamUsage, usageFromPayload } from '../providers/eventStream'
 import { createRequestTimers, describeTimeout } from '../providers/requestTimers'
@@ -2670,21 +2670,20 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
         // Switching provider nearly always means the old model id is
         // meaningless on the new one (Ollama tag names, OpenAI gpt-*,
         // Anthropic claude-*, Groq llama-* all have their own
-        // namespaces). Always snap to the new provider's default; the
-        // user picks a different one from the live chip list if needed.
-        this.profileForm.model = nextDefinition.defaultModel
-
-        const baseValue = this.profileForm.baseUrl.trim()
-        const normalizedBase = normalizeBaseUrl(baseValue, previousDefinition.defaultBaseUrl)
-        if (!baseValue || normalizedBase === previousDefinition.defaultBaseUrl) {
-            this.profileForm.baseUrl = nextDefinition.defaultBaseUrl
-        }
-
-        // API keys are per-provider — a Groq key sent to OpenAI 401s with
-        // no hint that the key is for the wrong provider. Clear on any
-        // real change-of-provider; leaves blank fields alone.
-        if (provider !== this.lastProvider && this.profileForm.apiKey) {
-            this.profileForm.apiKey = ''
+        // namespaces). Snap to what the AI settings tab saved for the new
+        // provider, as a new profile does, else its default; the API key
+        // too, so a profile switched to Self-hosted AI gets the token from
+        // signing in there. A key typed for the old provider never stays.
+        const switched = provider !== this.lastProvider
+        const fields = fieldsForProviderSwitch(
+            { baseUrl: this.profileForm.baseUrl, previousDefaultBaseUrl: previousDefinition.defaultBaseUrl },
+            nextDefinition,
+            switched ? this.getSharedProviderConfig(provider) : sharedProviderConfig(null, provider),
+        )
+        this.profileForm.model = fields.model
+        this.profileForm.baseUrl = fields.baseUrl
+        if (switched) {
+            this.profileForm.apiKey = fields.apiKey
         }
 
         this.profileForm.provider = provider
@@ -4042,7 +4041,8 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
         const remote = this.remoteModelsByProvider[this.profileForm.provider] ?? []
         if (!remote.length) { return false }
         const model = this.profileForm.model.trim()
-        if (!model) { return false }
+        // Self-hosted AI's "default" is the chat model the server runs.
+        if (!model || this.profileForm.provider === 'tabby' && model.toLowerCase() === 'default') { return false }
         return !remote.includes(model)
     }
 

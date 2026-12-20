@@ -70,3 +70,33 @@ export function sharedProviderConfig (saved: unknown, provider: ChatProvider): S
     }
     return { apiKey: text(cfg.apiKey), model: text(cfg.model), baseUrl }
 }
+
+/** A URL for comparing servers: no trailing slash or /v1, any case. */
+function serverKey (url: string): string {
+    return url.trim().replace(/\/+$/, '').replace(/\/v1$/i, '').toLowerCase()
+}
+
+/**
+ * The model, URL and API key a profile gets when its provider changes in the
+ * form: what the AI settings tab saved for the new provider (as a new profile
+ * gets), else the provider's defaults. A URL the user typed stays. The saved
+ * API key comes along only when the profile points at the server it was
+ * saved for: signing in under Settings → Self-hosted AI saves the server's
+ * token there, so a profile switched to Self-hosted AI afterwards gets it.
+ * A key typed for the old provider never carries over (a Groq key sent to
+ * OpenAI only gets a 401).
+ */
+export function fieldsForProviderSwitch (
+    current: { baseUrl: string, previousDefaultBaseUrl: string },
+    next: { defaultModel: string, defaultBaseUrl: string },
+    shared: SharedProviderConfig,
+): SharedProviderConfig {
+    const typed = current.baseUrl.trim()
+    const savedBase = shared.baseUrl || next.defaultBaseUrl
+    const baseUrl = typed && serverKey(typed) !== serverKey(current.previousDefaultBaseUrl) ? typed : savedBase
+    return {
+        model: shared.model || next.defaultModel,
+        baseUrl,
+        apiKey: shared.apiKey && serverKey(baseUrl) === serverKey(savedBase) ? shared.apiKey : '',
+    }
+}
