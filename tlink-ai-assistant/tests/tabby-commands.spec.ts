@@ -22,6 +22,7 @@ import {
     tabbyWindowsInstallCommand,
     tabbyStartCommand,
     tabbyStopCommand,
+    WINDOWS_STOP_TABBY_MODEL_SERVERS,
     tailOutput,
     WINDOWS_FIND_TABBY,
     WINDOWS_TABBY_MISSING_MARKER,
@@ -62,6 +63,20 @@ describe('Tabby start / restart / stop', () => {
         expect(start).toContain("--model Star''Coder-1B")
         expect(tabbyRestartCommand(serve('win32'))).toContain('Restarted the AI server')
         expect(tabbyStopCommand('win32')).toContain('Stop-Process')
+    })
+
+    it('Windows: Stop and Restart end the AI server\'s model servers, and only those (Ollama runs llama-server.exe too)', () => {
+        for (const command of [tabbyStopCommand('win32'), tabbyRestartCommand(serve('win32'))]) {
+            expect(command).toContain(WINDOWS_STOP_TABBY_MODEL_SERVERS)
+            expect(command).not.toContain('Get-Process llama-server')
+        }
+        expect(WINDOWS_STOP_TABBY_MODEL_SERVERS).toContain("$_.CommandLine -like '*.tlinkAI?models?*'")
+        expect(WINDOWS_STOP_TABBY_MODEL_SERVERS).toContain("$_.CommandLine -like '*.tabby?models?*'")
+        expect(WINDOWS_STOP_TABBY_MODEL_SERVERS).not.toContain('"')
+        // Restart: tabby.exe first, then its model servers, then the new server.
+        const restart = tabbyRestartCommand(serve('win32'))
+        expect(restart.indexOf('Get-Process tabby')).toBeLessThan(restart.indexOf(WINDOWS_STOP_TABBY_MODEL_SERVERS))
+        expect(restart.indexOf(WINDOWS_STOP_TABBY_MODEL_SERVERS)).toBeLessThan(restart.indexOf('Start-Process'))
     })
 
     test('chat passed on to your own model server: no --chat-model, which would override config.toml', () => {

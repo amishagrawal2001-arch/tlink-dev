@@ -85,6 +85,18 @@ export const WINDOWS_FIND_TABBY =
     "if(-not $tabby){ $dir=Join-Path $env:LOCALAPPDATA 'Tlink\\Tabby'; if(Test-Path $dir){ $tabby=(Get-ChildItem -Path $dir -Filter tabby.exe -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1).FullName } }; " +
     `if(-not $tabby){ Write-Output '${WINDOWS_TABBY_MISSING_MARKER}'; exit 1 }`;
 
+/**
+ * PowerShell: stop the model servers (llama-server.exe) the AI server
+ * started. Windows doesn't end them when tabby.exe is stopped, and the app's
+ * own Ollama runs its models with a llama-server.exe too, so they're told
+ * apart by the model path: under ~/.tlinkAI/models or ~/.tabby/models (`?`
+ * matches either slash), never ~/.ollama.
+ */
+export const WINDOWS_STOP_TABBY_MODEL_SERVERS =
+    "Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | " +
+    `Where-Object { $_.Name -eq 'llama-server.exe' -and ($_.CommandLine -like '*${TLINK_AI_FOLDER}?models?*' -or $_.CommandLine -like '*${LEGACY_TABBY_FOLDER}?models?*') } | ` +
+    'ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }';
+
 /** Whether a Windows command's output says tabby.exe isn't installed (WINDOWS_FIND_TABBY). */
 export function isWindowsTabbyMissing(output: string): boolean {
     return String(output || '').includes(WINDOWS_TABBY_MISSING_MARKER);
@@ -157,7 +169,7 @@ export function tabbyRestartCommand(options: TabbyServeOptions): string {
 
     if (platform === 'win32') {
         const completionModel = escapeForPowerShellSingleQuote(options.completionModel);
-        return `powershell -NoProfile -ExecutionPolicy Bypass -Command "${WINDOWS_FIND_TABBY}; Get-Process tabby -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue; Start-Sleep -Milliseconds 750; ${windowsTabbyRoot(options.dataFolder)}; $serveArgs='serve --model ${completionModel}${windowsChatArgs(options)} --host 0.0.0.0 --port 8080 --device cpu'; Start-Process -FilePath $tabby -ArgumentList $serveArgs -WindowStyle Hidden; Write-Output ('Restarted the AI server: ' + $tabby)"`;
+        return `powershell -NoProfile -ExecutionPolicy Bypass -Command "${WINDOWS_FIND_TABBY}; Get-Process tabby -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue; ${WINDOWS_STOP_TABBY_MODEL_SERVERS}; Start-Sleep -Milliseconds 750; ${windowsTabbyRoot(options.dataFolder)}; $serveArgs='serve --model ${completionModel}${windowsChatArgs(options)} --host 0.0.0.0 --port 8080 --device cpu'; Start-Process -FilePath $tabby -ArgumentList $serveArgs -WindowStyle Hidden; Write-Output ('Restarted the AI server: ' + $tabby)"`;
     }
 
     throw new Error('Restarting the AI server automatically works on macOS and Windows. Restart it manually on this OS.');
@@ -173,7 +185,7 @@ export function tabbyStopCommand(platform: string): string {
     }
 
     if (platform === 'win32') {
-        return `powershell -NoProfile -ExecutionPolicy Bypass -Command "Get-Process tabby -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue; Get-Process llama-server -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue; Start-Sleep -Milliseconds 750; Write-Output 'Stop command sent to the AI server.'"`;
+        return `powershell -NoProfile -ExecutionPolicy Bypass -Command "Get-Process tabby -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue; ${WINDOWS_STOP_TABBY_MODEL_SERVERS}; Start-Sleep -Milliseconds 750; Write-Output 'Stop command sent to the AI server.'"`;
     }
 
     throw new Error('Stopping the AI server automatically works on macOS and Windows. Stop it manually on this OS.');
