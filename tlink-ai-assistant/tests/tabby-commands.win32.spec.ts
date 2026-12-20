@@ -238,15 +238,17 @@ onWindows('Windows server commands (cmd.exe → PowerShell, fake tabby.exe)', ()
     })
 
     test('Docker probe: finds docker.exe in Docker Desktop\'s folder when it isn\'t on PATH (a folder with a space)', async () => {
-        const programFiles = path.join(root, 'Program Files')
-        buildFakeTabby(path.join(programFiles, 'Docker', 'Docker', 'resources', 'bin', 'docker.exe'))
+        // The per-user install folder: a ProgramFiles set here doesn't reach PowerShell (Windows fills it in again
+        // for 64-bit programs), so the Program Files folder is only checked as text in tabby-commands.spec.ts.
+        const localAppData = path.join(root, 'Local App Data')
+        buildFakeTabby(path.join(localAppData, 'Programs', 'Docker', 'Docker', 'resources', 'bin', 'docker.exe'))
         const log = path.join(root, 'docker-probe.log')
         // Only Windows and PowerShell on PATH, minus any docker there: the runner has a docker of its own.
         const windir = process.env.SystemRoot ?? 'C:\\Windows'
         const bare = [path.join(windir, 'System32'), path.join(windir, 'System32', 'WindowsPowerShell', 'v1.0')]
             .filter(dir => !fs.readdirSync(dir).some(name => /^docker\.(exe|cmd|bat|com|ps1)$/i.test(name)))
             .join(';')
-        const env = envWith({ ProgramFiles: programFiles, LOCALAPPDATA: path.join(root, 'empty'), PATH: bare, FAKE_TABBY_LOG: log })
+        const env = envWith({ LOCALAPPDATA: localAppData, PATH: bare, FAKE_TABBY_LOG: log })
         // What PowerShell itself calls docker here, shown if the test fails.
         const found = (await run('powershell -NoProfile -Command "Get-Command docker -All -ErrorAction SilentlyContinue | ForEach-Object { [string]$_.CommandType + \' \' + $_.Source }"', env)).output.trim()
         const result = await run(dockerInfoProbeCommand('win32'), env)
