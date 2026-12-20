@@ -125,6 +125,108 @@ export interface TopologyLink {
     bothEnds: boolean
 }
 
+/** A link the user (or the model) states: device and port at each end. */
+export interface GivenLink {
+    a: string
+    aPort: string
+    b: string
+    bPort: string
+}
+
+// One end written as text: "spine-1 et-0/0/2:0", or "spine-1:et-0/0/2:0" when the port has a known prefix.
+function linkEnd (text: string): { device: string, port: string } | null {
+    const words = text.trim().split(/\s+/)
+    if (words.length === 2) {
+        return { device: words[0], port: words[1] }
+    }
+    const joined = /^([^\s:]+):((?:et|xe|ge|mge|fte|ae|Ethernet|Eth|Gi|Te|Fo|Hu|GigabitEthernet|TenGigE|HundredGigE)\S*)$/i.exec(text.trim())
+    return joined ? { device: joined[1], port: joined[2] } : null
+}
+
+/**
+ * discover_topology's `links`: objects with a / a_port / b / b_port, or text
+ * like "spine-1 et-0/0/2:0 → leaf-1 et-0/0/2:0" (↔, ->, <->, "to", or " - "),
+ * as small models write them. Items that can't be read are left out.
+ */
+export function linksFromArgs (items: unknown): GivenLink[] {
+    if (!Array.isArray(items)) {
+        return []
+    }
+    const text = (value: unknown) => typeof value === 'string' ? value.trim() : ''
+    const out: GivenLink[] = []
+    for (const item of items) {
+        if (typeof item === 'string') {
+            const sides = item.split(/\s*(?:<->|<=>|↔|⟷|→|->|=>)\s*|\s+(?:-{1,2}|—|–|to)\s+/)
+            const [a, b] = sides.length === 2 ? sides.map(linkEnd) : [null, null]
+            if (a && b) {
+                out.push({ a: a.device, aPort: a.port, b: b.device, bPort: b.port })
+            }
+            continue
+        }
+        if (item && typeof item === 'object') {
+            const record = item as Record<string, unknown>
+            const link = { a: text(record.a), aPort: text(record.a_port ?? record.aPort), b: text(record.b), bPort: text(record.b_port ?? record.bPort) }
+            if (link.a && link.aPort && link.b && link.bPort) {
+                out.push(link)
+            }
+        }
+    }
+    return out
+}
+
+/**
+ * The given links whose two ports both appear in what the user wrote (case
+ * ignored), and the rest: a model may pass cabling it made up.
+ */
+export function linksTheUserNamed (links: GivenLink[], userText: string): { kept: GivenLink[], dropped: GivenLink[] } {
+    const text = userText.toLowerCase()
+    const named = (port: string) => new RegExp(`(?<![\\w/:.-])${port.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w/:])`).test(text)
+    const kept = links.filter(link => named(link.aPort) && named(link.bPort))
+    return { kept, dropped: links.filter(link => !kept.includes(link)) }
+}
+
+/**
+ * Links given in the arguments checked against the devices: ports missing
+ * from a device's `show interfaces terse` (a made-up port), and links LLDP
+ * disagrees with. Devices without output aren't checked.
+ */
+export function checkGivenLinks (links: GivenLink[], outputs: Map<string, { terse?: string, lldp?: string }>): { missing: string[], notes: string[] } {
+    const missing: string[] = []
+    const notes: string[] = []
+    const portsOf = (device: string): Set<string> | null => {
+        const text = outputs.get(device)?.terse
+        const names = (text ?? '').split(/\r?\n/).map(line => /^(\S+)\s+(?:up|down)\s+(?:up|down)/.exec(line.trim())?.[1]).filter((name): name is string => !!name && !name.includes('.'))
+        return names.length ? new Set(names) : null
+    }
+    for (const link of links) {
+        for (const [device, port, peer, peerPort] of [[link.a, link.aPort, link.b, link.bPort], [link.b, link.bPort, link.a, link.aPort]]) {
+            const ports = portsOf(device)
+            if (ports && !ports.has(port)) {
+                missing.push(`${device} ${port}`)
+                continue
+            }
+            const seen = parseLldpNeighbors(outputs.get(device)?.lldp).find(neighbor => neighbor.localPort === port)
+            if (seen && shortName(seen.systemName) !== shortName(peer)) {
+                notes.push(`LLDP on ${device} shows ${port} connected to ${seen.systemName} ${seen.remotePort}, not ${peer} ${peerPort}.`)
+            }
+        }
+    }
+    return { missing: [...new Set(missing)], notes }
+}
+
+/**
+ * The answer with a plan's lines by device that couldn't be applied
+ * (configuration changes off), unless it already shows every line:
+ * llama3.1:8b said "review them carefully" and showed none.
+ */
+export function withUnappliedPlanNote (answer: string, plan: Map<string, string[]> | undefined): string {
+    if (!plan?.size || [...plan.values()].every(planned => planned.every(line => answer.includes(line)))) {
+        return answer
+    }
+    const blocks = [...plan].map(([device, planned]) => `**${device}**\n\n\`\`\`text\n${planned.join('\n')}\n\`\`\``)
+    return `${answer}\n\n_Planned configuration, not applied (configuration changes are off):_\n\n${blocks.join('\n\n')}`
+}
+
 export interface UnmatchedNeighbor {
     from: string
     localPort: string

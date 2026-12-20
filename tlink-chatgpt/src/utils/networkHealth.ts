@@ -527,7 +527,7 @@ const MAX_FOLLOW_UPS = 4
 
 /**
  * Second-round commands for what the first round found down (Junos): the
- * session details of down BGP peers and the optics of configured ports that
+ * session details of down BGP peers and the optics of in-use ports that
  * are down, at most 4 of each.
  */
 export function followUpCommands (platform: ConfigPlatform, checks: HealthCheck[], outputs: Partial<Record<string, string>>): HealthCommand[] {
@@ -541,7 +541,8 @@ export function followUpCommands (platform: ConfigPlatform, checks: HealthCheck[
         }
     }
     if (checks.includes('links')) {
-        const down = parseJunosTerse(outputs.terse).filter(port => port.admin === 'up' && port.link === 'down' && port.units.length && !port.name.startsWith('ae'))
+        const wentDown = parseJunosLog(outputs.log).linkDown
+        const down = parseJunosTerse(outputs.terse).filter(port => port.admin === 'up' && port.link === 'down' && (port.units.length || wentDown.has(port.name)) && !port.name.startsWith('ae'))
         for (const port of down.slice(0, MAX_FOLLOW_UPS)) {
             out.push({ key: `optics:${port.name}`, command: `show interfaces diagnostics optics ${port.name}` })
         }
@@ -600,30 +601,37 @@ function analyzeLinks (outputs: Partial<Record<string, string>>, findings: Findi
         findings.push({ severity: 'info', check: 'links', text: 'No data ports in `show interfaces terse`.' })
         return
     }
+    const log = parseJunosLog(outputs.log)
+    const counters = new Map(parseJunosInterfaceErrors(outputs.ifErrors).map(item => [item.name, item]))
+    const downsOf = (name: string) => log.linkDown.get(name) ?? 0
     const enabled = ports.filter(port => port.admin === 'up')
-    const configuredDown = enabled.filter(port => port.link === 'down' && port.units.length)
-    const idleDown = enabled.filter(port => port.link === 'down' && !port.units.length)
-    for (const port of configuredDown) {
+    // Down and in use: configured, or (with nothing configured) seen going down in the log.
+    const lost = enabled.filter(port => port.link === 'down' && (port.units.length || downsOf(port.name)))
+    const idleDown = enabled.filter(port => port.link === 'down' && !lost.includes(port))
+    for (const port of lost) {
         const optics = outputs[`optics:${port.name}`]
         const verdict = optics === undefined ? '' : ` ${commandUnsupported(optics) ? 'Optics readings aren\'t available here.' : opticsVerdict(port.name, parseJunosOptics(optics))}`
-        findings.push({ severity: 'problem', check: 'links', text: `${port.name} is down but configured (${list(port.units, 3)}).${verdict}` })
+        const downs = downsOf(port.name)
+        const since = counters.get(port.name)?.lastFlapSeconds
+        const history = downs ? ` ${downs} link-down event${downs === 1 ? '' : 's'} in the log${since !== null && since !== undefined ? `, down for ${formatDuration(since)}` : ''}.` : ''
+        const what = port.units.length ? `is down but configured (${list(port.units, 3)}).` : 'is down; it was up before (nothing configured on it).'
+        findings.push({ severity: 'problem', check: 'links', text: `${port.name} ${what}${history}${verdict}` })
     }
     const up = enabled.filter(port => port.link === 'up').length
     const adminDown = ports.length - enabled.length
     findings.push({
-        severity: configuredDown.length ? 'info' : 'ok',
+        severity: lost.length ? 'info' : 'ok',
         check: 'links',
-        text: `Ports: ${up} up, ${configuredDown.length} configured and down${idleDown.length ? `, ${idleDown.length} enabled with nothing configured and down (likely unused: ${list(idleDown.map(port => port.name), 6)})` : ''}${adminDown ? `, ${adminDown} disabled` : ''}.`,
+        text: `Ports: ${up} up, ${lost.length} in use and down${idleDown.length ? `, ${idleDown.length} enabled with nothing configured and down (likely unused: ${list(idleDown.map(port => port.name), 6)})` : ''}${adminDown ? `, ${adminDown} disabled` : ''}.`,
     })
 
-    const log = parseJunosLog(outputs.log)
-    for (const item of parseJunosInterfaceErrors(outputs.ifErrors)) {
-        const flapped = item.lastFlapSeconds !== null && item.lastFlapSeconds < RECENT_SECONDS
-        const downs = log.linkDown.get(item.name) ?? 0
-        if (downs >= FLAPPING_EVENTS) {
+    for (const item of counters.values()) {
+        const downs = downsOf(item.name)
+        const reported = lost.some(port => port.name === item.name)
+        if (downs >= FLAPPING_EVENTS && !reported) {
             findings.push({ severity: 'problem', check: 'links', text: `${item.name} is flapping: ${downs} link-down events in the log${item.lastFlapSeconds !== null ? `, last change ${formatDuration(item.lastFlapSeconds)} ago` : ''}.` })
-        } else if (flapped && item.up) {
-            findings.push({ severity: 'warning', check: 'links', text: `${item.name} came up ${formatDuration(item.lastFlapSeconds!)} ago (${item.carrierTransitions} carrier transitions since the counters were cleared).` })
+        } else if (item.up && item.lastFlapSeconds !== null && item.lastFlapSeconds < RECENT_SECONDS) {
+            findings.push({ severity: 'warning', check: 'links', text: `${item.name} came up ${formatDuration(item.lastFlapSeconds)} ago (${item.carrierTransitions} carrier transitions since the counters were cleared).` })
         }
         const errors = [
             item.inputErrors ? `${item.inputErrors} input errors` : '',
@@ -653,8 +661,12 @@ function analyzeBgp (outputs: Partial<Record<string, string>>, findings: Finding
         const flaps = peer.flaps === null ? '' : `, ${peer.flaps} flap${peer.flaps === 1 ? '' : 's'}`
         if (!peer.established) {
             const toward = portToward(peer.peer, ports)
+            // A directly connected peer needs an address of ours in its subnet; a loopback (multihop or iBGP) peer doesn't.
+            const noSubnet = /^\d{1,3}(?:\.\d{1,3}){3}$/.test(peer.peer) && ports.length
+                ? ` No port here has an address in ${peer.peer}'s subnet: for a directly connected peer, this end's link address is missing or wrong (a multihop or iBGP peer on a loopback doesn't need one).`
+                : ''
             const link = !toward
-                ? ''
+                ? noSubnet
                 : toward.port.link === 'down'
                     ? ` Its link ${toward.port.name} (${toward.address}) is down: that is the likely cause, so fix the link first.`
                     : ` Its link ${toward.port.name} (${toward.address}) is up.`
@@ -841,4 +853,53 @@ export function formatFindings (device: string, deviceType: string, findings: Fi
         ? `${device} (${deviceType}): ${problems} problem${problems === 1 ? '' : 's'}, ${warnings} warning${warnings === 1 ? '' : 's'}`
         : `${device} (${deviceType}): no problems found`
     return [head, ...findings.map(item => `- ${MARK[item.severity]} [${item.check}] ${item.text}`)].join('\n')
+}
+
+// ---------------------------------------------------------------- the answer
+
+/** The words that show an answer covers a finding: its port or peer address, else what it is about. */
+function findingKeys (finding: Finding): string[] {
+    const named = finding.text.match(/\b(?:\d{1,3}(?:\.\d{1,3}){3}|(?:et|xe|ge|mge|fte|ae)-\d[\w/:.]*|(?:Ethernet|Eth|Gi|Te|Fo|Hu)[\d/.]+)/g)
+    if (named?.length) {
+        return [named[0].replace(/[.:]$/, '')]
+    }
+    const alarm = /alarm: (.+?)\.?$/.exec(finding.text)
+    if (alarm) {
+        return [alarm[1]]
+    }
+    // Most specific first: a kernel queue finding also mentions the forwarding table.
+    const topics: [RegExp, string[]][] = [
+        [/PFE/, ['PFE']],
+        [/churn/i, ['churn']],
+        [/queue/i, ['queue', 'queued']],
+        [/holddown|hidden/i, ['holddown', 'hidden']],
+        [/forwarding table/i, ['forwarding table', 'forwarding-table', 'FIB']],
+    ]
+    const topic = topics.find(([pattern]) => pattern.test(finding.text))
+    if (topic) {
+        return topic[1]
+    }
+    return [finding.text.slice(0, 40)]
+}
+
+/**
+ * The answer with the PROBLEM and WARNING findings it doesn't mention listed
+ * under it, so a model that reports only some of them (llama3.1:8b left out a
+ * PFE mismatch and route churn) can't hide the rest. `latest` holds each
+ * device's findings from its latest health check.
+ */
+export function withUnreportedFindingsNote (answer: string, latest: Map<string, Finding[]>): string {
+    const lower = answer.toLowerCase()
+    const missing: string[] = []
+    for (const [device, findings] of latest) {
+        for (const finding of findings) {
+            if (finding.severity !== 'problem' && finding.severity !== 'warning') {
+                continue
+            }
+            if (!findingKeys(finding).some(key => new RegExp(`(?<!\\w)${key.toLowerCase().replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')}(?!\\w)`).test(lower))) {
+                missing.push(`- ${device}: ${MARK[finding.severity]} ${finding.text}`)
+            }
+        }
+    }
+    return missing.length ? `${answer}\n\n_Also found by the health check:_\n${missing.join('\n')}` : answer
 }

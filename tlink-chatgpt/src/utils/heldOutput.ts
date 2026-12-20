@@ -18,6 +18,31 @@ export function terminalOutputHeld (tab: HeldOutputTab): boolean {
     return tab.frontendIsReady === false && !!tab.session?.open
 }
 
+/**
+ * Whether the tab was restored at start-up and hasn't started at all yet: a
+ * local terminal starts its process only when its screen first starts.
+ */
+export function terminalNotStarted (tab: HeldOutputTab): boolean {
+    return tab.frontendIsReady === false && !tab.session
+}
+
+/** Whether the tab has to be shown once before a command sent to it gets output back. */
+export function terminalNeedsScreen (tab: HeldOutputTab): boolean {
+    return terminalOutputHeld(tab) || terminalNotStarted(tab)
+}
+
+/**
+ * Whether a terminal's session hasn't printed anything yet, from its screen
+ * lines up to the cursor: all blank, or blank after the "History restored"
+ * banner a restored tab gets. A command typed then reaches a shell that
+ * hasn't shown its prompt, so it can't be sent the right way (a Junos root
+ * shell needs cli -c).
+ */
+export function awaitingFirstOutput (linesToCursor: string[]): boolean {
+    const last = [...linesToCursor].reverse().find(line => line.trim())
+    return last === undefined || /^\s*\*\s+History restored\s*$/.test(last)
+}
+
 /** How long a shown tab gets to start its screen. */
 export const SCREEN_START_TIMEOUT_MS = 5000
 

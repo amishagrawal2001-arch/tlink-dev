@@ -10,6 +10,10 @@ import {
     planUnderlay,
     TopologyDevice,
     UnderlayPlan,
+    linksFromArgs,
+    checkGivenLinks,
+    linksTheUserNamed,
+    withUnappliedPlanNote,
 } from '../src/utils/topology'
 
 // The column layout of `show lldp neighbors` on Junos EVO (25.2); names are made up.
@@ -195,5 +199,95 @@ describe('planUnderlay', () => {
         expect(text).toContain('spine-1: AS 65101 (new), loopback 10.200.255.1 (new)')
         expect(text).toContain('- spine-1 et-0/0/2:0 10.200.0.0/31 ↔ admin@leaf-1 et-0/0/2:0 10.200.0.1/31')
         expect(text).toContain('admin@leaf-1 (')
+    })
+})
+
+describe('linksFromArgs', () => {
+    it('reads objects and text links the way small models write them', () => {
+        expect(linksFromArgs([
+            { a: 'sw-a', a_port: 'et-0/0/1', b: 'sw-b', b_port: 'et-0/0/2' },
+            { a: 'sw-a', aPort: 'et-0/0/3', b: 'sw-c', bPort: 'et-0/0/4' },
+            'sw-a et-0/0/2:0 → sw-b et-0/0/2:0',
+            'sw-a et-0/0/2:1 <-> sw-b et-0/0/2:1',
+            'sw-a xe-0/0/5 - sw-c xe-0/0/6',
+            'sw-a:et-0/0/7 to sw-c:et-0/0/8',
+            'sw-a Ethernet1 ↔ sw-d Ethernet2',
+            'not a link',
+            { a: 'sw-a', a_port: '', b: 'sw-b', b_port: 'x' },
+        ])).toEqual([
+            { a: 'sw-a', aPort: 'et-0/0/1', b: 'sw-b', bPort: 'et-0/0/2' },
+            { a: 'sw-a', aPort: 'et-0/0/3', b: 'sw-c', bPort: 'et-0/0/4' },
+            { a: 'sw-a', aPort: 'et-0/0/2:0', b: 'sw-b', bPort: 'et-0/0/2:0' },
+            { a: 'sw-a', aPort: 'et-0/0/2:1', b: 'sw-b', bPort: 'et-0/0/2:1' },
+            { a: 'sw-a', aPort: 'xe-0/0/5', b: 'sw-c', bPort: 'xe-0/0/6' },
+            { a: 'sw-a', aPort: 'et-0/0/7', b: 'sw-c', bPort: 'et-0/0/8' },
+            { a: 'sw-a', aPort: 'Ethernet1', b: 'sw-d', bPort: 'Ethernet2' },
+        ])
+        expect(linksFromArgs('sw-a et-0/0/1 → sw-b et-0/0/2')).toEqual([])
+    })
+})
+
+describe('checkGivenLinks', () => {
+    const terse = (ports: string[]) => ['Interface               Admin Link Proto    Local                 Remote', ...ports.map(port => `${port.padEnd(24)}up    up`), 'et-0/0/2:0.0            up    up   inet     10.0.0.0/31'].join('\n')
+    const lldp = `Local Interface    Parent Interface    Chassis Id          Port info          System Name
+et-0/0/2:0         -                   02:00:00:00:b1:01   et-0/0/2:0         sw-b.example.net
+et-0/0/6:0         -                   02:00:00:00:c1:01   et-0/0/1           sw-x.example.net`
+    const outputs = new Map([['sw-a', { terse: terse(['et-0/0/2:0', 'et-0/0/6:0']), lldp }], ['sw-b', { terse: terse(['et-0/0/2:0']) }]])
+
+    it('refuses ports a device doesn\'t have (made-up cabling)', () => {
+        expect(checkGivenLinks([{ a: 'sw-a', aPort: 'ge-0/0/0', b: 'sw-b', bPort: 'ge-0/0/0' }], outputs).missing).toEqual(['sw-a ge-0/0/0', 'sw-b ge-0/0/0'])
+    })
+
+    it('accepts real ports and says where LLDP disagrees', () => {
+        expect(checkGivenLinks([
+            { a: 'sw-a', aPort: 'et-0/0/2:0', b: 'sw-b', bPort: 'et-0/0/2:0' },
+            { a: 'sw-a', aPort: 'et-0/0/6:0', b: 'sw-b', bPort: 'et-0/0/2:0' },
+        ], outputs)).toEqual({ missing: [], notes: ['LLDP on sw-a shows et-0/0/6:0 connected to sw-x.example.net et-0/0/1, not sw-b et-0/0/2:0.'] })
+    })
+
+    it('doesn\'t check devices it has no port list for', () => {
+        expect(checkGivenLinks([{ a: 'sw-c', aPort: 'Ethernet1', b: 'sw-d', bPort: 'Ethernet2' }], outputs)).toEqual({ missing: [], notes: [] })
+    })
+})
+
+describe('withUnappliedPlanNote', () => {
+    const plan = new Map([['sw-a', ['set interfaces et-0/0/1 unit 0 family inet address 10.0.0.0/31']], ['sw-b', ['set interfaces et-0/0/1 unit 0 family inet address 10.0.0.1/31']]])
+
+    it('adds each device\'s planned lines when the answer leaves them out', () => {
+        expect(withUnappliedPlanNote('Review them carefully.', plan)).toBe(`Review them carefully.
+
+_Planned configuration, not applied (configuration changes are off):_
+
+**sw-a**
+
+\`\`\`text
+set interfaces et-0/0/1 unit 0 family inet address 10.0.0.0/31
+\`\`\`
+
+**sw-b**
+
+\`\`\`text
+set interfaces et-0/0/1 unit 0 family inet address 10.0.0.1/31
+\`\`\``)
+    })
+
+    it('leaves an answer that shows every line, or no plan, as it is', () => {
+        const answer = 'sw-a: set interfaces et-0/0/1 unit 0 family inet address 10.0.0.0/31\nsw-b: set interfaces et-0/0/1 unit 0 family inet address 10.0.0.1/31'
+        expect(withUnappliedPlanNote(answer, plan)).toBe(answer)
+        expect(withUnappliedPlanNote('x', undefined)).toBe('x')
+    })
+})
+
+describe('linksTheUserNamed', () => {
+    const made = { a: 'sw-a', aPort: 'ge-0/0/0', b: 'sw-b', bPort: 'ge-0/0/0' }
+    const real = { a: 'sw-a', aPort: 'et-0/0/2:0', b: 'sw-b', bPort: 'et-0/0/2:1' }
+
+    it('keeps links whose ports the user wrote, and drops made-up ones', () => {
+        expect(linksTheUserNamed([made, real], 'Configure sw-a ET-0/0/2:0 to sw-b et-0/0/2:1')).toEqual({ kept: [real], dropped: [made] })
+    })
+
+    it('doesn\'t take one port for another that starts the same', () => {
+        expect(linksTheUserNamed([real], 'sw-a et-0/0/2:0 to sw-b et-0/0/2:10').kept).toEqual([])
+        expect(linksTheUserNamed([made], 'xge-0/0/0 and ge-0/0/0/1').kept).toEqual([])
     })
 })

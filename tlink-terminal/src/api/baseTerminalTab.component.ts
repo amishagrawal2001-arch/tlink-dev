@@ -220,6 +220,9 @@ export class BaseTerminalTabComponent<P extends BaseTerminalProfile> extends Bas
     // Coalesce high-volume output to avoid UI stalls during bursty sessions.
     private pendingOutput = ''
     private pendingOutputFrame?: number
+    // A hidden or covered window gets no animation frames: this timer flushes then, so the
+    // screen (which AI Chat reads prompts from) doesn't fall behind while the user is elsewhere.
+    private pendingOutputTimer?: number
     private pendingOutputMax = 1024 * 256
     private outputHighlightingKey: string|null = null
     private outputHighlightingRules: OutputHighlightRule[] = []
@@ -611,6 +614,10 @@ export class BaseTerminalTabComponent<P extends BaseTerminalProfile> extends Bas
                 this.pendingOutputFrame = undefined
                 this.flushPendingOutput()
             })
+            this.pendingOutputTimer = window.setTimeout(() => {
+                this.pendingOutputTimer = undefined
+                this.flushPendingOutput()
+            }, 100)
         }
     }
 
@@ -618,6 +625,10 @@ export class BaseTerminalTabComponent<P extends BaseTerminalProfile> extends Bas
         if (this.pendingOutputFrame !== undefined) {
             window.cancelAnimationFrame(this.pendingOutputFrame)
             this.pendingOutputFrame = undefined
+        }
+        if (this.pendingOutputTimer !== undefined) {
+            window.clearTimeout(this.pendingOutputTimer)
+            this.pendingOutputTimer = undefined
         }
         if (!this.pendingOutput) {
             return
@@ -752,6 +763,10 @@ export class BaseTerminalTabComponent<P extends BaseTerminalProfile> extends Bas
         if (this.pendingOutputFrame !== undefined) {
             window.cancelAnimationFrame(this.pendingOutputFrame)
             this.pendingOutputFrame = undefined
+        }
+        if (this.pendingOutputTimer !== undefined) {
+            window.clearTimeout(this.pendingOutputTimer)
+            this.pendingOutputTimer = undefined
         }
         this.pendingOutput = ''
     }

@@ -1,6 +1,7 @@
 import {
     analyzeHealth,
     followUpCommands,
+    withUnreportedFindingsNote,
     formatFindings,
     healthCommands,
     inSubnet,
@@ -263,8 +264,7 @@ describe('analyzeHealth (Junos)', () => {
         const findings = analyzeHealth('junos', [...all], outputs)
         const problems = findings.filter(item => item.severity === 'problem').map(item => item.text)
         expect(problems).toEqual(expect.arrayContaining([
-            expect.stringContaining('et-0/0/1 is down but configured (0 inet 10.0.0.2/31)'),
-            expect.stringContaining('et-0/0/1 is flapping: 3 link-down events'),
+            'et-0/0/1 is down but configured (0 inet 10.0.0.2/31). 3 link-down events in the log, down for 40 s.',
             expect.stringMatching(/BGP peer 10\.0\.0\.3 \(AS 65003\) is Active.*Its link et-0\/0\/1 \(10\.0\.0\.2\/31\) is down/),
             'Major chassis alarm: FPC 0 PEM 1 Not Powered.',
         ]))
@@ -272,6 +272,22 @@ describe('analyzeHealth (Junos)', () => {
         expect(problems.join('\n')).not.toMatch(/re0:mgmt-0|et-0\/0\/2 /)
         expect(findings.find(item => item.text.startsWith('Ports:'))?.text).toContain('likely unused: et-0/0/2')
         expect(findings[0].severity).toBe('problem')
+    })
+
+    it('calls a port with nothing configured that went down in the log a lost link, and flapping only while up', () => {
+        const log = `${LOG}
+Dec 20 09:41:00  sw1 mib2d[3120]: SNMP_TRAP_LINK_DOWN: ifIndex 513, ifAdminStatus up(1), ifOperStatus down(2), ifName et-0/0/2
+${[1, 2, 3].map(i => `Dec 20 09:4${i}:30  sw1 mib2d[3120]: SNMP_TRAP_LINK_DOWN: ifIndex 514, ifAdminStatus up(1), ifOperStatus down(2), ifName et-0/0/4:0`).join('\n')}`
+        const findings = analyzeHealth('junos', ['links'], { ...outputs, log, 'optics:et-0/0/2': 'Physical interface: et-0/0/2\n  Lane 0\n    Laser output power : 0.9 mW / -0.31 dBm\n    Laser receiver power : 0.000 mW / - Inf dBm' })
+        const problems = findings.filter(item => item.severity === 'problem').map(item => item.text)
+        expect(problems).toContain('et-0/0/2 is down; it was up before (nothing configured on it). 1 link-down event in the log. et-0/0/2: no light received (Rx -Inf dBm): the fiber is unplugged or broken, or the far end isn\'t transmitting.')
+        expect(problems.filter(text => text.includes('flapping'))).toEqual([expect.stringMatching(/^et-0\/0\/4:0 is flapping: 3 link-down events/)])
+        expect(findings.find(item => item.text.startsWith('Ports:'))?.text).toBe('Ports: 3 up, 2 in use and down, 1 disabled.')
+    })
+
+    it('asks for the optics of a port that went down with nothing configured', () => {
+        const log = `${LOG}\nDec 20 09:41:00  sw1 mib2d[3120]: SNMP_TRAP_LINK_DOWN: ifIndex 513, ifAdminStatus up(1), ifOperStatus down(2), ifName et-0/0/2`
+        expect(followUpCommands('junos', ['links'], { ...outputs, log }).map(command => command.command)).toEqual(['show interfaces diagnostics optics et-0/0/1', 'show interfaces diagnostics optics et-0/0/2'])
     })
 
     it('says the routing and forwarding tables agree when they do', () => {
@@ -356,5 +372,47 @@ Ma1               connected    routed   a-full a-1G   10/100/1000`,
         const sample = (n: number) => `Route Source    Networks    Subnets     Replicates  Overhead    Memory (bytes)\nconnected       0           4           0           384         1216\nTotal           1           ${n}          0           1056        3344`
         expect(analyzeHealth('ios', ['routes'], { routes: sample(10), routes2: sample(10) })[0].severity).toBe('ok')
         expect(analyzeHealth('ios', ['routes'], { routes: sample(10), routes2: sample(14) })[0].text).toContain('Route churn in 10 s')
+    })
+})
+
+describe('analyzeHealth (BGP peer outside every subnet)', () => {
+    it('says this end\'s link address is missing when no port is in the peer\'s subnet', () => {
+        const terse = 'et-0/0/2:0              up    up\net-0/0/2:1              up    up\net-0/0/2:1.0            up    up   eth-switch'
+        const bgp = `Groups: 1 Peers: 1 Down peers: 1
+Peer                     AS      InPkt     OutPkt    OutQ   Flaps Last Up/Dwn State|#Active/Received/Accepted/Damped...
+10.0.0.4              65101          0          3       0       0        0:40 Active`
+        const problems = analyzeHealth('junos', ['bgp'], { bgp, terse, log: '' }).filter(item => item.severity === 'problem').map(item => item.text)
+        expect(problems).toEqual([expect.stringContaining('No port here has an address in 10.0.0.4\'s subnet: for a directly connected peer, this end\'s link address is missing or wrong')])
+    })
+})
+
+describe('withUnreportedFindingsNote', () => {
+    const latest = new Map([
+        ['sw-a', [
+            { severity: 'problem' as const, check: 'links' as const, text: 'et-0/0/6:0 is down but configured (0 inet 10.0.0.4/31).' },
+            { severity: 'problem' as const, check: 'bgp' as const, text: 'BGP peer 10.0.0.5 (AS 65102) is Active, down for 40 s, 0 flaps.' },
+            { severity: 'problem' as const, check: 'forwarding' as const, text: 'PFE and kernel forwarding table disagree: default.inet has 24 entries, the PFE has 18 (slot 0).' },
+            { severity: 'warning' as const, check: 'routes' as const, text: 'Route churn in 10 s: inet.0 10 → 15 active (10 → 15 routes).' },
+            { severity: 'warning' as const, check: 'routes' as const, text: '40 route operations waiting in the kernel queue (`show krt queue`): the forwarding table is behind the routing table.' },
+            { severity: 'ok' as const, check: 'alarms' as const, text: 'No chassis or system alarms.' },
+        ]],
+        ['sw-b', [{ severity: 'problem' as const, check: 'alarms' as const, text: 'Major chassis alarm: FPC 0 PEM 1 Not Powered.' }]],
+    ])
+
+    it('lists the problems and warnings the answer leaves out, and only those', () => {
+        const answer = 'On sw-a, et-0/0/6:0 is down, so BGP peer 10.0.0.5 is down. Fix the fiber first.'
+        expect(withUnreportedFindingsNote(answer, latest)).toBe(`${answer}
+
+_Also found by the health check:_
+- sw-a: PROBLEM PFE and kernel forwarding table disagree: default.inet has 24 entries, the PFE has 18 (slot 0).
+- sw-a: WARNING Route churn in 10 s: inet.0 10 → 15 active (10 → 15 routes).
+- sw-a: WARNING 40 route operations waiting in the kernel queue (\`show krt queue\`): the forwarding table is behind the routing table.
+- sw-b: PROBLEM Major chassis alarm: FPC 0 PEM 1 Not Powered.`)
+    })
+
+    it('leaves an answer that covers everything as it is', () => {
+        const answer = 'et-0/0/6:0 down (peer 10.0.0.5); the pfe is 6 entries short; route CHURN and a kernel queue backlog; sw-b has FPC 0 PEM 1 Not Powered.'
+        expect(withUnreportedFindingsNote(answer, latest)).toBe(answer)
+        expect(withUnreportedFindingsNote('All good.', new Map())).toBe('All good.')
     })
 })
