@@ -14,6 +14,7 @@ import { HotkeysService } from './services/hotkeys.service'
 import { PromptModalComponent } from './components/promptModal.component'
 import { SplitLayoutProfilesService } from './profiles'
 import { TAB_COLORS } from './utils'
+import { tabCloseActions } from './tabCloseActions'
 
 /** @hidden */
 @Injectable()
@@ -28,7 +29,7 @@ export class TabManagementContextMenu extends TabContextMenuItemProvider {
     }
 
     async getItems (tab: BaseTabComponent): Promise<MenuItemOptions[]> {
-        let items: MenuItemOptions[] = [
+        const items: MenuItemOptions[] = [
             {
                 label: this.translate.instant('Close'),
                 commandLabel: this.translate.instant('Close tab'),
@@ -42,33 +43,37 @@ export class TabManagementContextMenu extends TabContextMenuItemProvider {
             },
         ]
         if (!tab.parent) {
-            items = [
-                ...items,
-                {
+            const actions = tabCloseActions(this.app.tabs.indexOf(tab), this.app.tabs.length)
+            if (actions.includes('others')) {
+                items.push({
                     label: this.translate.instant('Close other tabs'),
                     click: () => {
                         for (const t of this.app.tabs.filter(x => x !== tab)) {
                             this.app.closeTab(t, true)
                         }
                     },
-                },
-                {
+                })
+            }
+            if (actions.includes('right')) {
+                items.push({
                     label: this.translate.instant('Close tabs to the right'),
                     click: () => {
                         for (const t of this.app.tabs.slice(this.app.tabs.indexOf(tab) + 1)) {
                             this.app.closeTab(t, true)
                         }
                     },
-                },
-                {
+                })
+            }
+            if (actions.includes('left')) {
+                items.push({
                     label: this.translate.instant('Close tabs to the left'),
                     click: () => {
                         for (const t of this.app.tabs.slice(0, this.app.tabs.indexOf(tab))) {
                             this.app.closeTab(t, true)
                         }
                     },
-                },
-            ]
+                })
+            }
         } else if (tab.parent instanceof SplitTabComponent) {
             const directions: SplitDirection[] = ['r', 'b', 'l', 't']
             items.push({
@@ -155,42 +160,6 @@ export class CommonOptionsContextMenu extends TabContextMenuItemProvider {
                             return
                         }
                         this.splitLayoutProfilesService.createProfile(tab, name)
-                    },
-                })
-            }
-
-            items.push({ type: 'separator' })
-
-            const tabIndex = this.app.tabs.indexOf(tab)
-            const tabsToRight = this.app.tabs.length - tabIndex - 1
-
-            items.push({
-                label: this.translate.instant('Close'),
-                click: () => this.app.closeTab(tab, true),
-            })
-
-            if (this.app.tabs.length > 1) {
-                items.push({
-                    label: this.translate.instant('Close Other Tabs'),
-                    click: () => {
-                        for (const t of [...this.app.tabs]) {
-                            if (t !== tab) {
-                                this.app.closeTab(t, true)
-                            }
-                        }
-                    },
-                })
-            }
-
-            if (tabsToRight > 0) {
-                items.push({
-                    label: this.translate.instant('Close Tabs to the Right'),
-                    sublabel: `${tabsToRight}`,
-                    click: () => {
-                        const idx = this.app.tabs.indexOf(tab)
-                        for (const t of [...this.app.tabs.slice(idx + 1)]) {
-                            this.app.closeTab(t, true)
-                        }
                     },
                 })
             }
