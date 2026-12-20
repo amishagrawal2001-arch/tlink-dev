@@ -692,8 +692,9 @@ mark.current { background: #facc15; color: #1a1a2e; }
 
 <h3>Install and start the server</h3>
 <p>Open <b>Settings &rarr; Self-hosted AI</b>:</p>
-<p>&nbsp;&nbsp;&bull; <b>Install via Tlink</b> (Homebrew on macOS; the Windows package or Docker on Windows; Docker on Linux), then <b>Start server</b>. It listens on <code>http://localhost:8080</code>. The server's Docker image needs an NVIDIA GPU runtime, so macOS uses Homebrew only.</p>
-<p>&nbsp;&nbsp;&bull; <b>Install by hand</b> (folded, at the end of the server card) has the installs as commands to copy into a terminal, for macOS, Linux or Windows: it starts on this computer's system, and the others are for running the server on another computer (then enter that computer's address under <b>Current URL</b> and sign in). Linux has the server's own download (x86-64; tick <b>NVIDIA graphics card</b> for the CUDA build) and Docker. The commands start the server with the models picked under <b>Models</b>.</p>
+<p>&nbsp;&nbsp;&bull; <b>Install via Tlink</b> (Homebrew on a Mac with Apple silicon; the Windows package or Docker on Windows; Docker on Linux), then <b>Start server</b>. It listens on <code>http://localhost:8080</code>, reached only from this computer. The server's Docker image needs an NVIDIA GPU runtime, so macOS uses Homebrew only. The server has no build for Intel Macs: there, run it on another computer, or use Ollama.</p>
+<p>&nbsp;&nbsp;&bull; <b>Start server</b>, <b>Stop server</b> and <b>Restart server</b> act on whichever install this computer has: the Homebrew service, the Docker container (on Linux and Windows), the Windows package, or on Linux the server from <b>Install by hand</b> in <code>~/tabby</code>.</p>
+<p>&nbsp;&nbsp;&bull; <b>Install by hand</b> (folded, at the end of the server card) has the installs as commands to copy into a terminal, for macOS, Linux or Windows (the Windows ones are for PowerShell): it starts on this computer's system, and the others are for running the server on another computer (then enter that computer's address under <b>Current URL</b> and sign in). Linux has the server's own download (x86-64; tick <b>NVIDIA graphics card</b> for the CUDA build) and Docker. The commands start the server with the models picked under <b>Models</b>.</p>
 <p>&nbsp;&nbsp;&bull; <b>Install on a remote server</b> runs it in Docker on a Linux server you're connected to in an SSH tab, and forwards it to <code>http://localhost:18080</code> here.</p>
 <p>&nbsp;&nbsp;&bull; The status line shows whether it's running, and the dot in the bottom-right toolbar shows the same; clicking the dot opens this page.</p>
 
@@ -735,7 +736,8 @@ mark.current { background: #facc15; color: #1a1a2e; }
 
 <h3>Troubleshooting</h3>
 <table>
-<tr><td>Status says not running</td><td>Click <b>Start server</b>. For a remote server, check that its SSH tab is connected (the forward to port 18080 lives in that session).</td></tr>
+<tr><td>Status says not running</td><td>Click <b>Start server</b>. For a remote server, check that its SSH tab is connected (the forward to port 18080 lives in that session). Installed with Docker: Docker has to be running. Its output: <code>docker logs tabby</code>; the Homebrew service's: <code>/opt/homebrew/var/log/tabby.log</code>; a server Tlink started: <code>~/.tlinkAI/tlink-tabby.log</code>.</td></tr>
+<tr><td>Docker: permission denied (Linux)</td><td>Your user isn't in the <code>docker</code> group: <code>sudo usermod -aG docker $USER</code>, then sign out and back in.</td></tr>
 <tr><td>Can't reach the AI server</td><td>The server is stopped, still starting (a CPU-only server takes a while to load its models), or the profile's Base URL points somewhere else. Start it on the Self-hosted AI page, and check the URL.</td></tr>
 <tr><td>Needs an API token / token rejected</td><td>Sign in again on the Self-hosted AI page. If the token was replaced elsewhere, signing in fetches the current one.</td></tr>
 <tr><td>Sign-in fails</td><td>The page shows the server's reason (wrong password, password rules). Accounts other than the first need an invitation from the server's admin: <b>I have an invitation</b>. A code works once, and only with the email it was made for.</td></tr>
