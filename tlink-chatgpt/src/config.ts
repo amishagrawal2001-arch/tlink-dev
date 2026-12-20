@@ -4,7 +4,10 @@ import { ConfigProvider, Platform } from 'tlink-core'
 // Users commonly run both plugins and are confused when each defaults to a
 // different model they then have to pull separately.
 const DEFAULT_MODEL = 'qwen2.5-coder:3b'
-const DEFAULT_MAX_TOKENS = 512
+// The same as chatTab.component.ts: with a different value here, the
+// untouched settings of a new install looked like settings from before
+// profiles (hasLegacyProfileData) and became a broken "OpenAI" profile.
+const DEFAULT_MAX_TOKENS = 2048
 const DEFAULT_TEMPERATURE = 0.2
 
 /** @hidden */
@@ -59,6 +62,8 @@ export class ChatGPTConfigProvider extends ConfigProvider {
             // assigned on the proxy are not written to config.yaml).
             modelBlacklist: {},
             maxTokensMigrated: false,
+            // Set once the default profiles (defaultProfiles.ts) were added.
+            defaultProfilesAdded: false,
             historyMigratedToFiles: false,
             agentRoundsMigrated: false,
             networkAssistant: {
