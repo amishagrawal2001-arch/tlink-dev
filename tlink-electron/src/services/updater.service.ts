@@ -8,9 +8,11 @@ import { ElectronService } from '../services/electron.service'
 // Releases are published on this repo's GitHub Releases. Windows and Linux
 // AppImage builds carry an electron-updater feed on them (scripts/
 // update-feed.mjs): updates download in the background and install on quit.
-// Elsewhere (macOS needs a signed app; deb/rpm/portable can't replace
-// themselves), or when that feed fails, this check finds the newer release
-// and Update opens its page.
+// macOS builds download the release's dmg and swap the app themselves
+// (app/lib/macUpdate.ts): electron-updater installs only apps signed with a
+// Developer ID there. Elsewhere (deb/rpm/portable can't replace themselves),
+// or when those fail, this check finds the newer release and Update opens
+// its page.
 const LATEST_RELEASE_URL = 'https://api.github.com/repos/amishagrawal2001-arch/tlink-dev/releases/latest'
 const RELEASES_PAGE_URL = 'https://github.com/amishagrawal2001-arch/tlink-dev/releases/latest'
 
@@ -39,10 +41,11 @@ export function isNewerVersion (latest: string, current: string): boolean {
 
 /**
  * Whether electron-updater can replace this install: not a Windows portable
- * build, and on Linux only an AppImage (APPIMAGE is set when one runs).
+ * build, on Linux only an AppImage (APPIMAGE is set when one runs), and not
+ * on macOS, which updates through the app's own updater.
  */
 export function canSelfUpdate (platform: string, env: Record<string, string | undefined>): boolean {
-    if (env.PORTABLE_EXECUTABLE_FILE) {
+    if (platform === 'darwin' || env.PORTABLE_EXECUTABLE_FILE) {
         return false
     }
     return platform !== 'linux' || !!env.APPIMAGE
@@ -54,6 +57,8 @@ export class ElectronUpdaterService extends UpdaterService {
     private downloaded: Promise<boolean>
     private electronUpdaterAvailable = true
     private updateURL: string|null = null
+    /** macOS: the version being downloaded, and whether it downloaded. */
+    private macUpdate: { version: string, downloaded: Promise<boolean> } | null = null
 
     // Enhanced update notification state
     readonly updateAvailable$ = new BehaviorSubject<boolean>(false)
@@ -75,6 +80,9 @@ export class ElectronUpdaterService extends UpdaterService {
         // The app checks at launch and every 12 hours (AppRootComponent).
         if (!canSelfUpdate(process.platform, process.env)) {
             this.electronUpdaterAvailable = false
+            if (process.platform === 'darwin') {
+                this.listenToMacUpdater()
+            }
         } else {
             this.listenToElectronUpdater()
         }
@@ -133,7 +141,9 @@ export class ElectronUpdaterService extends UpdaterService {
     }
 
     async update (): Promise<void> {
-        if (!this.electronUpdaterAvailable) {
+        if (this.macUpdate) {
+            await this.installMacUpdate(this.macUpdate.downloaded)
+        } else if (!this.electronUpdaterAvailable) {
             await this.electron.shell.openExternal(this.updateURL ?? RELEASES_PAGE_URL)
         } else {
             if ((await this.platform.showMessageBox(
@@ -152,6 +162,96 @@ export class ElectronUpdaterService extends UpdaterService {
                 this.electron.ipcRenderer.send('updater:quit-and-install')
             }
         }
+    }
+
+    /** Asks before closing the app, then has the main process swap in the downloaded version. */
+    private async installMacUpdate (downloaded: Promise<boolean>): Promise<void> {
+        if (!await downloaded) {
+            // The download failed: the release page, as before.
+            await this.electron.shell.openExternal(this.updateURL ?? RELEASES_PAGE_URL)
+            return
+        }
+        if ((await this.platform.showMessageBox(
+            {
+                type: 'warning',
+                message: this.translate.instant('Installing the update will close all tabs and restart Tlink.'),
+                buttons: [
+                    this.translate.instant('Update'),
+                    this.translate.instant('Cancel'),
+                ],
+                defaultId: 0,
+                cancelId: 1,
+            },
+        )).response === 0) {
+            this.electron.ipcRenderer.send('updater:mac-install')
+        }
+    }
+
+    private listenToMacUpdater (): void {
+        this.electron.ipcRenderer.on('updater:mac-progress', (_event, percent: number) => {
+            this.downloadProgress$.next(percent)
+        })
+        this.electron.ipcRenderer.on('updater:mac-install-failed', (_event, reason: string) => {
+            this.logger.warn('macOS update install failed', reason)
+            void this.platform.showMessageBox({
+                type: 'warning',
+                message: this.translate.instant('The update couldn\'t be installed automatically.'),
+                detail: `${reason}\n\n${this.translate.instant('The downloaded disk image is open: drag NexTerm to Applications to replace the old version.')}`,
+                buttons: [this.translate.instant('OK')],
+                defaultId: 0,
+            })
+        })
+    }
+
+    /**
+     * macOS: has the main process download the release's dmg for this build.
+     * Resolves true once it downloaded, false if it failed (Update then opens
+     * the release page). One download per version.
+     */
+    private downloadMacUpdate (version: string, assets: unknown[]): Promise<boolean> {
+        if (this.macUpdate?.version === version) {
+            return this.macUpdate.downloaded
+        }
+        const ipc = this.electron.ipcRenderer
+        const downloaded = new Promise<boolean>(resolve => {
+            const handlers: Record<string, (...args: any[]) => void> = {}
+            const done = (ok: boolean) => {
+                for (const [channel, handler] of Object.entries(handlers)) {
+                    ipc.off(channel, handler)
+                }
+                resolve(ok)
+            }
+            handlers['updater:mac-downloaded'] = (_event, downloadedVersion: string) => {
+                if (downloadedVersion === version) {
+                    this.logger.info('Update downloaded:', version)
+                    done(true)
+                }
+            }
+            handlers['updater:mac-failed'] = (_event, reason: string) => {
+                this.logger.warn('macOS update download failed', reason)
+                done(false)
+            }
+            for (const [channel, handler] of Object.entries(handlers)) {
+                ipc.on(channel, handler)
+            }
+        })
+        this.macUpdate = { version, downloaded }
+        downloaded.then(ok => {
+            if (!ok && this.macUpdate?.downloaded === downloaded) {
+                // A later check tries again.
+                this.macUpdate = null
+            }
+        })
+        ipc.send('updater:mac-download', {
+            version,
+            assets: assets.map((asset: any) => ({
+                name: String(asset?.name ?? ''),
+                browser_download_url: String(asset?.browser_download_url ?? ''),
+                size: Number(asset?.size ?? 0),
+                digest: typeof asset?.digest === 'string' ? asset.digest : null,
+            })),
+        })
+        return downloaded
     }
 
     private listenToElectronUpdater (): void {
@@ -184,7 +284,7 @@ export class ElectronUpdaterService extends UpdaterService {
         })
     }
 
-    /** Looks for a newer release on GitHub; Update then opens its page. */
+    /** Looks for a newer release on GitHub; Update then installs it (macOS) or opens its page. */
     private async checkLatestRelease (): Promise<boolean> {
         if (!this.electron.app.isPackaged) {
             // A dev build's version (app/package.json) isn't a release number.
@@ -208,6 +308,10 @@ export class ElectronUpdaterService extends UpdaterService {
                 this.releaseNotes$.next(data.body)
             }
             this.updateAvailable$.next(true)
+            if (process.platform === 'darwin' && Array.isArray(data.assets)) {
+                // Download it first, as on Windows; Update then installs it.
+                await this.downloadMacUpdate(latest, data.assets)
+            }
             return true
         } catch (error) {
             this.logger.warn('Update check failed', error)

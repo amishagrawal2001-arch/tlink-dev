@@ -1,0 +1,246 @@
+// macOS updates. electron-updater hands macOS updates to Squirrel.Mac, which
+// installs only apps signed with an Apple Developer ID; the macOS builds
+// aren't, so Update used to open the release page. Instead the app downloads
+// the release's dmg for its own build, checks it against the SHA-256 GitHub
+// lists for the file, copies the new app next to the old one and, once the
+// app has quit, swaps the two and starts it again.
+//
+// Node only (no electron import), so it can be tested outside the app.
+
+import * as crypto from 'crypto'
+import * as fs from 'fs'
+import * as os from 'os'
+import * as path from 'path'
+import { execFile } from 'child_process'
+import { Readable, Transform } from 'stream'
+import { pipeline } from 'stream/promises'
+import type { ReadableStream as WebReadableStream } from 'stream/web'
+import { promisify } from 'util'
+
+const execFileAsync = promisify(execFile)
+
+export const RELEASES_DOWNLOAD_PREFIX = 'https://github.com/amishagrawal2001-arch/tlink-dev/releases/download/'
+
+/** A release asset as the GitHub API lists it. */
+export interface ReleaseAsset {
+    name: string
+    browser_download_url: string
+    size: number
+    digest?: string | null
+}
+
+/** The dmg to download for this build. */
+export interface MacUpdate {
+    version: string
+    name: string
+    url: string
+    size: number
+    sha256: string
+}
+
+/** The dmg's name for a version and build (scripts/build-macos.mjs). */
+export function macAssetName (version: string, arch: string, ollama: boolean): string {
+    return `tlink-Nexterm-${version}-macos-${arch}${ollama ? '-ollama' : ''}.dmg`
+}
+
+/**
+ * The release's dmg for this build (architecture, with or without the
+ * bundled Ollama), or null when the release has none or it isn't
+ * downloadable from this repo's releases with a SHA-256 to check it by.
+ */
+export function pickMacUpdate (release: { version: string, assets: ReleaseAsset[] }, build: { arch: string, ollama: boolean }): MacUpdate | null {
+    if (!/^\d+\.\d+\.\d+$/.test(release.version) || !['arm64', 'x64'].includes(build.arch)) {
+        return null
+    }
+    const name = macAssetName(release.version, build.arch, build.ollama)
+    const asset = release.assets.find(item => item.name === name)
+    if (!asset) {
+        return null
+    }
+    const sha256 = /^sha256:([0-9a-f]{64})$/i.exec(asset.digest ?? '')?.[1]
+    const url = `${RELEASES_DOWNLOAD_PREFIX}v${release.version}/${name}`
+    if (!sha256 || asset.browser_download_url !== url || !(asset.size > 0)) {
+        return null
+    }
+    return { version: release.version, name, url, size: asset.size, sha256: sha256.toLowerCase() }
+}
+
+/** What downloadMacUpdate needs from fetch (Electron's net.fetch in the app). */
+export type FetchLike = (url: string) => Promise<{ ok: boolean, status: number, body: unknown }>
+
+const DOWNLOAD_NAME = /^tlink-Nexterm-[\w.-]+-macos-[\w-]+\.dmg(?:\.part)?$/
+
+async function sha256File (file: string): Promise<string> {
+    const hash = crypto.createHash('sha256')
+    await pipeline(fs.createReadStream(file), hash)
+    return hash.digest('hex')
+}
+
+/**
+ * Downloads the dmg into `dir` (kept there, so a second check doesn't fetch
+ * it again) and returns its path. Throws when the download fails or doesn't
+ * match the release's size and SHA-256; nothing is left behind then. Older
+ * downloads in `dir` are removed.
+ */
+export async function downloadMacUpdate (update: MacUpdate, options: { dir: string, fetchFn: FetchLike, onProgress?: (percent: number) => void }): Promise<string> {
+    const { dir, fetchFn, onProgress } = options
+    fs.mkdirSync(dir, { recursive: true })
+    const file = path.join(dir, update.name)
+    for (const entry of fs.readdirSync(dir)) {
+        if (entry !== update.name && DOWNLOAD_NAME.test(entry)) {
+            fs.rmSync(path.join(dir, entry), { force: true })
+        }
+    }
+    if (fs.existsSync(file)) {
+        if (fs.statSync(file).size === update.size && await sha256File(file) === update.sha256) {
+            onProgress?.(100)
+            return file
+        }
+        fs.rmSync(file, { force: true })
+    }
+
+    const response = await fetchFn(update.url)
+    if (!response.ok || !response.body) {
+        throw new Error(`Download failed: HTTP ${response.status}`)
+    }
+    const part = `${file}.part`
+    const hash = crypto.createHash('sha256')
+    let received = 0
+    let shown = -1
+    const meter = new Transform({
+        transform (chunk: Buffer, _encoding, callback) {
+            hash.update(chunk)
+            received += chunk.length
+            const percent = Math.min(99, Math.floor(received * 100 / update.size))
+            if (percent !== shown) {
+                shown = percent
+                onProgress?.(percent)
+            }
+            callback(null, chunk)
+        },
+    })
+    try {
+        await pipeline(Readable.fromWeb(response.body as WebReadableStream), meter, fs.createWriteStream(part))
+        if (received !== update.size || hash.digest('hex') !== update.sha256) {
+            throw new Error('The download doesn\'t match the release (size or SHA-256), so it wasn\'t used.')
+        }
+    } catch (error) {
+        fs.rmSync(part, { force: true })
+        throw error
+    }
+    fs.renameSync(part, file)
+    onProgress?.(100)
+    return file
+}
+
+/** The .app bundle the running app is in, from process.execPath; null outside one. */
+export function appBundleFor (execPath: string): string | null {
+    const bundle = path.resolve(path.dirname(execPath), '..', '..')
+    return bundle.endsWith('.app') && path.basename(path.dirname(execPath)) === 'MacOS' ? bundle : null
+}
+
+// Runs detached after the app quits: $1 the app's pid, $2 the app bundle,
+// $3 the new bundle (copied next to it), $4 where the old one is kept until
+// the new one is in place, $5 the downloaded dmg. Gives up (and removes the
+// copy) if the app is still running after 10 minutes: a quit the user
+// cancelled. If macOS refuses the swap (App Management can stop an app
+// changing an app bundle), the old version starts again and the disk image
+// opens, for the user to drag the new one over.
+export const SWAP_SCRIPT = `#!/bin/sh
+pid="$1" target="$2" staged="$3" backup="$4" dmg="$5"
+waited=0
+while kill -0 "$pid" 2>/dev/null; do
+    if [ "$waited" -ge 600 ]; then
+        rm -rf "$staged"
+        exit 1
+    fi
+    sleep 1
+    waited=$((waited + 1))
+done
+if mv "$target" "$backup"; then
+    if mv "$staged" "$target"; then
+        rm -rf "$backup"
+        rm -f "$dmg"
+        open "$target"
+        exit 0
+    fi
+    mv "$backup" "$target"
+fi
+rm -rf "$staged"
+open "$target"
+open "$dmg"
+exit 1
+`
+
+export interface MacInstall {
+    /** Run as `/bin/sh script ...args`, detached, then quit the app. */
+    script: string
+    args: string[]
+}
+
+async function plistValue (plist: string, key: string): Promise<string> {
+    const { stdout } = await execFileAsync('/usr/bin/plutil', ['-extract', key, 'raw', plist])
+    return stdout.trim()
+}
+
+/**
+ * Gets the swap ready: checks the app's folder can be written (not for an
+ * app run from the dmg, a translocated copy or another user's /Applications),
+ * copies the new app out of the dmg next to the old one and checks it is the
+ * same app at the expected version. Returns an error message instead when it
+ * can't; the caller then opens the dmg for the user to drag the app over.
+ */
+export async function prepareMacInstall (options: { dmg: string, appBundle: string, version: string, pid: number, tmpDir?: string }): Promise<MacInstall | { error: string }> {
+    const { dmg, appBundle, version, pid } = options
+    const parent = path.dirname(appBundle)
+    try {
+        fs.accessSync(parent, fs.constants.W_OK)
+        fs.accessSync(appBundle, fs.constants.W_OK)
+    } catch {
+        return { error: `NexTerm can't replace itself in ${parent} (no write access).` }
+    }
+    const base = path.basename(appBundle, '.app')
+    const staged = path.join(parent, `.${base}-${version}-update.app`)
+    const backup = path.join(parent, `.${base}-previous.app`)
+    const tmpDir = options.tmpDir ?? os.tmpdir()
+    const mountPoint = fs.mkdtempSync(path.join(tmpDir, 'nexterm-update-'))
+    let mounted = false
+    try {
+        await execFileAsync('/usr/bin/hdiutil', ['attach', dmg, '-nobrowse', '-noautoopen', '-readonly', '-mountpoint', mountPoint])
+        mounted = true
+        const appName = fs.readdirSync(mountPoint).find(entry => entry.endsWith('.app'))
+        if (!appName) {
+            return { error: 'The downloaded disk image has no app in it.' }
+        }
+        fs.rmSync(staged, { recursive: true, force: true })
+        await execFileAsync('/usr/bin/ditto', [path.join(mountPoint, appName), staged])
+    } catch (error: any) {
+        fs.rmSync(staged, { recursive: true, force: true })
+        return { error: `Couldn't copy the new version out of the disk image: ${error?.message ?? error}` }
+    } finally {
+        if (mounted) {
+            await execFileAsync('/usr/bin/hdiutil', ['detach', mountPoint, '-quiet']).catch(() => execFileAsync('/usr/bin/hdiutil', ['detach', mountPoint, '-force', '-quiet']).catch(() => null))
+        }
+        fs.rmSync(mountPoint, { recursive: true, force: true })
+    }
+
+    try {
+        const plist = (bundle: string) => path.join(bundle, 'Contents', 'Info.plist')
+        const [id, newId, newVersion] = await Promise.all([
+            plistValue(plist(appBundle), 'CFBundleIdentifier'),
+            plistValue(plist(staged), 'CFBundleIdentifier'),
+            plistValue(plist(staged), 'CFBundleShortVersionString'),
+        ])
+        if (id !== newId || newVersion !== version) {
+            fs.rmSync(staged, { recursive: true, force: true })
+            return { error: `The disk image holds ${newId} ${newVersion}, not ${id} ${version}.` }
+        }
+    } catch (error: any) {
+        fs.rmSync(staged, { recursive: true, force: true })
+        return { error: `Couldn't read the new version's Info.plist: ${error?.message ?? error}` }
+    }
+
+    const script = path.join(fs.mkdtempSync(path.join(tmpDir, 'nexterm-swap-')), 'swap.sh')
+    fs.writeFileSync(script, SWAP_SCRIPT, { mode: 0o700 })
+    return { script, args: [String(pid), appBundle, staged, backup, dmg] }
+}
