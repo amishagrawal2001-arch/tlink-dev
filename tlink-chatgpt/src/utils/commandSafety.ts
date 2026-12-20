@@ -751,9 +751,15 @@ function checkLine (line: string, allowedPrefixes: string[], options: CommandSaf
 
 // A device/shell prompt the model copied in front of a command:
 // `root@qfx-01> `, `router1# `, `user@host:~$ `, `[root@onie ~]# `, or a
-// bare `$ ` / `# ` / `> `. Requires whitespace after the prompt character,
-// so `dmesg>/tmp/x` stays a redirect.
-const COPIED_PROMPT = /^(?:\[[^\]\r\n]+\]|[\w.@:~/-]+)?[>#$%]\s+/
+// bare `$ ` / `> ` / `% `. Requires whitespace after the prompt character,
+// so `dmesg>/tmp/x` stays a redirect. A bare `# ` isn't taken for a prompt:
+// at the start of a line it's a comment.
+const COPIED_PROMPT = /^(?:(?:\[[^\]\r\n]+\]|[\w.@:~/-]+)[>#$%]|[>$%])\s+/
+
+// A comment line in a shell or PowerShell block (`# Get the current date`,
+// `#!/bin/bash`) starts with `#`. Read as a copied root prompt it lost its
+// `#` and the rest ran as a command: PowerShell got `Get the current date`,
+// and bash would have run `# rm -rf build` as written.
 
 // A markdown code span at the start of a line, followed by nothing, by a
 // description separator ("`show interfaces terse`: up/down summary",
@@ -765,16 +771,18 @@ const COPIED_PROMPT = /^(?:\[[^\]\r\n]+\]|[\w.@:~/-]+)?[>#$%]\s+/
 const LEADING_CODE_SPAN = /^`([^`]+)`(?:\s*$|\s*[:—–(,]|\.(?:\s|$)|\s+-\s|\s+[A-Za-z]+\s+[^\s|&;$<>`\\][^|&;$<>`\\]*$)/
 
 /**
- * Tidy a command written by the model before it is checked and sent: take
- * the command out of a leading markdown code span, drop a copied prompt and
- * a dangling trailing `|`, line by line. Case is kept. Without this,
- * "`show version`: …" was blocked as command substitution and
+ * Tidy a command written by the model before it is checked and sent: drop
+ * comment lines, take the command out of a leading markdown code span, drop
+ * a copied prompt and a dangling trailing `|`, line by line. Case is kept.
+ * Without this, "`show version`: …" was blocked as command substitution and
  * `root@r1> show version` for its `>` — and before the safety rewrite both
- * were sent to the device verbatim.
+ * were sent to the device verbatim. A block of only comments comes back
+ * empty: nothing to run.
  */
 export function cleanModelCommand (command: string): string {
     return command
         .split(/\r\n|\r|\n/)
+        .filter(line => !line.trim().startsWith('#'))
         .map(line => {
             let cleaned = line.trim()
             const span = LEADING_CODE_SPAN.exec(cleaned)
