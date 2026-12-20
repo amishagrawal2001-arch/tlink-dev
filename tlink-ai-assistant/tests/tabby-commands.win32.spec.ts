@@ -241,8 +241,11 @@ onWindows('Windows server commands (cmd.exe → PowerShell, fake tabby.exe)', ()
         const programFiles = path.join(root, 'Program Files')
         buildFakeTabby(path.join(programFiles, 'Docker', 'Docker', 'resources', 'bin', 'docker.exe'))
         const log = path.join(root, 'docker-probe.log')
-        const result = await run(dockerInfoProbeCommand('win32'), envWith({ ProgramFiles: programFiles, LOCALAPPDATA: path.join(root, 'empty'), PATH: pathWithout('docker.exe'), FAKE_TABBY_LOG: log }))
-        expect(result.code).toBe(0)
+        // Only Windows and PowerShell on PATH: the runner has a docker of its own (not running).
+        const windir = process.env.SystemRoot ?? 'C:\\Windows'
+        const bare = [path.join(windir, 'System32'), path.join(windir, 'System32', 'WindowsPowerShell', 'v1.0')].join(';')
+        const result = await run(dockerInfoProbeCommand('win32'), envWith({ ProgramFiles: programFiles, LOCALAPPDATA: path.join(root, 'empty'), PATH: bare, FAKE_TABBY_LOG: log }))
+        expect(result).toEqual({ code: 0, output: expect.any(String) })
         expect((await logLines(log, 1))[0]).toMatch(/^info \| /)
     })
 
