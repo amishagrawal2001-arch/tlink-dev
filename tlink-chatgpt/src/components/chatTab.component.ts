@@ -59,6 +59,7 @@ import { BatchCommandResult, BatchCommandStatus, batchHasOutput, batchRejectedBy
 import { stripTerminalControls, TerminalTextCleaner } from '../utils/terminalText'
 import { RemovedItem, removeItems, restoreItems } from '../utils/removeUndo'
 import { assistantConfigPaths, fieldsForProviderSwitch, keepsTypedBaseUrl, missingApiKeyMessage, ModelListSummary, modelListSummary, nameAfterProviderSwitch, SharedProviderConfig, sharedProviderConfig, shownModelName } from '../utils/sharedProviderConfig'
+import { defaultProfilesToAdd, isMislabeledOllamaProfile } from '../utils/defaultProfiles'
 import { applyReasoningEffort, normalizeReasoningEffort, REASONING_EFFORT_LEVELS, supportsReasoningEffort } from '../providers/reasoning'
 import { addUsage, describeStreamEnd, readEventStream as readChatEventStream, StreamUsage, usageFromPayload } from '../providers/eventStream'
 import { createRequestTimers, describeTimeout } from '../providers/requestTimers'
@@ -159,7 +160,9 @@ import { createGeminiProvider } from '../providers/gemini'
 import { cachedTabbyHealth, createTabbyProvider, DEFAULT_TABBY_BASE_URL, resolveTabbyModel, TABBY_EMPTY_REPLY_MESSAGE, tabbyAgentUnavailableMessage, tabbyAuthMessage, tabbyRootUrl, tabbyUnreachableMessage } from '../providers/tabby'
 import { buildNetworkSystemPrompt } from '../prompts/networkSystemPrompt'
 
-const DEFAULT_OPENAI_MODEL = 'gpt-4o-mini'
+// Current models, from each provider's deprecations page (2026-12): gpt-4o-mini
+// shuts down 2027-01-14, llama-3.3-70b-versatile and gemini-2.5-flash are gone.
+const DEFAULT_OPENAI_MODEL = 'gpt-6-luna'
 /** Sent once when the model ends its turn with no text after tool results. */
 const AGENT_ANSWER_NUDGE = 'You ended your turn without a reply. Using the tool results above, give your final answer now.'
 // Before the last round of a run that used tools: its tool calls could never
@@ -174,9 +177,9 @@ function configFinishNudge (terminal: string): string {
 
 const AGENT_TEXT_TOOL_CALL_NUDGE = 'Tools run only when you call them through the tool-calling interface; the tool call you wrote as text was not run. Make the call now, or give your final answer.'
 const AGENT_LAST_ROUND_NUDGE = 'This is your last step: no more tools can run. Using the tool results above, give your findings so far and say what you would check next.'
-const DEFAULT_GROQ_MODEL = 'llama-3.3-70b-versatile'
+const DEFAULT_GROQ_MODEL = 'openai/gpt-oss-120b'
 const DEFAULT_ANTHROPIC_MODEL = 'claude-sonnet-5-5'
-const DEFAULT_GEMINI_MODEL = 'gemini-1.5-pro'
+const DEFAULT_GEMINI_MODEL = 'gemini-3.8-flash'
 // Aligned with tlink-ai-assistant's default so the sidebar and the chat tab
 // pull/expect the same model by default. Users had two plugins fighting over
 // which 4.7 GB vs 2 GB download to kick off; keeping them in lock-step here
@@ -1116,8 +1119,8 @@ const PROVIDER_BY_ID: Record<ChatProvider, ProviderDefinition> = {
         requiresApiKey: true,
         envPrefix: 'OPENAI',
         knownModels: [
-            'gpt-4o', 'gpt-4o-mini', 'gpt-4.1', 'gpt-4.1-mini', 'gpt-4.1-nano',
-            'o1', 'o1-mini', 'o3-mini', 'gpt-4-turbo', 'gpt-3.5-turbo',
+            'gpt-6-luna', 'gpt-6.1-terra',
+            'gpt-4.1', 'gpt-4.1-mini', 'gpt-4.1-nano', 'gpt-4o', 'gpt-4o-mini',
         ],
     },
     'openai-compatible': {
@@ -1140,12 +1143,8 @@ const PROVIDER_BY_ID: Record<ChatProvider, ProviderDefinition> = {
         // them as soon as an API key is present, and a soft warning
         // flags a selected model that isn't in the live list.
         knownModels: [
-            'llama-3.3-70b-versatile',
-            'gemma2-9b-it',
-            'deepseek-r1-distill-llama-70b',
-            'qwen-qwq-32b',
-            'meta-llama/llama-4-scout-17b-16e-instruct',
-            'meta-llama/llama-4-maverick-17b-128e-instruct',
+            'openai/gpt-oss-120b',
+            'openai/gpt-oss-20b',
         ],
     },
     anthropic: {
@@ -1171,8 +1170,7 @@ const PROVIDER_BY_ID: Record<ChatProvider, ProviderDefinition> = {
         requiresApiKey: true,
         envPrefix: 'GEMINI',
         knownModels: [
-            'gemini-2.5-pro', 'gemini-2.5-flash', 'gemini-2.0-flash',
-            'gemini-1.5-pro', 'gemini-1.5-flash', 'gemini-1.5-flash-8b',
+            'gemini-3.8-flash', 'gemini-3.6-flash', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite',
         ],
     },
     ollama: {
@@ -3095,6 +3093,23 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
             }
             store.profiles = this.profiles
             store.maxTokensMigrated = true
+            this.config.save()
+        }
+
+        // A ready profile for each provider that has none (local ones work
+        // as they are, cloud ones need only the API key), once.
+        if (!store.defaultProfilesAdded) {
+            for (const profile of this.profiles) {
+                if (isMislabeledOllamaProfile(profile, { baseUrl: DEFAULT_OLLAMA_BASE_URL, model: DEFAULT_OLLAMA_MODEL })) {
+                    profile.provider = 'ollama'
+                    profile.name = this.createProfileName(getProviderDefinition('ollama').label, profile.id)
+                }
+            }
+            for (const provider of defaultProfilesToAdd(this.profiles.map(profile => profile.provider), false)) {
+                this.profiles.push(this.createProfile(provider))
+            }
+            store.profiles = this.profiles
+            store.defaultProfilesAdded = true
             this.config.save()
         }
 

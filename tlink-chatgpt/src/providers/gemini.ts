@@ -129,7 +129,7 @@ export function createGeminiProvider (deps: ChatProviderDeps): ChatProviderClien
             // chat tab can speak — return the "enter manually" hint.
             return {
                 models: [],
-                error: 'Model list not available for Gemini — enter the model id manually (e.g. gemini-1.5-pro).',
+                error: 'Model list not available for Gemini — enter the model id manually (e.g. gemini-3.8-flash).',
             }
         },
     }
