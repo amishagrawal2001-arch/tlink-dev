@@ -100,3 +100,20 @@ export function fieldsForProviderSwitch (
         apiKey: shared.apiKey && serverKey(baseUrl) === serverKey(savedBase) ? shared.apiKey : '',
     }
 }
+
+/**
+ * A profile's name after its provider changes: the new provider's label
+ * (numbered by `unique` when taken) while the name is still the one the app
+ * gave it for the old provider ("Ollama (Local)", "Ollama (Local) 2"), so a
+ * profile switched to Self-hosted AI isn't still called "Ollama (Local)".
+ * A name the user chose stays.
+ */
+export function nameAfterProviderSwitch (
+    name: string,
+    labels: { previous: string, next: string },
+    unique: (base: string) => string,
+): string {
+    const given = new RegExp(`^${labels.previous.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?: \\d+)?$`)
+    const trimmed = name.trim()
+    return !trimmed || given.test(trimmed) ? unique(labels.next) : name
+}

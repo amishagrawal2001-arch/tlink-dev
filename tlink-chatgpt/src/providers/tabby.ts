@@ -107,6 +107,15 @@ export function tabbyAuthMessage (root: string, hasToken: boolean): string {
         : `The AI server at ${root} needs its API token. Sign in under Settings → Self-hosted AI, which fills in the API key of profiles using this server.`
 }
 
+/**
+ * What to tell the user when the AI server doesn't answer at all: stopped,
+ * still starting, or the Base URL points elsewhere. Instead of a bare
+ * "Failed to fetch".
+ */
+export function tabbyUnreachableMessage (root: string, reason: string): string {
+    return `Can't reach the AI server at ${root} (${reason}). Start it under Settings → Self-hosted AI, and check that the profile's Base URL points at it.`
+}
+
 function tabbyHeaders (apiKey: string): Record<string, string> {
     const headers: Record<string, string> = { 'Content-Type': 'application/json' }
     if (apiKey.trim()) {
@@ -118,7 +127,9 @@ function tabbyHeaders (apiKey: string): Record<string, string> {
 export async function fetchTabbyHealth (settings: EffectiveChatSettings): Promise<TabbyHealthInfo> {
     const root = tabbyRootUrl(settings.baseUrl)
     assertSecureKeyTransport(root, settings.apiKey)
-    const response = await fetch(`${root}/v1/health`, { method: 'GET', headers: tabbyHeaders(settings.apiKey) })
+    const response = await fetch(`${root}/v1/health`, { method: 'GET', headers: tabbyHeaders(settings.apiKey) }).catch((error: unknown) => {
+        throw new Error(tabbyUnreachableMessage(root, error instanceof Error ? error.message : String(error)))
+    })
     if (response.status === 401 || response.status === 403) {
         throw new Error(tabbyAuthMessage(root, !!settings.apiKey.trim()))
     }

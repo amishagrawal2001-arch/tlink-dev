@@ -1,5 +1,5 @@
 import * as path from 'path'
-import { assistantConfigPaths, fieldsForProviderSwitch, sharedProviderConfig } from '../src/utils/sharedProviderConfig'
+import { assistantConfigPaths, fieldsForProviderSwitch, nameAfterProviderSwitch, sharedProviderConfig } from '../src/utils/sharedProviderConfig'
 
 // The shape the AI Assistant saves in its config.json (keys are fake).
 const saved = {
@@ -86,5 +86,24 @@ describe('fieldsForProviderSwitch', () => {
     it('falls back to the provider\'s defaults, with no key, when nothing is saved for it', () => {
         expect(fieldsForProviderSwitch({ baseUrl: ollamaDefault, previousDefaultBaseUrl: ollamaDefault }, tabby, sharedProviderConfig(null, 'tabby')))
             .toEqual({ apiKey: '', model: 'default', baseUrl: 'http://localhost:8080' })
+    })
+})
+
+describe('nameAfterProviderSwitch', () => {
+    const labels = { previous: 'Ollama (Local)', next: 'Self-hosted AI' }
+    const taken = new Set(['Self-hosted AI'])
+    const unique = (base: string) => taken.has(base) ? `${base} 2` : base
+
+    it('renames a profile still called what the app named it for the old provider', () => {
+        expect(nameAfterProviderSwitch('Ollama (Local)', labels, base => base)).toBe('Self-hosted AI')
+        expect(nameAfterProviderSwitch('Ollama (Local) 3', labels, base => base)).toBe('Self-hosted AI')
+        expect(nameAfterProviderSwitch('Ollama (Local) 3', labels, unique)).toBe('Self-hosted AI 2')
+        expect(nameAfterProviderSwitch('  ', labels, base => base)).toBe('Self-hosted AI')
+    })
+
+    it('keeps a name the user chose', () => {
+        expect(nameAfterProviderSwitch('Lab server', labels, base => base)).toBe('Lab server')
+        expect(nameAfterProviderSwitch('Ollama (Local) fast', labels, base => base)).toBe('Ollama (Local) fast')
+        expect(nameAfterProviderSwitch('Ollama XLocalX', labels, base => base)).toBe('Ollama XLocalX')
     })
 })
