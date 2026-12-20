@@ -86,13 +86,13 @@
                 [(ngModel)]='activeTerminalId',
                 (change)='onTerminalTargetChange()',
                 [disabled]='!terminalTargets.length',
-                [ngbTooltip]='"Select target terminal (Ctrl+Alt+T)"',
+                [ngbTooltip]='"Select target terminal (" + shortcutLabel("terminal-selector") + ")"',
                 aria-label='Select target terminal'
             )
                 option(*ngIf='!terminalTargets.length', value='') No terminal tabs available
                 option(*ngFor='let target of terminalTargets', [value]='target.id') {{ target.title }}
         button.btn.btn-icon(type='button', (click)='toggleSettings()',
-            [title]='(showSettings ? "Hide settings" : "Open settings") + " (Ctrl/Cmd+Shift+,)"',
+            [title]='(showSettings ? "Hide settings" : "Open settings") + " (" + shortcutLabel("settings") + ")"',
             [attr.aria-pressed]='showSettings')
             i.fa.fa-cog
         button.btn.btn-icon.btn-icon-danger(type='button', (click)='clear()',

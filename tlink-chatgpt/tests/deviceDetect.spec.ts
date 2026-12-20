@@ -121,6 +121,23 @@ describe('isPromptLine', () => {
     })
 })
 
+describe('isPromptLine — other systems\' default shells', () => {
+    it('knows RHEL/Fedora and macOS bash, PowerShell, cmd.exe and oh-my-zsh prompts', () => {
+        for (const line of ['[user@host ~]$', '[root@rhel-9 network-scripts]#', '[user@host ~]$ ', 'Users-Mac:~ user$', 'mac-mini:tlink-dev user$',
+            'PS C:\\Users\\a>', 'PS C:\\Users\\a\\My Projects> ', 'PS C:\\repo [main]>', 'PS /home/a>', 'PS ~>', 'C:\\Users\\a>', 'C:\\>', 'D:\\work\\tlink>',
+            '➜  ~', '➜  tlink-dev git:(main) ✗', '➜  tlink-dev git:(main)']) {
+            expect(isPromptLine(line)).toBe(true)
+            expect(isDeviceCliPrompt(line)).toBe(false)
+        }
+    })
+
+    it('still ignores output lines shaped like them', () => {
+        for (const line of ['Status: up 3 days, load 0.1$', 'C:\\x <DIR> y', 'PS output > file', '[ OK ] Started thing.', 'Directory of C:\\Users\\a', '-> next hop 10.0.0.1']) {
+            expect(isPromptLine(line)).toBe(false)
+        }
+    })
+})
+
 describe('isDeviceCliPrompt', () => {
     it('is true at a network device\'s own prompt', () => {
         for (const line of ['sw1#', 'sw1>', 'eos-fake-01(config-if-Et24)#', 'admin@r1>', 'root@qfx-01#', '{master:0} admin@r1>', 'router1# ']) {

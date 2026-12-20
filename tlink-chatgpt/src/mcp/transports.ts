@@ -53,13 +53,55 @@ function parseMessages (text: string): JsonRpcMessage[] {
 let loginPathPromise: Promise<string> | null = null
 
 /**
+ * Windows: the PATH a new terminal gets (`fresh`: the machine's, then the
+ * user's), then the app's own folders it doesn't have; each folder once,
+ * compared without case or a trailing backslash.
+ */
+export function mergeWindowsPath (fresh: string, current: string): string {
+    const seen = new Set<string>()
+    const folders: string[] = []
+    for (const folder of [...fresh.split(';'), ...current.split(';')]) {
+        const trimmed = folder.trim()
+        const key = trimmed.replace(/[\\/]+$/, '').toLowerCase()
+        if (trimmed && !seen.has(key)) {
+            seen.add(key)
+            folders.push(trimmed)
+        }
+    }
+    return folders.join(';')
+}
+
+/**
+ * Windows: the machine's and the user's PATH as they are now. The app's own
+ * is what it started with, so Node.js or uv installed since were not found
+ * until the app restarted.
+ */
+function resolveWindowsPath (): Promise<string> {
+    return new Promise(resolve => {
+        const fallback = process.env.PATH ?? ''
+        const read = (scope: string) => `[Environment]::GetEnvironmentVariable('Path','${scope}')`
+        try {
+            execFile('powershell.exe', [
+                '-NoProfile', '-NonInteractive', '-Command', `${read('Machine')} + ';' + ${read('User')}`,
+            ], { windowsHide: true, timeout: 5000 }, (error, stdout) => {
+                resolve(error ? fallback : mergeWindowsPath(String(stdout).trim(), fallback))
+            })
+        } catch {
+            resolve(fallback)
+        }
+    })
+}
+
+/**
  * The PATH of the user's login shell. An app started from the Dock or
  * Finder gets a minimal PATH without Homebrew, nvm or ~/.local/bin, where
- * `npx`, `uvx` and MCP servers usually live.
+ * `npx`, `uvx` and MCP servers usually live. Windows: the PATH from its
+ * settings (resolveWindowsPath).
  */
 export function resolveLoginPath (): Promise<string> {
     if (process.platform === 'win32') {
-        return Promise.resolve(process.env.PATH ?? '')
+        loginPathPromise ??= resolveWindowsPath()
+        return loginPathPromise
     }
     loginPathPromise ??= new Promise(resolve => {
         const fallback = process.env.PATH ?? ''
@@ -71,30 +113,41 @@ export function resolveLoginPath (): Promise<string> {
         // agent run.
         let output = ''
         let done = false
-        const child = spawn(userShell(), ['-ilc', `printf '${marker}%s${marker}' "$PATH"`], {
-            env: process.env,
-            detached: true,
-            stdio: ['ignore', 'pipe', 'ignore'],
-        })
+        let child: ReturnType<typeof spawn> | null = null
         const finish = (path: string) => {
             if (done) {
                 return
             }
             done = true
-            try {
-                process.kill(-(child.pid ?? 0), 'SIGKILL')
-            } catch {
-                // Already gone.
+            // Only with a pid: a shell that didn't start has none, and
+            // kill(-0) would have killed the app's own process group.
+            const pid = child?.pid
+            if (pid) {
+                try {
+                    process.kill(-pid, 'SIGKILL')
+                } catch {
+                    // Already gone.
+                }
             }
             resolve(path)
+        }
+        try {
+            child = spawn(userShell(), ['-ilc', `printf '${marker}%s${marker}' "$PATH"`], {
+                env: process.env,
+                detached: true,
+                stdio: ['ignore', 'pipe', 'ignore'],
+            })
+        } catch {
+            finish(fallback)
+            return
         }
         // finish() ignores repeat calls, so this needn't be cleared. In Node
         // (tests) it's unref'd so it doesn't keep the process alive; the
         // renderer's setTimeout returns a plain number, without unref.
         const timer = setTimeout(() => finish(fallback), 5000) as unknown as { unref?: () => void }
         timer.unref?.()
-        child.stdout.setEncoding('utf8')
-        child.stdout.on('data', (chunk: string) => {
+        child.stdout?.setEncoding('utf8')
+        child.stdout?.on('data', (chunk: string) => {
             output += chunk
             const match = pattern.exec(output)
             if (match?.[1]) {
@@ -261,7 +314,9 @@ export class StdioTransport implements McpTransport {
         }
         try {
             if (process.platform === 'win32') {
+                // Without a listener, a taskkill that can't start would throw in the app.
                 spawn('taskkill', ['/pid', String(pid), '/t', '/f'], { windowsHide: true })
+                    .on('error', () => this.child?.kill(signal))
             } else {
                 process.kill(-pid, signal)
             }

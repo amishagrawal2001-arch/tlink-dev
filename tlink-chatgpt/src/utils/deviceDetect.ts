@@ -19,6 +19,16 @@ const ZSH_BARE_PROMPT = /^[a-z][\w.-]{2,}%$/i
 const JUNOS_CLI_PROMPT = /^(?:\{[^}]*\}\s*)?[\w.-]+@[\w.-]+[>#]$/
 // `bash-5.1#`, `sh-4.2#`: a shell, though shaped like `router1#`.
 const SHELL_NAME_PROMPT = /^-?(?:ba|z|k|c|tc)?sh(?:-[\d.]+)?[#$]$/
+// Other systems' default shell prompts: RHEL/Fedora bash `[user@host ~]$`;
+// macOS bash `Mac:~ user$`; PowerShell `PS C:\Users\a>` (pwsh `PS /home/a>`);
+// cmd.exe `C:\Users\a>`; oh-my-zsh's default theme `➜  dev git:(main) ✗`.
+const OTHER_SHELL_PROMPTS = [
+    /^\[[\w.-]+@[\w.-]+ [^\]\s]+\] ?[#$]$/,
+    /^[\w.-]+:\S+ [\w.-]+[#$]$/,
+    /^PS (?:[A-Za-z]:\\|\/|~)[^<>|"]*>$/,
+    /^[A-Za-z]:\\[^<>|"]*>$/,
+    /^➜ +\S+(?: git:\([^)\s]*\))?(?: ✗)?$/,
+]
 
 // This device's own Junos version, from its login banner
 // (`--- JUNOS 25.2X100-D20.6-EVO Linux …`) or `show version` (`Junos: 23.4R2.13`).
@@ -147,11 +157,12 @@ export function isBareCliPrompt (line: string): boolean {
     return BARE_PROMPT.test(line.trim())
 }
 
-/** True for a shell/CLI prompt line such as `root@host:~#`, `admin@r1>`, `router1#`, `router1(config-if)#`, fish's `user@host ~ [127]>` or zsh's `user@host ~ %`. */
+/** True for a shell/CLI prompt line such as `root@host:~#`, `admin@r1>`, `router1#`, `router1(config-if)#`, fish's `user@host ~ [127]>`, zsh's `user@host ~ %`, `[user@host ~]$` or `PS C:\Users\a>`. */
 export function isPromptLine (line: string): boolean {
     const trimmed = line.trim()
     return USER_HOST_PROMPT.test(trimmed) || BARE_PROMPT.test(trimmed) || CONFIG_MODE_PROMPT.test(trimmed) ||
-        LOCAL_SHELL_PROMPT.test(trimmed) || SHELL_NAME_PROMPT.test(trimmed) || ZSH_BARE_PROMPT.test(trimmed)
+        LOCAL_SHELL_PROMPT.test(trimmed) || SHELL_NAME_PROMPT.test(trimmed) || ZSH_BARE_PROMPT.test(trimmed) ||
+        OTHER_SHELL_PROMPTS.some(pattern => pattern.test(trimmed))
 }
 
 /**

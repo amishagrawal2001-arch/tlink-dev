@@ -508,7 +508,6 @@ describe('audit C1e/f — variables and history expansion', () => {
         ['show log messages | match \'$GITHUB\'', JUNOS],
         ['show version | match \'!x\'', JUNOS],
         ['show running-config | include !', IOS],
-        ['ping -c 1 \\$HOME', JUNOS],
     ])('keeps %s low', (command, prefixes) => {
         expectLow(command, prefixes)
     })
@@ -830,5 +829,45 @@ describe('checkCommandSafety — `| compare` then `| display set`', () => {
         expect(withoutDisplaySetAfterCompare('show configuration | compare rollback 2 | display set')).toBe('show configuration | compare rollback 2')
         expect(withoutDisplaySetAfterCompare('show configuration | display set | compare rollback 2')).toBeNull()
         expect(withoutDisplaySetAfterCompare('show version')).toBeNull()
+    })
+})
+
+describe('read as a local Windows terminal does too (PowerShell, cmd.exe)', () => {
+    it.each([
+        // \ isn't an escape there: the quotes end at \", and what follows runs.
+        ['ping "\\" & del /q C:\\x"', JUNOS],
+        ['ping "\\" ; Remove-Item x"', JUNOS],
+        ['show version | match "\\" && calc"', JUNOS],
+        // cmd.exe doesn't quote with single quotes.
+        ['ping \'a & calc\'', JUNOS],
+        ['show version | match \'x & del y\'', JUNOS],
+    ])('%s is chained', (command, prefixes) => {
+        expectRisk(command, prefixes, 'high', /Chains/)
+    })
+
+    it('a redirect hidden the same ways', () => {
+        expectRisk('ping "\\" > C:\\x"', JUNOS, 'high', /redirect/)
+        expectRisk('ping \'a > b\'', JUNOS, 'high', /redirect/)
+    })
+
+    it('variables a Windows terminal fills in', () => {
+        expectRisk('ping %USERPROFILE%.evil.example', JUNOS, 'medium', /Windows variable/)
+        expectRisk('ping -c 1 "%GITHUB_TOKEN%".x.example', JUNOS, 'medium', /Windows variable/)
+        // Plain text in a POSIX shell; PowerShell fills in $HOME.
+        expectRisk('ping -c 1 \\$HOME', JUNOS, 'medium', /variable/)
+    })
+
+    it('quotes that only balance with \\ as an escape ask first', () => {
+        expectRisk('show log messages | match "a\\"b"', JUNOS, 'medium', /Unbalanced/)
+    })
+
+    it.each([
+        ['show interfaces terse | match \'ge-|xe-\'', JUNOS],
+        ['show log messages | match "down|flap" | last 50', JUNOS],
+        ['cli -c "show interfaces \\"ge-0/0/0\\""', JUNOS],
+        ['show route 10.0.0.0/8 exact', JUNOS],
+        ['show version | match "50%"', JUNOS],
+    ])('keeps %s low', (command, prefixes) => {
+        expectLow(command, prefixes)
     })
 })

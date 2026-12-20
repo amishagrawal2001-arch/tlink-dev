@@ -51,6 +51,8 @@ import { buildMcpLoginHint, findMcpLoginFailures, isJunosMcpServer, junosTypedLi
 import { checkPresetFolder, describeMcpRunProblem, describePresetServer, describeRuntimeCheck, explainMcpStartError, findMcpPreset, findSamePresetServer, FolderCheck, MCP_PRESETS, McpPreset, mcpPresetCommand, mcpServerFromPreset, presetAlreadyAdded, presetDataFile, presetErrorNote, presetRuntime, presetTryAsking, resolvePresetFolder } from '../mcp/presets'
 import { bundledUvDir, pathHasProgram } from '../mcp/bundledUv'
 import { findProgramVersion, forgetLoginPath, resolveLoginPath } from '../mcp/transports'
+import { ChatShortcut, chatShortcutFor, chatShortcutLabel } from '../utils/chatShortcuts'
+import { terminalInput } from '../utils/terminalInput'
 import { systemCaBundle } from '../mcp/caBundle'
 import { McpServerConfig, McpTool, RemovedMcpServer } from '../mcp/types'
 import { ConversationMeta, ConversationSnapshot, ConversationStore, deferredSwitchAction, deviceConversationKey, GENERAL_DEVICE_KEY, mergeConversationMessages, messageIds } from '../utils/conversationStore'
@@ -1906,6 +1908,11 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
         this.markReady = resolve
     })
 
+    /** A shortcut as this system writes it, for tooltips. */
+    shortcutLabel (shortcut: ChatShortcut): string {
+        return chatShortcutLabel(shortcut, process.platform)
+    }
+
     @HostListener('document:keydown', ['$event'])
     onGlobalKeydown (event: KeyboardEvent): void {
         // These are document-level listeners; act only while this chat tab
@@ -1917,17 +1924,16 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
             this.closeExportMenu()
             return
         }
-        if ((event.ctrlKey || event.metaKey) && event.altKey && event.key.toLowerCase() === 't') {
+        // Keys clear of the app's hotkeys on each system (chatShortcuts.ts).
+        const shortcut = chatShortcutFor(event, process.platform)
+        if (shortcut === 'terminal-selector') {
             if (!this.isEditableTarget(event.target)) {
                 event.preventDefault()
                 this.focusTerminalSelector()
             }
             return
         }
-        // Ctrl/Cmd+Shift+, toggles the chat Settings drawer. Plain Ctrl/Cmd+,
-        // is the app's Settings hotkey, and the hotkey service ignores
-        // preventDefault, so binding it here opened both.
-        if ((event.ctrlKey || event.metaKey) && event.shiftKey && event.code === 'Comma') {
+        if (shortcut === 'settings') {
             event.preventDefault()
             this.toggleSettings()
             return
@@ -2149,6 +2155,12 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
     }
 
     onInputKeydown (event: KeyboardEvent): void {
+        // An input method (Chinese, Japanese, Korean…) is still composing:
+        // its Enter picks the characters, it doesn't send. 229: Chromium's
+        // keyCode for keys the input method takes, kept for older builds.
+        if (event.isComposing || event.keyCode === 229) {
+            return
+        }
         if (event.key === 'Enter' && !event.shiftKey) {
             event.preventDefault()
             this.send()
@@ -8007,7 +8019,7 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
                 return { output: FULL_SCREEN_NOT_SENT, status: 'failed' }
             }
             try {
-                tab.sendInput(`${command}\r`)
+                tab.sendInput(terminalInput(command, process.platform))
             } catch (err) {
                 return { output: String((err as Error | undefined)?.message ?? err), status: 'failed' }
             }
@@ -9624,7 +9636,7 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
                 const startedAt = Date.now()
                 this.runAllCapture = { output: '', lastDataAt: startedAt, startedAt, command, promptBefore: this.atPrompt(terminal) }
                 try {
-                    terminal.sendInput(`${command}\r`)
+                    terminal.sendInput(terminalInput(command, process.platform))
                 } catch (err) {
                     card.status = 'failed'
                     card.output = String((err as Error | undefined)?.message ?? err)
@@ -12352,7 +12364,7 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
             return false
         }
         try {
-            terminal.sendInput(`${prepared}\r`)
+            terminal.sendInput(terminalInput(prepared, process.platform))
             this.addActivity('command', label, `Terminal: ${terminal.title || 'Terminal'}`)
             this.queueCommandAnalysis(prepared)
             this.notifications.notice(`Sent to ${terminal.title || 'terminal'}`)
