@@ -278,7 +278,7 @@ export function tabbyDownloadCommand(platform: string, modelId: string, dataFold
 /** `docker info`, finding the CLI inside Docker Desktop when it isn't on PATH. */
 export function dockerInfoProbeCommand(platform: string): string {
     if (platform === 'win32') {
-        return `powershell -NoProfile -ExecutionPolicy Bypass -Command "$cmd=Get-Command docker -ErrorAction SilentlyContinue; if($cmd){ & docker info; exit $LASTEXITCODE }; $candidates=@((Join-Path $env:ProgramFiles 'Docker\\Docker\\resources\\bin\\docker.exe'),(Join-Path $env:LOCALAPPDATA 'Programs\\Docker\\Docker\\resources\\bin\\docker.exe')); $exe=$candidates | Where-Object { Test-Path $_ } | Select-Object -First 1; if($exe){ & $exe info; exit $LASTEXITCODE }; Write-Error 'docker CLI not found'; exit 1"`;
+        return `powershell -NoProfile -ExecutionPolicy Bypass -Command "$cmd=(Get-Command docker -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).Source; if($cmd){ & $cmd info; exit $LASTEXITCODE }; $candidates=@((Join-Path $env:ProgramFiles 'Docker\\Docker\\resources\\bin\\docker.exe'),(Join-Path $env:LOCALAPPDATA 'Programs\\Docker\\Docker\\resources\\bin\\docker.exe')); $exe=$candidates | Where-Object { Test-Path $_ } | Select-Object -First 1; if($exe){ & $exe info; exit $LASTEXITCODE }; Write-Error 'docker CLI not found'; exit 1"`;
     }
 
     return 'if command -v docker >/dev/null 2>&1; then docker info; elif [ -x "/Applications/Docker.app/Contents/Resources/bin/docker" ]; then "/Applications/Docker.app/Contents/Resources/bin/docker" info; else echo "docker CLI not found" >&2; exit 1; fi';

@@ -241,12 +241,16 @@ onWindows('Windows server commands (cmd.exe → PowerShell, fake tabby.exe)', ()
         const programFiles = path.join(root, 'Program Files')
         buildFakeTabby(path.join(programFiles, 'Docker', 'Docker', 'resources', 'bin', 'docker.exe'))
         const log = path.join(root, 'docker-probe.log')
-        // Only Windows and PowerShell on PATH: the runner has a docker of its own (not running).
+        // Only Windows and PowerShell on PATH, minus any docker there: the runner has a docker of its own.
         const windir = process.env.SystemRoot ?? 'C:\\Windows'
-        const bare = [path.join(windir, 'System32'), path.join(windir, 'System32', 'WindowsPowerShell', 'v1.0')].join(';')
-        const result = await run(dockerInfoProbeCommand('win32'), envWith({ ProgramFiles: programFiles, LOCALAPPDATA: path.join(root, 'empty'), PATH: bare, FAKE_TABBY_LOG: log }))
-        expect(result).toEqual({ code: 0, output: expect.any(String) })
-        expect((await logLines(log, 1))[0]).toMatch(/^info \| /)
+        const bare = [path.join(windir, 'System32'), path.join(windir, 'System32', 'WindowsPowerShell', 'v1.0')]
+            .filter(dir => !fs.readdirSync(dir).some(name => /^docker\.(exe|cmd|bat|com|ps1)$/i.test(name)))
+            .join(';')
+        const env = envWith({ ProgramFiles: programFiles, LOCALAPPDATA: path.join(root, 'empty'), PATH: bare, FAKE_TABBY_LOG: log })
+        // What PowerShell itself calls docker here, shown if the test fails.
+        const found = (await run('powershell -NoProfile -Command "Get-Command docker -All -ErrorAction SilentlyContinue | ForEach-Object { [string]$_.CommandType + \' \' + $_.Source }"', env)).output.trim()
+        const result = await run(dockerInfoProbeCommand('win32'), env)
+        expect({ found, result, log: await logLines(log, 1) }).toEqual({ found, result: { code: 0, output: expect.any(String) }, log: [expect.stringMatching(/^info \| /)] })
     })
 
     test('Docker Desktop start: finds it where a per-user install puts it', async () => {
