@@ -16,6 +16,7 @@ import { SSHAlgorithmType, SSHProfile, AutoPrivateKeyLocator, PortForwardType } 
 import { ForwardedPort } from './forwards'
 import { X11Socket } from './x11'
 import { orderAlgorithms, preferKnownHostKeyTypes, supportedAlgorithms } from '../algorithms'
+import { sftpNoReplyMessage } from '../sftpErrors'
 import * as russh from 'russh'
 
 const WINDOWS_OPENSSH_AGENT_PIPE = '\\\\.\\pipe\\openssh-ssh-agent'
@@ -518,7 +519,7 @@ export class SSHSession {
         const timeoutPromise = new Promise<russh.SFTP>((_, reject) => {
             const timer = setTimeout(() => {
                 timedOut = true
-                reject(new Error(`SFTP session timed out after ${timeoutMs}ms`))
+                reject(new Error(sftpNoReplyMessage(this.profile.options.host, timeoutMs)))
             }, timeoutMs)
             openPromise.finally(() => clearTimeout(timer)).catch(() => null)
         })

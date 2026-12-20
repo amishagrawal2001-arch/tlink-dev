@@ -107,20 +107,9 @@ export class SFTPPanelComponent implements OnDestroy, AfterViewChecked {
 
     async ngOnInit (): Promise<void> {
         try {
-            // Guard against SFTP handshake hanging forever
-            // eslint-disable-next-line @typescript-eslint/init-declarations -- set inside the timeout promise below
-            let timeoutId: ReturnType<typeof setTimeout>|undefined
-            try {
-                const openSftpPromise = this.session.openSFTP()
-                const timeoutPromise = new Promise<never>((_, reject) => {
-                    timeoutId = setTimeout(() => reject(new Error('SFTP handshake timed out. Please retry.')), 10000)
-                })
-                this.sftp = await Promise.race([openSftpPromise, timeoutPromise])
-            } finally {
-                if (timeoutId) {
-                    clearTimeout(timeoutId)
-                }
-            }
+            // openSFTP has its own timeout (the profile's ready timeout, else 15 s) and
+            // says why it fails; a shorter one here only replaced that with "Please retry".
+            this.sftp = await this.session.openSFTP()
 
             // Subscribe to SFTP session closure to prevent hanging operations
             this.sftpClosedSubscription = this.sftp.closed$.subscribe(() => {
