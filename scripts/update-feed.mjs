@@ -15,7 +15,8 @@
 //
 // electron-builder writes the channel into the app's app-update.yml, and
 // electron-updater's generic provider asks for exactly that file.
-// macOS builds get no feed: updates there need a signed, notarized app.
+// macOS builds get no feed (electron-updater installs only Developer ID-signed
+// apps there): they download the release's dmg themselves (app/lib/macUpdate.ts).
 // No 32-bit ARM Linux builds since Electron 44; installed armv7l apps keep
 // asking for latest[-ollama]-linux-arm.yml, find none and stay as they are.
 

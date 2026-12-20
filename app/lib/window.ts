@@ -1,15 +1,18 @@
 import * as glasstron from 'glasstron'
 import { autoUpdater } from 'electron-updater'
 import { Subject, Observable, debounceTime } from 'rxjs'
-import { BrowserWindow, app, ipcMain, Rectangle, Menu, screen, BrowserWindowConstructorOptions, TouchBar, nativeImage, WebContents, nativeTheme } from 'electron'
+import { BrowserWindow, app, ipcMain, Rectangle, Menu, screen, BrowserWindowConstructorOptions, TouchBar, nativeImage, WebContents, nativeTheme, net, shell } from 'electron'
 const ElectronConfig: any = require('electron-config')
 import { enable as enableRemote } from '@electron/remote/main'
 import * as path from 'path'
+import * as fs from 'fs'
+import { spawn } from 'child_process'
 import macOSRelease from 'macos-release'
 import { compare as compareVersions } from 'compare-versions'
 
 import type { Application } from './app'
 import { parseArgs } from './cli'
+import { appBundleFor, downloadMacUpdate, pickMacUpdate, prepareMacInstall, ReleaseAsset } from './macUpdate'
 
 export interface WindowOptions {
     hidden?: boolean
@@ -26,6 +29,9 @@ abstract class GlasstronWindow extends BrowserWindow {
 const macOSVibrancyType: any = process.platform === 'darwin' ? compareVersions(macOSRelease().version || '0.0', '10.14', '>=') ? 'fullscreen-ui' : 'dark' : null
 
 const activityIcon = nativeImage.createFromPath(`${app.getAppPath()}/assets/activity.png`)
+
+// The macOS update download, shared by every window: one download per version.
+let macDownload: { version: string, file: Promise<string> } | null = null
 
 export class Window {
     ready: Promise<void>
@@ -591,6 +597,69 @@ export class Window {
         this.on('updater:quit-and-install', () => {
             autoUpdater.quitAndInstall()
         })
+
+        // macOS (see macUpdate.ts): the renderer passes the newer release it
+        // found; this downloads its dmg, then swaps the app after quitting.
+        this.on('updater:mac-download', (_event, release: { version: string, assets: ReleaseAsset[] }) => {
+            void this.downloadMacUpdate(release)
+        })
+
+        this.on('updater:mac-install', () => {
+            void this.installMacUpdate()
+        })
+    }
+
+    private async downloadMacUpdate (release: { version: string, assets: ReleaseAsset[] }): Promise<void> {
+        const update = pickMacUpdate(release, {
+            arch: process.arch,
+            ollama: fs.existsSync(path.join(process.resourcesPath, 'ollama')),
+        })
+        if (!update) {
+            this.send('updater:mac-failed', `Release ${release.version} has no download for this Mac (${process.arch}).`)
+            return
+        }
+        if (macDownload?.version !== update.version) {
+            const file = downloadMacUpdate(update, {
+                dir: path.join(app.getPath('userData'), 'updates'),
+                fetchFn: url => net.fetch(url),
+                onProgress: percent => {
+                    for (const window of BrowserWindow.getAllWindows()) {
+                        window.webContents.send('updater:mac-progress', percent)
+                    }
+                },
+            })
+            macDownload = { version: update.version, file }
+            file.catch(() => {
+                if (macDownload?.file === file) {
+                    macDownload = null
+                }
+            })
+        }
+        try {
+            await macDownload.file
+            this.send('updater:mac-downloaded', update.version)
+        } catch (error: any) {
+            this.send('updater:mac-failed', String(error?.message ?? error))
+        }
+    }
+
+    private async installMacUpdate (): Promise<void> {
+        const download = macDownload
+        const bundle = appBundleFor(process.execPath)
+        const dmg = download ? await download.file.catch(() => null) : null
+        if (!download || !dmg || !bundle) {
+            this.send('updater:mac-install-failed', 'There is no downloaded update to install.')
+            return
+        }
+        const prepared = await prepareMacInstall({ dmg, appBundle: bundle, version: download.version, pid: process.pid })
+        if ('error' in prepared) {
+            // Can't swap it in place: open the disk image so the user can drag the app over.
+            await shell.openPath(dmg)
+            this.send('updater:mac-install-failed', prepared.error)
+            return
+        }
+        spawn('/bin/sh', [prepared.script, ...prepared.args], { detached: true, stdio: 'ignore' }).unref()
+        app.quit()
     }
 
     private destroy () {

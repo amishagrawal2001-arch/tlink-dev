@@ -82,6 +82,11 @@ jobs:
     - name: Update feed check
       run: node --test scripts/update-feed.test.mjs
 
+    # macOS updater (app/lib/macUpdate.ts): which dmg to take and checking
+    # the download. Its install tests need hdiutil, so they skip here.
+    - name: macOS updater check
+      run: node --experimental-strip-types --test app/lib/macUpdate.test.mjs
+
     # Same for the other plugins with unit tests: AI Chat (agent loop,
     # providers, conversations), core (left-dock groups) and SSH (port
     # forwards, snippets). Pure logic only, a few seconds each.
