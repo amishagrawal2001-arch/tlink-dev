@@ -196,6 +196,39 @@ describe('cleanModelCommand — copied prompts and dangling pipes', () => {
     })
 })
 
+describe('cleanModelCommand — comment lines', () => {
+    it('drops comment lines from a PowerShell block instead of running them', () => {
+        // The reported block: Run sent "Get the current date" to PowerShell.
+        const block = '# Get the current date\nGet-Date\n\n# List the files\nGet-ChildItem'
+        expect(cleanModelCommand(block)).toBe('Get-Date\n\nGet-ChildItem')
+    })
+
+    it('never runs a commented-out command', () => {
+        expect(cleanModelCommand('# rm -rf build\nls')).toBe('ls')
+        expect(cleanModelCommand('  #   rm -rf build')).toBe('')
+        expect(cleanModelCommand('#!/bin/bash\necho hi')).toBe('echo hi')
+    })
+
+    it('comes back empty for a block of only comments', () => {
+        expect(cleanModelCommand('# step 1\n# step 2')).toBe('')
+    })
+
+    it.each([
+        ['router1# show ip bgp summary', 'show ip bgp summary'],
+        ['[root@onie ~]# onie-show', 'onie-show'],
+        ['$ uptime', 'uptime'],
+        ['> show version', 'show version'],
+        ['% show version', 'show version'],
+    ])('still drops the copied prompt in %p', (input, output) => {
+        expect(cleanModelCommand(input)).toBe(output)
+    })
+
+    it('keeps a # inside a command', () => {
+        expect(cleanModelCommand('echo a # b')).toBe('echo a # b')
+        expect(cleanModelCommand('show interfaces | match "#"')).toBe('show interfaces | match "#"')
+    })
+})
+
 describe('checkCommandSafety — a time limit', () => {
     it('judges `timeout N <command>` by the command, so an allowed one can auto-run', () => {
         expect(checkCommandSafety("timeout 20 cli -c 'monitor traffic interface et-0/0/0 matching \"ether proto 0x8809\" count 5 no-resolve'", EVO))

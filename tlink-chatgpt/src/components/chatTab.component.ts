@@ -156,6 +156,9 @@ import {
     toolUseLines,
     trimMiddle,
     withNothingReadNote,
+    withUnappliedConfigNote,
+    trackUnappliedConfig,
+    configLines,
     withoutEchoedAppNote,
 } from '../utils/agentProgress'
 import { createGeminiProvider } from '../providers/gemini'
@@ -361,6 +364,8 @@ interface AgentRunProgress {
     deviceReads: DeviceReadCount
     /** Terminals whose latest output lost lines to fit, for a note under the answer. */
     partialOutputs: Set<string>
+    /** Configuration lines the run couldn't apply, shown under the answer if it leaves them out. */
+    unappliedConfig: Set<string>
 }
 
 /**
@@ -1803,6 +1808,10 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
         // multi-line shell block (e.g. `cd foo\nnpm test`) goes to the
         // terminal as-is, letting the shell handle each line.
         const trimmed = cleanModelCommand(code.replace(/\s+$/, ''))
+        if (!trimmed) {
+            this.notifications.notice('Nothing to run: the block holds only comments.')
+            return
+        }
         // Every line is checked; a multi-line block comes back as 'medium'
         // and a flagged one as not safe, so runSuggestedCommand confirms
         // both (a flagged one with "Run anyway").
@@ -4872,10 +4881,14 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
         onStreamChunk?: (content: string) => void,
         onTrail?: (trail: AgentTrail) => void,
     ): Promise<string | null> {
-        const progress: AgentRunProgress = { trail: { plan: [], steps: [] }, onTrail, deviceReads: { tried: 0, read: 0 }, partialOutputs: new Set() }
+        const progress: AgentRunProgress = { trail: { plan: [], steps: [] }, onTrail, deviceReads: { tried: 0, read: 0 }, partialOutputs: new Set(), unappliedConfig: new Set() }
         const startedAt = Date.now()
         const answer = await this.runAgentRounds(settings, progress, onStreamChunk)
-        return answer === null ? null : this.withPendingConfigNote(withPartialOutputNote(withNothingReadNote(answer, progress.deviceReads), progress.partialOutputs), startedAt)
+        if (answer === null) {
+            return null
+        }
+        const noted = withPartialOutputNote(withNothingReadNote(withUnappliedConfigNote(answer, progress.unappliedConfig), progress.deviceReads), progress.partialOutputs)
+        return this.withPendingConfigNote(noted, startedAt)
     }
 
     /** The agent loop: model rounds and their tool calls, until an answer or a limit. */
@@ -5198,6 +5211,7 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
             }
             countDeviceRead(progress.deviceReads, toolName, { ok: result.ok, isMcpTool: isMcpToolName(toolName) })
             updatePartialOutputs(progress.partialOutputs, result.data)
+            trackUnappliedConfig(progress.unappliedConfig, { toolName, args }, result)
             const { trailHints, ...forModel } = result
             for (const hint of trailHints ?? []) {
                 addTrailHint(progress.trail, hint)
@@ -6403,13 +6417,13 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
     /** propose_config_change: preview, the user's approval, then a commit the device undoes by itself unless confirmed. */
     private async agentToolProposeConfig (args: Record<string, any>): Promise<AgentToolExecutionResult> {
         if (!this.agentForm.allowConfigChanges) {
-            return { ok: false, message: 'Configuration changes are off. Give the user the lines in a text code block; they can turn on "Allow configuration changes" in AI Chat settings (Agent mode).' }
+            return { ok: false, message: 'Configuration changes are off. Give the user the lines in a text code block; they can turn on "Allow configuration changes" in AI Chat settings (Agent mode).', data: { unappliedConfig: configLines(args.lines) } }
         }
         if (!this.networkForm.allowCommandRun) {
-            return { ok: false, message: 'Not run: "Allow command run" is off in settings. Give the user the lines to apply themselves.' }
+            return { ok: false, message: 'Not run: "Allow command run" is off in settings. Give the user the lines to apply themselves.', data: { unappliedConfig: configLines(args.lines) } }
         }
         if (this.networkForm.dryRunCommandMode) {
-            return { ok: false, message: 'Dry-run mode is on, so nothing was sent to the device. Show the user the lines in a text code block instead.', data: { mode: 'dry-run' } }
+            return { ok: false, message: 'Dry-run mode is on, so nothing was sent to the device. Show the user the lines in a text code block instead.', data: { mode: 'dry-run', unappliedConfig: configLines(args.lines) } }
         }
         const { target, error } = this.configTarget(args)
         if (!target) {
@@ -6433,7 +6447,7 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
             }
         }
         if (!platform) {
-            return { ok: false, message: `${target.title} runs ${this.getVariantLabel(variant)}. Configuration changes work on Junos, Arista EOS, Cisco IOS / IOS XE, NX-OS (10.1 or later) and IOS XR here: give the user the lines in a text code block.` }
+            return { ok: false, message: `${target.title} runs ${this.getVariantLabel(variant)}. Configuration changes work on Junos, Arista EOS, Cisco IOS / IOS XE, NX-OS (10.1 or later) and IOS XR here: give the user the lines in a text code block.`, data: { unappliedConfig: configLines(args.lines) } }
         }
         const checked = platform === 'junos' ? checkConfigLines(args.lines) : checkCliConfigLines(args.lines)
         if (!checked.ok) {
@@ -7766,7 +7780,13 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
                 message: targets.length > 1
                     ? `Blocked on ${blocked.map(item => `${item.target.title} (${this.getVariantLabel(item.variant)})`).join(', ')}: ${reason}`
                     : reason,
-                data: { command, risk: first.safety.risk, ...hint ? { hint } : {} },
+                data: {
+                    command,
+                    risk: first.safety.risk,
+                    ...hint ? { hint } : {},
+                    // Config typed as a command: kept to show under the answer if the model leaves it out.
+                    ...isConfigKeywordVerdict(first.safety) ? { unappliedConfig: configLines(command) } : {},
+                },
             }
         }
         const safety = checked.reduce((worst, item) => RISK_ORDER[item.safety.risk] > RISK_ORDER[worst.risk] ? item.safety : worst, checked[0].safety)

@@ -318,6 +318,45 @@ export function withNothingReadNote (answer: string, count: DeviceReadCount): st
     return count.tried > 0 && count.read === 0 ? `${answer}\n\n_${NOTHING_READ_NOTE}_` : answer
 }
 
+export const UNAPPLIED_CONFIG_NOTE = '_Configuration lines from this run, not applied. Check them before you use them:_'
+
+/** Configuration lines from a tool argument: a list, or one string with a line each. */
+export function configLines (value: unknown): string[] {
+    const items = Array.isArray(value) ? value : typeof value === 'string' ? value.split(/\r?\n/) : []
+    return items.filter((line): line is string => typeof line === 'string').map(line => line.trim()).filter(Boolean)
+}
+
+/**
+ * Keeps the configuration lines this run couldn't apply: a tool result lists
+ * them as `unappliedConfig` (sent as a command and blocked, or proposed with
+ * configuration changes off). Lines a later propose_config_change applied
+ * are dropped again.
+ */
+export function trackUnappliedConfig (unapplied: Set<string>, call: { toolName: string, args: Record<string, unknown> }, result: { ok: boolean, data?: unknown }): void {
+    for (const line of configLines(isRecord(result.data) ? result.data.unappliedConfig : undefined)) {
+        unapplied.add(line)
+    }
+    if (call.toolName === 'propose_config_change' && result.ok) {
+        for (const line of configLines(call.args.lines)) {
+            unapplied.delete(line)
+        }
+    }
+}
+
+/**
+ * The answer with the configuration lines the run couldn't apply, in a text
+ * block, unless the answer already shows every one. Told to give the user the
+ * lines, qwen2.5-coder:3b wrote "User needs to review and apply the
+ * configuration lines in a text code block" and no lines.
+ */
+export function withUnappliedConfigNote (answer: string, unapplied: Iterable<string>): string {
+    const lines = [...unapplied]
+    if (!lines.length || lines.every(line => answer.includes(line))) {
+        return answer
+    }
+    return `${answer}\n\n${UNAPPLIED_CONFIG_NOTE}\n\n\`\`\`text\n${lines.join('\n')}\n\`\`\``
+}
+
 /** How a tool call is listed in the trail; null for calls that aren't shown. */
 export function describeAgentToolCall (name: string, args: Record<string, unknown>): { text: string, code?: string } | null {
     const command = clip(stringArg(args, 'command'), STEP_CODE_MAX_CHARS)

@@ -22,6 +22,10 @@ import {
     fitCaptured,
     updatePartialOutputs,
     withPartialOutputNote,
+    withUnappliedConfigNote,
+    trackUnappliedConfig,
+    configLines,
+    UNAPPLIED_CONFIG_NOTE,
     stepOutputs,
     storedTrail,
     STEP_OUTPUT_MAX_CHARS,
@@ -560,5 +564,47 @@ describe('fitCaptured', () => {
         const fitted = fitCaptured('et-0/0/98 up\net-0/0/99 down', 100, true)
         expect(fitted.lost).toBe('lines')
         expect(fitted.text).toBe('[the start of this output was not kept: only its last 27 characters]\net-0/0/98 up\net-0/0/99 down')
+    })
+})
+
+describe('unapplied configuration lines', () => {
+    const blocked = { ok: false, data: { unappliedConfig: ['set policy-options prefix-list NEXTERM-TEST 192.0.2.0/24'] } }
+
+    it('adds the lines when the answer only says to apply them', () => {
+        // qwen2.5-coder:3b on a real switch: no lines, just this sentence.
+        const unapplied = new Set<string>()
+        trackUnappliedConfig(unapplied, { toolName: 'run_terminal_command', args: {} }, blocked)
+        const answer = withUnappliedConfigNote('User needs to review and apply the configuration lines in a text code block.', unapplied)
+        expect(answer).toContain(UNAPPLIED_CONFIG_NOTE)
+        expect(answer).toMatch(/```text\nset policy-options prefix-list NEXTERM-TEST 192\.0\.2\.0\/24\n```$/)
+    })
+
+    it('leaves an answer that already shows every line alone', () => {
+        const unapplied = new Set(['set system host-name r1'])
+        const answer = 'Apply this:\n\n```text\nset system host-name r1\n```'
+        expect(withUnappliedConfigNote(answer, unapplied)).toBe(answer)
+    })
+
+    it('leaves the answer alone when nothing was blocked', () => {
+        expect(withUnappliedConfigNote('Done.', new Set())).toBe('Done.')
+    })
+
+    it('drops lines a later propose_config_change took', () => {
+        const unapplied = new Set<string>()
+        trackUnappliedConfig(unapplied, { toolName: 'run_terminal_command', args: {} }, blocked)
+        trackUnappliedConfig(unapplied, { toolName: 'propose_config_change', args: { lines: ['set policy-options prefix-list NEXTERM-TEST 192.0.2.0/24'] } }, { ok: true })
+        expect([...unapplied]).toEqual([])
+    })
+
+    it('keeps them when propose_config_change was refused', () => {
+        const unapplied = new Set<string>()
+        trackUnappliedConfig(unapplied, { toolName: 'propose_config_change', args: { lines: ['set a'] } }, { ok: false, data: { unappliedConfig: ['set a'] } })
+        expect([...unapplied]).toEqual(['set a'])
+    })
+
+    it('reads lines from a list or from one string', () => {
+        expect(configLines(['  set a ', '', 7, 'set b'])).toEqual(['set a', 'set b'])
+        expect(configLines('set a\r\n\nset b')).toEqual(['set a', 'set b'])
+        expect(configLines(undefined)).toEqual([])
     })
 })
