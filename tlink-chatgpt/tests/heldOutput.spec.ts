@@ -1,4 +1,4 @@
-import { heldOutputMessage, startTerminalScreen, terminalOutputHeld } from '../src/utils/heldOutput'
+import { heldOutputMessage, startTerminalScreen, terminalNeedsScreen, terminalNotStarted, terminalOutputHeld, awaitingFirstOutput } from '../src/utils/heldOutput'
 
 describe('terminalOutputHeld', () => {
     it('is true for a connected tab whose screen has not started', () => {
@@ -16,6 +16,22 @@ describe('terminalOutputHeld', () => {
 
     it('is false for objects that are not real terminal tabs', () => {
         expect(terminalOutputHeld({ session: { open: true } })).toBe(false)
+    })
+})
+
+describe('terminalNotStarted', () => {
+    it('is true for a restored tab with no session yet (a local terminal starts when shown)', () => {
+        expect(terminalNotStarted({ frontendIsReady: false, session: null })).toBe(true)
+        expect(terminalNotStarted({ frontendIsReady: false })).toBe(true)
+        expect(terminalNeedsScreen({ frontendIsReady: false, session: null })).toBe(true)
+    })
+
+    it('is false once started, for a closed session (disconnected) and for non-terminal objects', () => {
+        expect(terminalNotStarted({ frontendIsReady: true, session: { open: true } })).toBe(false)
+        expect(terminalNotStarted({ frontendIsReady: false, session: { open: false } })).toBe(false)
+        expect(terminalNotStarted({ session: null })).toBe(false)
+        expect(terminalNeedsScreen({ frontendIsReady: false, session: { open: false } })).toBe(false)
+        expect(terminalNeedsScreen({ frontendIsReady: false, session: { open: true } })).toBe(true)
     })
 })
 
@@ -63,5 +79,18 @@ describe('heldOutputMessage', () => {
         const message = heldOutputMessage('switch-a')
         expect(message).toMatch(/^Not sent: switch-a /)
         expect(message).toContain('Click its tab once')
+    })
+})
+
+describe('awaitingFirstOutput', () => {
+    it('is true on a blank screen and right after the history-restored banner', () => {
+        expect(awaitingFirstOutput(['', ''])).toBe(true)
+        expect(awaitingFirstOutput([])).toBe(true)
+        expect(awaitingFirstOutput(['user@sw-a:~$ exit', '', ' *  History restored ', '', ''])).toBe(true)
+    })
+
+    it('is false once the session printed something, even before its prompt', () => {
+        expect(awaitingFirstOutput([' *  History restored ', '', 'Last login: Mon Dec 21', ''])).toBe(false)
+        expect(awaitingFirstOutput(['user@sw-a:~$ ping 10.0.0.1', '64 bytes from 10.0.0.1', ''])).toBe(false)
     })
 })

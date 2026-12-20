@@ -146,16 +146,64 @@ function planStatus (value: unknown): AgentPlanStatus {
     return 'pending'
 }
 
-/** A list sent as JSON text (`"steps": "[{…}]"`, as small models do), parsed; anything else unchanged. */
-function listFromText (raw: unknown): unknown {
+/**
+ * A Python literal (`['a', 'b']`, `[{'step': 'x'}]`, True/False/None) as JSON
+ * text, or null when it isn't one: small local models write these.
+ */
+function pythonLiteralAsJson (text: string): string | null {
+    let out = ''
+    let i = 0
+    while (i < text.length) {
+        const ch = text[i]
+        if (ch === '\'' || ch === '"') {
+            let value = ''
+            let j = i + 1
+            while (j < text.length && text[j] !== ch) {
+                if (text[j] === '\\' && j + 1 < text.length) {
+                    j++
+                }
+                value += text[j]
+                j++
+            }
+            if (j >= text.length) {
+                return null
+            }
+            out += JSON.stringify(value)
+            i = j + 1
+            continue
+        }
+        const word = /^(True|False|None)\b/.exec(text.slice(i))
+        if (word) {
+            out += { True: 'true', False: 'false', None: 'null' }[word[1]]
+            i += word[1].length
+            continue
+        }
+        out += ch
+        i++
+    }
+    return out
+}
+
+/** A list sent as text (`"steps": "[{…}]"` or a Python list, as small models do), parsed; anything else unchanged. */
+export function listFromText (raw: unknown): unknown {
     if (typeof raw !== 'string' || !raw.trim().startsWith('[')) {
         return raw
     }
     try {
         return JSON.parse(raw)
     } catch {
-        return raw
+        const json = pythonLiteralAsJson(raw.trim())
+        try {
+            return json === null ? raw : JSON.parse(json)
+        } catch {
+            return raw
+        }
     }
+}
+
+/** A yes/no argument: true, or "true" / "yes" / 1 as small models send it. */
+export function argTrue (value: unknown): boolean {
+    return value === true || value === 1 || typeof value === 'string' && /^(?:true|yes|1)$/i.test(value.trim())
 }
 
 /**
@@ -284,7 +332,7 @@ export function asksToRunCommands (text: string): boolean {
 }
 
 // Agent tools that run a command on a device.
-const DEVICE_COMMAND_TOOLS = new Set(['run_terminal_command', 'run_on_terminals'])
+const DEVICE_COMMAND_TOOLS = new Set(['run_terminal_command', 'run_on_terminals', 'check_network_health', 'discover_topology'])
 
 // Not "made up": a model can also quote a terminal's earlier screen, sent along as context.
 export const NOTHING_READ_NOTE = 'No command succeeded on a device in this run, so any device output shown above isn\'t from this run.'
@@ -378,6 +426,21 @@ export function describeAgentToolCall (name: string, args: Record<string, unknow
             const where = all ? 'all terminals' : `${targets.length} terminal${targets.length === 1 ? '' : 's'}`
             return { text: `Run on ${where}:`, code: command }
         }
+        case 'check_network_health':
+        case 'discover_topology': {
+            const targets = targetList(args.targets)
+            const all = !targets.length || (targets.length === 1 && /^(all|\*)$/i.test(targets[0].trim()))
+            if (name === 'discover_topology') {
+                // Given links name the devices; LLDP is read only without them.
+                const links = listFromText(args.links)
+                const given = Array.isArray(links) ? links.length > 0 : typeof links === 'string' && Boolean(links.trim())
+                const where = all ? given ? 'the linked devices' : 'all terminals' : targets.join(', ')
+                return { text: `${argTrue(args.plan) ? 'Map links and plan the underlay' : given ? 'Map the given links' : 'Map links (LLDP)'} on ${where}` }
+            }
+            const where = all ? 'all terminals' : targets.join(', ')
+            const checks = Array.isArray(args.checks) && args.checks.length ? ` (${args.checks.filter(item => typeof item === 'string').join(', ')})` : ''
+            return { text: `Health check on ${where}${checks}` }
+        }
         case 'open_connection':
             // Never show the password argument.
             return { text: `Connect to ${stringArg(args, 'target', 'host') || 'host'}` }
@@ -385,15 +448,20 @@ export function describeAgentToolCall (name: string, args: Record<string, unknow
             return { text: args.all === true ? 'Disconnect all sessions' : `Disconnect ${stringArg(args, 'target') || 'active session'}` }
         case 'propose_config_change': {
             const lines = (Array.isArray(args.lines) ? args.lines : [args.lines]).filter((line): line is string => typeof line === 'string' && Boolean(line.trim()))
-            const target = stringArg(args, 'target')
+            // With several targets, a planned change goes to the first one not done yet: normally the first listed.
+            const target = stringArg(args, 'target') || targetList(args.targets)[0]
             const more = lines.length > 1 ? ` (+${lines.length - 1} more)` : ''
+            if (argTrue(args.from_plan)) {
+                return { text: `Apply the underlay plan${target ? ` on ${target}` : ''}` }
+            }
             return { text: `Change configuration${target ? ` on ${target}` : ''}:`, code: clip(`${lines[0]?.trim() ?? ''}${more}`, STEP_CODE_MAX_CHARS) }
         }
         // The device type isn't known here, so no command is shown.
         case 'confirm_config_change':
-            return { text: `Keep configuration change${stringArg(args, 'target') ? ` on ${stringArg(args, 'target')}` : ''}` }
-        case 'rollback_config_change':
-            return { text: `Roll back configuration change${stringArg(args, 'target') ? ` on ${stringArg(args, 'target')}` : ''}` }
+        case 'rollback_config_change': {
+            const where = stringArg(args, 'target') || targetList(args.targets).join(', ')
+            return { text: `${name === 'confirm_config_change' ? 'Keep' : 'Roll back'} configuration change${where ? ` on ${where}` : ''}` }
+        }
         default: {
             // mcp__<server>__<tool>: a tool from one of the user's MCP servers.
             const mcp = /^mcp__([^_].*?)__(.+)$/.exec(name)

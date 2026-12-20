@@ -33,6 +33,8 @@ import {
     toolUseLines,
     trimMiddle,
     withNothingReadNote,
+    argTrue,
+    listFromText,
 } from '../src/utils/agentProgress'
 
 describe('asksToRunCommands', () => {
@@ -67,6 +69,40 @@ describe('announcesNextStep', () => {
         expect(announcesNextStep('I would recommend checking the cabling on et-0/0/10.')).toBe(false)
         expect(announcesNextStep('I will check the logs.\n\nNo errors found; the switch is healthy.')).toBe(false)
         expect(announcesNextStep('')).toBe(false)
+    })
+})
+
+describe('describeAgentToolCall (config tools with targets)', () => {
+    it('labels topology calls by what they read', () => {
+        expect(describeAgentToolCall('discover_topology', { plan: 'true', targets: ['sw-a', 'sw-b'] })).toEqual({ text: 'Map links and plan the underlay on sw-a, sw-b' })
+        expect(describeAgentToolCall('discover_topology', { links: '[{"a": "sw-a", "a_port": "et-0/0/1", "b": "sw-b", "b_port": "et-0/0/1"}]' })).toEqual({ text: 'Map the given links on the linked devices' })
+        expect(describeAgentToolCall('discover_topology', {})).toEqual({ text: 'Map links (LLDP) on all terminals' })
+    })
+
+    it('names the device for planned changes and every device for confirm / rollback', () => {
+        expect(describeAgentToolCall('propose_config_change', { from_plan: 'true', targets: "['sw-b', 'sw-c']" })).toEqual({ text: 'Apply the underlay plan on sw-b' })
+        expect(describeAgentToolCall('propose_config_change', { target: 'sw-a', lines: ['set a', 'set b'] })).toEqual({ text: 'Change configuration on sw-a:', code: 'set a (+1 more)' })
+        expect(describeAgentToolCall('confirm_config_change', { targets: ['sw-a', 'sw-b'] })).toEqual({ text: 'Keep configuration change on sw-a, sw-b' })
+        expect(describeAgentToolCall('rollback_config_change', { target: 'sw-a' })).toEqual({ text: 'Roll back configuration change on sw-a' })
+    })
+})
+
+describe('listFromText and argTrue (small-model arguments)', () => {
+    it('reads Python lists of strings and dicts, keeping apostrophes and commas inside items', () => {
+        expect(listFromText("['spine-1: set up eBGP, then check', \"leaf-1's uplinks\"]")).toEqual(['spine-1: set up eBGP, then check', "leaf-1's uplinks"])
+        expect(listFromText("[{'step': 'Plan', 'status': 'done', 'ok': True, 'x': None}]")).toEqual([{ step: 'Plan', status: 'done', ok: true, x: null }])
+        expect(listFromText('["a", "b"]')).toEqual(['a', 'b'])
+        expect(listFromText("['unterminated")).toBe("['unterminated")
+        expect(listFromText('plain text')).toBe('plain text')
+    })
+
+    it('takes true, "true", "yes" and 1 as yes and anything else as no', () => {
+        expect([true, 'true', 'True', ' yes ', 1, '1'].map(argTrue)).toEqual([true, true, true, true, true, true])
+        expect([false, 'false', 'no', 0, undefined, null, 'maybe'].map(argTrue)).toEqual([false, false, false, false, false, false, false])
+    })
+
+    it('lets update_plan take a Python list of plain steps', () => {
+        expect(normalizePlanSteps("['lab-a: configure eBGP, both uplinks', 'lab-b: same']")?.map(step => step.step)).toEqual(['lab-a: configure eBGP, both uplinks', 'lab-b: same'])
     })
 })
 
