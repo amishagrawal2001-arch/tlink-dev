@@ -360,6 +360,34 @@ describe('resolveLoginPath', () => {
         }
     }, 10_000)
 
+    it('a shell that can\'t start: the app\'s PATH, and no process group is signalled', async () => {
+        // The old code ran process.kill(-0): SIGKILL to this whole process group. Mocked, so it can't.
+        const kill = jest.spyOn(process, 'kill').mockImplementation(() => true)
+        const saved = process.env.SHELL
+        process.env.SHELL = path.join(os.tmpdir(), 'no-such-shell-for-tlink-test')
+        try {
+            let resolved = ''
+            await jest.isolateModulesAsync(async () => {
+                const { resolveLoginPath } = await import('../src/mcp/transports')
+                resolved = await resolveLoginPath()
+            })
+            expect(resolved).toBe(process.env.PATH ?? '')
+            expect(kill).not.toHaveBeenCalled()
+        } finally {
+            process.env.SHELL = saved
+            kill.mockRestore()
+        }
+    })
+
+    it('Windows: the PATH from its settings first, then the app\'s own folders it lacks, each once', async () => {
+        const { mergeWindowsPath } = await import('../src/mcp/transports')
+        expect(mergeWindowsPath(
+            'C:\\Windows\\system32;C:\\Program Files\\nodejs\\;C:\\Users\\a\\.local\\bin',
+            'C:\\WINDOWS\\System32;C:\\Program Files\\nodejs;D:\\app\\resources\\uv;;',
+        )).toBe('C:\\Windows\\system32;C:\\Program Files\\nodejs\\;C:\\Users\\a\\.local\\bin;D:\\app\\resources\\uv')
+        expect(mergeWindowsPath('', 'C:\\x')).toBe('C:\\x')
+    })
+
     it('remembers the last refused login until a later call to that device works', () => {
         const service = makeService([server({})])
         expect(service.lastLoginFailure('s1')).toBeUndefined()

@@ -163,7 +163,14 @@ interface QuoteScan {
     balanced: boolean
 }
 
-function scanQuotes (line: string): QuoteScan {
+/**
+ * How a shell reads quotes: POSIX shells escape with `\`; PowerShell
+ * doesn't; cmd.exe doesn't, and single quotes aren't quotes there either.
+ */
+type QuoteRules = 'posix' | 'powershell' | 'cmd'
+
+function scanQuotes (line: string, rules: QuoteRules = 'posix'): QuoteScan {
+    const posix = rules === 'posix'
     let outside = ''
     let unquoted = ''
     let expandable = ''
@@ -172,7 +179,7 @@ function scanQuotes (line: string): QuoteScan {
     let quote: '"' | '\'' | null = null
     for (let i = 0; i < line.length; i++) {
         const ch = line[i]
-        if (ch === '\\' && quote !== '\'' && i + 1 < line.length) {
+        if (posix && ch === '\\' && quote !== '\'' && i + 1 < line.length) {
             stage += ch + line[i + 1]
             if (!quote) {
                 outside += ch + line[i + 1]
@@ -190,7 +197,7 @@ function scanQuotes (line: string): QuoteScan {
             stage += ch
             continue
         }
-        if (ch === '"' || ch === '\'') {
+        if (ch === '"' || (ch === '\'' && rules !== 'cmd')) {
             quote = ch
             outside += ch
             stage += ch
@@ -209,6 +216,37 @@ function scanQuotes (line: string): QuoteScan {
     }
     stages.push(stage)
     return { outside, unquoted, expandable, stages: stages.map(s => s.trim()), balanced: quote === null }
+}
+
+/**
+ * The line as a local Windows terminal reads it. PowerShell doesn't escape
+ * with \: `echo "\" ; Remove-Item x"` ends the quotes at \". cmd.exe
+ * doesn't either, and doesn't quote with ' at all: `echo 'a & del x'` runs
+ * del (a | in single quotes is left alone: in a CLI's match filter it's a
+ * regex alternation far more often). cmd.exe fills in %NAME% anywhere.
+ */
+function windowsReadingRisk (line: string): CommandSafetyVerdict | null {
+    const redirect = 'Contains < or > (a redirect or an unfilled placeholder)'
+    const powershell = /\\["'$]/.test(line) ? scanQuotes(line, 'powershell') : null
+    const cmd = scanQuotes(line, 'cmd')
+    const powershellChained = powershell !== null && /;|&&|\|\||&/.test(powershell.outside)
+    if (powershellChained || cmd.outside.includes('&')) {
+        return high(CHAINED)
+    }
+    if (/[<>]/.test(`${powershell?.outside ?? ''}${cmd.outside}`)) {
+        return high(redirect)
+    }
+    if (powershell && !powershell.balanced) {
+        return medium('Unbalanced quotes in PowerShell and cmd.exe, where \\ isn\'t an escape')
+    }
+    // `\$HOME` is plain text in a POSIX shell; PowerShell fills it in.
+    if (powershell && /\$[A-Za-z_{(]/.test(powershell.expandable)) {
+        return medium('Uses a shell variable ($NAME), which can put a secret into the command')
+    }
+    if (/%[A-Za-z_][A-Za-z0-9_]*%/.test(line)) {
+        return medium('Uses a Windows variable (%NAME%), which can put a secret into the command')
+    }
+    return null
 }
 
 /** The words a shell passes to the program: quotes removed, escapes resolved. */
@@ -617,6 +655,12 @@ function checkLine (line: string, allowedPrefixes: string[], options: CommandSaf
     if (/[<>]/.test(scan.outside)) {
         return high('Contains < or > (a redirect or an unfilled placeholder)')
     }
+    // As a local Windows terminal reads it (windowsReadingRisk); its
+    // medium verdicts wait until nothing high is found.
+    const windows = windowsReadingRisk(line)
+    if (windows?.risk === 'high') {
+        return windows
+    }
     // zsh runs code from glob qualifiers on any word: `/tmp(e:'cmd':)`.
     if (/[()]/.test(scan.unquoted)) {
         return high('Contains ( or ) outside quotes, which a shell can use to run commands')
@@ -687,6 +731,9 @@ function checkLine (line: string, allowedPrefixes: string[], options: CommandSaf
     // anchor (`match "down$"`) is left alone.
     if (/\$[=~^+#]*[A-Za-z_{(]/.test(scan.expandable)) {
         return medium('Uses a shell variable ($NAME), which can put a secret into the command')
+    }
+    if (windows) {
+        return windows
     }
     if (/![^\s]/.test(scan.expandable)) {
         return medium('Contains `!` history expansion, which can insert an earlier command')
