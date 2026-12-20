@@ -283,7 +283,7 @@
                         <button
                             type="button"
                             class="installer-action-btn"
-                            [disabled]="tabbyStartInProgress || tabbyRestartInProgress || tabbyStopInProgress"
+                            [disabled]="tabbyStartInProgress || tabbyRestartInProgress || tabbyStopInProgress || tabbyInstallInProgress"
                             (click)="startTabbyServer($event)">
                             <i class="fa" [ngClass]="isStartingTabby() ? 'fa-spinner fa-spin' : 'fa-play'"></i>
                             {{ isStartingTabby() ? 'Starting server...' : 'Start server' }}
@@ -502,8 +502,13 @@
 
                     </div>
 
-                    <div class="tabby-platform-note" *ngIf="!isNativeTabbyInstallSupported()">
+                    <div class="tabby-platform-note" *ngIf="!isNativeTabbyInstallSupported() && !isMacPlatform()">
                         On Linux, Tlink installs the server with Docker. To install it without Docker, see Install by hand below.
+                    </div>
+                    <div class="tabby-platform-note" *ngIf="isIntelMac()">
+                        The AI server has no build for Intel Macs, so it can't run on this Mac. Run it on another computer
+                        (Install on a remote server below, or Install by hand for Linux or Windows) and point the server URL at it,
+                        or use Ollama (Local) in AI Chat.
                     </div>
 
                     <!-- The installs as commands to copy into a terminal: this computer's, or another computer's to use as the server. -->
@@ -534,13 +539,19 @@
                         </div>
 
                         <!-- macOS -->
-                        <div class="tabby-guide-command" *ngIf="tabbyManualSystem === 'mac' && tabbyManualIsThisComputer()">
+                        <div class="tabby-guide-command" *ngIf="tabbyManualSystem === 'mac' && tabbyManualIsThisComputer() && !isIntelMac()">
                             <div class="command-label">Homebrew</div>
                             <div class="command-row">
                                 <code>{{ tabbyInstallCommands.brew }}</code>
                                 <button type="button" class="copy-command-btn" (click)="copyCommand(tabbyInstallCommands.brew, 'Homebrew install', $event)">Copy</button>
                             </div>
-                            <div class="tabby-guide-note">Installs the server and starts it in the background.</div>
+                            <div class="tabby-guide-note">
+                                Installs the server and starts it in the background, with the models saved under Active server models
+                                (<code>{{ tabbyFolderLabel }}/config.toml</code>): save them there first, or it starts without any.
+                            </div>
+                        </div>
+                        <div class="tabby-guide-note" *ngIf="tabbyManualSystem === 'mac' && tabbyManualIsThisComputer() && isIntelMac()">
+                            The AI server has no build for Intel Macs. To run it on another computer, pick Linux or Windows above.
                         </div>
                         <ng-container *ngIf="tabbyManualSystem === 'mac' && !tabbyManualIsThisComputer()">
                             <div class="tabby-guide-command">
@@ -558,8 +569,8 @@
                                 </div>
                                 <div class="tabby-guide-note">
                                     Starts the server in the background with {{ tabbyCommandModels().completionModel }} and
-                                    {{ tabbyCommandModels().chatModel }}, the models picked under Active server models, on the Mac's graphics
-                                    (Apple silicon; on an Intel Mac, leave out <code>--device metal</code>). Its output goes to
+                                    {{ tabbyCommandModels().chatModel }}, the models picked under Active server models, on the Mac's graphics.
+                                    Apple silicon only: the server has no build for Intel Macs. Its output goes to
                                     <code>~/Library/Logs/tabby-server.log</code>.
                                 </div>
                             </div>
@@ -605,10 +616,10 @@
 
                         <!-- Windows -->
                         <div class="tabby-guide-command" *ngIf="tabbyManualSystem === 'windows'">
-                            <div class="command-label">Download and start</div>
+                            <div class="command-label">Download and start (in PowerShell)</div>
                             <div class="command-row">
-                                <code>{{ getTabbyWindowsInstallCommand() }}</code>
-                                <button type="button" class="copy-command-btn" (click)="copyCommand(getTabbyWindowsInstallCommand(), 'Windows install', $event)">Copy</button>
+                                <code>{{ tabbyManualWindowsInstallScript() }}</code>
+                                <button type="button" class="copy-command-btn" (click)="copyCommand(tabbyManualWindowsInstallScript(), 'Windows install', $event)">Copy</button>
                             </div>
                             <div class="tabby-guide-note">
                                 Downloads the server and starts it with {{ tabbyCommandModels().completionModel }} and
@@ -619,7 +630,7 @@
 
                         <!-- Docker: Linux and Windows (the server's image doesn't run on macOS) -->
                         <div class="tabby-guide-command" *ngIf="tabbyManualSystem !== 'mac'">
-                            <div class="command-label">{{ tabbyManualLinuxDownloadUnavailable() ? 'Docker' : 'Or with Docker' }}</div>
+                            <div class="command-label">{{ tabbyManualLinuxDownloadUnavailable() ? 'Docker' : 'Or with Docker' }}{{ tabbyManualSystem === 'windows' ? ' (in PowerShell)' : '' }}</div>
                             <div class="command-row">
                                 <code>{{ tabbyManualDockerCommand() }}</code>
                                 <button type="button" class="copy-command-btn" (click)="copyCommand(tabbyManualDockerCommand(), 'Docker run', $event)">Copy</button>

@@ -46,7 +46,7 @@ import {
     isDockerCliMissing,
     isMacBrewServiceStartFailure,
     isWindowsTabbyMissing,
-    quoteForPosixShell,
+    TABBY_DOCKER_MARKER,
     tabbyDockerRunCommand,
     tabbyDownloadCommand,
     TabbyInstallSystem,
@@ -59,8 +59,10 @@ import {
     tabbyStartCommand,
     tabbyStopCommand,
     tabbyWindowsInstallCommand,
+    tabbyWindowsInstallScript,
     tailOutput,
 } from '../../utils/tabby-commands.utils';
+import { withToolPaths } from '../../utils/shell-env.utils';
 import { settleTabbyFolder, tabbyDataFolder, tabbyDataFolderLabel } from '../../utils/tlink-ai-folder.utils';
 import {
     isTabbyModelPath,
@@ -281,8 +283,14 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
         { id: 'windows', label: 'Windows' },
     ];
     tabbyManualSystem: TabbyInstallSystem = this.thisTabbySystem();
-    /** Install by hand, Linux: the computer has an NVIDIA graphics card (the CUDA download, Docker with the GPU). */
+    /**
+     * Linux: the computer has an NVIDIA graphics card: the CUDA download and
+     * Docker with the GPU (Install by hand, Install via Tlink), and Start
+     * server runs on it.
+     */
     tabbyManualNvidia = false;
+    /** The output of the last Start/Restart: whether Docker or the Homebrew service runs the server (where its log is). */
+    private lastTabbyStartOutput = '';
     tabbyInstallInProgress = false;
     tabbyInstallMethod: 'native' | 'docker' | null = null;
     tabbyStartInProgress = false;
@@ -910,7 +918,12 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
     }
 
     isNativeTabbyInstallSupported(): boolean {
-        return this.isWindowsPlatform() || this.isMacPlatform();
+        return this.isWindowsPlatform() || (this.isMacPlatform() && this.isArm64Arch());
+    }
+
+    /** An Intel Mac: the AI server has no build for it (its Homebrew formula is Apple silicon only). */
+    isIntelMac(): boolean {
+        return this.isMacPlatform() && !this.isArm64Arch();
     }
 
     getTabbyPrimaryInstallLabel(): string {
@@ -1051,6 +1064,12 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             }
             return false;
         }
+        if (this.tabbyInstallInProgress) {
+            if (!silent) {
+                this.toast.info('Server install is in progress. Start after it completes.');
+            }
+            return false;
+        }
 
         // Busy from here: the reachability check below can take seconds, and a
         // second Start (or a Stop) clicked meanwhile must see it in progress.
@@ -1090,6 +1109,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
         try {
             const command = this.getTabbyStartCommandForCurrentPlatform();
             const result = await this.executeShellCommand(command, undefined, this.tabbyServerCommandTimeoutMs);
+            this.lastTabbyStartOutput = result.output;
             if (result.code !== 0) {
                 const shortOutput = tailOutput(result.output);
                 const detail = this.tabbyCommandFailureDetail(result.output);
@@ -1170,6 +1190,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             this.runTabbyStartModelPrecheck(false);
             const command = this.getTabbyRestartCommandForCurrentPlatform();
             const result = await this.executeShellCommand(command, undefined, this.tabbyServerCommandTimeoutMs);
+            this.lastTabbyStartOutput = result.output;
             if (result.code !== 0) {
                 const shortOutput = tailOutput(result.output);
                 const detail = this.tabbyCommandFailureDetail(result.output);
@@ -1316,6 +1337,9 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             }
 
             this.settleTabbyDataFolder();
+            if (effectiveMethod === 'native' && this.isMacPlatform()) {
+                this.writeTabbyConfigIfMissing();
+            }
             const command = this.getDirectInstallCommand(effectiveMethod);
 
             this.logger.info('Running Tabby installer command', {
@@ -1435,7 +1459,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
     }
 
     private remoteTabbyNotice(): string {
-        return `Start, Stop and Restart manage the AI server on this Mac (http://localhost:8080). Your server URL is ${tabbyRootUrl(this.getTabbyServiceBaseUrl())}; manage that server where it runs.`;
+        return `Start, Stop and Restart manage the AI server on this computer (http://localhost:8080). Your server URL is ${tabbyRootUrl(this.getTabbyServiceBaseUrl())}; manage that server where it runs.`;
     }
 
     startEditTabbyUrl(): void {
@@ -1870,6 +1894,37 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
         return '';
     }
 
+    /**
+     * Before Install via Tlink (Homebrew): the Homebrew service starts the
+     * server with config.toml's models and no --model, so without that file it
+     * ran with no model at all and AI Chat had no chat model. Writes the
+     * models picked here, unless the file exists.
+     */
+    private writeTabbyConfigIfMissing(): void {
+        try {
+            const { fs, path } = this.nodeFs();
+            const configPath = path.join(this.tabbyDataFolderPath(), 'config.toml');
+            if (fs.existsSync(configPath)) {
+                return;
+            }
+            const models = {
+                completion: this.getPreferredTabbyCompletionModel(),
+                chat: this.getPreferredTabbyChatModel(),
+                embedding: this.getDefaultTabbyModelForKind('embedding'),
+            };
+            if (![models.completion, models.chat, models.embedding].every(id => isValidTabbyModelId(id))) {
+                return;
+            }
+            fs.mkdirSync(path.dirname(configPath), { recursive: true });
+            fs.writeFileSync(configPath, `${renderTabbyModelSections(models)}\n`, 'utf8');
+            this.tabbyActiveModels = { ...models };
+            this.tabbySavedRoles = { models: { ...models }, chatFromServer: false };
+            this.logger.info('Wrote config.toml for the Homebrew service', models);
+        } catch (error) {
+            this.logger.warn('Could not write config.toml before the Homebrew install', { error: String(error) });
+        }
+    }
+
     /** After a start/restart through launchd, say where Tabby's models come from. */
     private noteHomebrewTabbyService(output: string): void {
         if (output.includes(HOMEBREW_TABBY_SERVICE_MARKER)) {
@@ -1886,6 +1941,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             chatModel: this.getPreferredTabbyChatModel(),
             chatFromConfig: !!this.tabbyConfigChatServer,
             dataFolder: this.tabbyDataFolderPath(),
+            nvidia: this.getPlatform() === 'linux' && this.tabbyManualNvidia,
         };
     }
 
@@ -1968,12 +2024,23 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
 
     /** The command Install via Tlink (Docker) runs, with the models picked under Active server models. */
     getDockerCommandForCurrentPlatform(): string {
-        return tabbyDockerRunCommand({ platform: this.getPlatform(), arm64: this.isArm64Arch(), ...this.tabbyCommandModels() });
+        return tabbyDockerRunCommand({
+            platform: this.getPlatform(),
+            arm64: this.isArm64Arch(),
+            nvidia: this.getPlatform() === 'linux' && this.tabbyManualNvidia,
+            local: true,
+            ...this.tabbyCommandModels(),
+        });
     }
 
     /** The Windows download-and-start command, with the models picked under Active server models. */
     getTabbyWindowsInstallCommand(): string {
         return tabbyWindowsInstallCommand(this.tabbyCommandModels());
+    }
+
+    /** Install by hand → Windows: the same install, to paste into PowerShell. */
+    tabbyManualWindowsInstallScript(): string {
+        return tabbyWindowsInstallScript(this.tabbyCommandModels());
     }
 
     /** This computer's system, for Install by hand. */
@@ -1997,6 +2064,8 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             platform: this.tabbyManualSystem === 'windows' ? 'win32' : 'linux',
             arm64: this.tabbyManualIsThisComputer() && this.isArm64Arch(),
             nvidia: this.tabbyManualSystem === 'linux' && this.tabbyManualNvidia,
+            local: this.tabbyManualIsThisComputer(),
+            powershell: this.tabbyManualSystem === 'windows',
             ...this.tabbyCommandModels(),
         });
     }
@@ -2030,7 +2099,10 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             const child = childProcess.spawn(command, {
                 shell: true,
                 cwd,
-                env: win?.process?.env
+                env: this.shellEnv(),
+                // Windows: no console window flashing up (or staying open for a
+                // download, where closing it ended the job).
+                windowsHide: true
             });
 
             let output = '';
@@ -2085,6 +2157,19 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
                         finish({ code: -1, output });
                     }, 1500);
                 }, timeoutMs);
+            }
+        });
+    }
+
+    /** The environment for the commands run here, with Homebrew, Docker and the like on PATH (shell-env.utils). */
+    private shellEnv(): Record<string, string | undefined> {
+        const win: any = window as any;
+        const fs = win?.require?.('fs');
+        return withToolPaths(win?.process?.env ?? {}, this.getPlatform(), folder => {
+            try {
+                return !!fs?.existsSync?.(folder);
+            } catch {
+                return false;
             }
         });
     }
@@ -2170,10 +2255,12 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
     private async startDockerDesktopAndWait(priorOutput: string): Promise<{ ready: boolean; output?: string; message?: string; autoStarted?: boolean }> {
         const startCommand = this.getDockerDesktopStartCommand();
         if (!startCommand) {
+            // Linux: Docker's own words, for a user outside the docker group
+            // was told "not running".
             return {
                 ready: false,
                 output: priorOutput,
-                message: 'Docker is installed but not running. Start Docker daemon manually and retry.'
+                message: dockerFailureHint(priorOutput || '') || 'Docker is installed but not running. Start it (sudo systemctl start docker) and retry.'
             };
         }
 
@@ -2236,14 +2323,27 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
      */
     private tabbyCommandFailureDetail(output: string, maxLines = 8): string {
         if (isWindowsTabbyMissing(output)) {
-            return `\n\nThe AI server isn't installed on this computer. Press ${this.getTabbyPrimaryInstallLabel()} first, then try again.`;
+            const how = this.isWindowsPlatform()
+                ? `Press ${this.getTabbyPrimaryInstallLabel()} first`
+                : 'Press Install via Tlink (Docker) first (if you installed it with Docker, start Docker), or install it by hand into ~/tabby';
+            return `\n\nThe AI server isn't installed on this computer. ${how}, then try again.`;
         }
         const shortOutput = tailOutput(output, maxLines);
         return shortOutput ? `\n\n${shortOutput}` : '';
     }
 
-    /** Where to look when a started server doesn't answer: the log on macOS; Windows writes none. */
+    /**
+     * Where to look when a started server doesn't answer: Docker's logs, the
+     * Homebrew service's log, or the log of the server the app started
+     * (Windows writes none).
+     */
     private tabbyNotReachableHint(): string {
+        if (this.lastTabbyStartOutput.includes(TABBY_DOCKER_MARKER)) {
+            return 'Loading the models can take a minute or two; to see what it\'s doing, run docker logs tabby.';
+        }
+        if (this.lastTabbyStartOutput.includes(HOMEBREW_TABBY_SERVICE_MARKER)) {
+            return 'Loading the models can take a minute or two. The Homebrew service logs to /opt/homebrew/var/log/tabby.log.';
+        }
         return this.isWindowsPlatform()
             ? 'Loading the models can take a minute or two.'
             : `Check ${this.tabbyFolderLabel}/tlink-tabby.log`;
@@ -2251,20 +2351,8 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
 
     private async tryStartTabbyDirectlyOnMac(): Promise<boolean> {
         this.toast.warning('Homebrew service start failed. Trying to launch the AI server directly...', 6000);
-        const completionModel = quoteForPosixShell(this.getPreferredTabbyCompletionModel());
-        // Chat passed on to your own model server comes from config.toml: no --chat-model.
-        const chatArgs = this.tabbyConfigChatServer ? '' : ` --chat-model ${quoteForPosixShell(this.getPreferredTabbyChatModel())} --chat-device cpu`;
-
-        const command = [
-            'TABBY_BIN="$(command -v tabby || true)"',
-            'if [ -z "$TABBY_BIN" ] && [ -x "/opt/homebrew/bin/tabby" ]; then TABBY_BIN="/opt/homebrew/bin/tabby"; fi',
-            'if [ -z "$TABBY_BIN" ] && [ -x "/usr/local/bin/tabby" ]; then TABBY_BIN="/usr/local/bin/tabby"; fi',
-            'if [ -z "$TABBY_BIN" ]; then echo "tabby binary not found"; exit 1; fi',
-            `TABBY_DATA=${quoteForPosixShell(this.tabbyDataFolderPath())}`,
-            'mkdir -p "$TABBY_DATA"',
-            `TABBY_ROOT="$TABBY_DATA" nohup "$TABBY_BIN" serve --model ${completionModel}${chatArgs} --host 0.0.0.0 --port 8080 --device cpu > "$TABBY_DATA/tlink-tabby.log" 2>&1 < /dev/null &`,
-            'echo "Started the AI server directly: $TABBY_BIN"'
-        ].join('\n');
+        // The same start as Start server (Metal on Apple silicon), without the Homebrew service.
+        const command = tabbyStartCommand({ ...this.tabbyServeOptions(), direct: true });
 
         const result = await this.executeShellCommand(command);
         if (result.code !== 0) {
@@ -2482,7 +2570,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             // (or was already running, surfaced by the status refresh below) wins.
             for (const launcher of runnable) {
                 const ok = await new Promise<boolean>(resolve => {
-                    childProcess.exec(launcher.cmd, { timeout: 8000 }, (err: any) => resolve(!err))
+                    childProcess.exec(launcher.cmd, { timeout: 8000, windowsHide: true, env: this.shellEnv() }, (err: any) => resolve(!err))
                 })
                 if (ok) {
                     this.toast.success(`Starting Ollama (${launcher.kind})…`);
@@ -2523,14 +2611,15 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             } else if (platform === 'linux') {
                 cmd = 'systemctl --user stop ollama 2>/dev/null || systemctl stop ollama 2>/dev/null || pkill -f "ollama serve"'
             } else if (platform === 'win32') {
-                cmd = 'taskkill /IM ollama.exe /F'
+                // /T: with the model runner (llama-server.exe) it started, which Windows leaves running.
+                cmd = 'taskkill /IM ollama.exe /F /T'
             } else {
                 this.toast.error('Unsupported platform for automated stop.');
                 return;
             }
 
             const ok = await new Promise<boolean>(resolve => {
-                childProcess.exec(cmd, { timeout: 8000 }, (err: any) => resolve(!err))
+                childProcess.exec(cmd, { timeout: 8000, windowsHide: true, env: this.shellEnv() }, (err: any) => resolve(!err))
             })
             if (ok) {
                 this.toast.success('Stopped Ollama.');
@@ -3830,9 +3919,13 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
         } catch (error) {
             const message = error instanceof Error ? error.message : String(error);
             const busy = /EBUSY|EPERM|being used by another process/i.test(message);
+            // A server in Docker on Linux writes its models as root.
+            const denied = /EACCES/i.test(message);
             this.toast.error(busy
                 ? `Couldn't remove ${label}: the AI server is using its files. Stop server, then remove it.`
-                : `Couldn't remove ${label}: ${message.substring(0, 200)}`);
+                : denied
+                    ? `Couldn't remove ${label}: its files belong to another user (a server in Docker writes them as root). Remove the folder with sudo: ${folder}`
+                    : `Couldn't remove ${label}: ${message.substring(0, 200)}`);
             this.logger.error('Failed to remove Tabby model', { model: label, error: message });
         } finally {
             this.tabbyRemovingModel = null;

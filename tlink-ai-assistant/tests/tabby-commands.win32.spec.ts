@@ -9,7 +9,10 @@ import * as fs from 'fs'
 import * as os from 'os'
 import * as path from 'path'
 import {
+    dockerDesktopStartCommand,
+    dockerInfoProbeCommand,
     isWindowsTabbyMissing,
+    TABBY_DOCKER_MARKER,
     tabbyDownloadCommand,
     tabbyRestartCommand,
     tabbyStartCommand,
@@ -41,7 +44,7 @@ public static class FakeModelServer {
 // A user name with an apostrophe, to check the PowerShell quoting of TABBY_ROOT.
 const DATA = "C:\\Users\\o'brien\\.tlinkAI"
 const serve = { platform: 'win32', arm64: false, completionModel: 'StarCoder-1B', chatModel: 'Qwen2-1.5B-Instruct', dataFolder: DATA }
-const SERVE_ARGS = `serve --model StarCoder-1B --chat-model Qwen2-1.5B-Instruct --chat-device cpu --host 0.0.0.0 --port 8080 --device cpu | TABBY_ROOT=${DATA}`
+const SERVE_ARGS = `serve --model StarCoder-1B --chat-model Qwen2-1.5B-Instruct --chat-device cpu --host 127.0.0.1 --port 8080 --device cpu | TABBY_ROOT=${DATA}`
 
 /** A fake tabby.exe at `exePath`, built with the C# compiler Windows PowerShell has. */
 function buildFakeTabby (exePath: string, code = FAKE_TABBY_SOURCE): void {
@@ -109,6 +112,10 @@ onWindows('Windows server commands (cmd.exe → PowerShell, fake tabby.exe)', ()
 
     let root: string
     let systemPath: string
+    /** PATH without the folders that have `exe` (the Windows runner has Docker on PATH). */
+    const pathWithout = (exe: string) => systemPath.split(';').filter(dir => dir && !fs.existsSync(path.join(dir, exe))).join(';')
+    /** The commands look for a Docker install's container first: keep the runner's Docker out of the other tests. */
+    const noDocker = () => pathWithout('docker.exe')
     beforeAll(() => {
         // The long form of the path (no RUNNER~1), as PowerShell prints it.
         root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'tlink-tabby-')))
@@ -119,7 +126,7 @@ onWindows('Windows server commands (cmd.exe → PowerShell, fake tabby.exe)', ()
     })
 
     test('no tabby.exe anywhere: the marker and exit 1, not a PowerShell error record', async () => {
-        const env = envWith({ LOCALAPPDATA: path.join(root, 'empty'), PATH: systemPath })
+        const env = envWith({ LOCALAPPDATA: path.join(root, 'empty'), PATH: noDocker() })
         for (const command of [tabbyStartCommand(serve), tabbyRestartCommand(serve), tabbyDownloadCommand('win32', 'StarCoder-1B', DATA)]) {
             const result = await run(command, env)
             expect(result.code).toBe(1)
@@ -133,7 +140,7 @@ onWindows('Windows server commands (cmd.exe → PowerShell, fake tabby.exe)', ()
         const exe = path.join(localAppData, 'Tlink', 'Tabby', 'tabby_x86_64-windows-msvc-cpu', 'tabby.exe')
         buildFakeTabby(exe)
         const log = path.join(root, 'installed.log')
-        const env = envWith({ LOCALAPPDATA: localAppData, PATH: systemPath, FAKE_TABBY_LOG: log })
+        const env = envWith({ LOCALAPPDATA: localAppData, PATH: noDocker(), FAKE_TABBY_LOG: log })
 
         const download = await run(tabbyDownloadCommand('win32', 'Qwen2.5-Coder-3B', DATA), env)
         expect(download.code).toBe(0)
@@ -156,7 +163,7 @@ onWindows('Windows server commands (cmd.exe → PowerShell, fake tabby.exe)', ()
         buildFakeTabby(path.join(localAppData, 'Tlink', 'Tabby', 'tabby.exe'))
         const onPath = path.join(root, 'on-path', 'tabby.exe')
         buildFakeTabby(onPath)
-        const env = envWith({ LOCALAPPDATA: localAppData, PATH: `${path.dirname(onPath)};${systemPath}`, FAKE_TABBY_LOG: path.join(root, 'both.log') })
+        const env = envWith({ LOCALAPPDATA: localAppData, PATH: `${path.dirname(onPath)};${noDocker()}`, FAKE_TABBY_LOG: path.join(root, 'both.log') })
 
         const start = await run(tabbyStartCommand(serve), env)
         expect(start.code).toBe(0)
@@ -173,7 +180,7 @@ onWindows('Windows server commands (cmd.exe → PowerShell, fake tabby.exe)', ()
         try {
             const stopped = [tabbyModel(), start(`${home.replace(/\\/g, '/')}/.tabby/models/TabbyML/Qwen2-1.5B-Instruct/ggml/model-00001-of-00001.gguf`)]
             await new Promise(r => setTimeout(r, 1500))
-            const stop = await run(tabbyStopCommand('win32'), envWith({ PATH: systemPath }))
+            const stop = await run(tabbyStopCommand('win32'), envWith({ PATH: noDocker() }))
             expect(stop.output.trim()).toBe('Stop command sent to the AI server.')
             for (const child of stopped) {
                 expect(await endsWithin(child, 10000)).toBe(true)
@@ -184,7 +191,7 @@ onWindows('Windows server commands (cmd.exe → PowerShell, fake tabby.exe)', ()
             buildFakeTabby(path.join(localAppData, 'Tlink', 'Tabby', 'tabby.exe'))
             const left = tabbyModel()
             await new Promise(r => setTimeout(r, 1500))
-            const restart = await run(tabbyRestartCommand(serve), envWith({ LOCALAPPDATA: localAppData, PATH: systemPath, FAKE_TABBY_LOG: path.join(root, 'restart.log') }))
+            const restart = await run(tabbyRestartCommand(serve), envWith({ LOCALAPPDATA: localAppData, PATH: noDocker(), FAKE_TABBY_LOG: path.join(root, 'restart.log') }))
             expect(restart.code).toBe(0)
             expect(await endsWithin(left, 10000)).toBe(true)
             expect(await endsWithin(ollama, 2000)).toBe(false)
@@ -193,10 +200,67 @@ onWindows('Windows server commands (cmd.exe → PowerShell, fake tabby.exe)', ()
         }
     })
 
+    test('Stop ends the AI server (tabby.exe serve), not another program called tabby.exe (the Tabby terminal is one)', async () => {
+        const exe = path.join(root, 'sleepy', 'tabby.exe')
+        buildFakeTabby(exe, FAKE_MODEL_SERVER_SOURCE)
+        const server = spawn(exe, ['serve', '--model', 'StarCoder-1B', '--port', '30889'], { stdio: 'ignore' })
+        const terminal = spawn(exe, [], { stdio: 'ignore' })
+        try {
+            await new Promise(r => setTimeout(r, 1500))
+            const stop = await run(tabbyStopCommand('win32'), envWith({ PATH: pathWithout('docker.exe') }))
+            expect(stop.output.trim()).toBe('Stop command sent to the AI server.')
+            expect(await endsWithin(server, 10000)).toBe(true)
+            expect(await endsWithin(terminal, 2000)).toBe(false)
+        } finally {
+            terminal.kill()
+            server.kill()
+        }
+    })
+
+    test('a Docker install: Start, Stop, Restart and model downloads act on its container', async () => {
+        const docker = path.join(root, 'fake-docker', 'docker.exe')
+        buildFakeTabby(docker)
+        const log = path.join(root, 'fake-docker.log')
+        const env = envWith({ LOCALAPPDATA: path.join(root, 'empty'), PATH: `${path.dirname(docker)};${pathWithout('docker.exe')}`, FAKE_TABBY_LOG: log })
+        for (const command of [tabbyStartCommand(serve), tabbyStopCommand('win32'), tabbyRestartCommand(serve)]) {
+            const result = await run(command, env)
+            expect(result.code).toBe(0)
+            expect(result.output.trim()).toBe(TABBY_DOCKER_MARKER)
+        }
+        const download = await run(tabbyDownloadCommand('win32', 'StarCoder-1B', DATA), env)
+        expect(download.code).toBe(0)
+        expect((await logLines(log, 8)).map(line => line.replace(/ \| TABBY_ROOT=.*$/, ''))).toEqual([
+            'container inspect tabby', 'start tabby',
+            'container inspect tabby', 'stop tabby',
+            'container inspect tabby', 'restart tabby',
+            'container inspect tabby', 'exec tabby tabby download --model StarCoder-1B',
+        ])
+    })
+
+    test('Docker probe: finds docker.exe in Docker Desktop\'s folder when it isn\'t on PATH (a folder with a space)', async () => {
+        const programFiles = path.join(root, 'Program Files')
+        buildFakeTabby(path.join(programFiles, 'Docker', 'Docker', 'resources', 'bin', 'docker.exe'))
+        const log = path.join(root, 'docker-probe.log')
+        const result = await run(dockerInfoProbeCommand('win32'), envWith({ ProgramFiles: programFiles, LOCALAPPDATA: path.join(root, 'empty'), PATH: pathWithout('docker.exe'), FAKE_TABBY_LOG: log }))
+        expect(result.code).toBe(0)
+        expect((await logLines(log, 1))[0]).toMatch(/^info \| /)
+    })
+
+    test('Docker Desktop start: finds it where a per-user install puts it', async () => {
+        const localAppData = path.join(root, 'per-user')
+        const desktop = path.join(localAppData, 'Programs', 'Docker', 'Docker', 'Docker Desktop.exe')
+        buildFakeTabby(desktop)
+        const log = path.join(root, 'desktop.log')
+        const result = await run(dockerDesktopStartCommand('win32') as string, envWith({ ProgramFiles: path.join(root, 'no-program-files'), LOCALAPPDATA: localAppData, PATH: noDocker(), FAKE_TABBY_LOG: log }))
+        expect(result.code).toBe(0)
+        expect(result.output.trim()).toBe(`Started Docker Desktop: ${desktop}`)
+        expect(await logLines(log, 1)).toHaveLength(1)
+    })
+
     test('a failing download passes its exit code on', async () => {
         const localAppData = path.join(root, 'failing')
         buildFakeTabby(path.join(localAppData, 'Tlink', 'Tabby', 'tabby.exe'))
-        const env = envWith({ LOCALAPPDATA: localAppData, PATH: systemPath, FAKE_TABBY_EXIT: '3' })
+        const env = envWith({ LOCALAPPDATA: localAppData, PATH: noDocker(), FAKE_TABBY_EXIT: '3' })
         const result = await run(tabbyDownloadCommand('win32', 'StarCoder-1B', DATA), env)
         expect(result.code).toBe(3)
         expect(isWindowsTabbyMissing(result.output)).toBe(false)
