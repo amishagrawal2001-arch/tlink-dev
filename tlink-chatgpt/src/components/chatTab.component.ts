@@ -5192,21 +5192,17 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
             answerWithoutTools: settings.provider === 'ollama',
             buildBody: (messages, options) => {
                 const noToolCalls = !!(options?.lastRound || options?.noTools)
-                // Ollama accepts tool_choice and ignores it: qwen2.5-coder 3B
-                // still wrote calls with "none". Without the tools it answers.
-                const offerTools = !(noToolCalls && settings.provider === 'ollama')
                 const body: Record<string, any> = {
                     model: settings.model,
                     stream: streaming,
                     // OpenAI/Groq report usage in a stream only when asked.
                     ...streaming ? { stream_options: { include_usage: true } } : {},
                     messages,
-                    ...offerTools ? {
-                        tools,
-                        // "none" only where it's known to be accepted; elsewhere the
-                        // last-round note asks, and a call made anyway isn't run.
-                        tool_choice: noToolCalls && TOOL_CHOICE_NONE_PROVIDERS.includes(settings.provider) ? 'none' : 'auto',
-                    } : {},
+                    tools,
+                    // "none" only where it's known to be accepted (for Ollama,
+                    // ollamaNative.ts leaves the tools out); elsewhere the
+                    // last-round note asks, and a call made anyway isn't run.
+                    tool_choice: noToolCalls && TOOL_CHOICE_NONE_PROVIDERS.includes(settings.provider) ? 'none' : 'auto',
                 }
                 applySamplingParams(body, settings)
                 applyReasoningEffort(body, settings)
