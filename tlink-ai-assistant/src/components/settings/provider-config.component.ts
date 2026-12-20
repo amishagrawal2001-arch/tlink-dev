@@ -78,11 +78,20 @@ import {
     TabbyModelKind,
     tabbyModelKind,
 } from '../../utils/tabby-model-config.utils';
-
-interface TabbyCatalogModel {
-    id: string;
-    kind: TabbyModelKind;
-}
+import {
+    TABBY_MODEL_CATALOG,
+    TABBY_ROLE_NOTES,
+    TabbyComputer,
+    TabbyModelRoles,
+    formatGb,
+    recommendedTabbyModel,
+    sortTabbyModelsBySize,
+    tabbyModelDownloadGb,
+    tabbyModelFolderToRemove,
+    tabbyModelOptionLabel,
+    tabbyModelRemovalBlocker,
+    tabbyServerMemoryGb,
+} from '../../utils/tabby-model-guide.utils';
 
 interface TabbyInstalledModel {
     id: string;
@@ -230,48 +239,15 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
     tabbyChatServer: TabbyChatServer = { endpoint: 'http://localhost:11434/v1', model: '' };
     /** The chat server in config.toml as last read or written: Start server then leaves out --chat-model. */
     private tabbyConfigChatServer: TabbyChatServer | undefined;
-    readonly tabbyCatalogModels: TabbyCatalogModel[] = [
-        { id: 'StarCoder-1B', kind: 'completion' },
-        { id: 'StarCoder-3B', kind: 'completion' },
-        { id: 'StarCoder-7B', kind: 'completion' },
-        { id: 'StarCoder2-3B', kind: 'completion' },
-        { id: 'StarCoder2-7B', kind: 'completion' },
-        { id: 'CodeLlama-7B', kind: 'completion' },
-        { id: 'CodeLlama-13B', kind: 'completion' },
-        { id: 'DeepSeekCoder-1.3B', kind: 'completion' },
-        { id: 'DeepSeekCoder-6.7B', kind: 'completion' },
-        { id: 'CodeGemma-2B', kind: 'completion' },
-        { id: 'CodeGemma-7B', kind: 'completion' },
-        { id: 'CodeQwen-7B', kind: 'completion' },
-        { id: 'Qwen2.5-Coder-0.5B', kind: 'completion' },
-        { id: 'Qwen2.5-Coder-1.5B', kind: 'completion' },
-        { id: 'Qwen2.5-Coder-3B', kind: 'completion' },
-        { id: 'Qwen2.5-Coder-7B', kind: 'completion' },
-        { id: 'Qwen2.5-Coder-14B', kind: 'completion' },
-        { id: 'Codestral-22B', kind: 'completion' },
-        { id: 'DeepSeek-Coder-V2-Lite', kind: 'completion' },
-        { id: 'Mistral-7B', kind: 'chat' },
-        { id: 'CodeGemma-7B-Instruct', kind: 'chat' },
-        { id: 'CodeQwen-7B-Chat', kind: 'chat' },
-        { id: 'Qwen2.5-Coder-0.5B-Instruct', kind: 'chat' },
-        { id: 'Qwen2.5-Coder-1.5B-Instruct', kind: 'chat' },
-        { id: 'Qwen2.5-Coder-7B-Instruct', kind: 'chat' },
-        { id: 'Qwen2.5-Coder-14B-Instruct', kind: 'chat' },
-        { id: 'Qwen2.5-Coder-32B-Instruct', kind: 'chat' },
-        { id: 'Qwen2-1.5B-Instruct', kind: 'chat' },
-        { id: 'Qwen3-0.6B', kind: 'chat' },
-        { id: 'Qwen3-1.7B', kind: 'chat' },
-        { id: 'Qwen3-4B', kind: 'chat' },
-        { id: 'Qwen3-8B', kind: 'chat' },
-        { id: 'Qwen3-14B', kind: 'chat' },
-        { id: 'Qwen3-32B', kind: 'chat' },
-        { id: 'Qwen3-30B-A3B', kind: 'chat' },
-        { id: 'Qwen3-235B-A22B', kind: 'chat' },
-        { id: 'Codestral-22B', kind: 'chat' },
-        { id: 'Yi-Coder-9B-Chat', kind: 'chat' },
-        { id: 'Nomic-Embed-Text', kind: 'embedding' },
-        { id: 'Jina-Embeddings-V2-Code', kind: 'embedding' }
-    ];
+    /** The server's models, with download sizes. */
+    readonly tabbyCatalogModels = TABBY_MODEL_CATALOG;
+    /** What each role (Completion, Chat, Embedding) is for, shown under it. */
+    readonly tabbyRoleNotes = TABBY_ROLE_NOTES;
+    /** The installed model being removed (vendor/id), for its spinner. */
+    tabbyRemovingModel: string | null = null;
+    /** The models config.toml gives a role, as last read or written: removing one would make the server download it again. */
+    private tabbySavedRoles: TabbyModelRoles | null = null;
+    private tabbyComputerInfo: TabbyComputer | null = null;
 
     // Tlink Agentic models cache
     proxyModels: { id: string; ownedBy?: string; provider?: string }[] = [];
@@ -3724,7 +3700,144 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             addModel(this.getDefaultTabbyModelForKind(kind));
         }
 
-        return Array.from(options).sort((a, b) => a.localeCompare(b));
+        return sortTabbyModelsBySize(Array.from(options));
+    }
+
+    /** This computer, for the recommendations and the memory note. */
+    get tabbyComputer(): TabbyComputer {
+        if (!this.tabbyComputerInfo) {
+            let memoryGb = 0;
+            try {
+                memoryGb = Number(this.nodeFs().os.totalmem()) / 2 ** 30;
+            } catch {
+                // No Node here (tests, a browser): no memory figure.
+            }
+            this.tabbyComputerInfo = { platform: process.platform, memoryGb };
+        }
+        return this.tabbyComputerInfo;
+    }
+
+    /** The model for a role that suits this computer (8 GB assumed when its memory is unknown). */
+    tabbyRecommendedModel(kind: TabbyModelKind): string {
+        const computer = this.tabbyComputer;
+        return recommendedTabbyModel(kind, { ...computer, memoryGb: computer.memoryGb || 8 });
+    }
+
+    /** "★ Qwen2.5-Coder-7B-Instruct · 8.1 GB (installed)" */
+    tabbyModelOption(id: string, kind: TabbyModelKind): string {
+        return tabbyModelOptionLabel(id, { installed: this.isTabbyInstalledModel(id), recommended: id === this.tabbyRecommendedModel(kind) });
+    }
+
+    tabbyModelSize(id: string): string {
+        return formatGb(tabbyModelDownloadGb(id));
+    }
+
+    useRecommendedTabbyModel(kind: TabbyModelKind, event?: Event): void {
+        event?.preventDefault();
+        this.tabbyActiveModels[kind] = this.tabbyRecommendedModel(kind);
+    }
+
+    /** How much memory the picked models need while the server runs, against what this computer has. */
+    get tabbyMemoryNote(): { text: string; warn: boolean } | null {
+        const needGb = tabbyServerMemoryGb(this.tabbyActiveModels, this.tabbyChatSource === 'server');
+        if (needGb <= 0) {
+            return null;
+        }
+        const { platform, memoryGb } = this.tabbyComputer;
+        let text = `While it runs, the server needs about ${formatGb(needGb)} of memory for these models`;
+        text += memoryGb > 0 ? `; this computer has ${Math.round(memoryGb)} GB.` : '.';
+        const tooBig = memoryGb > 0 && needGb > memoryGb * 0.7;
+        if (tooBig) {
+            text += ' That leaves too little for everything else: pick smaller models.';
+        }
+        // Windows: Start server runs it with --device cpu.
+        const chatGb = this.tabbyChatSource === 'model' ? tabbyModelDownloadGb(this.tabbyActiveModels.chat) ?? 0 : 0;
+        const slow = platform === 'win32' && chatGb > 4;
+        if (slow) {
+            text += ' On Windows the server runs models on the processor, where a chat model this large takes a long time to answer: models up to 2 GB answer quickest.';
+        }
+        return { text, warn: tooBig || slow };
+    }
+
+    private tabbyModelKey(model: TabbyInstalledModel): string {
+        return `${model.vendor}/${model.id}`;
+    }
+
+    isRemovingTabbyModel(model: TabbyInstalledModel): boolean {
+        return this.tabbyRemovingModel === this.tabbyModelKey(model);
+    }
+
+    /** Why this installed model can't be removed now, or null. */
+    tabbyModelRemovalBlocker(model: TabbyInstalledModel): string | null {
+        return tabbyModelRemovalBlocker(
+            model,
+            { models: this.tabbyActiveModels, chatFromServer: this.tabbyChatSource === 'server' },
+            this.tabbySavedRoles,
+        );
+    }
+
+    tabbyModelRemoveTitle(model: TabbyInstalledModel): string {
+        return this.tabbyModelRemovalBlocker(model) ?? `Remove ${this.tabbyInstalledModelLabel(model)} from this computer`;
+    }
+
+    get tabbyModelRemoveDisabled(): boolean {
+        return !!this.tabbyRemovingModel || this.tabbyModelInstallInProgress || this.tabbyInstallInProgress
+            || this.tabbyStartInProgress || this.tabbyRestartInProgress || this.tabbyStopInProgress || this.tabbyModelConfigSaving;
+    }
+
+    /** Deletes an installed model's folder (<data folder>/models/<vendor>/<id>) after the user confirms. */
+    async removeTabbyModel(model: TabbyInstalledModel, event?: Event): Promise<void> {
+        event?.preventDefault();
+        event?.stopPropagation();
+        const label = this.tabbyInstalledModelLabel(model);
+        const blocker = this.tabbyModelRemovalBlocker(model);
+        if (blocker) {
+            this.toast.info(blocker);
+            return;
+        }
+        if (this.tabbyModelRemoveDisabled) {
+            return;
+        }
+        let folder: string;
+        try {
+            const { path } = this.nodeFs();
+            folder = tabbyModelFolderToRemove(path.join(this.tabbyDataFolderPath(), 'models'), model.vendor, model.id, path);
+        } catch (error) {
+            this.toast.error(`Can't remove ${label}: ${error instanceof Error ? error.message : String(error)}`);
+            return;
+        }
+        const size = this.tabbyModelSize(model.id);
+        const result = await this.platform.showMessageBox({
+            type: 'warning',
+            message: `Remove ${label}?`,
+            detail: [
+                `This deletes its files${size ? ` (about ${size})` : ''} from ${this.tabbyFolderLabel}/models/${model.vendor}/${model.id}.`,
+                'To use it again, install it again: it downloads again.',
+            ].join('\n\n'),
+            buttons: ['Cancel', 'Remove'],
+            defaultId: 0,
+            cancelId: 0,
+        });
+        if (result.response !== 1) {
+            return;
+        }
+        this.tabbyRemovingModel = this.tabbyModelKey(model);
+        try {
+            const { fs } = this.nodeFs();
+            await fs.promises.rm(folder, { recursive: true, force: true, maxRetries: 2 });
+            this.toast.success(`Removed ${label}.`);
+            this.logger.info('Removed Tabby model', { model: label });
+        } catch (error) {
+            const message = error instanceof Error ? error.message : String(error);
+            const busy = /EBUSY|EPERM|being used by another process/i.test(message);
+            this.toast.error(busy
+                ? `Couldn't remove ${label}: the AI server is using its files. Stop server, then remove it.`
+                : `Couldn't remove ${label}: ${message.substring(0, 200)}`);
+            this.logger.error('Failed to remove Tabby model', { model: label, error: message });
+        } finally {
+            this.tabbyRemovingModel = null;
+            await this.refreshInstalledTabbyModels(undefined, true);
+        }
     }
 
     async loadTabbyModelConfig(event?: Event, silent = false): Promise<void> {
@@ -3769,6 +3882,14 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             this.tabbyActiveModels.completion = String(parsed.completion || '').trim() || this.getDefaultTabbyModelForKind('completion');
             this.tabbyActiveModels.chat = String(parsed.chat || '').trim() || this.getDefaultTabbyModelForKind('chat');
             this.tabbyActiveModels.embedding = String(parsed.embedding || '').trim() || this.getDefaultTabbyModelForKind('embedding');
+            this.tabbySavedRoles = {
+                models: {
+                    completion: String(parsed.completion || '').trim(),
+                    chat: String(parsed.chat || '').trim(),
+                    embedding: String(parsed.embedding || '').trim(),
+                },
+                chatFromServer: !!chatServer,
+            };
 
             if (!silent) {
                 if (fs.existsSync(configPath)) {
@@ -3857,6 +3978,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             fs.writeFileSync(configPath, output, 'utf8');
 
             this.tabbyActiveModels = { completion, chat, embedding };
+            this.tabbySavedRoles = { models: { completion, chat, embedding }, chatFromServer: !!chatServer };
             this.tabbyConfigChatServer = chatServer;
             if (chatServer) {
                 this.tabbyChatServer = { ...chatServer };

@@ -696,6 +696,17 @@ mark.current { background: #facc15; color: #1a1a2e; }
 <p>&nbsp;&nbsp;&bull; <b>Install on a remote server</b> runs it in Docker on a Linux server you're connected to in an SSH tab, and forwards it to <code>http://localhost:18080</code> here.</p>
 <p>&nbsp;&nbsp;&bull; The status line shows whether it's running, and the dot in the bottom-right toolbar shows the same; clicking the dot opens this page.</p>
 
+<h3>Pick the models</h3>
+<p>Under <b>Models</b>, the server has a model for each of three jobs:</p>
+<table>
+<tr><td><b>Chat model</b></td><td>Writes the answers in AI Chat and the AI Assistant: the one that matters most in NexTerm. Larger models answer better, but need more memory and answer more slowly. &#9733; marks the one recommended for this computer: on a Mac it depends on the memory (Qwen2.5-Coder-7B-Instruct with 16&ndash;24 GB); on Windows and Linux it's a small one (Qwen2.5-Coder-1.5B-Instruct) that answers quickly on the processor. <b>Use it</b> picks it.</td></tr>
+<tr><td><b>Completion</b></td><td>Code suggestions as you type, in an editor (VS Code, JetBrains) with the Tabby extension connected to the server. NexTerm doesn't use it, so a small one is fine.</td></tr>
+<tr><td><b>Embedding</b></td><td>Lets the server search code and documents added on its web page. The default is fine.</td></tr>
+</table>
+<p>Each model in the lists shows its download size, and the page adds up the memory the picked models need while the server runs. Agent mode needs chat passed on to a model server of yours (<a href="#own-model">Use your own model</a>); a chat model the server runs itself answers in regular chat.</p>
+<p><b>Remove a model</b> with &times; on it under <b>Installed models</b>: that deletes its files. A model picked under <b>Active server models</b>, or still in the server's config, can't be removed until you pick another one, <b>Apply model config</b> and <b>Restart server</b>. If the server is using the model's files (Windows), <b>Stop server</b> first.</p>
+<p>The server keeps its models, config and accounts in <code>~/.tlinkAI</code>. Older versions used <code>~/.tabby</code>: the app moves it to <code>~/.tlinkAI</code> and leaves a link in its place.</p>
+
 <h3>Sign in</h3>
 <p>Once the server has an account, every request needs its API token. You don't copy it by hand: sign in on the Self-hosted AI page.</p>
 <p>&nbsp;&nbsp;&bull; <b>A new server</b> has no account yet: the page offers <b>Create account and sign in</b>. The first account becomes the server's admin. The email is only the account's name; no mail is sent.</p>
@@ -781,7 +792,7 @@ For an adapter, start from its base model instead: <code>FROM llama3.1:8b</code>
 <pre>my-model/
   tabby.json        {"name": "my-model", "chat_template": "&hellip;"}
   ggml/model-00001-of-00001.gguf</pre>
-<p><code>chat_template</code> is the model's Jinja chat template (the <code>chat_template</code> entry of its <code>tokenizer_config.json</code>). In <code>~/.tabby/config.toml</code>, point the chat section at the folder, then on the Self-hosted AI page press <b>Reload model config</b> (so the page doesn't start the server with the chat model it showed before) and <b>Restart server</b>. The <b>Models</b> list shows the folder from then on:</p>
+<p><code>chat_template</code> is the model's Jinja chat template (the <code>chat_template</code> entry of its <code>tokenizer_config.json</code>). In <code>~/.tlinkAI/config.toml</code>, point the chat section at the folder, then on the Self-hosted AI page press <b>Reload model config</b> (so the page doesn't start the server with the chat model it showed before) and <b>Restart server</b>. The <b>Models</b> list shows the folder from then on:</p>
 <pre>[model.chat.local]
 model_id = "/Users/me/models/my-model"</pre>
 <p>The server runs such a model without tool calls, so AI Chat answers in regular chat and the header shows <b>&#9888; Agent unsupported here</b>.</p>
