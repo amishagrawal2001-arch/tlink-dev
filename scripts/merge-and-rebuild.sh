@@ -9,7 +9,9 @@
 # Options:
 #   --wait     wait until all of CI has finished, including the builds that only
 #              start once Lint passes, then merge if it passed. A PR whose CI
-#              hasn't started yet gets 2 minutes for it to start.
+#              hasn't started yet gets 2 minutes for it to start. A run that a
+#              newer run for the same commit cancelled (adding the full-build
+#              label does that) doesn't count; the newer run does.
 #   --yes, -y  don't ask before merging. It still stops if CI failed, is still
 #              running or can't be read, and asks when the PR has no CI at all
 #              (a PR that only changes *.md or docs/ gets none).
@@ -19,7 +21,7 @@
 # rebuilding on every code change. Its log is /tmp/tlink-watch.log.
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 REPO="${TLINK_REPO:-$(git remote get-url origin | sed -E 's#^.*[:/]([^/]+/[^/]+)$#\1#; s#\.git$##')}"
 LOG="${TLINK_WATCH_LOG:-/tmp/tlink-watch.log}"
@@ -48,19 +50,18 @@ checkout_ready () {  # on main with nothing uncommitted; $1 (optional) says what
     git diff --quiet && git diff --cached --quiet \
         || fail "this checkout has uncommitted changes (see git status). Commit or discard them first${1:+, then $1}."
 }
-checkout_ready
 
 # --- 1. Merge the pull request ----------------------------------------------
 # CI is read in two ways: the PR's checks, and the workflow runs for its head
 # commit. A job that waits for another (the builds need Lint) has no check
 # until it starts, so the checks alone can look finished while the builds are
 # still to come; a workflow run stays in progress until all its jobs are done.
-try_read_ci () {  # sets CHECKS ("bucket<TAB>name") and RUNS ("status<TAB>conclusion<TAB>workflow"); returns 1 with WHY if GitHub can't tell
+try_read_ci () {  # sets CHECKS ("bucket<TAB>name") and RUNS ("status<TAB>conclusion<TAB>workflow<TAB>run id<TAB>workflow id<TAB>started"); returns 1 with WHY if GitHub can't tell
     local out err checks
     err="$(mktemp)"
     # The "ok" line shows the read worked: gh's exit code can't tell a network
     # error from failed or still-running checks.
-    out="$(gh pr checks "$PR" -R "$REPO" --json name,bucket -q '"ok", (.[] | "\(.bucket)\t\(.name)")' 2>"$err" || true)"
+    out="$(gh pr checks "$PR" -R "$REPO" --json name,bucket,link -q '"ok", (.[] | "\(.bucket)\t\(.name)\t\(.link)")' 2>"$err" || true)"
     WHY="$(cat "$err")"
     if [ "$(head -n 1 <<< "$out")" = ok ]; then
         checks="$(tail -n +2 <<< "$out")"
@@ -70,13 +71,44 @@ try_read_ci () {  # sets CHECKS ("bucket<TAB>name") and RUNS ("status<TAB>conclu
         rm -f "$err"
         return 1
     fi
-    out="$(gh run list -R "$REPO" --commit "$sha" -L 100 --json status,conclusion,workflowName \
-        -q '"ok", (.[] | "\(.status)\t\(.conclusion)\t\(.workflowName)")' 2>"$err" || true)"
+    # A run that hasn't started yet may have no start time: use when it was created.
+    out="$(gh run list -R "$REPO" --commit "$sha" -L 100 \
+        --json status,conclusion,workflowName,databaseId,workflowDatabaseId,startedAt,createdAt \
+        -q '"ok", (.[] | "\(.status)\t\(.conclusion)\t\(.workflowName)\t\(.databaseId)\t\(.workflowDatabaseId)\t\(
+            if (.startedAt // "") < "1970" then .createdAt else .startedAt end)")' 2>"$err" || true)"
     WHY="$(cat "$err")"
     rm -f "$err"
     [ "$(head -n 1 <<< "$out")" = ok ] || return 1
     CHECKS="$checks"
     RUNS="$(tail -n +2 <<< "$out")"
+    drop_superseded
+}
+drop_superseded () {  # removes cancelled runs that a later run replaced from RUNS, and their cancelled checks from CHECKS
+    # Adding the full-build label to an open PR starts a new run for the same
+    # commit, and the workflow's concurrency group cancels the one already
+    # running. GitHub keeps listing that cancelled run and its checks. A
+    # cancelled run counts as replaced when the same workflow has a run for the
+    # commit that started after it and didn't end cancelled: that run decides,
+    # whether it passed, failed or is still running. A cancelled run that no
+    # later run replaced still stops the merge.
+    local replaced
+    replaced=" $([ -z "$RUNS" ] || awk -F'\t' '
+        { status[NR] = $1; conclusion[NR] = $2; id[NR] = $4; workflow[NR] = $5; started[NR] = $6 }
+        END {
+            for (i = 1; i <= NR; i++) {
+                if (status[i] != "completed" || conclusion[i] != "cancelled") continue
+                for (j = 1; j <= NR; j++) {
+                    if (workflow[j] != workflow[i] || (status[j] == "completed" && conclusion[j] == "cancelled")) continue
+                    # Start times have whole seconds: within the same second the newer run has the higher id.
+                    if (started[j] > started[i] || (started[j] == started[i] && id[j] + 0 > id[i] + 0)) { print id[i]; break }
+                }
+            }
+        }' <<< "$RUNS" | tr '\n' ' ')"
+    [ -z "$RUNS" ] || RUNS="$(awk -F'\t' -v replaced="$replaced" 'index(replaced, " " $4 " ") == 0' <<< "$RUNS")"
+    # A check links to its job, .../actions/runs/<run id>/job/<job id>; drop the link afterwards.
+    [ -z "$CHECKS" ] || CHECKS="$(awk -F'\t' -v replaced="$replaced" '
+        { run = ""; if (match($3, /\/actions\/runs\/[0-9]+/)) run = substr($3, RSTART + 14, RLENGTH - 14) }
+        !($1 == "cancel" && run != "" && index(replaced, " " run " ")) { print $1 "\t" $2 }' <<< "$CHECKS")"
 }
 read_ci () {  # try_read_ci, but stop when GitHub can't tell
     try_read_ci || fail "couldn't read the CI of PR #$PR, so it isn't merged${WHY:+:
@@ -125,6 +157,12 @@ $(sed 's/^/    /' <<< "$WHY")}"
         fi
     done
 }
+
+# Sourced, the script only defines the functions above, so its CI reading can
+# be tried on any PR without merging anything:
+#   bash -c 'source scripts/merge-and-rebuild.sh; PR=249 sha=<head commit>; read_ci; ci_not_passed'
+[ "${BASH_SOURCE[0]}" = "$0" ] || return 0
+checkout_ready
 
 if [ -n "$PR" ]; then
     command -v gh >/dev/null || fail "merging needs the GitHub CLI: brew install gh"
