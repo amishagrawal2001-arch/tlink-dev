@@ -1,7 +1,7 @@
 /**
  * The Windows server commands, run the way the settings page runs them
  * (Node spawn with shell: true → cmd.exe → PowerShell) against a fake
- * tabby.exe that writes down its arguments. Windows only: CI runs it in
+ * tabby.exe that writes down its arguments and its TABBY_ROOT. Windows only: CI runs it in
  * the Windows build job; elsewhere it's skipped.
  */
 import { spawn, spawnSync } from 'child_process'
@@ -24,15 +24,17 @@ public static class FakeTabby {
     public static int Main(string[] args) {
         string log = Environment.GetEnvironmentVariable("FAKE_TABBY_LOG");
         if (log != null) {
-            File.AppendAllText(log, String.Join(" ", args) + Environment.NewLine);
+            File.AppendAllText(log, String.Join(" ", args) + " | TABBY_ROOT=" + Environment.GetEnvironmentVariable("TABBY_ROOT") + Environment.NewLine);
         }
         string exit = Environment.GetEnvironmentVariable("FAKE_TABBY_EXIT");
         return exit == null ? 0 : Int32.Parse(exit);
     }
 }`
 
-const serve = { platform: 'win32', arm64: false, completionModel: 'StarCoder-1B', chatModel: 'Qwen2-1.5B-Instruct' }
-const SERVE_ARGS = 'serve --model StarCoder-1B --chat-model Qwen2-1.5B-Instruct --chat-device cpu --host 0.0.0.0 --port 8080 --device cpu'
+// A user name with an apostrophe, to check the PowerShell quoting of TABBY_ROOT.
+const DATA = "C:\\Users\\o'brien\\.tlinkAI"
+const serve = { platform: 'win32', arm64: false, completionModel: 'StarCoder-1B', chatModel: 'Qwen2-1.5B-Instruct', dataFolder: DATA }
+const SERVE_ARGS = `serve --model StarCoder-1B --chat-model Qwen2-1.5B-Instruct --chat-device cpu --host 0.0.0.0 --port 8080 --device cpu | TABBY_ROOT=${DATA}`
 
 /** A fake tabby.exe at `exePath`, built with the C# compiler Windows PowerShell has. */
 function buildFakeTabby (exePath: string): void {
@@ -100,7 +102,7 @@ onWindows('Windows server commands (cmd.exe → PowerShell, fake tabby.exe)', ()
 
     test('no tabby.exe anywhere: the marker and exit 1, not a PowerShell error record', async () => {
         const env = envWith({ LOCALAPPDATA: path.join(root, 'empty'), PATH: systemPath })
-        for (const command of [tabbyStartCommand(serve), tabbyRestartCommand(serve), tabbyDownloadCommand('win32', 'StarCoder-1B')]) {
+        for (const command of [tabbyStartCommand(serve), tabbyRestartCommand(serve), tabbyDownloadCommand('win32', 'StarCoder-1B', DATA)]) {
             const result = await run(command, env)
             expect(result.code).toBe(1)
             expect(isWindowsTabbyMissing(result.output)).toBe(true)
@@ -115,10 +117,10 @@ onWindows('Windows server commands (cmd.exe → PowerShell, fake tabby.exe)', ()
         const log = path.join(root, 'installed.log')
         const env = envWith({ LOCALAPPDATA: localAppData, PATH: systemPath, FAKE_TABBY_LOG: log })
 
-        const download = await run(tabbyDownloadCommand('win32', 'Qwen2.5-Coder-3B'), env)
+        const download = await run(tabbyDownloadCommand('win32', 'Qwen2.5-Coder-3B', DATA), env)
         expect(download.code).toBe(0)
         expect(isWindowsTabbyMissing(download.output)).toBe(false)
-        expect(await logLines(log, 1)).toEqual(['download --model Qwen2.5-Coder-3B'])
+        expect(await logLines(log, 1)).toEqual([`download --model Qwen2.5-Coder-3B | TABBY_ROOT=${DATA}`])
 
         const start = await run(tabbyStartCommand(serve), env)
         expect(start.code).toBe(0)
@@ -147,7 +149,7 @@ onWindows('Windows server commands (cmd.exe → PowerShell, fake tabby.exe)', ()
         const localAppData = path.join(root, 'failing')
         buildFakeTabby(path.join(localAppData, 'Tlink', 'Tabby', 'tabby.exe'))
         const env = envWith({ LOCALAPPDATA: localAppData, PATH: systemPath, FAKE_TABBY_EXIT: '3' })
-        const result = await run(tabbyDownloadCommand('win32', 'StarCoder-1B'), env)
+        const result = await run(tabbyDownloadCommand('win32', 'StarCoder-1B', DATA), env)
         expect(result.code).toBe(3)
         expect(isWindowsTabbyMissing(result.output)).toBe(false)
     })

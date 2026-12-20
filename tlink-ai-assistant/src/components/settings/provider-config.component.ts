@@ -61,6 +61,7 @@ import {
     tabbyWindowsInstallCommand,
     tailOutput,
 } from '../../utils/tabby-commands.utils';
+import { settleTabbyFolder, tabbyDataFolder, tabbyDataFolderLabel } from '../../utils/tlink-ai-folder.utils';
 import {
     isTabbyModelPath,
     isValidTabbyModelId,
@@ -211,10 +212,11 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
     tabbyInstalledModelsLoading = false;
     tabbyModelInstallInProgress = false;
     /** Which Install button started the running model download, so only that one spins. */
-    tabbyModelInstallSource: TabbyModelKind | 'catalog' | null = null;
-    tabbyCatalogFilter: 'all' | TabbyModelKind = 'all';
-    tabbySelectedCatalogModel = 'StarCoder-1B';
-    tabbyCustomModelId = '';
+    tabbyModelInstallSource: TabbyModelKind | null = null;
+    /** The AI server's data folder as the page names it: ~/.tlinkAI, or ~/.tabby until it has moved. */
+    tabbyFolderLabel = '~/.tlinkAI';
+    /** "Both folders exist" is said once per page. */
+    private tabbyFolderBothNoted = false;
     tabbyModelConfigLoading = false;
     tabbyModelConfigSaving = false;
     tabbyModelConfigPath = '';
@@ -1102,6 +1104,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             return true;
         }
 
+        this.settleTabbyDataFolder(silent);
         this.runTabbyStartModelPrecheck(silent);
 
         if (!silent) {
@@ -1179,12 +1182,16 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             return false;
         }
 
-        this.runTabbyStartModelPrecheck(false);
-
         this.tabbyRestartInProgress = true;
         this.toast.info('Restarting the AI server...');
 
         try {
+            // Windows can't move ~/.tabby while the server holds its files: stop it first.
+            if (this.isWindowsPlatform() && this.tabbyFolderMovePending()) {
+                await this.executeShellCommand(this.getTabbyStopCommandForCurrentPlatform(), undefined, this.tabbyServerCommandTimeoutMs);
+            }
+            this.settleTabbyDataFolder();
+            this.runTabbyStartModelPrecheck(false);
             const command = this.getTabbyRestartCommandForCurrentPlatform();
             const result = await this.executeShellCommand(command, undefined, this.tabbyServerCommandTimeoutMs);
             if (result.code !== 0) {
@@ -1267,6 +1274,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             const stopped = await this.waitForTabbyStopped(12, 1000);
             if (stopped) {
                 this.toast.success('The AI server stopped.');
+                this.settleTabbyDataFolder(true);
                 return true;
             }
 
@@ -1331,6 +1339,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
                 await this.cleanupExistingTabbyDockerContainer();
             }
 
+            this.settleTabbyDataFolder();
             const command = this.getDirectInstallCommand(effectiveMethod);
 
             this.logger.info('Running Tabby installer command', {
@@ -1888,7 +1897,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
     /** After a start/restart through launchd, say where Tabby's models come from. */
     private noteHomebrewTabbyService(output: string): void {
         if (output.includes(HOMEBREW_TABBY_SERVICE_MARKER)) {
-            this.toast.info('The AI server runs as a Homebrew service, so it uses the models in ~/.tabby/config.toml; the model choices here apply only when Tlink starts the server itself.', 9000);
+            this.toast.info(`The AI server runs as a Homebrew service, so it uses the models in ${this.tabbyFolderLabel}/config.toml; the model choices here apply only when Tlink starts the server itself.`, 9000);
         }
     }
 
@@ -1900,7 +1909,69 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             completionModel: this.getPreferredTabbyCompletionModel(),
             chatModel: this.getPreferredTabbyChatModel(),
             chatFromConfig: !!this.tabbyConfigChatServer,
+            dataFolder: this.tabbyDataFolderPath(),
         };
+    }
+
+    private nodeFs(): { fs: any; path: any; os: any } {
+        const win: any = window as any;
+        const fs = win?.require?.('fs');
+        const path = win?.require?.('path');
+        const os = win?.require?.('os');
+        if (!fs || !path || !os) {
+            throw new Error('File system access is unavailable in this environment.');
+        }
+        return { fs, path, os };
+    }
+
+    /** The AI server's data folder on this computer (TABBY_ROOT): ~/.tlinkAI, or ~/.tabby until it has moved. */
+    private tabbyDataFolderPath(): string {
+        const { fs, path, os } = this.nodeFs();
+        const folder = tabbyDataFolder(os.homedir(), fs, path);
+        this.tabbyFolderLabel = tabbyDataFolderLabel(folder);
+        return folder;
+    }
+
+    /** ~/.tabby is still in use and hasn't moved to ~/.tlinkAI. */
+    private tabbyFolderMovePending(): boolean {
+        try {
+            return tabbyDataFolderLabel(this.tabbyDataFolderPath()) !== '~/.tlinkAI';
+        } catch {
+            return false;
+        }
+    }
+
+    /**
+     * Before the app runs the AI server on this computer: move ~/.tabby
+     * (models, config.toml, accounts) to ~/.tlinkAI once, leaving ~/.tabby
+     * as a link to it (settleTabbyFolder), and say what happened. `quiet`:
+     * no toast when it couldn't move (the next Start or Restart tries again).
+     */
+    private settleTabbyDataFolder(quiet = false): void {
+        let outcome;
+        try {
+            const { fs, path, os } = this.nodeFs();
+            outcome = settleTabbyFolder(os.homedir(), fs, path, this.getPlatform());
+        } catch (error) {
+            outcome = { result: 'failed' as const, error: error instanceof Error ? error.message : String(error) };
+        }
+        try {
+            this.tabbyDataFolderPath();
+        } catch {
+            // the label stays as it was
+        }
+        if (outcome.result === 'moved') {
+            this.toast.info(`Moved the AI server's folder from ~/.tabby to ~/.tlinkAI (models, config.toml and accounts).${outcome.linked ? ' ~/.tabby now links to it, for a server started outside Tlink.' : ''}`, 9000);
+            this.logger.info('Moved ~/.tabby to ~/.tlinkAI', { linked: outcome.linked });
+        } else if (outcome.result === 'failed') {
+            this.logger.warn('Could not move ~/.tabby to ~/.tlinkAI', { error: outcome.error });
+            if (!quiet) {
+                this.toast.warning(`Couldn't move ~/.tabby to ~/.tlinkAI yet (${outcome.error}). The AI server keeps using ~/.tabby; Restart server tries again.`, 9000);
+            }
+        } else if (outcome.result === 'both' && !quiet && !this.tabbyFolderBothNoted) {
+            this.tabbyFolderBothNoted = true;
+            this.toast.info('Both ~/.tabby and ~/.tlinkAI have files, so nothing was moved. The AI server uses ~/.tlinkAI.', 9000);
+        }
     }
 
     private getTabbyStartCommandForCurrentPlatform(action: 'start' | 'restart' = 'start'): string {
@@ -1916,7 +1987,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
     }
 
     private getTabbyDownloadCommandForCurrentPlatform(modelId: string): string {
-        return tabbyDownloadCommand(this.getPlatform(), modelId);
+        return tabbyDownloadCommand(this.getPlatform(), modelId, this.tabbyDataFolderPath());
     }
 
     /** The command Install via Tlink (Docker) runs, with the models picked under Active server models. */
@@ -2199,7 +2270,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
     private tabbyNotReachableHint(): string {
         return this.isWindowsPlatform()
             ? 'Loading the models can take a minute or two.'
-            : 'Check ~/.tabby/tlink-tabby.log';
+            : `Check ${this.tabbyFolderLabel}/tlink-tabby.log`;
     }
 
     private async tryStartTabbyDirectlyOnMac(): Promise<boolean> {
@@ -2213,8 +2284,9 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             'if [ -z "$TABBY_BIN" ] && [ -x "/opt/homebrew/bin/tabby" ]; then TABBY_BIN="/opt/homebrew/bin/tabby"; fi',
             'if [ -z "$TABBY_BIN" ] && [ -x "/usr/local/bin/tabby" ]; then TABBY_BIN="/usr/local/bin/tabby"; fi',
             'if [ -z "$TABBY_BIN" ]; then echo "tabby binary not found"; exit 1; fi',
-            'mkdir -p "$HOME/.tabby"',
-            `nohup "$TABBY_BIN" serve --model ${completionModel}${chatArgs} --host 0.0.0.0 --port 8080 --device cpu > "$HOME/.tabby/tlink-tabby.log" 2>&1 < /dev/null &`,
+            `TABBY_DATA=${quoteForPosixShell(this.tabbyDataFolderPath())}`,
+            'mkdir -p "$TABBY_DATA"',
+            `TABBY_ROOT="$TABBY_DATA" nohup "$TABBY_BIN" serve --model ${completionModel}${chatArgs} --host 0.0.0.0 --port 8080 --device cpu > "$TABBY_DATA/tlink-tabby.log" 2>&1 < /dev/null &`,
             'echo "Started the AI server directly: $TABBY_BIN"'
         ].join('\n');
 
@@ -2231,7 +2303,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             return true;
         }
 
-        this.toast.warning('Server launch command ran, but service is not reachable yet. Check logs at ~/.tabby/tlink-tabby.log', 9000);
+        this.toast.warning(`Server launch command ran, but service is not reachable yet. Check logs at ${this.tabbyFolderLabel}/tlink-tabby.log`, 9000);
         return true;
     }
 
@@ -3581,18 +3653,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
     }
 
     /**
-     * Get docs-backed Tabby model registry list filtered by selected model type.
-     */
-    getFilteredTabbyCatalogModels(): TabbyCatalogModel[] {
-        const models = this.tabbyCatalogFilter === 'all'
-            ? this.tabbyCatalogModels
-            : this.tabbyCatalogModels.filter(m => m.kind === this.tabbyCatalogFilter);
-
-        return [...models].sort((a, b) => a.id.localeCompare(b.id));
-    }
-
-    /**
-     * Whether a model's file is in ~/.tabby/models. A folder without its model
+     * Whether a model's file is in the data folder's models (~/.tlinkAI/models). A folder without its model
      * file (deleted, or a download cut short) doesn't count: the server would
      * download it again when it starts.
      */
@@ -3689,7 +3750,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
                 throw new Error('File system access is unavailable in this environment.');
             }
 
-            const configPath = path.join(os.homedir(), '.tabby', 'config.toml');
+            const configPath = path.join(this.tabbyDataFolderPath(), 'config.toml');
             this.tabbyModelConfigPath = configPath;
 
             let parsed: Partial<TabbyModelConfigSelection> = {};
@@ -3711,9 +3772,9 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
 
             if (!silent) {
                 if (fs.existsSync(configPath)) {
-                    this.toast.success('Loaded the model config from ~/.tabby/config.toml');
+                    this.toast.success(`Loaded the model config from ${this.tabbyFolderLabel}/config.toml`);
                 } else {
-                    this.toast.info('No ~/.tabby/config.toml found yet. Select models and click Apply model config.');
+                    this.toast.info(`No ${this.tabbyFolderLabel}/config.toml found yet. Select models and click Apply model config.`);
                 }
             }
         } catch (error) {
@@ -3774,7 +3835,8 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
                 throw new Error('File system access is unavailable in this environment.');
             }
 
-            const configPath = path.join(os.homedir(), '.tabby', 'config.toml');
+            this.settleTabbyDataFolder(true);
+            const configPath = path.join(this.tabbyDataFolderPath(), 'config.toml');
             this.tabbyModelConfigPath = configPath;
             fs.mkdirSync(path.dirname(configPath), { recursive: true });
 
@@ -3804,7 +3866,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
                 this.configs['tabby'].model = chatServer ? chatServer.model : chat;
             }
 
-            this.toast.success('Updated ~/.tabby/config.toml model sections.');
+            this.toast.success(`Updated ${this.tabbyFolderLabel}/config.toml model sections.`);
             this.toast.info('Click Restart server to apply the new models.');
             this.logger.info('Tabby model config updated via Tlink UI', {
                 completion,
@@ -3854,7 +3916,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
     }
 
     /**
-     * Discover installed Tabby models by scanning ~/.tabby/models/<vendor>/<model>.
+     * Discover installed Tabby models by scanning <data folder>/models/<vendor>/<model> (~/.tlinkAI, or ~/.tabby until it has moved).
      */
     private listTabbyModelFiles(fs: any, dir: string): { name: string; size: number }[] {
         try {
@@ -3899,7 +3961,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
                 throw new Error('File system access is unavailable in this environment.');
             }
 
-            const modelsRoot = path.join(os.homedir(), '.tabby', 'models');
+            const modelsRoot = path.join(this.tabbyDataFolderPath(), 'models');
             const discovered: TabbyInstalledModel[] = [];
 
             if (fs.existsSync(modelsRoot)) {
@@ -3932,11 +3994,6 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             });
             this.tabbyInstalledModels = discovered;
 
-            const available = this.getFilteredTabbyCatalogModels();
-            if (!available.some(m => m.id === this.tabbySelectedCatalogModel) && available.length > 0) {
-                this.tabbySelectedCatalogModel = available[0].id;
-            }
-
             if (!silent) {
                 this.toast.success(`Loaded ${discovered.length} installed models.`);
             }
@@ -3952,40 +4009,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
         }
     }
 
-    /**
-     * Install selected Tabby model via: tabby download --model <id>
-     */
-    async installTabbyModel(event?: Event): Promise<void> {
-        if (event) {
-            event.preventDefault();
-            event.stopPropagation();
-        }
-
-        if (this.tabbyModelInstallInProgress) {
-            this.toast.info('Model install is already in progress.');
-            return;
-        }
-        if (this.tabbyInstallInProgress || this.tabbyStartInProgress || this.tabbyRestartInProgress || this.tabbyStopInProgress) {
-            this.toast.info('A server action is in progress. Try the model install after it completes.');
-            return;
-        }
-
-        const modelId = String(this.tabbyCustomModelId || this.tabbySelectedCatalogModel || '').trim();
-        if (!modelId) {
-            this.toast.error('Select a model (or enter custom model id) first.');
-            return;
-        }
-        if (!isValidTabbyModelId(modelId)) {
-            this.toast.error('Invalid model id format. Use letters, numbers, dot, underscore, slash, or hyphen.');
-            return;
-        }
-
-        const installed = await this.installTabbyModelById(modelId, true, 'catalog');
-        if (installed) {
-            this.tabbyCustomModelId = '';
-        }
-    }
-
+    /** An Install button under Active server models: `tabby download --model <id>` for that role's model. */
     async installActiveTabbyModel(kind: TabbyModelKind, event?: Event): Promise<void> {
         if (event) {
             event.preventDefault();
@@ -4015,20 +4039,21 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             return;
         }
 
-        await this.installTabbyModelById(modelId, false, kind);
+        await this.installTabbyModelById(modelId, kind);
     }
 
     /** Whether the running model download was started by this Install button (only that one shows a spinner). */
-    isInstallingTabbyModelFrom(source: TabbyModelKind | 'catalog'): boolean {
+    isInstallingTabbyModelFrom(source: TabbyModelKind): boolean {
         return this.tabbyModelInstallInProgress && this.tabbyModelInstallSource === source;
     }
 
-    private async installTabbyModelById(modelId: string, showPostInstallHint: boolean, source: TabbyModelKind | 'catalog'): Promise<boolean> {
+    private async installTabbyModelById(modelId: string, source: TabbyModelKind): Promise<boolean> {
         this.tabbyModelInstallInProgress = true;
         this.tabbyModelInstallSource = source;
         this.toast.info(`Installing model: ${modelId} ...`, 5000);
 
         try {
+            this.settleTabbyDataFolder(true);
             const command = this.getTabbyDownloadCommandForCurrentPlatform(modelId);
             const result = await this.executeShellCommand(command);
             if (result.code !== 0) {
@@ -4050,9 +4075,6 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             await this.refreshInstalledTabbyModels(undefined, true);
 
             this.toast.success(`Model installed: ${modelId}`);
-            if (showPostInstallHint) {
-                this.toast.info('Use Active server models below to update ~/.tabby/config.toml, then click Restart server.');
-            }
             return true;
         } catch (error) {
             const message = error instanceof Error ? error.message : String(error);

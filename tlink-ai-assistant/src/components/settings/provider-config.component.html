@@ -315,7 +315,7 @@
 
                         <div class="tabby-models-local-note" *ngIf="!isLocallyManagedTabby()">
                             <i class="fa fa-info-circle"></i>
-                            These manage the models on this computer (<code>~/.tabby</code>). Your server URL is
+                            These manage the models on this computer (<code>{{ tabbyFolderLabel }}</code>). Your server URL is
                             <code>{{ tabbyRootUrlForDisplay() }}</code>, so installing here doesn't change that server:
                             its models are the <code>--model</code> and <code>--chat-model</code> it was started with.
                         </div>
@@ -334,7 +334,7 @@
                         <div class="tabby-guide-command">
                             <div class="command-label">Installed models ({{ tabbyInstalledModels.length }}{{ tabbyIncompleteModels.length ? ', ' + tabbyIncompleteModels.length + ' not ready' : '' }})</div>
                             <div class="tabby-installed-empty" *ngIf="!tabbyInstalledModelsLoading && tabbyInstalledModels.length === 0">
-                                No installed models found in <code>~/.tabby/models</code>.
+                                No installed models found in <code>{{ tabbyFolderLabel }}/models</code>.
                             </div>
                             <div class="tabby-installed-list" *ngIf="tabbyInstalledModels.length > 0">
                                 <span
@@ -354,7 +354,7 @@
                         </div>
 
                         <div class="tabby-guide-command">
-                            <div class="command-label">Active server models (writes <code>~/.tabby/config.toml</code>)</div>
+                            <div class="command-label">Active server models (writes <code>{{ tabbyFolderLabel }}/config.toml</code>)</div>
                             <div class="tabby-model-control-grid">
                                 <label for="tabby-completion-model">Completion</label>
                                 <select
@@ -472,46 +472,6 @@
                             </div>
                         </div>
 
-                        <div class="tabby-guide-command">
-                            <div class="command-label">Install another model</div>
-                            <div class="tabby-model-install-row">
-                                <select
-                                    class="tabby-model-input"
-                                    [(ngModel)]="tabbyCatalogFilter">
-                                    <option value="all">All types</option>
-                                    <option value="completion">Completion</option>
-                                    <option value="chat">Chat</option>
-                                    <option value="embedding">Embedding</option>
-                                </select>
-
-                                <select
-                                    class="tabby-model-input"
-                                    [(ngModel)]="tabbySelectedCatalogModel">
-                                    <option *ngFor="let item of getFilteredTabbyCatalogModels()" [value]="item.id">
-                                        {{ '[' + item.kind + '] ' + item.id + (isTabbyInstalledModel(item.id) ? ' (installed)' : '') }}
-                                    </option>
-                                </select>
-
-                                <input
-                                    type="text"
-                                    class="tabby-model-input"
-                                    [(ngModel)]="tabbyCustomModelId"
-                                    placeholder="Or a model id that isn't in the list">
-
-                                <button
-                                    type="button"
-                                    class="installer-action-btn"
-                                    [disabled]="tabbyModelInstallInProgress || tabbyInstallInProgress || tabbyStartInProgress || tabbyRestartInProgress || tabbyStopInProgress"
-                                    (click)="installTabbyModel($event)">
-                                    <i class="fa" [ngClass]="isInstallingTabbyModelFrom('catalog') ? 'fa-spinner fa-spin' : 'fa-download'"></i>
-                                    {{ isInstallingTabbyModelFrom('catalog') ? 'Installing model...' : 'Install model' }}
-                                </button>
-                            </div>
-                            <div class="tabby-guide-note">
-                                Runs <code>tabby download --model &lt;id&gt;</code>. Once it's installed, pick it under Active server models above, then
-                                Apply model config and Restart server.
-                            </div>
-                        </div>
                     </div>
 
                     <div class="tabby-platform-note" *ngIf="!isNativeTabbyInstallSupported()">
@@ -625,7 +585,7 @@
                             <div class="tabby-guide-note">
                                 Downloads the server and starts it with {{ tabbyCommandModels().completionModel }} and
                                 {{ tabbyCommandModels().chatModel }} (picked under Active server models), or with the models in
-                                <code>~/.tabby/config.toml</code> once you've applied a model config.
+                                <code>~/.tlinkAI/config.toml</code> once you've applied a model config.
                             </div>
                         </div>
 

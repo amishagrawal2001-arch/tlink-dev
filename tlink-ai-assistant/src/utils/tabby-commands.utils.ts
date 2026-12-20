@@ -8,6 +8,7 @@
  */
 
 import { isValidTabbyModelId } from './tabby-model-config.utils';
+import { LEGACY_TABBY_FOLDER, TLINK_AI_FOLDER } from './tlink-ai-folder.utils';
 
 /** Printed by the Homebrew-service lines when launchd runs Tabby; the component tells the user. */
 export const HOMEBREW_TABBY_SERVICE_MARKER = 'TLINK_TABBY_HOMEBREW_SERVICE';
@@ -25,6 +26,8 @@ export interface TabbyServeOptions {
      * no --chat-model, which would override that section.
      */
     chatFromConfig?: boolean;
+    /** The server's data folder (TABBY_ROOT): ~/.tlinkAI, or ~/.tabby until it has moved (tabbyDataFolder). */
+    dataFolder: string;
 }
 
 export function quoteForPosixShell(raw: string): string {
@@ -87,9 +90,29 @@ export function isWindowsTabbyMissing(output: string): boolean {
     return String(output || '').includes(WINDOWS_TABBY_MISSING_MARKER);
 }
 
+/** PowerShell that sets TABBY_ROOT for the tabby.exe the command starts. */
+function windowsTabbyRoot(dataFolder: string): string {
+    return `$env:TABBY_ROOT='${escapeForPowerShellSingleQuote(dataFolder)}'`;
+}
+
 /** The Windows chat arguments (CPU): none when chat goes to another model server. */
 function windowsChatArgs(options: TabbyServeOptions): string {
     return options.chatFromConfig ? '' : ` --chat-model ${escapeForPowerShellSingleQuote(options.chatModel)} --chat-device cpu`;
+}
+
+/**
+ * Stops a Tabby running directly (not as a Homebrew service) and the model
+ * servers it started: their model paths are under ~/.tlinkAI, or under
+ * ~/.tabby for one started before the folder moved (or by a Tabby that
+ * uses ~/.tabby, which then links to ~/.tlinkAI).
+ */
+function macStopServerLines(): string[] {
+    return [
+        'pkill -f "tabby serve" >/dev/null 2>&1 || true',
+        `pkill -f "llama-server -m $HOME/${TLINK_AI_FOLDER}/models/TabbyML/" >/dev/null 2>&1 || true`,
+        `pkill -f "llama-server -m $HOME/${LEGACY_TABBY_FOLDER}/models/TabbyML/" >/dev/null 2>&1 || true`,
+        'sleep 1',
+    ];
 }
 
 export function tabbyStartCommand(options: TabbyServeOptions, action: 'start' | 'restart' = 'start'): string {
@@ -100,25 +123,26 @@ export function tabbyStartCommand(options: TabbyServeOptions, action: 'start' | 
         const escapedCompletionModel = quoteForPosixShell(completionModel);
         const chatArgs = options.chatFromConfig ? '' : ` --chat-model ${quoteForPosixShell(chatModel)}`;
         const chatDevice = options.chatFromConfig ? '' : ` --chat-device ${deviceBackend}`;
+        // The Homebrew service runs Tabby without TABBY_ROOT: it uses ~/.tabby,
+        // which links to ~/.tlinkAI once the folder has moved (settleTabbyFolder).
         return [
             ...homebrewTabbyServiceLines(action),
             'TABBY_BIN="$(command -v tabby || true)"',
             'if [ -z "$TABBY_BIN" ] && [ -x "/opt/homebrew/bin/tabby" ]; then TABBY_BIN="/opt/homebrew/bin/tabby"; fi',
             'if [ -z "$TABBY_BIN" ] && [ -x "/usr/local/bin/tabby" ]; then TABBY_BIN="/usr/local/bin/tabby"; fi',
             'if [ -z "$TABBY_BIN" ]; then echo "tabby binary not found"; exit 1; fi',
-            'mkdir -p "$HOME/.tabby"',
-            'pkill -f "tabby serve" >/dev/null 2>&1 || true',
-            'pkill -f "llama-server -m $HOME/.tabby/models/TabbyML/" >/dev/null 2>&1 || true',
-            'sleep 1',
+            `TABBY_DATA=${quoteForPosixShell(options.dataFolder)}`,
+            'mkdir -p "$TABBY_DATA"',
+            ...macStopServerLines(),
             'if lsof -nP -iTCP:8080 -sTCP:LISTEN >/dev/null 2>&1; then echo "tabby already listening on 8080"; exit 0; fi',
-            `nohup "$TABBY_BIN" serve --model ${escapedCompletionModel}${chatArgs} --host 0.0.0.0 --port 8080 --device ${deviceBackend}${chatDevice} > "$HOME/.tabby/tlink-tabby.log" 2>&1 < /dev/null &`,
+            `TABBY_ROOT="$TABBY_DATA" nohup "$TABBY_BIN" serve --model ${escapedCompletionModel}${chatArgs} --host 0.0.0.0 --port 8080 --device ${deviceBackend}${chatDevice} > "$TABBY_DATA/tlink-tabby.log" 2>&1 < /dev/null &`,
             'echo "Started the AI server: $TABBY_BIN"'
         ].join('\n');
     }
 
     if (platform === 'win32') {
         const escapedCompletionModel = escapeForPowerShellSingleQuote(completionModel);
-        return `powershell -NoProfile -ExecutionPolicy Bypass -Command "${WINDOWS_FIND_TABBY}; $serveArgs='serve --model ${escapedCompletionModel}${windowsChatArgs(options)} --host 0.0.0.0 --port 8080 --device cpu'; Start-Process -FilePath $tabby -ArgumentList $serveArgs -WindowStyle Hidden; Write-Output ('Started the AI server: ' + $tabby)"`;
+        return `powershell -NoProfile -ExecutionPolicy Bypass -Command "${WINDOWS_FIND_TABBY}; ${windowsTabbyRoot(options.dataFolder)}; $serveArgs='serve --model ${escapedCompletionModel}${windowsChatArgs(options)} --host 0.0.0.0 --port 8080 --device cpu'; Start-Process -FilePath $tabby -ArgumentList $serveArgs -WindowStyle Hidden; Write-Output ('Started the AI server: ' + $tabby)"`;
     }
 
     throw new Error('Starting the AI server automatically works on macOS and Windows. Start it manually on this OS.');
@@ -133,7 +157,7 @@ export function tabbyRestartCommand(options: TabbyServeOptions): string {
 
     if (platform === 'win32') {
         const completionModel = escapeForPowerShellSingleQuote(options.completionModel);
-        return `powershell -NoProfile -ExecutionPolicy Bypass -Command "${WINDOWS_FIND_TABBY}; Get-Process tabby -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue; Start-Sleep -Milliseconds 750; $serveArgs='serve --model ${completionModel}${windowsChatArgs(options)} --host 0.0.0.0 --port 8080 --device cpu'; Start-Process -FilePath $tabby -ArgumentList $serveArgs -WindowStyle Hidden; Write-Output ('Restarted the AI server: ' + $tabby)"`;
+        return `powershell -NoProfile -ExecutionPolicy Bypass -Command "${WINDOWS_FIND_TABBY}; Get-Process tabby -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue; Start-Sleep -Milliseconds 750; ${windowsTabbyRoot(options.dataFolder)}; $serveArgs='serve --model ${completionModel}${windowsChatArgs(options)} --host 0.0.0.0 --port 8080 --device cpu'; Start-Process -FilePath $tabby -ArgumentList $serveArgs -WindowStyle Hidden; Write-Output ('Restarted the AI server: ' + $tabby)"`;
     }
 
     throw new Error('Restarting the AI server automatically works on macOS and Windows. Restart it manually on this OS.');
@@ -143,9 +167,7 @@ export function tabbyStopCommand(platform: string): string {
     if (platform === 'darwin') {
         return [
             ...homebrewTabbyServiceLines('stop'),
-            'pkill -f "tabby serve" >/dev/null 2>&1 || true',
-            'pkill -f "llama-server -m $HOME/.tabby/models/TabbyML/" >/dev/null 2>&1 || true',
-            'sleep 1',
+            ...macStopServerLines(),
             'echo "Stop command sent to the AI server."'
         ].join('\n');
     }
@@ -157,10 +179,11 @@ export function tabbyStopCommand(platform: string): string {
     throw new Error('Stopping the AI server automatically works on macOS and Windows. Stop it manually on this OS.');
 }
 
-export function tabbyDownloadCommand(platform: string, modelId: string): string {
+/** `tabby download` into the server's data folder (see TabbyServeOptions.dataFolder). */
+export function tabbyDownloadCommand(platform: string, modelId: string, dataFolder: string): string {
     if (platform === 'win32') {
         const escapedModel = escapeForPowerShellSingleQuote(modelId);
-        return `powershell -NoProfile -ExecutionPolicy Bypass -Command "${WINDOWS_FIND_TABBY}; & $tabby download --model '${escapedModel}'; if($LASTEXITCODE -ne 0){ exit $LASTEXITCODE }"`;
+        return `powershell -NoProfile -ExecutionPolicy Bypass -Command "${WINDOWS_FIND_TABBY}; ${windowsTabbyRoot(dataFolder)}; & $tabby download --model '${escapedModel}'; if($LASTEXITCODE -ne 0){ exit $LASTEXITCODE }"`;
     }
 
     const escapedModel = quoteForPosixShell(modelId);
@@ -169,7 +192,7 @@ export function tabbyDownloadCommand(platform: string, modelId: string): string 
         'if [ -z "$TABBY_BIN" ] && [ -x "/opt/homebrew/bin/tabby" ]; then TABBY_BIN="/opt/homebrew/bin/tabby"; fi',
         'if [ -z "$TABBY_BIN" ] && [ -x "/usr/local/bin/tabby" ]; then TABBY_BIN="/usr/local/bin/tabby"; fi',
         'if [ -z "$TABBY_BIN" ]; then echo "tabby binary not found"; exit 1; fi',
-        `"${'$'}TABBY_BIN" download --model ${escapedModel}`
+        `TABBY_ROOT=${quoteForPosixShell(dataFolder)} "${'$'}TABBY_BIN" download --model ${escapedModel}`
     ].join('\n');
 }
 
@@ -299,7 +322,8 @@ function commandModel(modelId: string, fallback: string): string {
     return id && isValidTabbyModelId(id) ? id : fallback;
 }
 
-export interface TabbyDockerOptions extends TabbyServeOptions {
+/** The container keeps its data in ~/.tlinkAI (mounted at /data), on this computer or another. */
+export interface TabbyDockerOptions extends Omit<TabbyServeOptions, 'dataFolder'> {
     /** Run on an NVIDIA graphics card (`--gpus all`, CUDA); needs the NVIDIA Container Toolkit. */
     nvidia?: boolean;
 }
@@ -313,7 +337,7 @@ export interface TabbyDockerOptions extends TabbyServeOptions {
 export function tabbyDockerRunCommand(options: TabbyDockerOptions): string {
     const completion = commandModel(options.completionModel, DEFAULT_TABBY_COMPLETION_MODEL);
     const chat = commandModel(options.chatModel, DEFAULT_TABBY_CHAT_MODEL);
-    const volume = options.platform === 'win32' ? '"%USERPROFILE%\\\\.tabby:/data"' : '"$HOME/.tabby:/data"';
+    const volume = options.platform === 'win32' ? `"%USERPROFILE%\\\\${TLINK_AI_FOLDER}:/data"` : `"$HOME/${TLINK_AI_FOLDER}:/data"`;
     const compat = options.arm64 ? ' --platform linux/amd64' : '';
     const gpus = options.nvidia ? ' --gpus all' : '';
     const device = options.nvidia ? 'cuda' : 'cpu';
@@ -321,13 +345,14 @@ export function tabbyDockerRunCommand(options: TabbyDockerOptions): string {
 }
 
 /**
- * Windows: download the server and start it. With a ~/.tabby/config.toml it
- * starts with that file's models, otherwise with the models picked on the page.
+ * Windows: download the server and start it, its data in ~/.tlinkAI
+ * (TABBY_ROOT). With a ~/.tlinkAI/config.toml it starts with that file's
+ * models, otherwise with the models picked on the page.
  */
 export function tabbyWindowsInstallCommand(models: { completionModel: string; chatModel: string }): string {
     const completion = commandModel(models.completionModel, DEFAULT_TABBY_COMPLETION_MODEL);
     const chat = commandModel(models.chatModel, DEFAULT_TABBY_CHAT_MODEL);
-    return `powershell -NoProfile -ExecutionPolicy Bypass -Command "$ErrorActionPreference='Stop'; $zip=Join-Path $env:TEMP 'tabby_windows.zip'; $dest=Join-Path $env:LOCALAPPDATA 'Tlink\\\\Tabby'; Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/TabbyML/tabby/releases/latest/download/tabby_x86_64-windows-msvc-cpu.zip' -OutFile $zip; if(Test-Path $dest){Remove-Item $dest -Recurse -Force}; Expand-Archive -Path $zip -DestinationPath $dest -Force; $exe=Get-ChildItem -Path $dest -Filter tabby.exe -Recurse | Select-Object -First 1; if(-not $exe){throw 'tabby.exe not found in package'}; $config=Join-Path $env:USERPROFILE '.tabby\\\\config.toml'; $args=if(Test-Path $config){'serve'}else{'serve --model ${completion} --chat-model ${chat}'}; Start-Process -FilePath $exe.FullName -ArgumentList $args -WindowStyle Hidden; Write-Output ('Tabby started from ' + $exe.FullName)"`;
+    return `powershell -NoProfile -ExecutionPolicy Bypass -Command "$ErrorActionPreference='Stop'; $zip=Join-Path $env:TEMP 'tabby_windows.zip'; $dest=Join-Path $env:LOCALAPPDATA 'Tlink\\\\Tabby'; Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/TabbyML/tabby/releases/latest/download/tabby_x86_64-windows-msvc-cpu.zip' -OutFile $zip; if(Test-Path $dest){Remove-Item $dest -Recurse -Force}; Expand-Archive -Path $zip -DestinationPath $dest -Force; $exe=Get-ChildItem -Path $dest -Filter tabby.exe -Recurse | Select-Object -First 1; if(-not $exe){throw 'tabby.exe not found in package'}; $env:TABBY_ROOT=Join-Path $env:USERPROFILE '${TLINK_AI_FOLDER}'; $config=Join-Path $env:TABBY_ROOT 'config.toml'; $args=if(Test-Path $config){'serve'}else{'serve --model ${completion} --chat-model ${chat}'}; Start-Process -FilePath $exe.FullName -ArgumentList $args -WindowStyle Hidden; Write-Output ('Tabby started from ' + $exe.FullName)"`;
 }
 
 /** The systems Install by hand has commands for. */
@@ -360,17 +385,17 @@ export function tabbyLinuxInstallCommand(nvidia: boolean): string {
     return `mkdir -p ~/tabby && curl -fL ${url} | tar -xz -C ~/tabby --strip-components=1`;
 }
 
-/** Linux without Docker: start the downloaded server in the background with the picked models; its output goes to ~/tabby/server.log. */
+/** Linux without Docker: start the downloaded server in the background with the picked models, its data in ~/.tlinkAI; its output goes to ~/tabby/server.log. */
 export function tabbyLinuxStartCommand(models: { completionModel: string; chatModel: string }, nvidia: boolean): string {
     const completion = commandModel(models.completionModel, DEFAULT_TABBY_COMPLETION_MODEL);
     const chat = commandModel(models.chatModel, DEFAULT_TABBY_CHAT_MODEL);
     const device = nvidia ? ' --device cuda' : '';
-    return `nohup ~/tabby/tabby serve --model ${completion} --chat-model ${chat}${device} > ~/tabby/server.log 2>&1 &`;
+    return `TABBY_ROOT=~/${TLINK_AI_FOLDER} nohup ~/tabby/tabby serve --model ${completion} --chat-model ${chat}${device} > ~/tabby/server.log 2>&1 &`;
 }
 
-/** Another Mac (after `brew install tabbyml/tabby/tabby`): start the server in the background with the picked models, on Apple silicon's GPU. */
+/** Another Mac (after `brew install tabbyml/tabby/tabby`): start the server in the background with the picked models, on Apple silicon's GPU, its data in ~/.tlinkAI. */
 export function tabbyMacStartCommand(models: { completionModel: string; chatModel: string }): string {
     const completion = commandModel(models.completionModel, DEFAULT_TABBY_COMPLETION_MODEL);
     const chat = commandModel(models.chatModel, DEFAULT_TABBY_CHAT_MODEL);
-    return `nohup tabby serve --model ${completion} --chat-model ${chat} --device metal > ~/Library/Logs/tabby-server.log 2>&1 &`;
+    return `TABBY_ROOT=~/${TLINK_AI_FOLDER} nohup tabby serve --model ${completion} --chat-model ${chat} --device metal > ~/Library/Logs/tabby-server.log 2>&1 &`;
 }

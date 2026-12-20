@@ -952,30 +952,6 @@
             }
         }
 
-        // Wraps instead of a fixed grid: the card is often narrower than the
-        // grid's minimum widths (~630 px), and a viewport media query can't
-        // see that, so the Install button spilled out of the card.
-        .tabby-model-install-row {
-            display: flex;
-            flex-wrap: wrap;
-            gap: 8px;
-            align-items: center;
-
-            > .tabby-model-input {
-                flex: 1 1 200px;
-                width: auto;
-            }
-
-            > .tabby-model-input:first-child {
-                flex: 0 1 140px;
-            }
-
-            > .installer-action-btn {
-                flex: 0 0 auto;
-                white-space: nowrap;
-            }
-        }
-
         .tabby-model-control-grid {
             display: grid;
             grid-template-columns: minmax(120px, 180px) minmax(220px, 1fr) auto;

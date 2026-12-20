@@ -1,5 +1,5 @@
 /**
- * Tabby's model choices in ~/.tabby/config.toml (the [model.*.local]
+ * Tabby's model choices in ~/.tlinkAI/config.toml (the [model.*.local]
  * sections, and [model.chat.http] when chat goes to another model server)
  * and how a model id is classified. Pure text handling, moved out
  * of ProviderConfigComponent so it can be tested; the component reads and
