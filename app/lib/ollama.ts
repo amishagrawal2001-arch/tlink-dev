@@ -130,6 +130,8 @@ function findBundledOllamaBinary (): string | null {
         )
     } else {
         candidates.push(
+            // bin/ + lib/ollama/ (llama-server), the archive's layout: Ollama looks in ../lib/ollama.
+            path.join(baseDir, 'linux', 'bin', 'ollama'),
             path.join(baseDir, 'linux', 'ollama'),
             path.join(baseDir, 'ollama'),
         )
@@ -149,7 +151,38 @@ function findBundledOllamaBinary (): string | null {
     return null
 }
 
+function isFile (candidate: string): boolean {
+    try {
+        return fs.statSync(candidate).isFile()
+    } catch {
+        return false
+    }
+}
+
+/**
+ * An Ollama installed on this computer (the Ollama app, Homebrew, the
+ * Linux install script). It has the GPU backends the bundled copy leaves
+ * out (scripts/fetch-ollama.mjs), so it is started in preference when
+ * nothing answers yet.
+ */
+function findInstalledOllamaBinary (): string | null {
+    const home = app.getPath('home')
+    const localAppData = process.env.LOCALAPPDATA ?? path.join(home, 'AppData', 'Local')
+    const candidates: Record<string, string[]> = {
+        win32: [path.join(localAppData, 'Programs', 'Ollama', 'ollama.exe')],
+        darwin: [
+            '/Applications/Ollama.app/Contents/Resources/ollama',
+            path.join(home, 'Applications', 'Ollama.app', 'Contents', 'Resources', 'ollama'),
+            '/opt/homebrew/bin/ollama',
+            '/usr/local/bin/ollama',
+        ],
+        linux: ['/usr/local/bin/ollama', '/usr/bin/ollama'],
+    }
+    return (candidates[process.platform] ?? candidates.linux).find(isFile) ?? null
+}
+
 function startOllama (binary: string, modelDir: string): void {
+    console.log('[ollama] starting', binary)
     const env = buildOllamaEnv(modelDir)
     // Keep stderr piped so a crash shows up in the main-process log instead
     // of failing silently. The first real symptom of a silent failure is the
@@ -225,10 +258,12 @@ async function waitForOllama (timeoutMs: number): Promise<boolean> {
 }
 
 async function startBundledOllama (): Promise<void> {
-    const binary = findBundledOllamaBinary()
-    if (!binary) {
+    // Only builds that bundle Ollama start one (the lean installer leaves Ollama to the user).
+    const bundled = findBundledOllamaBinary()
+    if (!bundled) {
         return
     }
+    const binary = findInstalledOllamaBinary() ?? bundled
 
     const modelDir = getModelDir()
     fs.mkdirSync(modelDir, { recursive: true })

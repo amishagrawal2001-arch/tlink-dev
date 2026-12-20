@@ -48,6 +48,7 @@ export function hasAnyOllamaBinary (ollamaDir) {
     if (!fs.existsSync(ollamaDir)) { return false }
     const candidates = [
         path.join(ollamaDir, 'mac', 'ollama'),
+        path.join(ollamaDir, 'linux', 'bin', 'ollama'),
         path.join(ollamaDir, 'linux', 'ollama'),
         path.join(ollamaDir, 'windows', 'ollama.exe'),
     ]
