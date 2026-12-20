@@ -320,7 +320,7 @@ title-bar(
                 .license-dock-banner.license-dock-update(
                     *ngIf='licenseSvc.licenseStatus === "active" && (licenseSvc.isLocalTrial || licenseSvc.billingType === "TRIAL")',
                     (click)='updateLicense()',
-                    title='Already have a license? Sign in or enter an activation code'
+                    title='Already have a license? Opens Settings → License to sign in or enter an activation code'
                 )
                     span.license-dock-badge.dock-update
                         i.fas.fa-key.me-1
