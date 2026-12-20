@@ -58,7 +58,7 @@ import { claimConfigChanges, ConfigChangeOwner, ConfigChangeSettledBy, ConfigCha
 import { BatchCommandResult, BatchCommandStatus, batchHasOutput, batchRejectedByShell, buildBatchAnalysisPrompt, cleanCapturedOutput, commandFinished, CommandWaitOptions, describeRunTarget, noResponse, shellRejectedCommand } from '../utils/runAll'
 import { stripTerminalControls, TerminalTextCleaner } from '../utils/terminalText'
 import { RemovedItem, removeItems, restoreItems } from '../utils/removeUndo'
-import { assistantConfigPaths, fieldsForProviderSwitch, nameAfterProviderSwitch, SharedProviderConfig, sharedProviderConfig } from '../utils/sharedProviderConfig'
+import { assistantConfigPaths, fieldsForProviderSwitch, keepsTypedBaseUrl, missingApiKeyMessage, ModelListSummary, modelListSummary, nameAfterProviderSwitch, SharedProviderConfig, sharedProviderConfig, shownModelName } from '../utils/sharedProviderConfig'
 import { applyReasoningEffort, normalizeReasoningEffort, REASONING_EFFORT_LEVELS, supportsReasoningEffort } from '../providers/reasoning'
 import { addUsage, describeStreamEnd, readEventStream as readChatEventStream, StreamUsage, usageFromPayload } from '../providers/eventStream'
 import { createRequestTimers, describeTimeout } from '../providers/requestTimers'
@@ -1414,6 +1414,8 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
     agentUnsupportedReason = ''
     /** Set while the Self-hosted AI server runs its chat model itself, which can't call tools. */
     private selfHostedAgentBlock = ''
+    /** The chat model the Self-hosted AI server runs, from its health check ('' until known). */
+    selfHostedChatModel = ''
     /** Set when the model's name says it's small: shown in the header while the agent is on. */
     smallModelHint = ''
     /** Ollama context sizes this tab asked for, per model (see ollamaNative). */
@@ -2651,7 +2653,7 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
         this.loadActiveProfileForm()
         this.loadActivityFilters(this.activeProfileId)
         this.resetProviderDiagnostics()
-        this.modelListExpanded = false
+        this.modelListExpanded = null
         this.apiKeyVisible = false
         this.persistProfiles()
         this.refreshEffectiveSettings()
@@ -2676,7 +2678,7 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
         // signing in there. A key typed for the old provider never stays.
         const switched = provider !== this.lastProvider
         const fields = fieldsForProviderSwitch(
-            { baseUrl: this.profileForm.baseUrl, previousDefaultBaseUrl: previousDefinition.defaultBaseUrl },
+            { baseUrl: this.profileForm.baseUrl, previousDefaultBaseUrl: previousDefinition.defaultBaseUrl, keepTyped: !switched || keepsTypedBaseUrl(this.lastProvider, provider) },
             nextDefinition,
             switched ? this.getSharedProviderConfig(provider) : sharedProviderConfig(null, provider),
         )
@@ -2687,14 +2689,14 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
             this.profileForm.name = nameAfterProviderSwitch(
                 this.profileForm.name,
                 { previous: previousDefinition.label, next: nextDefinition.label },
-                base => this.createProfileName(base),
+                base => this.createProfileName(base, this.profileForm.id),
             )
         }
 
         this.profileForm.provider = provider
         this.lastProvider = provider
         this.resetProviderDiagnostics()
-        this.modelListExpanded = false
+        this.modelListExpanded = null
         this.apiKeyVisible = false
 
         // Flip Agent Mode off automatically when switching to a
@@ -2860,7 +2862,7 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
         // for a profile the user hasn't touched.
         this.captureProviderBaseline()
         this.captureContextBaseline()
-        this.modelListExpanded = false
+        this.modelListExpanded = null
     }
 
     saveSettings (): void {
@@ -3179,7 +3181,7 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
         // are all derived state — recompute so discarding a Provider
         // switch doesn't leave them pointing at the discarded provider.
         this.refreshEffectiveSettings()
-        this.modelListExpanded = false
+        this.modelListExpanded = null
     }
 
     discardContextChanges (): void {
@@ -3818,14 +3820,40 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
      * decommissions models and ties catalog access to account tier).
      * Falls back to the static seed only when there is no live list yet.
      */
-    get currentProviderRemoteModels (): string[] {
-        const remote = this.remoteModelsByProvider[this.profileForm.provider] ?? []
-        if (remote.length) { return remote }
-        return getProviderDefinition(this.profileForm.provider).knownModels ?? []
+    /** The models listed under the Model field, and the line that opens the list (modelListSummary). */
+    get modelList (): ModelListSummary {
+        const provider = this.profileForm.provider
+        return modelListSummary(provider, {
+            ollamaInstalled: this.ollamaInstalledModels,
+            remote: this.remoteModelsByProvider[provider] ?? [],
+            known: getProviderDefinition(provider).knownModels ?? [],
+            selfHostedChatModel: this.selfHostedChatModel,
+        })
     }
 
-    // Collapsible-chip picker state (see .model-suggest in the pug).
-    modelListExpanded = false
+    get currentProviderRemoteModels (): string[] {
+        return this.modelList.names
+    }
+
+    /** The model the chat header names: a Self-hosted AI profile on "default" shows the server's chat model. */
+    get identityModel (): string {
+        return shownModelName(this.profileForm.provider, this.profileForm.model || this.providerDefaultsModel, this.selfHostedChatModel)
+    }
+
+    /** The model button to mark as chosen: on Self-hosted AI, "default" is the one chat model the server runs. */
+    modelChipActive (name: string): boolean {
+        const model = this.profileForm.model.trim()
+        return model === name || this.profileForm.provider === 'tabby' && /^(default)?$/i.test(model) && this.modelList.names[0] === name
+    }
+
+    // Collapsible-chip picker state (see .model-suggest in the pug):
+    // open/closed by the user, or null for the provider's default
+    // (open for a local server's own models).
+    modelListExpanded: boolean | null = null
+
+    get modelListOpen (): boolean {
+        return this.modelListExpanded ?? this.modelList.openByDefault
+    }
     // Index of the chip that has keyboard focus. -1 == none. Used by
     // arrow-key navigation inside the chip list.
     modelListFocusedIndex = -1
@@ -3847,19 +3875,16 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
      * surrounding *ngIf).
      */
     get modelListSourceLabel (): string {
-        const remote = this.remoteModelsByProvider[this.profileForm.provider] ?? []
-        if (remote.length) { return 'live' }
-        const known = getProviderDefinition(this.profileForm.provider).knownModels ?? []
-        return known.length ? 'known' : ''
+        return this.modelList.source
     }
 
     /**
-     * Fill the Model field from a suggestion chip. Closes the picker so
-     * the user doesn't have to.
+     * Fill the Model field from a suggestion chip. Closes a cloud list so
+     * the user doesn't have to; a local server's models stay in view.
      */
     selectSuggestedModel (name: string): void {
         this.profileForm.model = name
-        this.modelListExpanded = false
+        this.modelListExpanded = null
         this.modelListFocusedIndex = -1
     }
 
@@ -3967,7 +3992,7 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
      * place.
      */
     toggleModelList (): void {
-        this.modelListExpanded = !this.modelListExpanded
+        this.modelListExpanded = !this.modelListOpen
         if (this.modelListExpanded) {
             const models = this.currentProviderRemoteModels
             const current = models.indexOf(this.profileForm.model)
@@ -4126,7 +4151,7 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
             }
             this.remoteModelsByProvider[provider] = result.models
             this.remoteModelsMetaByProvider[provider] = result.meta ?? {}
-            this.notifications.notice(`Loaded ${result.models.length} ${definition.label} models`)
+            this.notifications.notice(`Loaded ${result.models.length} ${definition.label} ${result.models.length === 1 ? 'model' : 'models'}`)
         } catch (err) {
             const message = err instanceof Error ? err.message : String(err)
             this.remoteModelsError[provider] = message.substring(0, 300)
@@ -4220,8 +4245,9 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
         return sharedProviderConfig(null, provider)
     }
 
-    private createProfileName (base: string): string {
-        const existing = new Set(this.profiles.map(profile => profile.name))
+    /** `base`, numbered when another profile has it; `exceptId`: a profile whose own name doesn't count (the one being renamed). */
+    private createProfileName (base: string, exceptId?: string): string {
+        const existing = new Set(this.profiles.filter(profile => profile.id !== exceptId).map(profile => profile.name))
         if (!existing.has(base)) {
             return base
         }
@@ -4362,10 +4388,20 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
             return
         }
         const health = await cachedTabbyHealth(settings)
+        this.selfHostedChatModel = health?.chatModel ?? ''
         const block = health?.chatRunsLocally ? tabbyAgentUnavailableMessage(health.chatModel) : ''
         if (block !== this.selfHostedAgentBlock) {
             this.selfHostedAgentBlock = block
             this.updateAgentSupport(this.getEffectiveSettings().provider)
+        }
+        // As a switch to Gemini does: Agent mode goes off instead of a
+        // warning, and comes back with a provider that can run it.
+        if (block && this.agentForm.enabled && this.getEffectiveSettings().provider === 'tabby') {
+            this.agentForm.enabled = false
+            this.agentForm.autoDisabled = true
+            const model = health?.chatModel ? shownModelName('tabby', 'default', health.chatModel) : 'its chat model'
+            this.persistAgentSettings(`Agent mode is off: this Self-hosted AI server runs ${model} itself, which can't use tools. It comes back on when you pick a provider that can.`)
+            this.updateAgentSupport('tabby')
         }
     }
 
@@ -4534,7 +4570,7 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
     ): Promise<string | null> {
         const settings = this.getEffectiveSettings()
         if (settings.apiKeyRequired && !settings.apiKey) {
-            const message = `${settings.providerLabel} API key is not set`
+            const message = missingApiKeyMessage(settings.providerLabel, getProviderDefinition(settings.provider).envPrefix)
             this.appendMessage('error', message)
             this.notifications.error(message)
             return null
@@ -10352,7 +10388,7 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
         const settings = this.getEffectiveSettings()
         if (settings.apiKeyRequired && !settings.apiKey) {
             this.appendMessage('user', prompt, { help: true })
-            this.appendMessage('error', `${settings.providerLabel} API key is not set`)
+            this.appendMessage('error', missingApiKeyMessage(settings.providerLabel, getProviderDefinition(settings.provider).envPrefix))
             return
         }
         const scrubResult = await this.maybeScrubBeforeSend(question, settings)
