@@ -2,7 +2,7 @@ import { app } from 'electron'
 import * as fs from 'fs'
 import * as path from 'path'
 import * as http from 'http'
-import { spawn, type ChildProcess } from 'child_process'
+import { spawn, spawnSync, type ChildProcess } from 'child_process'
 
 function parseBool (value: string | undefined, fallback: boolean): boolean {
     if (value === undefined) {
@@ -100,6 +100,11 @@ function getModelDir (): string {
     if (envOverride) {
         return envOverride
     }
+    // Where the user keeps their own Ollama's models (OLLAMA_MODELS): the
+    // same models, and a pull doesn't fill the wrong disk.
+    if (process.env.OLLAMA_MODELS?.trim()) {
+        return process.env.OLLAMA_MODELS.trim()
+    }
     return path.join(app.getPath('home'), '.ollama', 'models')
 }
 
@@ -181,6 +186,45 @@ function findInstalledOllamaBinary (): string | null {
     return (candidates[process.platform] ?? candidates.linux).find(isFile) ?? null
 }
 
+/**
+ * End the Ollama this app started. On Windows with the model runner it
+ * started (llama-server.exe), which Windows doesn't end with its parent
+ * and which keeps the app's files locked for an update. Elsewhere Ollama
+ * ends its runners itself on SIGTERM.
+ */
+function stopOllama (): void {
+    const child = ollamaProcess
+    if (!child || child.exitCode !== null || child.signalCode !== null) {
+        return
+    }
+    if (process.platform === 'win32' && child.pid) {
+        try {
+            const result = spawnSync('taskkill', ['/pid', String(child.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true, timeout: 5000 })
+            if (result.status === 0) {
+                return
+            }
+        } catch {}
+    }
+    try {
+        child.kill()
+    } catch {}
+}
+
+let stopRegistered = false
+
+function stopWithApp (): void {
+    if (stopRegistered) {
+        return
+    }
+    stopRegistered = true
+    // After every window has closed: a quit cancelled at a "still running,
+    // close?" prompt leaves the app, and so its Ollama, running.
+    app.on('will-quit', stopOllama)
+    // app.exit() (Restart the app, the vault's Quit) skips the quit events;
+    // without this its Ollama ran on, orphaned, until the computer restarted.
+    process.on('exit', stopOllama)
+}
+
 function startOllama (binary: string, modelDir: string): void {
     console.log('[ollama] starting', binary)
     const env = buildOllamaEnv(modelDir)
@@ -191,6 +235,8 @@ function startOllama (binary: string, modelDir: string): void {
     ollamaProcess = spawn(binary, ['serve'], {
         env,
         stdio: ['ignore', 'ignore', 'pipe'],
+        // Windows: no console window for ollama.exe (closing it ended the server).
+        windowsHide: true,
     })
 
     ollamaProcess.stderr?.on('data', (chunk: Buffer) => {
@@ -213,11 +259,7 @@ function startOllama (binary: string, modelDir: string): void {
         ollamaProcess = null
     })
 
-    app.on('before-quit', () => {
-        if (ollamaProcess && !ollamaProcess.killed) {
-            ollamaProcess.kill()
-        }
-    })
+    stopWithApp()
 }
 
 async function ensureModelAvailable (model: string, binary: string, modelDir: string): Promise<void> {
@@ -231,7 +273,7 @@ async function ensureModelAvailable (model: string, binary: string, modelDir: st
             return
         }
         const env = buildOllamaEnv(modelDir)
-        const pull = spawn(binary, ['pull', model], { env, stdio: 'ignore' })
+        const pull = spawn(binary, ['pull', model], { env, stdio: 'ignore', windowsHide: true })
         await new Promise<void>(resolve => {
             pull.on('exit', () => resolve())
             pull.on('error', () => resolve())
