@@ -1,4 +1,4 @@
-import { parseWholeReplyToolCall, trailingTextToolCall, writtenToolCallNames } from '../src/utils/inlineToolCall'
+import { parseWholeReplyToolCall, parseWholeReplyToolCalls, startsWithToolCall, trailingTextToolCall, writtenToolCallNames } from '../src/utils/inlineToolCall'
 
 const TOOLS = new Set(['list_terminal_targets', 'select_terminal_target', 'get_terminal_output', 'run_terminal_command', 'open_connection', 'disconnect_connection', 'task_complete'])
 
@@ -128,3 +128,61 @@ describe('the same tool call written several times', () => {
     })
 })
 
+
+describe('parseWholeReplyToolCalls: a reply made only of tool calls', () => {
+    const known = new Set(['run_terminal_command', 'update_plan'])
+    const run = (command: string, note: string) => `{"name": "run_terminal_command", "arguments": {"command":"${command}","note":"${note}"}}`
+    const plan = '{"name": "update_plan", "arguments": {"steps":[{"step":"Check interface status","status":"in_progress"}]}}'
+
+    it('is one call for one call, as parseWholeReplyToolCall', () => {
+        expect(parseWholeReplyToolCalls(run('show interfaces terse', 'x'), known)).toEqual([
+            { name: 'run_terminal_command', args: { command: 'show interfaces terse', note: 'x' } },
+        ])
+    })
+
+    it('is one call for one command written twice with two notes (qwen2.5-coder 3B)', () => {
+        const reply = `${run('show interfaces terse | no-more', 'Check interface status')}\n${run('show interfaces terse | no-more', 'Highlight down links')}`
+        expect(parseWholeReplyToolCall(reply, known)).toBeNull()
+        expect(parseWholeReplyToolCalls(reply, known)).toEqual([
+            { name: 'run_terminal_command', args: { command: 'show interfaces terse | no-more', note: 'Check interface status' } },
+        ])
+    })
+
+    it('is each call, in order, for different calls', () => {
+        expect(parseWholeReplyToolCalls(`${plan}\n\n${run('show interfaces terse', 'Check')}`, known)?.map(call => call.name)).toEqual(['update_plan', 'run_terminal_command'])
+        expect(parseWholeReplyToolCalls(`${run('show interfaces terse', 'a')}\n${run('show lldp neighbors', 'b')}`, known)?.map(call => call.args.command)).toEqual(['show interfaces terse', 'show lldp neighbors'])
+    })
+
+    it('reads the calls inside one json fence', () => {
+        expect(parseWholeReplyToolCalls('```json\n' + plan + '\n' + run('show version', 'v') + '\n```', known)).toHaveLength(2)
+    })
+
+    it('is nothing when anything else is in the reply', () => {
+        expect(parseWholeReplyToolCalls(`${plan}\nThen I will check the links.\n${run('show interfaces terse', 'a')}`, known)).toBeNull()
+        expect(parseWholeReplyToolCalls(`${plan}\n${run('show interfaces terse', 'a')}\nDone.`, known)).toBeNull()
+        expect(parseWholeReplyToolCalls(`Running: ${plan}`, known)).toBeNull()
+    })
+
+    it('is nothing when one object is not a known tool\'s call', () => {
+        expect(parseWholeReplyToolCalls(`${plan}\n{"name": "rm_rf", "arguments": {}}`, known)).toBeNull()
+        expect(parseWholeReplyToolCalls(`${plan}\n{"interface": "ae1", "status": "down"}`, known)).toBeNull()
+        expect(parseWholeReplyToolCalls(`${plan}\n${run('show version', 'v').slice(0, 40)}`, known)).toBeNull()
+    })
+})
+
+describe('startsWithToolCall', () => {
+    const known = new Set(['run_terminal_command'])
+    const call = (command: string) => `{"name": "run_terminal_command", "arguments": {"command":"${command}"}}`
+
+    it('is true for calls written until the token limit (qwen2.5-coder 3B)', () => {
+        const reply = [call('show interfaces terse | match down'), call('show interfaces terse | match down | no-more'), '{"name": "run_'].join('\n')
+        expect(startsWithToolCall(reply, known)).toBe(true)
+        expect(startsWithToolCall('```json\n' + call('show version') + '\n{"na', known)).toBe(true)
+    })
+
+    it('is false for prose first, or an unknown tool', () => {
+        expect(startsWithToolCall(`Let me check. ${call('show version')}`, known)).toBe(false)
+        expect(startsWithToolCall('{"name": "rm", "arguments": {}}\n{"na', known)).toBe(false)
+        expect(startsWithToolCall('{"name": "run_terminal_command", "argu', known)).toBe(false)
+    })
+})

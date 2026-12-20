@@ -30,7 +30,8 @@ import { formatModelBytes, OLLAMA_UPLOAD_CONTEXTS, OLLAMA_UPLOAD_DEFAULT_CONTEXT
 import { blockedCommandHint, canAutoRunCommand, checkCommandSafety as checkCommandSafetyForPrefixes, cleanModelCommand, CommandSafetyVerdict, intersectAllowlists, isConfigKeywordVerdict, matchesAllowedPrefix, RISK_ORDER, splitCodeSpanCommands } from '../utils/commandSafety'
 import { checkCliConfigLines, cliErrors, cliPromptKind, cliWarnings, CONFIG_PLATFORM_LABELS, configDiff, ConfigPlatform, configPlatformFor, EOS_DIFF_COMMAND, eosSessionName, eosStageCommands, eosTimer, extractUnifiedDiff, inConfigModeCommand, indentCliLines, IOS_ARCHIVE_COMMAND, IOS_LAST_CHANGE_COMMAND, IOS_TIMER_STATUS_COMMAND, iosArchiveReady, iosLastChange, iosRevertCommand, iosTimerPending, IOSXR_CONFIGURE_COMMAND, IOSXR_DIFF_COMMAND, IOSXR_MAX_CONFIRM_MINUTES, iosxrDiff, NXOS_CONFIGURE_COMMAND, NXOS_SAVE_COMMAND, nxosDualStagePrompt, platformConfirmMinutes, RUNNING_CONFIG_COMMAND, runningConfigLines, savedToStartup, selfUndoName, trialCommitCommand, trialCommitPlatform, trialCommitProblem, trialConfirmed } from '../utils/cliConfig'
 import { checkConfigLines, clampConfirmMinutes, cliCommand, COMMIT_CONFIRM_DEFAULT_MINUTES, COMMIT_CONFIRM_MAX_MINUTES, commitCheckResult, commitComment, commitConfirmedResult, commitResult, CONFIG_COMPARE_COMMAND, CONFIG_MAX_LINES, CONFIG_TOOL_NAMES, configStepCommands, ConfigStep, diffStats, extractCompare, junosPromptKind, loadErrors, loadSection, sessionError, stageCommands, stagePath } from '../utils/junosConfig'
-import { parseWholeReplyToolCall, trailingTextToolCall, writtenToolCallNames } from '../utils/inlineToolCall'
+import { parseWholeReplyToolCalls, startsWithToolCall, trailingTextToolCall, writtenToolCallNames } from '../utils/inlineToolCall'
+import { NO_FINAL_ANSWER_NOTE, incompleteCallNote, repeatedCallNote, replayedAssistantContent, roundLimitNote, withoutAgentNotes, withoutRetriedQuestions, writtenCallNote } from '../utils/agentNotes'
 import { interpretRawCompletion } from '../utils/rawCompletion'
 import { adaptCommandWithFilters, currentPromptLine, FULL_SCREEN_NOT_SENT, isShellPrompt, showsFullScreenProgram } from '../utils/terminalMode'
 import { describeTerminal, listOpenTerminals, matchTerminalTarget, OpenTerminal, skippableTargets, userNamedTarget } from '../utils/terminalTargetMatch'
@@ -146,7 +147,7 @@ import {
     storedTrail,
     summarizeAgentSteps,
     targetList,
-    toolArgumentsSignature,
+    toolCallSignature,
     toolResultForModel,
     toolUseHistoryNote,
     toolUseLines,
@@ -333,8 +334,13 @@ interface AgentWire {
     recoverInlineToolCalls: boolean
     /** Rounds are requested as streams (text shows as it's written). */
     streaming: boolean
-    /** `lastRound`: no tool may be called (the run's round limit). */
-    buildBody: (messages: Record<string, any>[], options?: { lastRound?: boolean }) => Record<string, any>
+    /** A model repeating the call it just got the results of is asked once more, without tools (Ollama). */
+    answerWithoutTools: boolean
+    /**
+     * `lastRound`: no tool may be called (the run's round limit).
+     * `noTools`: the same, for one round (see answerWithoutTools).
+     */
+    buildBody: (messages: Record<string, any>[], options?: { lastRound?: boolean, noTools?: boolean }) => Record<string, any>
     /** Rebuilds a streamed round into the non-streamed reply shape. */
     createAssembler: () => StreamAssembler
     /** Reads a reply in the non-streamed shape; null when it isn't one. */
@@ -4468,23 +4474,29 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
     }
 
     private getConversationHistory (): ChatMessage[] {
-        return this.messages
+        const knownTools = this.agentToolNameSet()
+        return withoutRetriedQuestions(this.messages
             .filter(message => {
                 if (message.role !== 'user' && message.role !== 'assistant') {
                     return false
                 }
                 // /help questions and answers are about the app, not the devices.
-                if (message.help) {
-                    return false
-                }
-                return message.content.trim().length > 0
+                return !message.help
             })
             .map(message => {
+                if (message.role !== 'assistant') {
+                    return message
+                }
+                // Without the app's notes and tool calls written as text: a
+                // 3B model copied both (see agentNotes.ts).
+                const content = replayedAssistantContent(message.content, knownTools)
                 // Only a reply's text is replayed, so say which commands
                 // were behind it; see toolUseHistoryNote.
-                const note = message.role === 'assistant' ? toolUseHistoryNote(message.agentTrail) : ''
-                return note ? { ...message, content: `${message.content}\n\n${note}` } : message
+                const note = toolUseHistoryNote(message.agentTrail)
+                const replayed = note ? (content.trim() ? `${content}\n\n${note}` : note) : content
+                return replayed === message.content ? message : { ...message, content: replayed }
             })
+            .filter(message => message.content.trim().length > 0))
     }
 
     private buildOpenAiMessages (
@@ -4846,7 +4858,10 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
         // A change committed in this run, left unconfirmed: asked once to check and keep or undo it.
         const runStartedAt = Date.now()
         let askedToFinishChange = false
-        const limitNote = `Stopped at the ${maxRounds}-round limit. Raise **Max rounds** in Settings → Agent mode to let it check further.`
+        // Asked once to answer with no tools on offer, after repeating a call.
+        let askedWithoutTools = false
+        let noToolsNextRound = false
+        const limitNote = roundLimitNote(maxRounds)
 
         for (let round = 1; round <= maxRounds; round++) {
             // Stop between rounds. Pressing Stop only cancels the
@@ -4863,11 +4878,14 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
                 wire.appendUserText(messages, AGENT_LAST_ROUND_NUDGE)
             }
 
+            const noTools = noToolsNextRound
+            noToolsNextRound = false
+
             const assembler = wire.createAssembler()
             const payloadText = await this.fetchPayload(wire.endpoint, {
                 method: 'POST',
                 headers: wire.headers,
-                body: JSON.stringify(wire.buildBody(messages, { lastRound })),
+                body: JSON.stringify(wire.buildBody(messages, { lastRound, noTools })),
             }, {
                 provider: settings.provider,
                 model: settings.model,
@@ -4890,8 +4908,11 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
             if (!reply) {
                 return this.handleRawResponse(payloadText, emptyProblem)
             }
-            let assistantText = withoutEchoedAppNote(reply.text)
+            // Without copies of the app's notes (see agentNotes.ts): a call
+            // followed by one is still the whole reply, and is recovered.
+            let assistantText = withoutAgentNotes(withoutEchoedAppNote(reply.text))
             let toolCalls = reply.toolCalls
+            const textBefore = latestAssistantText
             let writtenCall: { prose: string, name: string } | null = null
             let recoveredFromText = false
 
@@ -4904,9 +4925,9 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
             // (never JSON quoted inside prose), with a known tool name and
             // object args, then drop the text so raw JSON isn't shown.
             if (wire.recoverInlineToolCalls && !toolCalls.length && assistantText.length) {
-                const recovered = this.recoverInlineToolCall(assistantText)
+                const recovered = this.recoverInlineToolCalls(assistantText)
                 if (recovered) {
-                    toolCalls = [recovered]
+                    toolCalls = recovered
                     assistantText = ''
                     recoveredFromText = true
                     // The JSON was already streamed to the screen.
@@ -4938,8 +4959,20 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
             // limit (see onceIfRepeated) is that call, not a cut-off reply:
             // "raise Max Tokens" was the wrong advice for a model looping.
             const repeatedToLimit = recoveredFromText && reply.stopNotice === openAiStopNotice('length')
+            // Calls written as text until the token limit, after the output
+            // they ask for came back: a small model looping. Asked for the
+            // answer without tools, like a repeated call (see below).
+            if (reply.stopNotice === openAiStopNotice('length') && !recoveredFromText && !reply.toolCalls.length
+                && wire.answerWithoutTools && !askedWithoutTools && toolsRan && round < maxRounds
+                && startsWithToolCall(reply.text, this.agentToolNameSet())) {
+                askedWithoutTools = true
+                noToolsNextRound = true
+                latestAssistantText = textBefore
+                onStreamChunk?.(latestAssistantText)
+                continue
+            }
             const stopNotice = (repeatedToLimit ? undefined : reply.stopNotice) ?? (broken.length
-                ? `A tool call (${broken.join(', ')}) arrived incomplete, so nothing from this turn was run. The reply was probably cut off; resend to try again.`
+                ? incompleteCallNote(broken)
                 : undefined)
             if (stopNotice) {
                 return latestAssistantText.length ? `${latestAssistantText}\n\n_${stopNotice}_` : stopNotice
@@ -4952,7 +4985,7 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
                     wire.appendUserText(messages, AGENT_TEXT_TOOL_CALL_NUDGE)
                     continue
                 }
-                const note = `The model wrote a ${writtenCall.name} call as text instead of making it, so it wasn't run.`
+                const note = writtenCallNote(writtenCall.name)
                 return latestAssistantText.length ? `${latestAssistantText}\n\n_${note}_` : note
             }
 
@@ -4966,7 +4999,7 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
                         wire.appendUserText(messages, AGENT_ANSWER_NUDGE)
                         continue
                     }
-                    const note = 'The model ended without a final answer; what the tools returned is in the steps above.'
+                    const note = NO_FINAL_ANSWER_NOTE
                     return latestAssistantText.length ? `${latestAssistantText}\n\n_${note}_` : note
                 }
                 const unconfirmed = this.configChanges.find(change => change.status === 'pending-confirm' && change.createdAt >= runStartedAt)
@@ -4994,15 +5027,24 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
             // the same call for 12 rounds; that's usually the point to
             // ask the user, not loop harder.
             const callSignature = toolCalls
-                .map((c: any) => `${c?.function?.name ?? ''}:${toolArgumentsSignature(c?.function?.arguments)}`)
+                .map((c: any) => toolCallSignature(c?.function?.name ?? '', c?.function?.arguments))
                 .join('|')
             if (callSignature && callSignature === lastToolCallSignature) {
                 // A full answer with a stray repeat of its last check: the answer is the reply.
                 if (assistantText.trim().length >= REPEAT_ANSWER_MIN_CHARS) {
                     return latestAssistantText
                 }
+                // qwen2.5-coder 3B on Ollama asked again for the output it
+                // had just been given, after nearly every command. With no
+                // tools on offer it answered from that output. The repeated
+                // call isn't run, or added to the conversation.
+                if (wire.answerWithoutTools && !askedWithoutTools && toolsRan && round < maxRounds) {
+                    askedWithoutTools = true
+                    noToolsNextRound = true
+                    continue
+                }
                 const small = smallModelNote(settings.model)
-                const stuckMsg = `Agent stopped: model repeated the same tool call (${toolCalls[0]?.function?.name}). ${small || 'Rephrase or try a different approach.'}`
+                const stuckMsg = repeatedCallNote(toolCalls[0]?.function?.name, small || 'Rephrase or try a different approach.')
                 return latestAssistantText.length ? `${latestAssistantText}\n\n_${stuckMsg}_` : stuckMsg
             }
             lastToolCallSignature = callSignature
@@ -5012,7 +5054,7 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
             const toolNames = toolCalls.map((call: any) => String(call?.function?.name ?? ''))
             const acting = toolNames.filter(name => name !== 'update_plan' && name !== 'task_complete')
             if (round === maxRounds && acting.length) {
-                const note = `Stopped at the ${maxRounds}-round limit, before running ${[...new Set(acting)].join(', ')}. Raise **Max rounds** in Settings → Agent mode to let it check further.`
+                const note = roundLimitNote(maxRounds, [...new Set(acting)])
                 return latestAssistantText.length ? `${latestAssistantText}\n\n_${note}_` : note
             }
 
@@ -5147,17 +5189,24 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
             messages: this.buildOpenAiMessages(systemPrompt, redactor).map(message => ({ ...message })),
             recoverInlineToolCalls: true,
             streaming,
+            answerWithoutTools: settings.provider === 'ollama',
             buildBody: (messages, options) => {
+                const noToolCalls = !!(options?.lastRound || options?.noTools)
+                // Ollama accepts tool_choice and ignores it: qwen2.5-coder 3B
+                // still wrote calls with "none". Without the tools it answers.
+                const offerTools = !(noToolCalls && settings.provider === 'ollama')
                 const body: Record<string, any> = {
                     model: settings.model,
                     stream: streaming,
                     // OpenAI/Groq report usage in a stream only when asked.
                     ...streaming ? { stream_options: { include_usage: true } } : {},
                     messages,
-                    tools,
-                    // "none" only where it's known to be accepted; elsewhere the
-                    // last-round note asks, and a call made anyway isn't run.
-                    tool_choice: options?.lastRound && TOOL_CHOICE_NONE_PROVIDERS.includes(settings.provider) ? 'none' : 'auto',
+                    ...offerTools ? {
+                        tools,
+                        // "none" only where it's known to be accepted; elsewhere the
+                        // last-round note asks, and a call made anyway isn't run.
+                        tool_choice: noToolCalls && TOOL_CHOICE_NONE_PROVIDERS.includes(settings.provider) ? 'none' : 'auto',
+                    } : {},
                 }
                 applySamplingParams(body, settings)
                 applyReasoningEffort(body, settings)
@@ -5208,7 +5257,8 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
             messages: toAnthropicMessages(this.buildOpenAiMessages('', redactor)),
             recoverInlineToolCalls: false,
             streaming: true,
-            buildBody: (messages, options) => buildAnthropicAgentBody({ model: settings.model, maxTokens, system: systemPrompt, stream: true, noToolCalls: options?.lastRound }, tools, messages),
+            answerWithoutTools: false,
+            buildBody: (messages, options) => buildAnthropicAgentBody({ model: settings.model, maxTokens, system: systemPrompt, stream: true, noToolCalls: options?.lastRound || options?.noTools }, tools, messages),
             createAssembler: createAnthropicStreamAssembler,
             parseRound: payload => {
                 const reply = parseAnthropicAgentReply(payload)
@@ -5281,10 +5331,6 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
         'task_complete',
     ])
 
-    /**
-     * Synthesize a tool_call from a reply that is nothing but a tool-call
-     * JSON object (see parseWholeReplyToolCall). Returns null otherwise.
-     */
     private agentToolNameSet (): Set<string> {
         return new Set([
             ...ChatTabComponent.KNOWN_AGENT_TOOLS,
@@ -5293,19 +5339,20 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
         ])
     }
 
-    private recoverInlineToolCall (text: string): any | null {
-        const call = parseWholeReplyToolCall(text, this.agentToolNameSet())
-        if (!call) {
-            return null
-        }
-        return {
+    /**
+     * tool_calls from a reply that is nothing but tool calls written as
+     * JSON (see parseWholeReplyToolCalls). Returns null otherwise.
+     */
+    private recoverInlineToolCalls (text: string): any[] | null {
+        const calls = parseWholeReplyToolCalls(text, this.agentToolNameSet())
+        return calls?.map(call => ({
             id: generateId(),
             type: 'function',
-            function: {
+            'function': {
                 name: call.name,
                 arguments: JSON.stringify(call.args),
             },
-        }
+        })) ?? null
     }
 
     private async executeAgentToolCall (toolCall: any): Promise<AgentToolExecutionResult> {

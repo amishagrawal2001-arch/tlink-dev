@@ -12,6 +12,7 @@ import {
     summarizeAgentSteps,
     targetList,
     toolArgumentsSignature,
+    toolCallSignature,
     toolResultForModel,
     TOOL_USE_MAX_LINES,
     toolUseHistoryNote,
@@ -100,6 +101,25 @@ describe('toolArgumentsSignature', () => {
         expect(toolArgumentsSignature('{"command":"show version"}')).not.toBe(toolArgumentsSignature('{"command":"show system uptime"}'))
         expect(toolArgumentsSignature('not json')).toBe('not json')
         expect(toolArgumentsSignature(undefined)).toBe('""')
+    })
+})
+
+describe('toolCallSignature', () => {
+    // qwen2.5-coder 3B on Ollama: one command again, with another note.
+    it('is the same for one command with another note', () => {
+        const a = toolCallSignature('run_terminal_command', '{"command":"show interfaces terse","note":"Check interface status"}')
+        const b = toolCallSignature('run_terminal_command', { note: 'Highlight down links', command: 'show interfaces terse' })
+        expect(a).toBe(b)
+        expect(a).toBe(toolCallSignature('run_terminal_command', { command: 'show interfaces terse' }))
+    })
+
+    it('tells different commands and tools apart', () => {
+        const run = toolCallSignature('run_terminal_command', { command: 'show interfaces terse', note: 'x' })
+        expect(run).not.toBe(toolCallSignature('run_terminal_command', { command: 'show version', note: 'x' }))
+        expect(run).not.toBe(toolCallSignature('get_terminal_output', { command: 'show interfaces terse', note: 'x' }))
+        // Another tool's note is one of its arguments.
+        expect(toolCallSignature('mcp__x__save', { note: 'a' })).not.toBe(toolCallSignature('mcp__x__save', { note: 'b' }))
+        expect(toolCallSignature('run_terminal_command', 'not json')).toBe('run_terminal_command:not json')
     })
 })
 
