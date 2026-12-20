@@ -13,6 +13,7 @@ import {
     tabbyDownloadCommand,
     tabbyRestartCommand,
     tabbyStartCommand,
+    tabbyStopCommand,
 } from '../src/utils/tabby-commands.utils'
 
 const onWindows = process.platform === 'win32' ? describe : describe.skip
@@ -31,16 +32,22 @@ public static class FakeTabby {
     }
 }`
 
+// A model server that just waits: what the AI server and Ollama both start as llama-server.exe.
+const FAKE_MODEL_SERVER_SOURCE = `
+public static class FakeModelServer {
+    public static void Main(string[] args) { System.Threading.Thread.Sleep(120000); }
+}`
+
 // A user name with an apostrophe, to check the PowerShell quoting of TABBY_ROOT.
 const DATA = "C:\\Users\\o'brien\\.tlinkAI"
 const serve = { platform: 'win32', arm64: false, completionModel: 'StarCoder-1B', chatModel: 'Qwen2-1.5B-Instruct', dataFolder: DATA }
 const SERVE_ARGS = `serve --model StarCoder-1B --chat-model Qwen2-1.5B-Instruct --chat-device cpu --host 0.0.0.0 --port 8080 --device cpu | TABBY_ROOT=${DATA}`
 
 /** A fake tabby.exe at `exePath`, built with the C# compiler Windows PowerShell has. */
-function buildFakeTabby (exePath: string): void {
+function buildFakeTabby (exePath: string, code = FAKE_TABBY_SOURCE): void {
     fs.mkdirSync(path.dirname(exePath), { recursive: true })
-    const source = path.join(path.dirname(exePath), 'fake-tabby.cs')
-    fs.writeFileSync(source, FAKE_TABBY_SOURCE)
+    const source = path.join(path.dirname(exePath), `${path.basename(exePath, '.exe')}.cs`)
+    fs.writeFileSync(source, code)
     const result = spawnSync('powershell', [
         '-NoProfile', '-Command',
         `Add-Type -TypeDefinition (Get-Content -Raw '${source}') -OutputAssembly '${exePath}' -OutputType ConsoleApplication`,
@@ -84,6 +91,17 @@ async function logLines (log: string, lines: number): Promise<string[]> {
         await new Promise(r => setTimeout(r, 100))
     }
     return fs.existsSync(log) ? fs.readFileSync(log, 'utf8').split(/\r?\n/).filter(Boolean) : []
+}
+
+/** Whether the process ends within `ms`. */
+function endsWithin (child: ReturnType<typeof spawn>, ms: number): Promise<boolean> {
+    if (child.exitCode !== null || child.signalCode !== null) {
+        return Promise.resolve(true)
+    }
+    return new Promise(resolve => {
+        const timer = setTimeout(() => resolve(false), ms)
+        child.once('exit', () => { clearTimeout(timer); resolve(true) })
+    })
 }
 
 onWindows('Windows server commands (cmd.exe → PowerShell, fake tabby.exe)', () => {
@@ -143,6 +161,36 @@ onWindows('Windows server commands (cmd.exe → PowerShell, fake tabby.exe)', ()
         const start = await run(tabbyStartCommand(serve), env)
         expect(start.code).toBe(0)
         expect(start.output.trim()).toBe(`Started the AI server: ${onPath}`)
+    })
+
+    test('Stop and Restart end the AI server\'s model servers (any folder spelling), not Ollama\'s', async () => {
+        const server = path.join(root, 'model-server', 'llama-server.exe')
+        buildFakeTabby(server, FAKE_MODEL_SERVER_SOURCE)
+        const home = path.join(root, 'home')
+        const start = (model: string) => spawn(server, ['-m', model, '--port', '30888'], { stdio: 'ignore' })
+        const tabbyModel = () => start(path.join(home, '.tlinkAI', 'models', 'TabbyML', 'StarCoder-1B', 'ggml', 'model-00001-of-00001.gguf'))
+        const ollama = start(path.join(home, '.ollama', 'models', 'blobs', 'sha256-0123abcd'))
+        try {
+            const stopped = [tabbyModel(), start(`${home.replace(/\\/g, '/')}/.tabby/models/TabbyML/Qwen2-1.5B-Instruct/ggml/model-00001-of-00001.gguf`)]
+            await new Promise(r => setTimeout(r, 1500))
+            const stop = await run(tabbyStopCommand('win32'), envWith({ PATH: systemPath }))
+            expect(stop.output.trim()).toBe('Stop command sent to the AI server.')
+            for (const child of stopped) {
+                expect(await endsWithin(child, 10000)).toBe(true)
+            }
+            expect(await endsWithin(ollama, 2000)).toBe(false)
+
+            const localAppData = path.join(root, 'restart')
+            buildFakeTabby(path.join(localAppData, 'Tlink', 'Tabby', 'tabby.exe'))
+            const left = tabbyModel()
+            await new Promise(r => setTimeout(r, 1500))
+            const restart = await run(tabbyRestartCommand(serve), envWith({ LOCALAPPDATA: localAppData, PATH: systemPath, FAKE_TABBY_LOG: path.join(root, 'restart.log') }))
+            expect(restart.code).toBe(0)
+            expect(await endsWithin(left, 10000)).toBe(true)
+            expect(await endsWithin(ollama, 2000)).toBe(false)
+        } finally {
+            ollama.kill()
+        }
     })
 
     test('a failing download passes its exit code on', async () => {
