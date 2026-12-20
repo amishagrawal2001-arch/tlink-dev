@@ -45,6 +45,7 @@ import {
     HOMEBREW_TABBY_SERVICE_MARKER,
     isDockerCliMissing,
     isMacBrewServiceStartFailure,
+    isWindowsTabbyMissing,
     quoteForPosixShell,
     tabbyDockerRunCommand,
     tabbyDownloadCommand,
@@ -209,6 +210,8 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
     tabbyInstalledModels: TabbyInstalledModel[] = [];
     tabbyInstalledModelsLoading = false;
     tabbyModelInstallInProgress = false;
+    /** Which Install button started the running model download, so only that one spins. */
+    tabbyModelInstallSource: TabbyModelKind | 'catalog' | null = null;
     tabbyCatalogFilter: 'all' | TabbyModelKind = 'all';
     tabbySelectedCatalogModel = 'StarCoder-1B';
     tabbyCustomModelId = '';
@@ -1110,7 +1113,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             const result = await this.executeShellCommand(command, undefined, this.tabbyServerCommandTimeoutMs);
             if (result.code !== 0) {
                 const shortOutput = tailOutput(result.output);
-                const detail = shortOutput ? `\n\n${this.makeToastSafe(shortOutput)}` : '';
+                const detail = this.tabbyCommandFailureDetail(result.output);
                 if (!silent) {
                     this.toast.error(`Failed to start the AI server.${detail}`, 9000);
                 }
@@ -1131,7 +1134,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             }
 
             if (!silent) {
-                this.toast.warning('Server start command ran, but server is not reachable yet. Check ~/.tabby/tlink-tabby.log', 9000);
+                this.toast.warning(`Server start command ran, but server is not reachable yet. ${this.tabbyNotReachableHint()}`, 9000);
             }
             return false;
         } catch (error) {
@@ -1186,7 +1189,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             const result = await this.executeShellCommand(command, undefined, this.tabbyServerCommandTimeoutMs);
             if (result.code !== 0) {
                 const shortOutput = tailOutput(result.output);
-                const detail = shortOutput ? `\n\n${this.makeToastSafe(shortOutput)}` : '';
+                const detail = this.tabbyCommandFailureDetail(result.output);
                 this.toast.error(`Failed to restart the AI server.${detail}`, 9000);
                 this.logger.error('Tabby restart command failed', {
                     code: result.code,
@@ -1202,7 +1205,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
                 return true;
             }
 
-            this.toast.warning('Server restart command ran, but server is not reachable yet. Check ~/.tabby/tlink-tabby.log', 9000);
+            this.toast.warning(`Server restart command ran, but server is not reachable yet. ${this.tabbyNotReachableHint()}`, 9000);
             return false;
         } catch (error) {
             const message = error instanceof Error ? error.message : String(error);
@@ -1252,7 +1255,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             const result = await this.executeShellCommand(command, undefined, this.tabbyServerCommandTimeoutMs);
             if (result.code !== 0) {
                 const shortOutput = tailOutput(result.output);
-                const detail = shortOutput ? `\n\n${this.makeToastSafe(shortOutput)}` : '';
+                const detail = shortOutput ? `\n\n${shortOutput}` : '';
                 this.toast.error(`Failed to stop the AI server.${detail}`, 9000);
                 this.logger.error('Tabby stop command failed', {
                     code: result.code,
@@ -1361,7 +1364,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
                     : null;
                 const toastMessage = dockerHint || (
                     `Server install failed via ${methodLabel}.` +
-                    (shortOutput ? `\n\n${this.makeToastSafe(shortOutput)}` : '')
+                    (shortOutput ? `\n\n${shortOutput}` : '')
                 );
                 this.toast.error(toastMessage, 9000);
                 this.logger.error('Tabby installer command failed', {
@@ -2179,11 +2182,24 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
         return dockerDesktopStartCommand(this.getPlatform());
     }
 
-    private makeToastSafe(text: string): string {
-        return String(text || '')
-            .replace(/&/g, '&amp;')
-            .replace(/</g, '&lt;')
-            .replace(/>/g, '&gt;');
+    /**
+     * A failed start / restart / model download's output as toast detail
+     * (the toast shows text as is, no HTML). Windows without tabby.exe gets
+     * what to do instead.
+     */
+    private tabbyCommandFailureDetail(output: string, maxLines = 8): string {
+        if (isWindowsTabbyMissing(output)) {
+            return `\n\nThe AI server isn't installed on this computer. Press ${this.getTabbyPrimaryInstallLabel()} first, then try again.`;
+        }
+        const shortOutput = tailOutput(output, maxLines);
+        return shortOutput ? `\n\n${shortOutput}` : '';
+    }
+
+    /** Where to look when a started server doesn't answer: the log on macOS; Windows writes none. */
+    private tabbyNotReachableHint(): string {
+        return this.isWindowsPlatform()
+            ? 'Loading the models can take a minute or two.'
+            : 'Check ~/.tabby/tlink-tabby.log';
     }
 
     private async tryStartTabbyDirectlyOnMac(): Promise<boolean> {
@@ -2258,7 +2274,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             }
 
             if (tail) {
-                this.toast.error(`The AI server container exited during startup.\n\n${this.makeToastSafe(tail)}`, 10000);
+                this.toast.error(`The AI server container exited during startup.\n\n${tail}`, 10000);
             } else {
                 this.toast.error('The AI server container exited during startup. Check Docker logs: docker logs tabby', 8000);
             }
@@ -3964,7 +3980,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             return;
         }
 
-        const installed = await this.installTabbyModelById(modelId, true);
+        const installed = await this.installTabbyModelById(modelId, true, 'catalog');
         if (installed) {
             this.tabbyCustomModelId = '';
         }
@@ -3999,11 +4015,17 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             return;
         }
 
-        await this.installTabbyModelById(modelId, false);
+        await this.installTabbyModelById(modelId, false, kind);
     }
 
-    private async installTabbyModelById(modelId: string, showPostInstallHint: boolean): Promise<boolean> {
+    /** Whether the running model download was started by this Install button (only that one shows a spinner). */
+    isInstallingTabbyModelFrom(source: TabbyModelKind | 'catalog'): boolean {
+        return this.tabbyModelInstallInProgress && this.tabbyModelInstallSource === source;
+    }
+
+    private async installTabbyModelById(modelId: string, showPostInstallHint: boolean, source: TabbyModelKind | 'catalog'): Promise<boolean> {
         this.tabbyModelInstallInProgress = true;
+        this.tabbyModelInstallSource = source;
         this.toast.info(`Installing model: ${modelId} ...`, 5000);
 
         try {
@@ -4011,7 +4033,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             const result = await this.executeShellCommand(command);
             if (result.code !== 0) {
                 const shortOutput = tailOutput(result.output, 12);
-                const detail = shortOutput ? `\n\n${this.makeToastSafe(shortOutput)}` : '';
+                const detail = this.tabbyCommandFailureDetail(result.output, 12);
                 this.toast.error(`Model install failed for ${modelId}.${detail}`, 10000);
                 this.logger.error('Tabby model download command failed', {
                     modelId,
@@ -4039,6 +4061,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             return false;
         } finally {
             this.tabbyModelInstallInProgress = false;
+            this.tabbyModelInstallSource = null;
         }
     }
 

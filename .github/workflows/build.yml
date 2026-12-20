@@ -537,6 +537,13 @@ jobs:
       env:
         ARCH: ${{matrix.arch}}
 
+    # The AI server commands through cmd.exe and PowerShell, as the settings
+    # page runs them, against a fake tabby.exe (skipped on the Linux Lint job).
+    - name: AI add-on Windows command tests
+      if: matrix.arch == 'x64'
+      shell: bash
+      run: yarn --cwd tlink-ai-assistant run test tests/tabby-commands.win32.spec.ts
+
     - name: Build typings
       shell: bash
       run: yarn run build:typings
