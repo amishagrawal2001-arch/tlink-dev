@@ -468,10 +468,20 @@ export function isGpuFailure(output: string): boolean {
 }
 
 /**
+ * On the server, once: the data folder of an earlier install ($HOME/.tabby)
+ * becomes $HOME/.tlinkAI, and $HOME/.tabby links to it. Skipped when
+ * $HOME/.tlinkAI exists; if the move fails, nothing changes (the new
+ * container starts with an empty folder and downloads its models again).
+ * Plain `[ ] && …` so it also works when typed into a fish shell.
+ */
+export const REMOTE_MOVE_TABBY_FOLDER = '[ -d "$HOME/.tabby" ] && [ ! -L "$HOME/.tabby" ] && [ ! -e "$HOME/.tlinkAI" ] && mv "$HOME/.tabby" "$HOME/.tlinkAI" && ln -s "$HOME/.tlinkAI" "$HOME/.tabby"';
+
+/**
  * The install command; throws on model names that aren't plain ids (they go
  * into a shell). With `replace`, an existing stopped "tabby" container is
  * removed first (`docker rm` refuses a running one); 'force' also removes a
- * crash-looping one, which plain `docker rm` refuses too.
+ * crash-looping one, which plain `docker rm` refuses too. The container keeps
+ * its data in $HOME/.tlinkAI (REMOTE_MOVE_TABBY_FOLDER moves an earlier one).
  */
 export function buildDockerRunCommand(plan: RemoteTabbyPlan, replace: boolean | 'force' = false): string {
     if (!MODEL_ID.test(plan.completionModel) || !MODEL_ID.test(plan.chatModel)) {
@@ -486,7 +496,7 @@ export function buildDockerRunCommand(plan: RemoteTabbyPlan, replace: boolean | 
         'docker run -d --name tabby --restart unless-stopped',
         gpu ? '--gpus all' : '',
         `-p 127.0.0.1:${port}:8080`,
-        '-v "$HOME/.tabby:/data"',
+        '-v "$HOME/.tlinkAI:/data"',
         'tabbyml/tabby serve',
         `--model ${plan.completionModel}`,
         `--chat-model ${plan.chatModel}`,
@@ -495,11 +505,12 @@ export function buildDockerRunCommand(plan: RemoteTabbyPlan, replace: boolean | 
     if (replace === 'force') {
         // Force-removes a crash-looping container, but never one that has
         // come up since the check (a stale check must not kill a working Tabby).
-        return 'if docker inspect -f \'{{.State.Status}}\' tabby 2>/dev/null | grep -qx running; then '
+        return `${REMOTE_MOVE_TABBY_FOLDER}; `
+            + 'if docker inspect -f \'{{.State.Status}}\' tabby 2>/dev/null | grep -qx running; then '
             + 'echo "The tabby container is running now, so it was not replaced. Check the server again." >&2; false; '
             + `else docker rm -f tabby && ${run}; fi`;
     }
-    return (replace ? 'docker rm tabby && ' : '') + run;
+    return `${REMOTE_MOVE_TABBY_FOLDER}; ` + (replace ? 'docker rm tabby && ' : '') + run;
 }
 
 const NETWORK_OS = /\b(junos|evo|eos|arista|nx-?os|ios-?xr|cumulus|sonic|wind river|vyos|pan-?os|fortios)\b/i;
@@ -680,7 +691,7 @@ export function explainTabbyExit(progress: RemoteTabbyProgress): string {
     } else if (/libcuda|cuda driver|no cuda-capable device|cuda error/i.test(log)) {
         reason = 'Its model server couldn\'t use CUDA: the GPU isn\'t available to the container.';
     } else if (/permission denied/i.test(log)) {
-        reason = 'It couldn\'t write its data folder ($HOME/.tabby on the server, mounted at /data).';
+        reason = 'It couldn\'t write its data folder ($HOME/.tlinkAI on the server, mounted at /data).';
     }
     return `${crashed}. ${reason}`;
 }

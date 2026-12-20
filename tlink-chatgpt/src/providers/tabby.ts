@@ -205,7 +205,7 @@ export function createTabbyProvider (deps: ChatProviderDeps): ChatProviderClient
             const root = tabbyRootUrl(settings.baseUrl)
             const info = await fetchTabbyHealth(settings)
             if (!info.chatModel) {
-                throw new Error(`The AI server at ${root} is running but has no chat model. Start it with --chat-model, or set [model.chat.local] in ~/.tabby/config.toml.`)
+                throw new Error(`The AI server at ${root} is running but has no chat model. Start it with --chat-model, or set [model.chat.local] in ~/.tlinkAI/config.toml.`)
             }
             const version = info.version ? `AI server ${info.version}` : 'AI server'
             const where = info.chatRunsLocally === false ? ', passed on to another server: Agent mode can use it if that model calls tools' : info.chatRunsLocally ? ', run by the server itself: regular chat only' : ''

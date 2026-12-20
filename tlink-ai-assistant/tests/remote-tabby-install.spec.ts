@@ -1,4 +1,5 @@
 import {
+    REMOTE_MOVE_TABBY_FOLDER,
     blockerFor,
     gpuProblem,
     gpuUsable,
@@ -116,7 +117,7 @@ describe('recommendTabbyPlan', () => {
 describe('buildDockerRunCommand', () => {
     it('binds to the server loopback and uses the GPU when chosen', () => {
         expect(buildDockerRunCommand({ completionModel: 'Qwen2.5-Coder-7B', chatModel: 'Qwen2.5-Coder-7B-Instruct', device: 'cuda', remotePort: 8080 }))
-            .toBe('docker run -d --name tabby --restart unless-stopped --gpus all -p 127.0.0.1:8080:8080 -v "$HOME/.tabby:/data" tabbyml/tabby serve --model Qwen2.5-Coder-7B --chat-model Qwen2.5-Coder-7B-Instruct --device cuda');
+            .toBe(`${REMOTE_MOVE_TABBY_FOLDER}; docker run -d --name tabby --restart unless-stopped --gpus all -p 127.0.0.1:8080:8080 -v "$HOME/.tlinkAI:/data" tabbyml/tabby serve --model Qwen2.5-Coder-7B --chat-model Qwen2.5-Coder-7B-Instruct --device cuda`);
     });
 
     it('drops the GPU flags on CPU', () => {
@@ -203,9 +204,9 @@ describe('GPU without the NVIDIA Container Toolkit', () => {
         expect(hasStoppedContainer({ ...gpuServer, container: 'Restarting (1) 4 seconds ago' })).toBe(false);
         // Force-replace refuses a container that is running by the time it runs.
         expect(buildDockerRunCommand({ completionModel: 'StarCoder-1B', chatModel: 'Qwen2-1.5B-Instruct', device: 'cpu', remotePort: 8080 }, 'force'))
-            .toMatch(/^if docker inspect -f '\{\{\.State\.Status\}\}' tabby 2>\/dev\/null \| grep -qx running; then echo "The tabby container is running now.*" >&2; false; else docker rm -f tabby && docker run -d --name tabby .*; fi$/);
+            .toMatch(/; if docker inspect -f '\{\{\.State\.Status\}\}' tabby 2>\/dev\/null \| grep -qx running; then echo "The tabby container is running now.*" >&2; false; else docker rm -f tabby && docker run -d --name tabby .*; fi$/);
         expect(buildDockerRunCommand({ completionModel: 'StarCoder-1B', chatModel: 'Qwen2-1.5B-Instruct', device: 'cpu', remotePort: 8080 }, true))
-            .toMatch(/^docker rm tabby && docker run -d --name tabby /);
+            .toBe(`${REMOTE_MOVE_TABBY_FOLDER}; docker rm tabby && docker run -d --name tabby --restart unless-stopped -p 127.0.0.1:8080:8080 -v "$HOME/.tlinkAI:/data" tabbyml/tabby serve --model StarCoder-1B --chat-model Qwen2-1.5B-Instruct`);
     });
 });
 

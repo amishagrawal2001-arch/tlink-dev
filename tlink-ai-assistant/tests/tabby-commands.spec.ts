@@ -27,7 +27,7 @@ import {
     WINDOWS_TABBY_MISSING_MARKER,
 } from '../src/utils/tabby-commands.utils'
 
-const serve = (platform: string, arm64 = true) => ({ platform, arm64, completionModel: "Star'Coder-1B", chatModel: 'Qwen2-1.5B-Instruct' })
+const serve = (platform: string, arm64 = true) => ({ platform, arm64, completionModel: "Star'Coder-1B", chatModel: 'Qwen2-1.5B-Instruct', dataFolder: platform === 'win32' ? "C:\\Users\\o'brien\\.tlinkAI" : "/Users/o'brien/.tlinkAI" })
 
 describe('quoting', () => {
     test('POSIX single quotes survive a quote inside', () => {
@@ -81,7 +81,7 @@ describe('Tabby start / restart / stop', () => {
         const commands = [
             tabbyStartCommand(serve('win32')),
             tabbyRestartCommand(serve('win32')),
-            tabbyDownloadCommand('win32', 'StarCoder-1B'),
+            tabbyDownloadCommand('win32', 'StarCoder-1B', 'C:\\Users\\a\\.tlinkAI'),
         ]
         for (const command of commands) {
             expect(command).toContain(WINDOWS_FIND_TABBY)
@@ -102,6 +102,26 @@ describe('Tabby start / restart / stop', () => {
         expect(isWindowsTabbyMissing('')).toBe(false)
     })
 
+    test('the server runs with its data in the folder it is given (TABBY_ROOT), quoted for the shell', () => {
+        const mac = tabbyStartCommand(serve('darwin'))
+        expect(mac).toContain(`TABBY_DATA='/Users/o'\\''brien/.tlinkAI'`)
+        expect(mac).toContain('mkdir -p "$TABBY_DATA"')
+        expect(mac).toContain('TABBY_ROOT="$TABBY_DATA" nohup "$TABBY_BIN" serve')
+        expect(mac).toContain('> "$TABBY_DATA/tlink-tabby.log"')
+        expect(mac).not.toContain('$HOME/.tabby"')
+        // Model servers started before the folder moved have ~/.tabby paths: those stop too.
+        for (const command of [mac, tabbyStopCommand('darwin')]) {
+            expect(command).toContain('pkill -f "llama-server -m $HOME/.tlinkAI/models/TabbyML/"')
+            expect(command).toContain('pkill -f "llama-server -m $HOME/.tabby/models/TabbyML/"')
+        }
+        expect(tabbyDownloadCommand('darwin', 'StarCoder-1B', '/Users/a/.tabby')).toContain(`TABBY_ROOT='/Users/a/.tabby' "$TABBY_BIN" download --model 'StarCoder-1B'`)
+
+        for (const command of [tabbyStartCommand(serve('win32')), tabbyRestartCommand(serve('win32'))]) {
+            expect(command).toContain("$env:TABBY_ROOT='C:\\Users\\o''brien\\.tlinkAI'; $serveArgs=")
+        }
+        expect(tabbyDownloadCommand('win32', 'StarCoder-1B', 'C:\\Users\\a\\.tabby')).toContain("$env:TABBY_ROOT='C:\\Users\\a\\.tabby'; & $tabby download")
+    })
+
     test('other platforms are told to manage Tabby themselves', () => {
         expect(() => tabbyStartCommand(serve('linux'))).toThrow('Start it manually')
         expect(() => tabbyRestartCommand(serve('linux'))).toThrow('Restart it manually')
@@ -109,8 +129,8 @@ describe('Tabby start / restart / stop', () => {
     })
 
     test('download quotes the model id for the shell it runs in', () => {
-        expect(tabbyDownloadCommand('darwin', "a'b")).toContain(`download --model 'a'\\''b'`)
-        expect(tabbyDownloadCommand('win32', "a'b")).toContain("download --model 'a''b'")
+        expect(tabbyDownloadCommand('darwin', "a'b", '/Users/a/.tlinkAI')).toContain(`download --model 'a'\\''b'`)
+        expect(tabbyDownloadCommand('win32', "a'b", 'C:\\Users\\a\\.tlinkAI')).toContain("download --model 'a''b'")
     })
 })
 
@@ -152,13 +172,13 @@ describe('tailOutput', () => {
 })
 
 describe('install commands use the picked models', () => {
-    // The commands as they were written out before (fixed models): the defaults must still give exactly these.
+    // The commands as they were written out before (fixed models), with the data in ~/.tlinkAI: the defaults must still give exactly these.
     const before = {
-        dockerUnix: 'docker run -d --name tabby -p 8080:8080 -v "$HOME/.tabby:/data" registry.tabbyml.com/tabbyml/tabby serve --model StarCoder-1B --chat-model Qwen2-1.5B-Instruct --device cpu --chat-device cpu',
-        dockerUnixArmCompat: 'docker run -d --name tabby -p 8080:8080 -v "$HOME/.tabby:/data" --platform linux/amd64 registry.tabbyml.com/tabbyml/tabby serve --model StarCoder-1B --chat-model Qwen2-1.5B-Instruct --device cpu --chat-device cpu',
-        dockerWindows: 'docker run -d --name tabby -p 8080:8080 -v "%USERPROFILE%\\\\.tabby:/data" registry.tabbyml.com/tabbyml/tabby serve --model StarCoder-1B --chat-model Qwen2-1.5B-Instruct --device cpu --chat-device cpu',
-        dockerWindowsArmCompat: 'docker run -d --name tabby -p 8080:8080 -v "%USERPROFILE%\\\\.tabby:/data" --platform linux/amd64 registry.tabbyml.com/tabbyml/tabby serve --model StarCoder-1B --chat-model Qwen2-1.5B-Instruct --device cpu --chat-device cpu',
-        windowsNative: `powershell -NoProfile -ExecutionPolicy Bypass -Command "$ErrorActionPreference='Stop'; $zip=Join-Path $env:TEMP 'tabby_windows.zip'; $dest=Join-Path $env:LOCALAPPDATA 'Tlink\\\\Tabby'; Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/TabbyML/tabby/releases/latest/download/tabby_x86_64-windows-msvc-cpu.zip' -OutFile $zip; if(Test-Path $dest){Remove-Item $dest -Recurse -Force}; Expand-Archive -Path $zip -DestinationPath $dest -Force; $exe=Get-ChildItem -Path $dest -Filter tabby.exe -Recurse | Select-Object -First 1; if(-not $exe){throw 'tabby.exe not found in package'}; $config=Join-Path $env:USERPROFILE '.tabby\\\\config.toml'; $args=if(Test-Path $config){'serve'}else{'serve --model StarCoder-1B --chat-model Qwen2-1.5B-Instruct'}; Start-Process -FilePath $exe.FullName -ArgumentList $args -WindowStyle Hidden; Write-Output ('Tabby started from ' + $exe.FullName)"`,
+        dockerUnix: 'docker run -d --name tabby -p 8080:8080 -v "$HOME/.tlinkAI:/data" registry.tabbyml.com/tabbyml/tabby serve --model StarCoder-1B --chat-model Qwen2-1.5B-Instruct --device cpu --chat-device cpu',
+        dockerUnixArmCompat: 'docker run -d --name tabby -p 8080:8080 -v "$HOME/.tlinkAI:/data" --platform linux/amd64 registry.tabbyml.com/tabbyml/tabby serve --model StarCoder-1B --chat-model Qwen2-1.5B-Instruct --device cpu --chat-device cpu',
+        dockerWindows: 'docker run -d --name tabby -p 8080:8080 -v "%USERPROFILE%\\\\.tlinkAI:/data" registry.tabbyml.com/tabbyml/tabby serve --model StarCoder-1B --chat-model Qwen2-1.5B-Instruct --device cpu --chat-device cpu',
+        dockerWindowsArmCompat: 'docker run -d --name tabby -p 8080:8080 -v "%USERPROFILE%\\\\.tlinkAI:/data" --platform linux/amd64 registry.tabbyml.com/tabbyml/tabby serve --model StarCoder-1B --chat-model Qwen2-1.5B-Instruct --device cpu --chat-device cpu',
+        windowsNative: `powershell -NoProfile -ExecutionPolicy Bypass -Command "$ErrorActionPreference='Stop'; $zip=Join-Path $env:TEMP 'tabby_windows.zip'; $dest=Join-Path $env:LOCALAPPDATA 'Tlink\\\\Tabby'; Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/TabbyML/tabby/releases/latest/download/tabby_x86_64-windows-msvc-cpu.zip' -OutFile $zip; if(Test-Path $dest){Remove-Item $dest -Recurse -Force}; Expand-Archive -Path $zip -DestinationPath $dest -Force; $exe=Get-ChildItem -Path $dest -Filter tabby.exe -Recurse | Select-Object -First 1; if(-not $exe){throw 'tabby.exe not found in package'}; $env:TABBY_ROOT=Join-Path $env:USERPROFILE '.tlinkAI'; $config=Join-Path $env:TABBY_ROOT 'config.toml'; $args=if(Test-Path $config){'serve'}else{'serve --model StarCoder-1B --chat-model Qwen2-1.5B-Instruct'}; Start-Process -FilePath $exe.FullName -ArgumentList $args -WindowStyle Hidden; Write-Output ('Tabby started from ' + $exe.FullName)"`,
     }
     const defaults = { completionModel: DEFAULT_TABBY_COMPLETION_MODEL, chatModel: DEFAULT_TABBY_CHAT_MODEL }
 
@@ -206,13 +226,13 @@ describe('Install by hand: commands for each system', () => {
 
     test('Linux start: the picked models, in the background, on the graphics card when it has an NVIDIA one', () => {
         expect(tabbyLinuxStartCommand(picked, false)).toBe(
-            'nohup ~/tabby/tabby serve --model TabbyML/DeepseekCoder-1.3B --chat-model Qwen2.5-Coder-7B-Instruct > ~/tabby/server.log 2>&1 &')
+            'TABBY_ROOT=~/.tlinkAI nohup ~/tabby/tabby serve --model TabbyML/DeepseekCoder-1.3B --chat-model Qwen2.5-Coder-7B-Instruct > ~/tabby/server.log 2>&1 &')
         expect(tabbyLinuxStartCommand(picked, true)).toContain('--chat-model Qwen2.5-Coder-7B-Instruct --device cuda >')
     })
 
     test('another Mac: start with the picked models on the Mac\'s graphics', () => {
         expect(tabbyMacStartCommand(picked)).toBe(
-            'nohup tabby serve --model TabbyML/DeepseekCoder-1.3B --chat-model Qwen2.5-Coder-7B-Instruct --device metal > ~/Library/Logs/tabby-server.log 2>&1 &')
+            'TABBY_ROOT=~/.tlinkAI nohup tabby serve --model TabbyML/DeepseekCoder-1.3B --chat-model Qwen2.5-Coder-7B-Instruct --device metal > ~/Library/Logs/tabby-server.log 2>&1 &')
     })
 
     test('Docker with an NVIDIA graphics card passes the GPU in and runs on CUDA', () => {
