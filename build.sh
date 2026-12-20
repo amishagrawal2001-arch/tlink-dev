@@ -44,8 +44,8 @@ Environment options:
   TLINK_SKIP_INSTALL_DEPS=1              Skip scripts/install-deps.mjs (not recommended).
   TLINK_SKIP_REBUILD_NATIVE=1            Skip restoring native modules for local dev after build.
   TLINK_BUNDLE_OLLAMA=1                   Bundle Ollama into artifacts.
-  TLINK_OLLAMA_DIR=/path/to/extras-ollama Directory for Ollama binaries.
-  TLINK_OLLAMA_AUTO_DOWNLOAD=1            Auto-download Ollama binaries.
+  TLINK_OLLAMA_DIR=/path/to/extras-ollama Directory with Ollama, laid out as scripts/fetch-ollama.mjs does.
+  TLINK_OLLAMA_AUTO_DOWNLOAD=1            Fetch Ollama with scripts/fetch-ollama.mjs when missing (this computer's system only).
 
 Examples:
   TLINK_BUILD_TARGETS=mac TLINK_BUILD_MAC_DMG_ONLY=1 ./build.sh
@@ -61,11 +61,6 @@ fi
 
 OLLAMA_DIR="${TLINK_OLLAMA_DIR:-$ROOT_DIR/extras-ollama}"
 OLLAMA_AUTO_DOWNLOAD="${TLINK_OLLAMA_AUTO_DOWNLOAD:-1}"
-OLLAMA_URL_MAC="${TLINK_OLLAMA_URL_MAC:-https://github.com/ollama/ollama/releases/latest/download/ollama-darwin.tgz}"
-OLLAMA_URL_WIN_AMD64="${TLINK_OLLAMA_URL_WIN_AMD64:-https://github.com/ollama/ollama/releases/latest/download/ollama-windows-amd64.zip}"
-OLLAMA_URL_WIN_ARM64="${TLINK_OLLAMA_URL_WIN_ARM64:-https://github.com/ollama/ollama/releases/latest/download/ollama-windows-arm64.zip}"
-OLLAMA_URL_LINUX_AMD64="${TLINK_OLLAMA_URL_LINUX_AMD64:-https://github.com/ollama/ollama/releases/latest/download/ollama-linux-amd64.tgz}"
-OLLAMA_URL_LINUX_ARM64="${TLINK_OLLAMA_URL_LINUX_ARM64:-https://github.com/ollama/ollama/releases/latest/download/ollama-linux-arm64.tgz}"
 MAC_ARCHES="${TLINK_BUILD_MAC_ARCHES:-arm64 x64}"
 WIN_ARCHES="${TLINK_BUILD_WINDOWS_ARCHES:-x64 arm64}"
 LINUX_ARCHES="${TLINK_BUILD_LINUX_ARCHES:-x64 arm64}"
@@ -101,200 +96,52 @@ detect_arch() {
     normalize_arch "$arch"
 }
 
-is_valid_binary() {
-    local file="$1"
-    if [[ ! -f "$file" ]]; then
-        return 1
-    fi
-    local size
-    size="$(wc -c < "$file" | tr -d ' ')"
-    if [[ "$size" -gt 1000000 ]]; then
-        return 0
-    fi
-    return 1
-}
-
-download_file() {
-    local url="$1"
-    local dest="$2"
-    curl -fL --retry 3 --retry-delay 1 -o "$dest" "$url"
-}
-
-extract_mac_archive() {
-    local source="$1"
-    local archive="$2"
-    local dest="$3"
-    local tmpdir="$4"
-
-    case "$source" in
-        *.tgz|*.tar.gz)
-            tar -xzf "$archive" -C "$tmpdir"
-            ;;
-        *.zip)
-            unzip -q "$archive" -d "$tmpdir"
-            ;;
-        *)
-            cp "$archive" "$dest"
-            chmod +x "$dest"
-            return 0
-            ;;
+# The files scripts/fetch-ollama.mjs puts in place for one system: the server
+# and llama-server, which it runs models with (without it every chat fails
+# with HTTP 500 "error starting llama-server").
+ollama_files_present() {
+    case "$1" in
+        mac) [[ -f "$OLLAMA_DIR/mac/ollama" && -f "$OLLAMA_DIR/mac/llama-server" ]] ;;
+        windows) [[ -f "$OLLAMA_DIR/windows/ollama.exe" && -f "$OLLAMA_DIR/windows/lib/ollama/llama-server.exe" ]] ;;
+        linux) [[ -f "$OLLAMA_DIR/linux/bin/ollama" && -f "$OLLAMA_DIR/linux/lib/ollama/llama-server" ]] ;;
+        *) return 1 ;;
     esac
-
-    local candidate=""
-    if [[ -f "$tmpdir/ollama" ]]; then
-        candidate="$tmpdir/ollama"
-    else
-        candidate="$(find "$tmpdir" -type f \( -name 'ollama' -o -name 'Ollama' \) | head -n 1)"
-    fi
-
-    if [[ -z "$candidate" ]]; then
-        echo "ERROR: Unable to locate Ollama binary in macOS archive" >&2
-        return 1
-    fi
-
-    cp "$candidate" "$dest"
-    chmod +x "$dest"
-    return 0
 }
 
-extract_windows_archive() {
-    local source="$1"
-    local archive="$2"
-    local dest="$3"
-    local tmpdir="$4"
-
-    case "$source" in
-        *.zip)
-            unzip -q "$archive" -d "$tmpdir"
-            ;;
-        *)
-            cp "$archive" "$dest"
-            return 0
-            ;;
-    esac
-
-    local candidate=""
-    if [[ -f "$tmpdir/ollama.exe" ]]; then
-        candidate="$tmpdir/ollama.exe"
-    else
-        candidate="$(find "$tmpdir" -type f \( -name 'ollama.exe' -o -name 'Ollama.exe' \) | head -n 1)"
-    fi
-
-    if [[ -z "$candidate" ]]; then
-        echo "ERROR: Unable to locate Ollama binary in Windows archive" >&2
-        return 1
-    fi
-
-    cp "$candidate" "$dest"
-    return 0
-}
-
+# Make sure the Ollama for <platform> <arch> is in $OLLAMA_DIR, fetching it
+# with scripts/fetch-ollama.mjs (the pinned version CI bundles) when missing.
+# fetch-ollama.mjs downloads for this computer only: any Mac on a Mac (one
+# universal download), otherwise this system and architecture. Other builds
+# go without Ollama rather than with another computer's.
 ensure_ollama_binary() {
     local platform="$1"
-    local target_arch="${2:-}"
-    local arch
-    if [[ -n "$target_arch" ]]; then
-        arch="$(normalize_arch "$target_arch")"
-    else
-        arch="$(detect_arch)"
+    local arch host_platform host_arch wanted
+    arch="$(normalize_arch "${2:-$(detect_arch)}")"
+    host_platform="$(node -p 'process.platform')"
+    host_arch="$(normalize_arch "$(node -p 'process.arch')")"
+    case "$platform" in
+        mac) wanted="darwin" ;;
+        windows) wanted="win32" ;;
+        linux) wanted="linux" ;;
+        *) return 1 ;;
+    esac
+    if [[ "$wanted" != "$host_platform" || ( "$platform" != "mac" && "$arch" != "$host_arch" ) ]]; then
+        echo "Ollama for $platform $arch is only fetched on such a computer (this one is $host_platform $host_arch)." >&2
+        return 1
     fi
-
-    if [[ "$platform" == "mac" ]]; then
-        local mac_bin="$OLLAMA_DIR/mac/ollama"
-        if is_valid_binary "$mac_bin"; then
-            return 0
-        fi
-        if [[ -f "$mac_bin" ]]; then
-            echo "Existing Ollama macOS binary is too small; re-downloading."
-            rm -f "$mac_bin"
-        fi
-        if [[ "$OLLAMA_AUTO_DOWNLOAD" != "1" ]]; then
-            return 1
-        fi
-        if ! command -v curl >/dev/null 2>&1; then
-            echo "ERROR: curl not available to download Ollama" >&2
-            return 1
-        fi
-        mkdir -p "$OLLAMA_DIR/mac"
-        echo "Downloading Ollama macOS binary..."
-        local tmpdir
-        tmpdir="$(mktemp -d)"
-        trap 'rm -rf "$tmpdir"' RETURN
-        local archive="$tmpdir/ollama-download"
-        download_file "$OLLAMA_URL_MAC" "$archive"
-        extract_mac_archive "$OLLAMA_URL_MAC" "$archive" "$mac_bin" "$tmpdir"
-        rm -rf "$tmpdir"
-        trap - RETURN
+    if ollama_files_present "$platform"; then
         return 0
     fi
-
-    if [[ "$platform" == "windows" ]]; then
-        local win_bin="$OLLAMA_DIR/windows/ollama.exe"
-        if is_valid_binary "$win_bin"; then
-            return 0
-        fi
-        if [[ -f "$win_bin" ]]; then
-            echo "Existing Ollama Windows binary is too small; re-downloading."
-            rm -f "$win_bin"
-        fi
-        if [[ "$OLLAMA_AUTO_DOWNLOAD" != "1" ]]; then
-            return 1
-        fi
-        if ! command -v curl >/dev/null 2>&1; then
-            echo "ERROR: curl not available to download Ollama" >&2
-            return 1
-        fi
-        mkdir -p "$OLLAMA_DIR/windows"
-        local url="$OLLAMA_URL_WIN_AMD64"
-        if [[ "$arch" == "arm64" ]]; then
-            url="$OLLAMA_URL_WIN_ARM64"
-        fi
-        echo "Downloading Ollama Windows binary ($arch)..."
-        local tmpdir
-        tmpdir="$(mktemp -d)"
-        trap 'rm -rf "$tmpdir"' RETURN
-        local archive="$tmpdir/ollama-download"
-        download_file "$url" "$archive"
-        extract_windows_archive "$url" "$archive" "$win_bin" "$tmpdir"
-        rm -rf "$tmpdir"
-        trap - RETURN
-        return 0
+    if [[ "$OLLAMA_AUTO_DOWNLOAD" != "1" ]]; then
+        echo "Ollama with llama-server isn't in $OLLAMA_DIR: run node scripts/fetch-ollama.mjs first." >&2
+        return 1
     fi
-
-    if [[ "$platform" == "linux" ]]; then
-        local linux_bin="$OLLAMA_DIR/linux/ollama"
-        if is_valid_binary "$linux_bin"; then
-            return 0
-        fi
-        if [[ -f "$linux_bin" ]]; then
-            echo "Existing Ollama Linux binary is too small; re-downloading."
-            rm -f "$linux_bin"
-        fi
-        if [[ "$OLLAMA_AUTO_DOWNLOAD" != "1" ]]; then
-            return 1
-        fi
-        if ! command -v curl >/dev/null 2>&1; then
-            echo "ERROR: curl not available to download Ollama" >&2
-            return 1
-        fi
-        mkdir -p "$OLLAMA_DIR/linux"
-        local url="$OLLAMA_URL_LINUX_AMD64"
-        if [[ "$arch" == "arm64" ]]; then
-            url="$OLLAMA_URL_LINUX_ARM64"
-        fi
-        echo "Downloading Ollama Linux binary ($arch)..."
-        local tmpdir
-        tmpdir="$(mktemp -d)"
-        trap 'rm -rf "$tmpdir"' RETURN
-        local archive="$tmpdir/ollama-download"
-        download_file "$url" "$archive"
-        extract_mac_archive "$url" "$archive" "$linux_bin" "$tmpdir"
-        rm -rf "$tmpdir"
-        trap - RETURN
-        return 0
+    if [[ "$OLLAMA_DIR" != "$ROOT_DIR/extras-ollama" ]]; then
+        echo "scripts/fetch-ollama.mjs fills extras-ollama/, not $OLLAMA_DIR: put Ollama there yourself or unset TLINK_OLLAMA_DIR." >&2
+        return 1
     fi
-
-    return 1
+    echo "Fetching Ollama for $platform $arch (scripts/fetch-ollama.mjs)..."
+    ARCH="$arch" node "$ROOT_DIR/scripts/fetch-ollama.mjs" && ollama_files_present "$platform"
 }
 
 build_mac() {
