@@ -390,7 +390,11 @@
     // visible + interactive to the left (no backdrop) so the user keeps
     // their conversation context while editing.
     position: fixed;
-    top: 0;
+    // Below the window buttons Windows draws over the top-right corner
+    // (the title bar overlay, titleBarOverlay in app/lib/window.ts): they
+    // sat on the drawer's header, next to its X. Without the overlay
+    // (macOS, the native frame) this is 0.
+    top: env(titlebar-area-height, 0px);
     right: 0;
     bottom: 0;
     width: min(480px, 100%);
