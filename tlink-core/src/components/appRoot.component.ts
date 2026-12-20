@@ -530,8 +530,8 @@ export class AppRootComponent implements OnInit {
     /**
      * The "Update license" pill shown during a trial. A signed-in trial account
      * may have been upgraded since the last check, so ask the server first. If
-     * it's still a trial, or this is the local trial with no account, open the
-     * dialog for signing in or entering an activation code.
+     * it's still a trial, or this is the local trial with no account, open
+     * Settings → License, which has Sign in and the activation code box.
      */
     async updateLicense (): Promise<void> {
         if (!this.licenseSvc.isLocalTrial && this.licenseSvc.userEmail) {
@@ -541,7 +541,7 @@ export class AppRootComponent implements OnInit {
                 return
             }
         }
-        this.showLicenseActivation = true
+        this.openLicenseSettings()
     }
 
     openProfilesAndConnections (): void {
