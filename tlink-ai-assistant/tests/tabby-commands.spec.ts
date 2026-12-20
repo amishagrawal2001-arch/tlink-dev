@@ -8,6 +8,7 @@ import {
     homebrewTabbyServiceLines,
     isDockerCliMissing,
     isMacBrewServiceStartFailure,
+    isWindowsTabbyMissing,
     quoteForPosixShell,
     DEFAULT_TABBY_CHAT_MODEL,
     DEFAULT_TABBY_COMPLETION_MODEL,
@@ -22,6 +23,8 @@ import {
     tabbyStartCommand,
     tabbyStopCommand,
     tailOutput,
+    WINDOWS_FIND_TABBY,
+    WINDOWS_TABBY_MISSING_MARKER,
 } from '../src/utils/tabby-commands.utils'
 
 const serve = (platform: string, arm64 = true) => ({ platform, arm64, completionModel: "Star'Coder-1B", chatModel: 'Qwen2-1.5B-Instruct' })
@@ -69,9 +72,34 @@ describe('Tabby start / restart / stop', () => {
         }
         const windows = { ...serve('win32'), chatFromConfig: true }
         for (const command of [tabbyStartCommand(windows), tabbyRestartCommand(windows)]) {
-            expect(command).toContain("$args='serve --model Star''Coder-1B --host 0.0.0.0 --port 8080 --device cpu'")
+            expect(command).toContain("$serveArgs='serve --model Star''Coder-1B --host 0.0.0.0 --port 8080 --device cpu'")
         }
-        expect(tabbyStartCommand(serve('win32'))).toContain("$args='serve --model Star''Coder-1B --chat-model Qwen2-1.5B-Instruct --chat-device cpu --host 0.0.0.0 --port 8080 --device cpu'")
+        expect(tabbyStartCommand(serve('win32'))).toContain("$serveArgs='serve --model Star''Coder-1B --chat-model Qwen2-1.5B-Instruct --chat-device cpu --host 0.0.0.0 --port 8080 --device cpu'")
+    })
+
+    test('Windows finds tabby.exe on PATH, else where Install via Tlink (Windows package) unpacked it', () => {
+        const commands = [
+            tabbyStartCommand(serve('win32')),
+            tabbyRestartCommand(serve('win32')),
+            tabbyDownloadCommand('win32', 'StarCoder-1B'),
+        ]
+        for (const command of commands) {
+            expect(command).toContain(WINDOWS_FIND_TABBY)
+            expect(command).not.toContain('tabby binary not found in PATH')
+            expect(command).not.toContain('throw')
+            expect(command).not.toContain('$tabby.Source')
+        }
+        expect(commands[0]).toContain('Start-Process -FilePath $tabby -ArgumentList $serveArgs')
+        expect(commands[2]).toContain("& $tabby download --model 'StarCoder-1B'")
+        // The install command's folder, whichever way its backslashes are written.
+        const folder = (command: string) => /Join-Path \$env:LOCALAPPDATA '([^']+)'/.exec(command)?.[1].replace(/\\+/g, '\\')
+        expect(folder(WINDOWS_FIND_TABBY)).toBe('Tlink\\Tabby')
+        expect(folder(tabbyWindowsInstallCommand({ completionModel: 'StarCoder-1B', chatModel: 'Qwen2-1.5B-Instruct' }))).toBe('Tlink\\Tabby')
+        // Neither: a marker and exit 1, not a PowerShell error record.
+        expect(WINDOWS_FIND_TABBY).toContain(`Write-Output '${WINDOWS_TABBY_MISSING_MARKER}'; exit 1`)
+        expect(isWindowsTabbyMissing(`${WINDOWS_TABBY_MISSING_MARKER}\r\n`)).toBe(true)
+        expect(isWindowsTabbyMissing('Started the AI server: C:\\tabby.exe')).toBe(false)
+        expect(isWindowsTabbyMissing('')).toBe(false)
     })
 
     test('other platforms are told to manage Tabby themselves', () => {

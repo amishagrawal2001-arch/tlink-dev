@@ -68,6 +68,25 @@ export function homebrewTabbyServiceLines(action: TabbyServiceAction): string[] 
     ];
 }
 
+/** Printed (exit 1) when Windows has no tabby.exe on PATH or where Install via Tlink (Windows package) unpacks it. */
+export const WINDOWS_TABBY_MISSING_MARKER = 'TLINK_TABBY_NOT_INSTALLED';
+
+/**
+ * PowerShell that sets $tabby to tabby.exe: the one on PATH, else the one
+ * Install via Tlink (Windows package) unpacked under %LOCALAPPDATA%\Tlink\Tabby
+ * (tabbyWindowsInstallCommand), which isn't on PATH. Neither: prints
+ * WINDOWS_TABBY_MISSING_MARKER and exits 1.
+ */
+export const WINDOWS_FIND_TABBY =
+    "$tabby=(Get-Command tabby -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).Source; " +
+    "if(-not $tabby){ $dir=Join-Path $env:LOCALAPPDATA 'Tlink\\Tabby'; if(Test-Path $dir){ $tabby=(Get-ChildItem -Path $dir -Filter tabby.exe -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1).FullName } }; " +
+    `if(-not $tabby){ Write-Output '${WINDOWS_TABBY_MISSING_MARKER}'; exit 1 }`;
+
+/** Whether a Windows command's output says tabby.exe isn't installed (WINDOWS_FIND_TABBY). */
+export function isWindowsTabbyMissing(output: string): boolean {
+    return String(output || '').includes(WINDOWS_TABBY_MISSING_MARKER);
+}
+
 /** The Windows chat arguments (CPU): none when chat goes to another model server. */
 function windowsChatArgs(options: TabbyServeOptions): string {
     return options.chatFromConfig ? '' : ` --chat-model ${escapeForPowerShellSingleQuote(options.chatModel)} --chat-device cpu`;
@@ -99,7 +118,7 @@ export function tabbyStartCommand(options: TabbyServeOptions, action: 'start' | 
 
     if (platform === 'win32') {
         const escapedCompletionModel = escapeForPowerShellSingleQuote(completionModel);
-        return `powershell -NoProfile -ExecutionPolicy Bypass -Command "$tabby=(Get-Command tabby -ErrorAction SilentlyContinue); if(-not $tabby){ throw 'tabby binary not found in PATH' }; $args='serve --model ${escapedCompletionModel}${windowsChatArgs(options)} --host 0.0.0.0 --port 8080 --device cpu'; Start-Process -FilePath $tabby.Source -ArgumentList $args -WindowStyle Hidden; Write-Output ('Started the AI server: ' + $tabby.Source)"`;
+        return `powershell -NoProfile -ExecutionPolicy Bypass -Command "${WINDOWS_FIND_TABBY}; $serveArgs='serve --model ${escapedCompletionModel}${windowsChatArgs(options)} --host 0.0.0.0 --port 8080 --device cpu'; Start-Process -FilePath $tabby -ArgumentList $serveArgs -WindowStyle Hidden; Write-Output ('Started the AI server: ' + $tabby)"`;
     }
 
     throw new Error('Starting the AI server automatically works on macOS and Windows. Start it manually on this OS.');
@@ -114,7 +133,7 @@ export function tabbyRestartCommand(options: TabbyServeOptions): string {
 
     if (platform === 'win32') {
         const completionModel = escapeForPowerShellSingleQuote(options.completionModel);
-        return `powershell -NoProfile -ExecutionPolicy Bypass -Command "Get-Process tabby -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue; Start-Sleep -Milliseconds 750; $tabby=(Get-Command tabby -ErrorAction SilentlyContinue); if(-not $tabby){ throw 'tabby binary not found in PATH' }; $args='serve --model ${completionModel}${windowsChatArgs(options)} --host 0.0.0.0 --port 8080 --device cpu'; Start-Process -FilePath $tabby.Source -ArgumentList $args -WindowStyle Hidden; Write-Output ('Restarted the AI server: ' + $tabby.Source)"`;
+        return `powershell -NoProfile -ExecutionPolicy Bypass -Command "${WINDOWS_FIND_TABBY}; Get-Process tabby -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue; Start-Sleep -Milliseconds 750; $serveArgs='serve --model ${completionModel}${windowsChatArgs(options)} --host 0.0.0.0 --port 8080 --device cpu'; Start-Process -FilePath $tabby -ArgumentList $serveArgs -WindowStyle Hidden; Write-Output ('Restarted the AI server: ' + $tabby)"`;
     }
 
     throw new Error('Restarting the AI server automatically works on macOS and Windows. Restart it manually on this OS.');
@@ -141,7 +160,7 @@ export function tabbyStopCommand(platform: string): string {
 export function tabbyDownloadCommand(platform: string, modelId: string): string {
     if (platform === 'win32') {
         const escapedModel = escapeForPowerShellSingleQuote(modelId);
-        return `powershell -NoProfile -ExecutionPolicy Bypass -Command "$tabby=(Get-Command tabby -ErrorAction SilentlyContinue); if(-not $tabby){ throw 'tabby binary not found in PATH' }; & $tabby.Source download --model '${escapedModel}'; if($LASTEXITCODE -ne 0){ exit $LASTEXITCODE }"`;
+        return `powershell -NoProfile -ExecutionPolicy Bypass -Command "${WINDOWS_FIND_TABBY}; & $tabby download --model '${escapedModel}'; if($LASTEXITCODE -ne 0){ exit $LASTEXITCODE }"`;
     }
 
     const escapedModel = quoteForPosixShell(modelId);

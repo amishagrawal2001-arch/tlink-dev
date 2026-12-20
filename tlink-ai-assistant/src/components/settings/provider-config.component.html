@@ -370,8 +370,8 @@
                                     class="installer-action-btn tabby-install-inline-btn"
                                     [disabled]="tabbyModelInstallInProgress || tabbyInstallInProgress || tabbyStartInProgress || tabbyRestartInProgress || tabbyStopInProgress || isTabbyInstalledModel(tabbyActiveModels.completion)"
                                     (click)="installActiveTabbyModel('completion', $event)">
-                                    <i class="fa" [ngClass]="tabbyModelInstallInProgress ? 'fa-spinner fa-spin' : 'fa-download'"></i>
-                                    {{ isTabbyInstalledModel(tabbyActiveModels.completion) ? 'Installed' : 'Install' }}
+                                    <i class="fa" [ngClass]="isInstallingTabbyModelFrom('completion') ? 'fa-spinner fa-spin' : (isTabbyInstalledModel(tabbyActiveModels.completion) ? 'fa-check' : 'fa-download')"></i>
+                                    {{ isInstallingTabbyModelFrom('completion') ? 'Installing...' : (isTabbyInstalledModel(tabbyActiveModels.completion) ? 'Installed' : 'Install') }}
                                 </button>
 
                                 <label for="tabby-chat-source">Chat</label>
@@ -399,8 +399,8 @@
                                         class="installer-action-btn tabby-install-inline-btn"
                                         [disabled]="tabbyModelInstallInProgress || tabbyInstallInProgress || tabbyStartInProgress || tabbyRestartInProgress || tabbyStopInProgress || isTabbyInstalledModel(tabbyActiveModels.chat)"
                                         (click)="installActiveTabbyModel('chat', $event)">
-                                        <i class="fa" [ngClass]="tabbyModelInstallInProgress ? 'fa-spinner fa-spin' : 'fa-download'"></i>
-                                        {{ isTabbyInstalledModel(tabbyActiveModels.chat) ? 'Installed' : 'Install' }}
+                                        <i class="fa" [ngClass]="isInstallingTabbyModelFrom('chat') ? 'fa-spinner fa-spin' : (isTabbyInstalledModel(tabbyActiveModels.chat) ? 'fa-check' : 'fa-download')"></i>
+                                        {{ isInstallingTabbyModelFrom('chat') ? 'Installing...' : (isTabbyInstalledModel(tabbyActiveModels.chat) ? 'Installed' : 'Install') }}
                                     </button>
                                 </ng-container>
 
@@ -438,8 +438,8 @@
                                     class="installer-action-btn tabby-install-inline-btn"
                                     [disabled]="tabbyModelInstallInProgress || tabbyInstallInProgress || tabbyStartInProgress || tabbyRestartInProgress || tabbyStopInProgress || isTabbyInstalledModel(tabbyActiveModels.embedding)"
                                     (click)="installActiveTabbyModel('embedding', $event)">
-                                    <i class="fa" [ngClass]="tabbyModelInstallInProgress ? 'fa-spinner fa-spin' : 'fa-download'"></i>
-                                    {{ isTabbyInstalledModel(tabbyActiveModels.embedding) ? 'Installed' : 'Install' }}
+                                    <i class="fa" [ngClass]="isInstallingTabbyModelFrom('embedding') ? 'fa-spinner fa-spin' : (isTabbyInstalledModel(tabbyActiveModels.embedding) ? 'fa-check' : 'fa-download')"></i>
+                                    {{ isInstallingTabbyModelFrom('embedding') ? 'Installing...' : (isTabbyInstalledModel(tabbyActiveModels.embedding) ? 'Installed' : 'Install') }}
                                 </button>
                             </div>
 
@@ -503,8 +503,8 @@
                                     class="installer-action-btn"
                                     [disabled]="tabbyModelInstallInProgress || tabbyInstallInProgress || tabbyStartInProgress || tabbyRestartInProgress || tabbyStopInProgress"
                                     (click)="installTabbyModel($event)">
-                                    <i class="fa" [ngClass]="tabbyModelInstallInProgress ? 'fa-spinner fa-spin' : 'fa-download'"></i>
-                                    {{ tabbyModelInstallInProgress ? 'Installing model...' : 'Install model' }}
+                                    <i class="fa" [ngClass]="isInstallingTabbyModelFrom('catalog') ? 'fa-spinner fa-spin' : 'fa-download'"></i>
+                                    {{ isInstallingTabbyModelFrom('catalog') ? 'Installing model...' : 'Install model' }}
                                 </button>
                             </div>
                             <div class="tabby-guide-note">

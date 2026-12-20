@@ -69,6 +69,9 @@ export class ToastService {
         iconEl.style.fontSize = '16px';
         iconEl.textContent = icon;
         const messageEl = document.createElement('span');
+        // Keep the message's line breaks (command output after a blank line); break long paths.
+        messageEl.style.whiteSpace = 'pre-line';
+        messageEl.style.overflowWrap = 'anywhere';
         messageEl.textContent = message;
         toast.append(iconEl, messageEl);
 

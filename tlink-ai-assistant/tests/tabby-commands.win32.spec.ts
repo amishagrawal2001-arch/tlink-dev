@@ -1,0 +1,154 @@
+/**
+ * The Windows server commands, run the way the settings page runs them
+ * (Node spawn with shell: true → cmd.exe → PowerShell) against a fake
+ * tabby.exe that writes down its arguments. Windows only: CI runs it in
+ * the Windows build job; elsewhere it's skipped.
+ */
+import { spawn, spawnSync } from 'child_process'
+import * as fs from 'fs'
+import * as os from 'os'
+import * as path from 'path'
+import {
+    isWindowsTabbyMissing,
+    tabbyDownloadCommand,
+    tabbyRestartCommand,
+    tabbyStartCommand,
+} from '../src/utils/tabby-commands.utils'
+
+const onWindows = process.platform === 'win32' ? describe : describe.skip
+
+const FAKE_TABBY_SOURCE = `
+using System;
+using System.IO;
+public static class FakeTabby {
+    public static int Main(string[] args) {
+        string log = Environment.GetEnvironmentVariable("FAKE_TABBY_LOG");
+        if (log != null) {
+            File.AppendAllText(log, String.Join(" ", args) + Environment.NewLine);
+        }
+        string exit = Environment.GetEnvironmentVariable("FAKE_TABBY_EXIT");
+        return exit == null ? 0 : Int32.Parse(exit);
+    }
+}`
+
+const serve = { platform: 'win32', arm64: false, completionModel: 'StarCoder-1B', chatModel: 'Qwen2-1.5B-Instruct' }
+const SERVE_ARGS = 'serve --model StarCoder-1B --chat-model Qwen2-1.5B-Instruct --chat-device cpu --host 0.0.0.0 --port 8080 --device cpu'
+
+/** A fake tabby.exe at `exePath`, built with the C# compiler Windows PowerShell has. */
+function buildFakeTabby (exePath: string): void {
+    fs.mkdirSync(path.dirname(exePath), { recursive: true })
+    const source = path.join(path.dirname(exePath), 'fake-tabby.cs')
+    fs.writeFileSync(source, FAKE_TABBY_SOURCE)
+    const result = spawnSync('powershell', [
+        '-NoProfile', '-Command',
+        `Add-Type -TypeDefinition (Get-Content -Raw '${source}') -OutputAssembly '${exePath}' -OutputType ConsoleApplication`,
+    ], { encoding: 'utf8' })
+    if (result.status !== 0 || !fs.existsSync(exePath)) {
+        throw new Error(`could not build the fake tabby.exe: ${result.stdout}${result.stderr}`)
+    }
+}
+
+/** process.env with these variables replaced (Windows names are case-insensitive, so drop every spelling first). */
+function envWith (vars: Record<string, string>): Record<string, string> {
+    const names = Object.keys(vars).map(name => name.toUpperCase())
+    const env: Record<string, string> = {}
+    for (const [name, value] of Object.entries(process.env)) {
+        if (value !== undefined && !names.includes(name.toUpperCase())) {
+            env[name] = value
+        }
+    }
+    return { ...env, ...vars }
+}
+
+function run (command: string, env: Record<string, string>): Promise<{ code: number | null, output: string }> {
+    return new Promise((resolve, reject) => {
+        const child = spawn(command, { shell: true, env })
+        let output = ''
+        child.stdout.on('data', chunk => { output += chunk })
+        child.stderr.on('data', chunk => { output += chunk })
+        child.on('error', reject)
+        child.on('close', code => resolve({ code, output }))
+    })
+}
+
+/** The fake's log once it has `lines` lines (Start-Process doesn't wait for it). */
+async function logLines (log: string, lines: number): Promise<string[]> {
+    for (let i = 0; i < 100; i++) {
+        const text = fs.existsSync(log) ? fs.readFileSync(log, 'utf8') : ''
+        const got = text.split(/\r?\n/).filter(Boolean)
+        if (got.length >= lines) {
+            return got
+        }
+        await new Promise(r => setTimeout(r, 100))
+    }
+    return fs.existsSync(log) ? fs.readFileSync(log, 'utf8').split(/\r?\n/).filter(Boolean) : []
+}
+
+onWindows('Windows server commands (cmd.exe → PowerShell, fake tabby.exe)', () => {
+    jest.setTimeout(120000)
+
+    let root: string
+    let systemPath: string
+    beforeAll(() => {
+        // The long form of the path (no RUNNER~1), as PowerShell prints it.
+        root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'tlink-tabby-')))
+        systemPath = Object.entries(process.env).find(([name]) => name.toUpperCase() === 'PATH')?.[1] ?? ''
+    })
+    afterAll(() => {
+        fs.rmSync(root, { recursive: true, force: true })
+    })
+
+    test('no tabby.exe anywhere: the marker and exit 1, not a PowerShell error record', async () => {
+        const env = envWith({ LOCALAPPDATA: path.join(root, 'empty'), PATH: systemPath })
+        for (const command of [tabbyStartCommand(serve), tabbyRestartCommand(serve), tabbyDownloadCommand('win32', 'StarCoder-1B')]) {
+            const result = await run(command, env)
+            expect(result.code).toBe(1)
+            expect(isWindowsTabbyMissing(result.output)).toBe(true)
+            expect(result.output).not.toContain('CategoryInfo')
+        }
+    })
+
+    test('tabby.exe where Install via Tlink (Windows package) unpacks it, not on PATH: download, start and restart use it', async () => {
+        const localAppData = path.join(root, 'installed')
+        const exe = path.join(localAppData, 'Tlink', 'Tabby', 'tabby_x86_64-windows-msvc-cpu', 'tabby.exe')
+        buildFakeTabby(exe)
+        const log = path.join(root, 'installed.log')
+        const env = envWith({ LOCALAPPDATA: localAppData, PATH: systemPath, FAKE_TABBY_LOG: log })
+
+        const download = await run(tabbyDownloadCommand('win32', 'Qwen2.5-Coder-3B'), env)
+        expect(download.code).toBe(0)
+        expect(isWindowsTabbyMissing(download.output)).toBe(false)
+        expect(await logLines(log, 1)).toEqual(['download --model Qwen2.5-Coder-3B'])
+
+        const start = await run(tabbyStartCommand(serve), env)
+        expect(start.code).toBe(0)
+        expect(start.output.trim()).toBe(`Started the AI server: ${exe}`)
+        expect((await logLines(log, 2))[1]).toBe(SERVE_ARGS)
+
+        const restart = await run(tabbyRestartCommand(serve), env)
+        expect(restart.code).toBe(0)
+        expect(restart.output.trim()).toBe(`Restarted the AI server: ${exe}`)
+        expect((await logLines(log, 3))[2]).toBe(SERVE_ARGS)
+    })
+
+    test('tabby.exe on PATH comes first', async () => {
+        const localAppData = path.join(root, 'both')
+        buildFakeTabby(path.join(localAppData, 'Tlink', 'Tabby', 'tabby.exe'))
+        const onPath = path.join(root, 'on-path', 'tabby.exe')
+        buildFakeTabby(onPath)
+        const env = envWith({ LOCALAPPDATA: localAppData, PATH: `${path.dirname(onPath)};${systemPath}`, FAKE_TABBY_LOG: path.join(root, 'both.log') })
+
+        const start = await run(tabbyStartCommand(serve), env)
+        expect(start.code).toBe(0)
+        expect(start.output.trim()).toBe(`Started the AI server: ${onPath}`)
+    })
+
+    test('a failing download passes its exit code on', async () => {
+        const localAppData = path.join(root, 'failing')
+        buildFakeTabby(path.join(localAppData, 'Tlink', 'Tabby', 'tabby.exe'))
+        const env = envWith({ LOCALAPPDATA: localAppData, PATH: systemPath, FAKE_TABBY_EXIT: '3' })
+        const result = await run(tabbyDownloadCommand('win32', 'StarCoder-1B'), env)
+        expect(result.code).toBe(3)
+        expect(isWindowsTabbyMissing(result.output)).toBe(false)
+    })
+})
