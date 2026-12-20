@@ -117,7 +117,7 @@ process.on('warning', warning => {
     console.warn(warning)
 })
 
-const { ensureBundledOllama } = require('./ollama')
+const { ensureBundledOllama, registerOllamaIpc } = require('./ollama')
 
 const { parseArgs } = require('./cli')
 const { Application } = require('./app')
@@ -310,6 +310,7 @@ if (!hasSingleInstanceLock) {
 }
 
 app.on('ready', async () => {
+    registerOllamaIpc()
     ensureBundledOllama()
 
     try {

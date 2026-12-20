@@ -2501,6 +2501,17 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             const shell = win?.electron?.shell || win?.require?.('electron')?.shell;
             const fs = win?.require?.('fs');
             const platform = win?.process?.platform;
+
+            // A build with Ollama starts it the way it does at launch (stopping with the app);
+            // without this, Start after Stop said "not installed" and opened the download page.
+            const ipc = win?.require?.('electron')?.ipcRenderer;
+            const builtIn = await ipc?.invoke?.('ollama:start-bundled').catch(() => null);
+            if (builtIn?.bundled) {
+                this.toast.success('Starting Ollama…');
+                this.scheduleOllamaStatusRefresh();
+                return;
+            }
+
             const childProcess = win?.require?.('child_process');
             if (!childProcess?.exec) {
                 this.toast.error('Unable to start Ollama from here. Please launch it manually.');

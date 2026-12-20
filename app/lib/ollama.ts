@@ -1,4 +1,4 @@
-import { app } from 'electron'
+import { app, ipcMain } from 'electron'
 import * as fs from 'fs'
 import * as path from 'path'
 import * as http from 'http'
@@ -31,7 +31,9 @@ function getNumber (value: string | undefined, fallback: number): number {
 // can override via TLINK_OLLAMA_MODEL or pick a bigger model in-app
 // after the first pull completes.
 const DEFAULT_MODEL = process.env.TLINK_OLLAMA_MODEL ?? 'qwen2.5-coder:3b'
-const DEFAULT_HOST = process.env.TLINK_OLLAMA_HOST ?? '127.0.0.1:11434'
+// Ollama's own address, the one every Ollama profile in AI settings and AI Chat
+// uses (a setting that moved only this server left the app unable to find it).
+const DEFAULT_HOST = '127.0.0.1:11434'
 const AUTO_PULL = parseBool(process.env.TLINK_OLLAMA_AUTO_PULL, true)
 const START_TIMEOUT_MS = getNumber(process.env.TLINK_OLLAMA_START_TIMEOUT_MS, 15000)
 
@@ -330,5 +332,23 @@ export function ensureBundledOllama (): void {
     started = true
     void startBundledOllama().catch(err => {
         console.warn('Ollama init failed', err)
+    })
+}
+
+/**
+ * AI settings → Ollama → Start: in a build with Ollama, start it the way the
+ * app does at launch (an installed Ollama first, else the built-in one), so it
+ * stops with the app. `bundled: false` (the lean build) leaves Start to look
+ * for an installed Ollama itself.
+ */
+export function registerOllamaIpc (): void {
+    ipcMain.handle('ollama:start-bundled', () => {
+        if (!findBundledOllamaBinary()) {
+            return { bundled: false }
+        }
+        void startBundledOllama().catch(err => {
+            console.warn('Ollama start failed', err)
+        })
+        return { bundled: true }
     })
 }

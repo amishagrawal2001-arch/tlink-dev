@@ -140,7 +140,7 @@ Based on your system:
 
 **Tlink Core:**
 - Binary: `extras-ollama/mac/ollama` (auto-detected)
-- Host: `127.0.0.1:11434` (default, from `TLINK_OLLAMA_HOST`)
+- Host: `127.0.0.1:11434` (Ollama's own address, the one the app's Ollama profiles use)
 - Models: `~/Library/Application Support/Tlink/ollama/` (user data)
 
 ---
