@@ -712,7 +712,7 @@ mark.current { background: #facc15; color: #1a1a2e; }
 <p>&nbsp;&nbsp;&bull; <b>A new server</b> has no account yet: the page offers <b>Create account and sign in</b>. The first account becomes the server's admin. The email is only the account's name; no mail is sent.</p>
 <p>&nbsp;&nbsp;&bull; <b>Otherwise</b>, sign in with the account's email and password.</p>
 <p>&nbsp;&nbsp;&bull; <b>New to a server that has accounts?</b> You need an invitation from its admin. Choose <b>I have an invitation</b> under the sign-in fields, then enter the email the invitation was made for, the code (or the whole invite link), a name and a password.</p>
-<p>The app saves the server's API token (encrypted) for the AI Assistant and for the AI Chat profiles that use that server; the password isn't saved. After changing the server URL, sign in again: each server has its own token.</p>
+<p>The app saves the server's API token (encrypted) for the AI Assistant and for the AI Chat profiles that use that server, including a profile you switch to Self-hosted AI later; the password isn't saved. After changing the server URL, sign in again: each server has its own token.</p>
 
 <h3>The API token</h3>
 <p>Once signed in, the page shows which account you use, with two buttons:</p>
@@ -727,7 +727,7 @@ mark.current { background: #facc15; color: #1a1a2e; }
 
 <h3>Use it</h3>
 <table>
-<tr><td><b>Chat</b></td><td>Pick <b>Self-hosted AI</b> as the provider of an AI Chat profile; answers come from your server instead of a cloud API. Agent mode works when the server passes chat on to a model server of yours (<a href="#own-model">Use your own model</a>); with a chat model the server runs itself, AI Chat answers in regular chat. <b>Test connection</b> says which it is.</td></tr>
+<tr><td><b>Chat</b></td><td>Pick <b>Self-hosted AI</b> as the provider of an AI Chat profile; answers come from your server instead of a cloud API. Agent mode works when the server passes chat on to a model server of yours (<a href="#own-model">Use your own model</a>); with a chat model the server runs itself, AI Chat answers in regular chat. <b>Test connection</b> says which it is. The server answers with the one chat model it runs: its code-completion and search models can't chat, and Ollama's models are a separate list (an <b>Ollama (Local)</b> profile).</td></tr>
 <tr><td><b>AI Assistant</b></td><td><b>Settings &rarr; AI Assistant &rarr; Providers &rarr; Self-hosted AI</b> holds the same URL, token and model.</td></tr>
 <tr><td><b>Command help</b></td><td>The terminal's AI helpers (explain error, fix command) go through it the same way they go through a cloud provider.</td></tr>
 </table>
@@ -735,9 +735,11 @@ mark.current { background: #facc15; color: #1a1a2e; }
 <h3>Troubleshooting</h3>
 <table>
 <tr><td>Status says not running</td><td>Click <b>Start server</b>. For a remote server, check that its SSH tab is connected (the forward to port 18080 lives in that session).</td></tr>
+<tr><td>Can't reach the AI server</td><td>The server is stopped, still starting (a CPU-only server takes a while to load its models), or the profile's Base URL points somewhere else. Start it on the Self-hosted AI page, and check the URL.</td></tr>
 <tr><td>Needs an API token / token rejected</td><td>Sign in again on the Self-hosted AI page. If the token was replaced elsewhere, signing in fetches the current one.</td></tr>
 <tr><td>Sign-in fails</td><td>The page shows the server's reason (wrong password, password rules). Accounts other than the first need an invitation from the server's admin: <b>I have an invitation</b>. A code works once, and only with the email it was made for.</td></tr>
 <tr><td>Slow responses</td><td>Small CPU-only models are slow on hardware without a GPU. Use a GPU, or a smaller model.</td></tr>
+<tr><td>Installed models missing from AI Chat</td><td>A Self-hosted AI profile lists only the chat model the server runs. To chat with another installed chat model, pick it under <b>Models</b> &rarr; <b>Chat model</b>, then <b>Apply model config</b> and <b>Restart server</b>.</td></tr>
 <tr><td>No chat model</td><td>The server answers chat only with a chat model. Pick one under <b>Models</b> on the Self-hosted AI page and restart the server.</td></tr>
 <tr><td><b>&#9888; Agent unsupported here</b></td><td>The server runs its chat model itself, and it can't call tools there, so AI Chat answers in regular chat. To use Agent mode, pass chat on to a model server (<a href="#own-model">Use your own model</a>).</td></tr>
 <tr><td>Empty reply</td><td>The server answers with nothing when its chat model fails. When it passes chat on, check that the model server runs and has the model under that name; leave the profile's model as <code>default</code> to use the one set on the Self-hosted AI page.</td></tr>
