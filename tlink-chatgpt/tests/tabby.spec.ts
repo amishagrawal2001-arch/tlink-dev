@@ -1,4 +1,4 @@
-import { cachedTabbyHealth, clearTabbyHealthCache, createTabbyProvider, readTabbyHealth, resolveTabbyModel, TABBY_EMPTY_REPLY_MESSAGE, tabbyAgentUnavailableMessage, tabbyAuthMessage, tabbyRootUrl } from '../src/providers/tabby'
+import { cachedTabbyHealth, clearTabbyHealthCache, createTabbyProvider, readTabbyHealth, resolveTabbyModel, TABBY_EMPTY_REPLY_MESSAGE, tabbyAgentUnavailableMessage, tabbyAuthMessage, tabbyRootUrl, tabbyUnreachableMessage } from '../src/providers/tabby'
 import { createStubDeps, settings } from './helpers/providerDeps'
 
 const tabby = (overrides: Record<string, unknown> = {}) => settings({
@@ -202,6 +202,13 @@ describe('createTabbyProvider', () => {
             const result = await createTabbyProvider(createStubDeps().deps).listModels(tabby())
             expect(result.models).toEqual([])
             expect(result.error).toMatch(/needs its API token/)
+        })
+
+        it('says the server can\'t be reached, and where to start it, instead of "Failed to fetch"', async () => {
+            ;(global as any).fetch = jest.fn(async () => { throw new TypeError('Failed to fetch') })
+            const result = await createTabbyProvider(createStubDeps().deps).listModels(tabby({ baseUrl: 'http://localhost:8080/v1' }))
+            expect(result.error).toBe(tabbyUnreachableMessage('http://localhost:8080', 'Failed to fetch'))
+            expect(result.error).toMatch(/^Can't reach the AI server at http:\/\/localhost:8080 \(Failed to fetch\)\. Start it under Settings → Self-hosted AI/)
         })
     })
 })

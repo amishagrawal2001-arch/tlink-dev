@@ -58,7 +58,7 @@ import { claimConfigChanges, ConfigChangeOwner, ConfigChangeSettledBy, ConfigCha
 import { BatchCommandResult, BatchCommandStatus, batchHasOutput, batchRejectedByShell, buildBatchAnalysisPrompt, cleanCapturedOutput, commandFinished, CommandWaitOptions, describeRunTarget, noResponse, shellRejectedCommand } from '../utils/runAll'
 import { stripTerminalControls, TerminalTextCleaner } from '../utils/terminalText'
 import { RemovedItem, removeItems, restoreItems } from '../utils/removeUndo'
-import { assistantConfigPaths, fieldsForProviderSwitch, SharedProviderConfig, sharedProviderConfig } from '../utils/sharedProviderConfig'
+import { assistantConfigPaths, fieldsForProviderSwitch, nameAfterProviderSwitch, SharedProviderConfig, sharedProviderConfig } from '../utils/sharedProviderConfig'
 import { applyReasoningEffort, normalizeReasoningEffort, REASONING_EFFORT_LEVELS, supportsReasoningEffort } from '../providers/reasoning'
 import { addUsage, describeStreamEnd, readEventStream as readChatEventStream, StreamUsage, usageFromPayload } from '../providers/eventStream'
 import { createRequestTimers, describeTimeout } from '../providers/requestTimers'
@@ -156,7 +156,7 @@ import {
     withoutEchoedAppNote,
 } from '../utils/agentProgress'
 import { createGeminiProvider } from '../providers/gemini'
-import { cachedTabbyHealth, createTabbyProvider, DEFAULT_TABBY_BASE_URL, resolveTabbyModel, TABBY_EMPTY_REPLY_MESSAGE, tabbyAgentUnavailableMessage, tabbyAuthMessage, tabbyRootUrl } from '../providers/tabby'
+import { cachedTabbyHealth, createTabbyProvider, DEFAULT_TABBY_BASE_URL, resolveTabbyModel, TABBY_EMPTY_REPLY_MESSAGE, tabbyAgentUnavailableMessage, tabbyAuthMessage, tabbyRootUrl, tabbyUnreachableMessage } from '../providers/tabby'
 import { buildNetworkSystemPrompt } from '../prompts/networkSystemPrompt'
 
 const DEFAULT_OPENAI_MODEL = 'gpt-4o-mini'
@@ -2684,6 +2684,11 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
         this.profileForm.baseUrl = fields.baseUrl
         if (switched) {
             this.profileForm.apiKey = fields.apiKey
+            this.profileForm.name = nameAfterProviderSwitch(
+                this.profileForm.name,
+                { previous: previousDefinition.label, next: nextDefinition.label },
+                base => this.createProfileName(base),
+            )
         }
 
         this.profileForm.provider = provider
@@ -8250,7 +8255,10 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
                 // Connection) can show "Failed to fetch: ..." instead
                 // of the generic "No response payload returned."
                 this.lastRequestFailureReason = `Network error: ${String(err)}`
-                this.reportRequestFailure(`Chat request failed: ${String(err)}`, context?.silent, String(err))
+                const failure = context?.provider === 'tabby'
+                    ? tabbyUnreachableMessage(tabbyRootUrl(context.baseUrl), String(err))
+                    : `Chat request failed: ${String(err)}`
+                this.reportRequestFailure(failure, context?.silent, String(err))
                 return null
             }
 
