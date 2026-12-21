@@ -54,12 +54,9 @@ const decodeFields: Record<string, SSHProfilePropertyNames> = {
 // Function to use the above to return details corresponding to the supplied SSHProperty name.
 // If the name of the supplied SSH Config file Property is valid, and one that we process,
 // then we get back the name of the corresponding Property in the SSHProfile object
-function decodeTarget (SSHProperty: string): string {
+function decodeTarget (SSHProperty: string): SSHProfilePropertyNames | undefined {
     const lower = SSHProperty.toLowerCase()
-    if (lower in decodeFields) {
-        return decodeFields[lower]
-    }
-    return ''
+    return lower in decodeFields ? decodeFields[lower] : undefined
 }
 
 // Function to combine SSHConfig values into a single string. This is used to smash
@@ -192,6 +189,10 @@ async function convertHostToSSHProfile (host: string, settings: Record<string, s
     for (const key in settings) {
         // decode a target attribute and an action
         const targetName = decodeTarget(key)
+        if (!targetName) {
+            // A setting NexTerm doesn't import
+            continue
+        }
 
         switch (targetName) {
 
@@ -222,7 +223,7 @@ async function convertHostToSSHProfile (host: string, settings: Record<string, s
                 }
                 break
 
-            // KeepaliveInterval and ReadyTimeout are in seconds in SSH config but milliseconds in Tlink
+            // KeepaliveInterval and ReadyTimeout are in seconds in SSH config but milliseconds in NexTerm
             case SSHProfilePropertyNames.KeepaliveInterval:
             case SSHProfilePropertyNames.ReadyTimeout:
                 const secondsString = settings[key]

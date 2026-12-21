@@ -72,7 +72,7 @@ export class Session extends BaseSession {
                 {
                     COLORTERM: 'truecolor',
                     TERM: 'xterm-256color',
-                    TERM_PROGRAM: 'Tlink',
+                    TERM_PROGRAM: 'NexTerm',
                 },
                 substituteEnv(options.env ?? {}),
                 this.config.store.terminal.environment || {},
@@ -240,7 +240,7 @@ export class Session extends BaseSession {
     private guessWindowsCWD (data: string) {
         const match = windowsDirectoryRegex.exec(data)
         if (match) {
-            this.guessedCWD = match[0]
+            [this.guessedCWD] = match
         }
     }
 }
