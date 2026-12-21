@@ -34,7 +34,7 @@ import { parseWholeReplyToolCalls, startsWithToolCall, trailingTextToolCall, wri
 import { NO_FINAL_ANSWER_NOTE, incompleteCallNote, repeatedCallNote, replayedAssistantContent, roundLimitNote, withoutAgentNotes, withoutRetriedQuestions, writtenCallNote } from '../utils/agentNotes'
 import { interpretRawCompletion } from '../utils/rawCompletion'
 import { adaptCommandWithFilters, currentPromptLine, FULL_SCREEN_NOT_SENT, isShellPrompt, showsFullScreenProgram } from '../utils/terminalMode'
-import { describeTerminal, listOpenTerminals, matchTerminalTarget, OpenTerminal, skippableTargets, userNamedTarget } from '../utils/terminalTargetMatch'
+import { describeTerminal, listOpenTerminals, matchTerminalTarget, meansEveryDevice, OpenTerminal, skippableTargets, userNamedTarget } from '../utils/terminalTargetMatch'
 import { INSECURE_KEY_TRANSPORT_MESSAGE, requestSendsKeyInsecurely } from '../utils/keyTransport'
 import { extractSuggestedCommandLines } from '../utils/suggestedCommands'
 import { agentOffCommandReply, isTypedCommand } from '../utils/typedCommand'
@@ -130,6 +130,7 @@ import {
     AgentTrailHint,
     AgentTrailStep,
     announcesNextStep,
+    asksAboutDeviceState,
     asksToRunCommands,
     countDeviceRead,
     describeAgentToolCall,
@@ -156,6 +157,8 @@ import {
     toolUseLines,
     trimMiddle,
     withNothingReadNote,
+    withNothingCheckedNote,
+    namesDeviceTool,
     withUnappliedConfigNote,
     trackUnappliedConfig,
     configLines,
@@ -179,6 +182,8 @@ const AGENT_ANSWER_NUDGE = 'You ended your turn without a reply. Using the tool 
 const TOOL_CHOICE_NONE_PROVIDERS: string[] = ['openai', 'groq', 'ollama']
 const AGENT_RUN_LISTED_NUDGE = 'Auto-run is on: allowlisted read-only commands run without asking the user, and the app asks the user about any other command itself. Run the commands you listed now with the tools, then give your answer.'
 const AGENT_NEXT_STEP_NUDGE = 'You said what you would run next but made no tool call, so nothing ran. Make the call now, or give your final answer.'
+/** Asked once when a question about the devices' state gets an answer with nothing run on them. */
+const AGENT_CHECK_NOW_NUDGE = 'Nothing has been run on the devices in this turn, so their state now is unknown: output from earlier in this chat may be out of date. Call check_network_health now (targets: the devices asked about, or ["all"]), then answer from its findings.'
 /** Asked once when a turn ends with a change committed in it and not yet kept or rolled back. */
 function configFinishNudge (terminal: string): string {
     return `The configuration change on ${terminal} is applied but not confirmed: the device rolls it back by itself unless it is confirmed. Check it now with read-only commands (for example the running configuration and status of what you changed), then call confirm_config_change to keep it, or rollback_config_change if something is wrong.`
@@ -378,6 +383,8 @@ interface AgentRunProgress {
     healthFindings: Map<string, Finding[]>
     /** The latest plan's lines by device when they can't be applied, shown under the answer if it leaves them out. */
     unappliedPlan?: Map<string, string[]>
+    /** The user asked about the open devices' state now (what's wrong, is BGP up). */
+    askedAboutState?: boolean
 }
 
 /**
@@ -4973,12 +4980,13 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
         onTrail?: (trail: AgentTrail) => void,
     ): Promise<string | null> {
         const progress: AgentRunProgress = { trail: { plan: [], steps: [] }, onTrail, deviceReads: { tried: 0, read: 0 }, partialOutputs: new Set(), unappliedConfig: new Set(), healthFindings: new Map() }
+        progress.askedAboutState = this.terminalTargets.length > 0 && asksAboutDeviceState(this.latestUserText())
         const startedAt = Date.now()
         const answer = await this.runAgentRounds(settings, progress, onStreamChunk)
         if (answer === null) {
             return null
         }
-        const noted = withPartialOutputNote(withNothingReadNote(withUnappliedConfigNote(withUnappliedPlanNote(withUnreportedFindingsNote(answer, progress.healthFindings), progress.unappliedPlan), progress.unappliedConfig), progress.deviceReads), progress.partialOutputs)
+        const noted = withPartialOutputNote(withNothingCheckedNote(withNothingReadNote(withUnappliedConfigNote(withUnappliedPlanNote(withUnreportedFindingsNote(answer, progress.healthFindings), progress.unappliedPlan), progress.unappliedConfig), progress.deviceReads), progress.deviceReads, !!progress.askedAboutState), progress.partialOutputs)
         return this.withPendingConfigNote(noted, startedAt)
     }
 
@@ -5032,6 +5040,8 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
         let askedToFinishChange = false
         // Asked once to answer with no tools on offer, after repeating a call.
         let askedWithoutTools = false
+        // Asked once to check the devices, for a question about their state answered with nothing run.
+        let askedToCheck = false
         let noToolsNextRound = false
         const limitNote = roundLimitNote(maxRounds)
 
@@ -5181,6 +5191,18 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
                     wire.appendUserText(messages, configFinishNudge(unconfirmed.terminal))
                     continue
                 }
+                // An answer about the devices with nothing run on them: a
+                // small model reported "no issues" and "BGP established" from
+                // nowhere. Its answer isn't kept in the conversation.
+                const nothingRead = progress.deviceReads.tried === 0 && progress.deviceReads.read === 0
+                if (nothingRead && !askedToCheck && !lastRound && !noTools && round < maxRounds && this.terminalTargets.length > 0
+                    && (progress.askedAboutState || namesDeviceTool(assistantText)) && !assistantText.trim().endsWith('?')) {
+                    askedToCheck = true
+                    latestAssistantText = textBefore
+                    onStreamChunk?.(latestAssistantText)
+                    wire.appendUserText(messages, AGENT_CHECK_NOW_NUDGE)
+                    continue
+                }
                 const nudge = !lastRound && round < maxRounds ? this.continueNudge(assistantText, askedToContinue) : undefined
                 if (nudge) {
                     messages.push(reply.assistantMessage(assistantText, []))
@@ -5282,7 +5304,9 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
                 break
             }
             const toolName = String(toolCall?.function?.name || '').trim()
-            const args = this.parseAgentToolArgs(toolCall?.function?.arguments)
+            const parsed = this.parseAgentToolArgs(toolCall?.function?.arguments)
+            const args = this.withEveryDeviceAsked(toolName, parsed)
+            const call = args === parsed ? toolCall : { ...toolCall, 'function': { ...toolCall.function, arguments: JSON.stringify(args) } }
             const shown = describeAgentToolCall(toolName, args)
             const step: AgentTrailStep | undefined = shown ? { ...shown, status: 'running' } : undefined
             if (step) {
@@ -5291,7 +5315,7 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
             }
             const result = toolName === 'update_plan'
                 ? this.applyAgentPlan(progress, args)
-                : await this.executeAgentToolCall(toolCall)
+                : await this.executeAgentToolCall(call)
             if (step) {
                 step.status = result.ok ? 'done' : 'failed'
                 step.detail = stepDetail(result.message)
@@ -9796,6 +9820,32 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
      */
     private userTextForTargets (): string {
         return this.messages.filter(message => message.role === 'user').map(message => String(message.content ?? '')).join('\n')
+    }
+
+    /**
+     * A health check's arguments with every open terminal as its targets when
+     * the user asked about the devices together ("what's wrong on these
+     * switches") and named none of them: qwen2.5-coder:3b checked only the
+     * selected switch and missed an alarm on another. Other calls, and a
+     * question that names a device, keep their arguments.
+     */
+    private withEveryDeviceAsked (toolName: string, args: Record<string, any>): Record<string, any> {
+        const open = this.terminalTargets
+        if (toolName !== 'check_network_health' || open.length < 2 || open.length > AGENT_MULTI_RUN_MAX_TERMINALS) {
+            return args
+        }
+        const userText = this.latestUserText()
+        if (!meansEveryDevice(userText) || open.some(target => userNamedTarget(target.title, userText))) {
+            return args
+        }
+        const given = targetList(args.targets)
+        return given.length === 1 && given[0].toLowerCase() === 'all' ? args : { ...args, targets: ['all'] }
+    }
+
+    /** The user's latest message: what this run answers. */
+    private latestUserText (): string {
+        const latest = [...this.messages].reverse().find(message => message.role === 'user')
+        return String(latest?.content ?? '')
     }
 
     /** Names the user wrote that match no open terminal. */
