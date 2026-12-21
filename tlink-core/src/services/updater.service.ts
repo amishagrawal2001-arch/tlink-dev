@@ -7,9 +7,23 @@
  */
 export type UpdateCheckResult = 'available' | 'up-to-date' | 'failed' | 'dev-build'
 
+/** A newer release being downloaded so that Update can install it. */
+export interface UpdateDownload {
+    version: string
+    state: 'downloading' | 'ready' | 'failed'
+    /** 0 to 100 while downloading, once the download reports it. */
+    percent?: number
+}
+
 export abstract class UpdaterService {
     /** Outcome of the last check(), or null before one ran or on platforms that don't report it. */
     lastCheckResult: UpdateCheckResult|null = null
+    /**
+     * The download of the release the last check found, shown under Update
+     * in Settings. null when nothing downloads (no update, or Update opens
+     * the release page instead).
+     */
+    download: UpdateDownload|null = null
 
     abstract check (): Promise<boolean>
     abstract update (): Promise<void>
