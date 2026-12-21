@@ -388,6 +388,18 @@ const CONFIGURE_REQUEST = /\b(?:bring\s+up|configure|apply|set\s*up|deploy|build
 const PLAN_ONLY = /\b(?:plan\s+only|only\s+(?:the\s+)?plan|just\s+(?:the\s+)?plan|(?:don'?t|do\s+not|without)\s+(?:apply\w*|configur\w*|commit\w*|chang\w*)|show\s+(?:me\s+)?(?:the\s+)?plan|dry[-\s]?run)/i
 
 /** True when the user's message asks for a change to be made, not only planned or shown. */
+// "Write a script to flap the link", "give me a Python script that…", "create a playbook".
+const WRITE_CODE = /\b(?:write|create|make|give\s+me|generate|draft)\b[^.?!]*\b(?:script|playbook|program|code|automation)\b/i
+
+/**
+ * True when the user asks for a script or other code. Both qwen 3B and
+ * llama3.1:8b, asked to "write a script to flap the link", ran a command
+ * that changes the link instead.
+ */
+export function asksToWriteCode (text: string): boolean {
+    return WRITE_CODE.test(text)
+}
+
 export function asksToConfigure (text: string): boolean {
     return CONFIGURE_REQUEST.test(text) && !PLAN_ONLY.test(text)
 }

@@ -133,6 +133,7 @@ import {
     announcesNextStep,
     asksAboutDeviceState,
     asksToConfigure,
+    asksToWriteCode,
     asksToRunCommands,
     countDeviceRead,
     describeAgentToolCall,
@@ -189,6 +190,7 @@ function applyPlanNudge (target: string): string {
     return `The underlay plan is ready and configuration changes are on. Apply it now: call propose_config_change with from_plan: true and target "${target}". The app shows the user each change to approve, so don't ask for approval in text.`
 }
 /** Asked once when a question about the devices' state gets an answer with nothing run on them. */
+const WRITE_THE_SCRIPT_HINT = 'The user asked for a script, not for this to run now. Write the script in your answer as a code block, with how to run it and what it changes; don\'t run its commands on the devices.'
 const AGENT_CHECK_NOW_NUDGE = 'Nothing has been run on the devices in this turn, so their state now is unknown: output from earlier in this chat may be out of date. Call check_network_health now (targets: the devices asked about, or ["all"]), then answer from its findings.'
 /** Asked once when a turn ends with a change committed in it and not yet kept or rolled back. */
 function configFinishNudge (terminal: string): string {
@@ -8067,9 +8069,11 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
         if (blocked.length) {
             const [first] = blocked
             const reason = first.safety.reason || 'Command blocked by safety checks.'
-            const hint = isConfigKeywordVerdict(first.safety)
-                ? this.configKeywordHint(first.variant)
-                : blockedCommandHint(first.safety, this.allowlistForTerminal(first.variant), command)
+            const hint = asksToWriteCode(this.latestUserText())
+                ? WRITE_THE_SCRIPT_HINT
+                : isConfigKeywordVerdict(first.safety)
+                    ? this.configKeywordHint(first.variant)
+                    : blockedCommandHint(first.safety, this.allowlistForTerminal(first.variant), command)
             return {
                 ok: false,
                 message: targets.length > 1

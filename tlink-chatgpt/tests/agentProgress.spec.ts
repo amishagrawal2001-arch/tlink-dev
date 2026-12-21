@@ -36,6 +36,7 @@ import {
     withNothingCheckedNote,
     asksAboutDeviceState,
     asksToConfigure,
+    asksToWriteCode,
     namesDeviceTool,
     NOTHING_CHECKED_NOTE,
     argTrue,
@@ -715,6 +716,20 @@ describe('asksToConfigure', () => {
     it('is false for a plan only, or a question', () => {
         for (const text of ['Plan the underlay but don\'t apply it', 'Show me the plan to bring up the underlay', 'just plan the underlay', 'dry run: configure BGP', 'How are these switches connected', "What's wrong on these switches"]) {
             expect([text, asksToConfigure(text)]).toEqual([text, false])
+        }
+    })
+})
+
+describe('asksToWriteCode', () => {
+    it('matches requests for a script or code', () => {
+        for (const text of ['write a script to flap the link', 'Give me a Python script that checks BGP on all switches', 'create an Ansible playbook for the underlay', 'can you generate code to back up the configs']) {
+            expect([text, asksToWriteCode(text)]).toEqual([text, true])
+        }
+    })
+
+    it('leaves out other requests', () => {
+        for (const text of ['flap the link on leaf-1', "what's wrong on these switches", 'write down the BGP neighbors', 'bring up the underlay']) {
+            expect([text, asksToWriteCode(text)]).toEqual([text, false])
         }
     })
 })
