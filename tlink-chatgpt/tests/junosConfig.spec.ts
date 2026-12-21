@@ -35,6 +35,13 @@ describe('checkConfigLines', () => {
         expect(checkConfigLines('delete vlans v100\n  set vlans v200 vlan-id 200  \n')).toEqual({ ok: true, lines: ['delete vlans v100', 'set vlans v200 vlan-id 200'] })
     })
 
+    it('keeps one of each line: the same delete sent twice is listed once', () => {
+        expect(checkConfigLines("['delete protocols bgp group UNDERLAY', 'delete protocols bgp group UNDERLAY', 'delete policy-options policy-statement UNDERLAY-EXPORT']")).toEqual({
+            ok: true,
+            lines: ['delete protocols bgp group UNDERLAY', 'delete policy-options policy-statement UNDERLAY-EXPORT'],
+        })
+    })
+
     it('takes a list written as text, and leaves other text alone', () => {
         const want = { ok: true, lines: ['delete vlans v100', 'set vlans v200 vlan-id 200'] }
         expect(checkConfigLines('["delete vlans v100", "set vlans v200 vlan-id 200"]')).toEqual(want)

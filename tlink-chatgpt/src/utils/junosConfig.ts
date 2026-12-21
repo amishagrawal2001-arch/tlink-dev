@@ -85,7 +85,9 @@ export function configLineItems (raw: unknown): string[] {
  * `#` comments are dropped.
  */
 export function checkConfigLines (raw: unknown): ConfigLinesCheck {
-    const lines = configLineItems(raw).map(line => line.replace(/\t/g, ' ').trim()).filter(line => line && !line.startsWith('#'))
+    const all = configLineItems(raw).map(line => line.replace(/\t/g, ' ').trim()).filter(line => line && !line.startsWith('#'))
+    // Once each: llama3.1:8b sent the same delete twice, and the card listed both.
+    const lines = [...new Set(all)]
     if (!lines.length) {
         return { ok: false, error: 'lines is required: the set/delete statements to apply, one per item.' }
     }

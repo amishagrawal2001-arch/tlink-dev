@@ -1,5 +1,6 @@
 import {
     buildTopology,
+    caseFixedLines,
     checkGivenLinks,
     DEFAULT_PLAN_OPTIONS,
     formatKeptPlan,
@@ -13,6 +14,7 @@ import {
     parseLldpNeighbors,
     planRemovalLines,
     planUnderlay,
+    removalLinesNotCovered,
     TopologyDevice,
     UnderlayPlan,
     withKeptPlan,
@@ -275,6 +277,33 @@ describe('planRemovalLines', () => {
             'delete protocols bgp group UNDERLAY neighbor 10.200.0.1',
             'delete protocols bgp group UNDERLAY neighbor 10.200.0.3',
         ])
+    })
+})
+
+describe('removalLinesNotCovered', () => {
+    const removal = ['delete protocols bgp group UNDERLAY', 'delete policy-options policy-statement UNDERLAY-EXPORT']
+
+    it('names the plan lines a removal leaves: the BGP group deleted, the export policy left', () => {
+        expect(removalLinesNotCovered(removal, ['delete protocols bgp group UNDERLAY', 'delete protocols bgp group UNDERLAY neighbor 10.0.0.0'])).toEqual(['delete policy-options policy-statement UNDERLAY-EXPORT'])
+    })
+
+    it('counts a delete of a statement above as covering it', () => {
+        expect(removalLinesNotCovered(removal, ['delete protocols bgp', 'delete policy-options policy-statement UNDERLAY-EXPORT'])).toEqual([])
+    })
+
+    it('does not count a name in other case, or set lines', () => {
+        expect(removalLinesNotCovered(removal, ['delete protocols bgp group UNDERLAY', 'delete policy-options policy-statement underlay-export'])).toEqual(['delete policy-options policy-statement UNDERLAY-EXPORT'])
+        expect(removalLinesNotCovered(removal, ['set protocols bgp group UNDERLAY type external'])).toEqual(removal)
+    })
+})
+
+describe('caseFixedLines', () => {
+    it('gives the known spelling of a line that differs only in case', () => {
+        const fixed = caseFixedLines(
+            ['delete policy-options policy-statement underlay-export', 'delete protocols bgp group UNDERLAY', 'delete interfaces et-0/0/1 description'],
+            ['delete protocols bgp group UNDERLAY', 'delete policy-options policy-statement UNDERLAY-EXPORT'],
+        )
+        expect([...fixed]).toEqual([['delete policy-options policy-statement underlay-export', 'delete policy-options policy-statement UNDERLAY-EXPORT']])
     })
 })
 

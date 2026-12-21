@@ -31,7 +31,7 @@ import { blockedCommandHint, canAutoRunCommand, checkCommandSafety as checkComma
 import { checkCliConfigLines, cliErrors, cliPromptKind, cliWarnings, CONFIG_PLATFORM_LABELS, configDiff, ConfigPlatform, configPlatformFor, EOS_DIFF_COMMAND, eosSessionName, eosStageCommands, eosTimer, extractUnifiedDiff, inConfigModeCommand, indentCliLines, IOS_ARCHIVE_COMMAND, IOS_LAST_CHANGE_COMMAND, IOS_TIMER_STATUS_COMMAND, iosArchiveReady, iosLastChange, iosRevertCommand, iosTimerPending, IOSXR_CONFIGURE_COMMAND, IOSXR_DIFF_COMMAND, IOSXR_MAX_CONFIRM_MINUTES, iosxrDiff, NXOS_CONFIGURE_COMMAND, NXOS_SAVE_COMMAND, nxosDualStagePrompt, platformConfirmMinutes, RUNNING_CONFIG_COMMAND, runningConfigLines, savedToStartup, selfUndoName, trialCommitCommand, trialCommitPlatform, trialCommitProblem, trialConfirmed } from '../utils/cliConfig'
 import { checkConfigLines, clampConfirmMinutes, cliCommand, COMMIT_CONFIRM_DEFAULT_MINUTES, COMMIT_CONFIRM_MAX_MINUTES, commitCheckResult, commitComment, commitConfirmedResult, commitResult, CONFIG_COMPARE_COMMAND, CONFIG_MAX_LINES, CONFIG_TOOL_NAMES, configStepCommands, ConfigStep, diffStats, extractCompare, junosPromptKind, loadErrors, loadSection, sessionError, stageCommands, stagePath } from '../utils/junosConfig'
 import { onlyWrittenToolCalls, parseWholeReplyToolCalls, startsWithToolCall, trailingTextToolCall, withoutToolNames, writtenToolCallNames } from '../utils/inlineToolCall'
-import { NO_FINAL_ANSWER_NOTE, incompleteCallNote, repeatedCallNote, replayedAssistantContent, roundLimitNote, withoutAgentNotes, withoutRetriedQuestions, writtenCallNote } from '../utils/agentNotes'
+import { NO_FINAL_ANSWER_NOTE, incompleteCallNote, pendingChangeNote, repeatedCallNote, replayedAssistantContent, roundLimitNote, withoutAgentNotes, withoutCopiedAppNotes, withoutRetriedQuestions, writtenCallNote } from '../utils/agentNotes'
 import { interpretRawCompletion } from '../utils/rawCompletion'
 import { adaptCommandWithFilters, currentPromptLine, FULL_SCREEN_NOT_SENT, isShellPrompt, showsFullScreenProgram } from '../utils/terminalMode'
 import { describeTerminal, listOpenTerminals, matchTerminalTarget, meansEveryDevice, OpenTerminal, skippableTargets, userNamedTarget } from '../utils/terminalTargetMatch'
@@ -133,6 +133,8 @@ import {
     announcesNextStep,
     asksAboutDeviceState,
     asksToConfigure,
+    asksToRemove,
+    withUntouchedDevicesNote,
     asksToWriteCode,
     asksToRunCommands,
     countDeviceRead,
@@ -172,7 +174,7 @@ import {
     listFromText,
 } from '../utils/agentProgress'
 import { analyzeHealth, Finding, followUpCommands, formatFindings, HEALTH_CHECKS, HealthCommand, healthCommands, supportedChecks, withUnreportedFindingsNote } from '../utils/networkHealth'
-import { buildTopology, checkGivenLinks, DEFAULT_PLAN_OPTIONS, formatKeptPlan, formatPlan, formatTopology, hostnameFromPrompt, linksFromArgs, linksTheUserNamed, parseJunosDeviceConfig, parseLldpLocal, parseLldpNeighbors, planUnderlay, PlanOptions, planRemovalLines, TopologyDevice, TopologyLink, withKeptPlan, withUnappliedPlanNote } from '../utils/topology'
+import { buildTopology, caseFixedLines, checkGivenLinks, DEFAULT_PLAN_OPTIONS, formatKeptPlan, formatPlan, formatTopology, hostnameFromPrompt, linksFromArgs, linksTheUserNamed, parseJunosDeviceConfig, parseLldpLocal, parseLldpNeighbors, planUnderlay, PlanOptions, planRemovalLines, removalLinesNotCovered, TopologyDevice, TopologyLink, withKeptPlan, withUnappliedPlanNote } from '../utils/topology'
 import { createGeminiProvider } from '../providers/gemini'
 import { cachedTabbyHealth, createTabbyProvider, DEFAULT_TABBY_BASE_URL, resolveTabbyModel, TABBY_EMPTY_REPLY_MESSAGE, tabbyAgentUnavailableMessage, tabbyAuthMessage, tabbyRootUrl, tabbyUnreachableMessage } from '../providers/tabby'
 import { buildNetworkSystemPrompt } from '../prompts/networkSystemPrompt'
@@ -191,6 +193,10 @@ const AGENT_NEXT_STEP_NUDGE = 'You said what you would run next but made no tool
 function applyPlanNudge (target: string): string {
     return `The underlay plan is ready and configuration changes are on. Apply it now: call propose_config_change with from_plan: true and target "${target}". The app shows the user each change to approve, so don't ask for approval in text.`
 }
+/** Asked once when the user asked to remove a kept underlay and the model answered with devices left. */
+function removePlanNudge (left: string[]): string {
+    return `The underlay is still on ${left.join(', ')}: nothing was changed there in this turn. Remove it now: call propose_config_change with from_plan: true and target "${left[0]}"${left.length > 1 ? ` (then ${left.slice(1).map(title => `"${title}"`).join(', ')})` : ''}; the app sends the delete lines. The app shows the user each change to approve, so don't ask for approval in text.`
+}
 /** Asked once when a question about the devices' state gets an answer with nothing run on them. */
 const WRITE_THE_SCRIPT_HINT = 'The user asked for a script, not for this to run now. Write the script in your answer as a code block, with how to run it and what it changes; don\'t run its commands on the devices.'
 const AGENT_CHECK_NOW_NUDGE = 'Nothing has been run on the devices in this turn, so their state now is unknown: output from earlier in this chat may be out of date. Call check_network_health now (targets: the devices asked about, or ["all"]), then answer from its findings.'
@@ -204,6 +210,8 @@ const AGENT_TEXT_TOOL_CALL_NUDGE = 'Tools run only when you call them through th
 const FIRST_PROMPT_WAIT_MS = 10000
 /** The end of a committed change's result; a planned underlay change says what comes next instead. */
 const CHECK_THEN_CONFIRM = 'Check it now with read-only commands, then call confirm_config_change to keep it, or rollback_config_change.'
+// The user's message names the configuration statements to delete ("delete protocols bgp group X").
+const NAMES_CONFIG_STATEMENTS = /\b(?:protocols|policy-options|policy-statement|routing-options)\b|\bgroup\s+[A-Za-z0-9_-]+/i
 const AGENT_LAST_ROUND_NUDGE = 'This is your last step: no more tools can run. Using the tool results above, give your findings so far and say what you would check next.'
 const DEFAULT_GROQ_MODEL = 'openai/gpt-oss-120b'
 const DEFAULT_ANTHROPIC_MODEL = 'claude-sonnet-5-5'
@@ -399,6 +407,8 @@ interface AgentRunProgress {
     keptPlan?: string
     /** propose_config_change calls in this run: how many showed a change, how many failed. */
     configProposals?: { shown: number, failed: number }
+    /** The open devices this run's tools worked on, by title: an answer's claims about any other get a note. */
+    touchedDevices: Set<string>
 }
 
 /**
@@ -1652,8 +1662,21 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
     private topologyPlan = new Map<string, string[]>()
     /** The latest plan's devices and links, for under the answer once every change is kept. */
     private keptPlanSummary = ''
-    /** The last kept plan's lines by terminal title, to remove it again when asked. */
-    private keptPlanLines = new Map<string, string[]>()
+    /**
+     * The last kept plan's delete lines by terminal title, to remove it again
+     * when asked; a device leaves once a kept change has deleted all of them.
+     */
+    private keptPlanRemoval = new Map<string, string[]>()
+    /** The user's message in this run asks to take configuration out while a kept plan is on the devices. */
+    private removalAsked = false
+    /** Devices whose kept-plan removal was committed in this run. */
+    private removalCommitted = new Set<string>()
+    /** Removals that leave part of the kept plan, refused once (sent again, they go through). */
+    private partialRemovalSent = new Set<string>()
+    /** run_terminal_command calls refused once because the selected terminal isn't one this run changed. */
+    private selectedRunRefused = new Set<string>()
+    /** When the current agent run started. */
+    private agentRunStartedAt = 0
     /** Terminals whose planned lines were committed (propose_config_change from_plan). */
     private planApplied = new Set<string>()
     /** When each terminal's health check last read its output. */
@@ -5021,15 +5044,64 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
         onStreamChunk?: (content: string) => void,
         onTrail?: (trail: AgentTrail) => void,
     ): Promise<string | null> {
-        const progress: AgentRunProgress = { trail: { plan: [], steps: [] }, onTrail, deviceReads: { tried: 0, read: 0 }, partialOutputs: new Set(), unappliedConfig: new Set(), healthFindings: new Map() }
+        const progress: AgentRunProgress = { trail: { plan: [], steps: [] }, onTrail, deviceReads: { tried: 0, read: 0 }, partialOutputs: new Set(), unappliedConfig: new Set(), healthFindings: new Map(), touchedDevices: new Set() }
         progress.askedAboutState = this.terminalTargets.length > 0 && asksAboutDeviceState(this.latestUserText())
         const startedAt = Date.now()
-        const answer = await this.runAgentRounds(settings, progress, onStreamChunk)
+        this.agentRunStartedAt = startedAt
+        this.removalAsked = this.keptPlanRemoval.size > 0 && asksToRemove(this.latestUserText())
+        this.removalCommitted = new Set()
+        this.selectedRunRefused = new Set()
+        const answer = await this.runAgentRounds(settings, progress, onStreamChunk).finally(() => {
+            this.removalAsked = false
+        })
         if (answer === null) {
             return null
         }
-        const noted = withPartialOutputNote(withNothingCheckedNote(withNothingReadNote(withUnappliedConfigNote(withUnappliedPlanNote(withKeptPlan(withNothingChangedNote(withUnreportedFindingsNote(withoutToolNames(answer, this.agentToolNameSet(), this.latestUserText()), progress.healthFindings), progress.configProposals), progress.keptPlan), progress.unappliedPlan), progress.unappliedConfig), progress.deviceReads), progress.deviceReads, !!progress.askedAboutState), progress.partialOutputs)
+        const claims = this.withClaimsNote(withoutToolNames(answer, this.agentToolNameSet(), this.latestUserText()), progress, startedAt)
+        const noted = withPartialOutputNote(withNothingCheckedNote(withNothingReadNote(withUnappliedConfigNote(withUnappliedPlanNote(withKeptPlan(withNothingChangedNote(withUnreportedFindingsNote(claims, progress.healthFindings), progress.configProposals), progress.keptPlan), progress.unappliedPlan), progress.unappliedConfig), progress.deviceReads), progress.deviceReads, !!progress.askedAboutState), progress.partialOutputs)
         return this.withPendingConfigNote(noted, startedAt)
+    }
+
+    /**
+     * The answer with a note naming the open devices it says something about
+     * (their change, BGP, alarms) that nothing in this run touched. Left to the
+     * run-wide notes when nothing was read at all.
+     */
+    private withClaimsNote (answer: string, progress: AgentRunProgress, startedAt: number): string {
+        const { tried, read } = progress.deviceReads
+        if (read === 0 && (tried > 0 || progress.askedAboutState)) {
+            return answer
+        }
+        const touched = new Set(progress.touchedDevices)
+        for (const change of this.configChanges) {
+            if (change.createdAt >= startedAt || (change.settledAt ?? 0) >= startedAt) {
+                touched.add(change.terminal)
+            }
+        }
+        return withUntouchedDevicesNote(answer, this.terminalTargets.map(target => target.title), touched)
+    }
+
+    /** The open devices a tool call worked on, by title (configuration changes are counted from their cards). */
+    private devicesAddressed (toolName: string, args: Record<string, any>): string[] {
+        if (isMcpToolName(toolName)) {
+            const text = JSON.stringify(args ?? {}).toLowerCase()
+            return this.terminalTargets.map(target => target.title).filter(title => title && text.includes(title.toLowerCase()))
+        }
+        if (!['get_terminal_output', 'run_terminal_command', 'run_on_terminals', 'check_network_health', 'discover_topology'].includes(toolName)) {
+            return []
+        }
+        const named = targetList(args.targets)
+        if (named.some(name => /^(all|\*)$/i.test(name)) || !named.length && toolName === 'discover_topology') {
+            return this.resolveAgentTargets(['all']).targets.map(target => target.title)
+        }
+        if (named.length) {
+            return this.resolveAgentTargets(named).targets.map(target => target.title)
+        }
+        const terminal = this.getTerminalForRun()
+        if (!terminal) {
+            return []
+        }
+        return [this.terminalTargets.find(candidate => candidate.tab === terminal)?.title ?? terminal.title ?? ''].filter(Boolean)
     }
 
     /** The agent loop: model rounds and their tool calls, until an answer or a limit. */
@@ -5086,6 +5158,8 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
         let askedToCheck = false
         // Asked once to apply a ready plan the user asked for, instead of writing its lines.
         let askedToApplyPlan = false
+        // Asked once to remove a kept plan from the devices the answer left it on.
+        let askedToRemovePlan = false
         let noToolsNextRound = false
         const limitNote = roundLimitNote(maxRounds)
 
@@ -5136,7 +5210,7 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
             }
             // Without copies of the app's notes (see agentNotes.ts): a call
             // followed by one is still the whole reply, and is recovered.
-            let assistantText = withoutAgentNotes(withoutEchoedAppNote(reply.text))
+            let assistantText = withoutCopiedAppNotes(withoutAgentNotes(withoutEchoedAppNote(reply.text)))
             let toolCalls = reply.toolCalls
             const textBefore = latestAssistantText
             let writtenCall: { prose: string, name: string } | null = null
@@ -5257,6 +5331,14 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
                     askedToApplyPlan = true
                     messages.push(reply.assistantMessage(assistantText, []))
                     wire.appendUserText(messages, applyPlanNudge(planTarget))
+                    continue
+                }
+                // llama3.1:8b, asked to remove a kept underlay from three switches, changed one and answered.
+                const removalLeft = this.removalLeft(runStartedAt)
+                if (removalLeft.length && !askedToRemovePlan && !lastRound && !noTools && round < maxRounds) {
+                    askedToRemovePlan = true
+                    messages.push(reply.assistantMessage(assistantText, []))
+                    wire.appendUserText(messages, removePlanNudge(removalLeft))
                     continue
                 }
                 const nudge = !lastRound && round < maxRounds ? this.continueNudge(assistantText, askedToContinue) : undefined
@@ -5381,6 +5463,11 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
                 }
             }
             countDeviceRead(progress.deviceReads, toolName, { ok: result.ok, isMcpTool: isMcpToolName(toolName) })
+            if (result.ok) {
+                for (const device of this.devicesAddressed(toolName, args)) {
+                    progress.touchedDevices.add(device)
+                }
+            }
             updatePartialOutputs(progress.partialOutputs, result.data)
             trackUnappliedConfig(progress.unappliedConfig, { toolName, args }, result)
             const { trailHints, healthFindings, unappliedPlan, keptPlan, ...forModel } = result
@@ -5649,6 +5736,9 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
                         return { ok: false, message: planned.error }
                     }
                     const result = await this.agentToolProposeConfig(planned.args)
+                    if (planned.removal && result.ok && result.message.includes(CHECK_THEN_CONFIRM)) {
+                        return { ...result, message: result.message.replace(CHECK_THEN_CONFIRM, this.removalNextStep(planned.removal)) }
+                    }
                     return planned.planned && result.ok && result.message.includes(CHECK_THEN_CONFIRM)
                         ? { ...result, message: result.message.replace(CHECK_THEN_CONFIRM, this.planNextStep(planned.planned)) }
                         : result
@@ -6504,7 +6594,16 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
             return { ok: false, message: 'No terminal selected. Open a terminal tab and pick it from the header, then retry.' }
         }
         const target = this.terminalTargets.find(candidate => candidate.tab === terminal)
-        return this.agentRunCommand(command, [target ?? { id: '', title: terminal.title || 'Terminal', tab: terminal }])
+        // After changes on other devices, a command for one of them went to the selected terminal
+        // (llama3.1:8b: show configuration interfaces … on a switch the turn never touched).
+        const title = target?.title ?? terminal.title ?? 'Terminal'
+        const changed = [...new Set(this.configChanges.filter(change => change.createdAt >= this.agentRunStartedAt).map(change => change.terminal))]
+        const key = `${title}\n${command}`
+        if (changed.length && !changed.includes(title) && !userNamedTarget(title, this.latestUserText()) && !this.selectedRunRefused.has(key)) {
+            this.selectedRunRefused.add(key)
+            return { ok: false, message: `Not run: run_terminal_command runs on the selected terminal, ${title}, and this turn changed ${changed.join(', ')}. To run it there, use run_on_terminals with targets ${JSON.stringify(changed)}. To run it on ${title} after all, send the same call again.` }
+        }
+        return this.agentRunCommand(command, [target ?? { id: '', title, tab: terminal }])
     }
 
     private async agentToolRunOnTerminals (args: Record<string, any>): Promise<AgentToolExecutionResult> {
@@ -6571,7 +6670,7 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
                                 minItems: 1,
                                 maxItems: CONFIG_MAX_LINES,
                             },
-                            from_plan: { type: 'boolean', description: 'true to apply the lines discover_topology planned for this target, instead of lines. Not for removing configuration: pass delete lines in lines.' },
+                            from_plan: { type: 'boolean', description: 'true to apply the lines discover_topology planned for this target, instead of lines. When the user asks to remove an underlay that was applied from a plan and kept, true sends the delete lines for it. To remove other configuration, pass delete lines in lines.' },
                             summary: { type: 'string', description: 'One line for the user (and the Junos commit comment), e.g. "IPv4 on et-0/0/1, drop VLAN v100".' },
                             target,
                         },
@@ -6628,8 +6727,12 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
      * discover_topology planned for the target, exactly as planned (lines the
      * model also sent are ignored, so a small model can't garble them).
      */
-    private withPlannedLines (args: Record<string, any>): { args: Record<string, any>, planned?: string } | { error: string } {
+    private withPlannedLines (args: Record<string, any>): { args: Record<string, any>, planned?: string, removal?: string } | { error: string } {
         if (!argTrue(args.from_plan)) {
+            const removal = this.ownLinesRemoval(args)
+            if (removal) {
+                return removal
+            }
             // The planned lines copied into lines (gemma4 does): the same change, with the same next steps.
             const given = configLines(args.lines)
             const { target } = given.length && this.topologyPlan.size ? this.configTarget(args) : { target: undefined }
@@ -6650,6 +6753,13 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
         }
         const listed = typeof args.target === 'string' && args.target.trim() ? [] : targetList(args.targets)
         const remaining = [...this.topologyPlan.keys()].filter(title => !this.planApplied.has(title))
+        // Removing a kept underlay: from_plan sends its delete lines, device by device.
+        const removing = this.removalAsked && !this.topologyPlan.size ? this.removalScope().filter(title => !this.removalCommitted.has(title)) : []
+        if (removing.length && !(typeof args.target === 'string' && args.target.trim())) {
+            const summary = typeof args.summary === 'string' ? args.summary : ''
+            const named = listed.map(name => this.resolveAgentTargets([name]).targets[0]?.title).filter((title): title is string => !!title)
+            args = { ...args, target: named.find(title => removing.includes(title)) ?? removing.find(title => userNamedTarget(title, summary)) ?? removing[0], targets: undefined }
+        }
         if (!listed.length && !(typeof args.target === 'string' && args.target.trim()) && remaining.length) {
             // No device named: qwen2.5-coder:3b sent each leaf's change that way
             // ("Underlay configuration for leaf-1" as the summary), and it went
@@ -6676,7 +6786,11 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
                 return { error: `No planned lines for ${target.title}. The plan covers ${planned.join(', ')}: pass one of them as target.` }
             }
             // Asked to remove a kept underlay, llama3.1:8b called this with from_plan on each switch.
-            const removal = planRemovalLines(this.keptPlanLines.get(target.title) ?? [])
+            const removal = this.keptPlanRemoval.get(target.title) ?? []
+            if (removal.length && this.removalAsked) {
+                const summary = typeof args.summary === 'string' && args.summary.trim() ? args.summary : 'Remove the underlay (kept plan)'
+                return { args: { ...args, target: target.title, targets: undefined, from_plan: undefined, lines: removal, summary }, removal: target.title }
+            }
             if (removal.length) {
                 return { error: `Nothing is planned now: the underlay plan on ${target.title} was applied and kept. To remove it, call propose_config_change with target "${target.title}" and these lines (without from_plan): ${removal.join('; ')}` }
             }
@@ -6684,6 +6798,89 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
         }
         const summary = typeof args.summary === 'string' && args.summary.trim() ? args.summary : 'Underlay links and BGP (discover_topology plan)'
         return { args: { ...args, target: target.title, targets: undefined, lines, summary }, planned: target.title }
+    }
+
+    /**
+     * The model's own delete lines for a device the kept underlay is on, when
+     * the user asked to remove it: marked as its removal, or refused once when
+     * they leave part of it (llama3.1:8b deleted the BGP group and left the
+     * export policy, then wrote the policy's name in lower case) unless the
+     * user named the statements to delete.
+     */
+    private ownLinesRemoval (args: Record<string, any>): { args: Record<string, any>, removal: string } | { error: string } | undefined {
+        if (!this.removalAsked || this.topologyPlan.size) {
+            return undefined
+        }
+        const checked = checkConfigLines(args.lines)
+        if (!checked.ok || !checked.lines.every(line => /^delete\s/.test(line))) {
+            return undefined
+        }
+        const { target } = this.configTarget(args)
+        const left = target ? this.keptPlanRemoval.get(target.title) : undefined
+        if (!target || !left) {
+            return undefined
+        }
+        const uncovered = removalLinesNotCovered(left, checked.lines)
+        const key = `${target.title}\n${[...checked.lines].sort().join('\n')}`
+        if (uncovered.length && !NAMES_CONFIG_STATEMENTS.test(this.latestUserText()) && !this.partialRemovalSent.has(key)) {
+            this.partialRemovalSent.add(key)
+            return { error: `These lines leave part of the underlay kept on ${target.title}: ${uncovered.join('; ')}. To remove all of it, call propose_config_change with from_plan: true and target "${target.title}" (the app sends the plan's delete lines). To leave that part on purpose, send the same call again.` }
+        }
+        return { args, removal: target.title }
+    }
+
+    /** The devices the kept underlay is to be removed from: the ones the user's message names, else all. */
+    private removalScope (): string[] {
+        const all = [...this.keptPlanRemoval.keys()]
+        const text = this.latestUserText()
+        const named = all.filter(title => userNamedTarget(title, text))
+        return named.length ? named : all
+    }
+
+    /** After a removal is committed on `title`: the next device, or check and confirm them all. */
+    private removalNextStep (title: string): string {
+        this.removalCommitted.add(title)
+        const left = this.removalScope().filter(item => !this.removalCommitted.has(item))
+        if (left.length) {
+            return `Removing the kept underlay: next, propose_config_change with from_plan: true and target "${left[0]}"${left.length > 1 ? ` (then ${left.slice(1).map(item => `"${item}"`).join(', ')})` : ''}. Check and confirm the changes after that.`
+        }
+        const done = [...this.removalCommitted]
+        return `The underlay is removed on ${done.join(', ')}, not confirmed yet. Now run check_network_health with checks ["bgp"] and targets ${JSON.stringify(done)}. If nothing is wrong, call confirm_config_change with targets ${JSON.stringify(done)}, else rollback_config_change for the device at fault.`
+    }
+
+    /** Devices the user asked to remove the kept underlay from that this run made no change on. */
+    private removalLeft (since: number): string[] {
+        if (!this.removalAsked || !this.agentForm.allowConfigChanges) {
+            return []
+        }
+        const tried = new Set(this.configChanges.filter(change => change.createdAt >= since).map(change => change.terminal))
+        return this.removalScope().filter(title => !this.removalCommitted.has(title) && !tried.has(title))
+    }
+
+    /** What the model is told when the user asks to remove configuration while a kept underlay is on the devices. */
+    private keptPlanRemovalContext (): string {
+        if (!this.removalAsked || !this.keptPlanRemoval.size) {
+            return ''
+        }
+        return [
+            `Underlay kept earlier from discover_topology's plan, still configured on: ${[...this.keptPlanRemoval.keys()].join(', ')}. To remove it, call propose_config_change with from_plan: true and target each device in turn; the app sends these delete lines:`,
+            ...[...this.keptPlanRemoval].map(([title, lines]) => `${title}: ${lines.join('; ')}`),
+            'Then check them and call confirm_config_change for each.',
+        ].join('\n')
+    }
+
+    /** A kept change that deleted some or all of the kept underlay on its device. */
+    private noteKeptRemoval (change: ConfigChange): void {
+        const left = this.keptPlanRemoval.get(change.terminal)
+        if (!left) {
+            return
+        }
+        const rest = removalLinesNotCovered(left, change.lines)
+        if (!rest.length) {
+            this.keptPlanRemoval.delete(change.terminal)
+        } else if (rest.length < left.length) {
+            this.keptPlanRemoval.set(change.terminal, rest)
+        }
     }
 
     /**
@@ -6726,7 +6923,7 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
             return { note: '' }
         }
         const keptPlan = this.keptPlanSummary
-        this.keptPlanLines = new Map(this.topologyPlan)
+        this.keptPlanRemoval = new Map([...this.topologyPlan].map(([title, lines]) => [title, planRemovalLines(lines)] as [string, string[]]).filter(([, lines]) => lines.length))
         this.planApplied = new Set()
         this.topologyPlan = new Map()
         this.keptPlanSummary = ''
@@ -6905,6 +7102,21 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
         // IOS and NX-OS have no diff before the change; the card shows the lines.
         if (!change.diff && change.platform !== 'ios' && change.platform !== 'nxos') {
             this.setConfigStatus(change, 'no-change')
+            // A delete of something the device doesn't have changes nothing either: not "already has it".
+            const deletes = change.lines.filter(line => /^(?:delete|deactivate)\s/.test(line))
+            if (deletes.length) {
+                const fixed = caseFixedLines(deletes, [...this.keptPlanRemoval.values()].flat())
+                const spelling = fixed.size
+                    ? ` Junos names are case-sensitive: ${[...fixed].map(([sent, known]) => `"${known}", not "${sent}"`).join('; ')}.`
+                    : ' Junos names are case-sensitive: read the names it has (show configuration | display set | match <name>) and delete those.'
+                // The kept underlay isn't on it any more (removed by hand): nothing to remove there.
+                const kept = this.keptPlanRemoval.get(where)
+                if (kept && !removalLinesNotCovered(kept, deletes).length) {
+                    this.keptPlanRemoval.delete(where)
+                }
+                change.note = `${deletes.length === change.lines.length ? 'none of these lines matched' : 'the delete lines matched nothing in'} ${where}'s configuration, so nothing changed.`
+                return { ok: true, message: `Nothing changed on ${where}: ${deletes.length === change.lines.length ? 'none of these lines matched its configuration' : 'the delete lines matched nothing in its configuration'}.${spelling} Nothing was committed.` }
+            }
             change.note = `${where} already has this configuration.`
             return { ok: true, message: `No change needed: ${where} already has this configuration. Nothing was committed.` }
         }
@@ -8040,6 +8252,9 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
 
     private setConfigStatus (change: ConfigChange, status: ConfigChangeStatus, by?: ConfigChangeSettledBy): void {
         change.status = status
+        if (status === 'confirmed') {
+            this.noteKeptRemoval(change)
+        }
         if (by) {
             change.settledAt = Date.now()
             change.settledBy = by
@@ -8058,7 +8273,7 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
         }
         const lines = pending.map(change => {
             const at = new Date(change.deadline ?? Date.now()).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-            return `The change on ${change.terminal} is committed but not confirmed: it rolls back by itself at ${at} unless you click Keep change on its card.`
+            return pendingChangeNote(change.terminal, at)
         })
         return `${answer}\n\n_${lines.join(' ')}_`
     }
@@ -9886,6 +10101,10 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
             if (snapshot.length) {
                 parts.push(snapshot)
             }
+        }
+        const removal = this.keptPlanRemovalContext()
+        if (removal) {
+            parts.push(removal)
         }
         const combined = parts.join('\n\n')
         return redactor ? redactor(combined) : combined

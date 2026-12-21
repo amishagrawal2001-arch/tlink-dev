@@ -694,6 +694,42 @@ export function planRemovalLines (planned: string[]): string[] {
     return out
 }
 
+/**
+ * The removal lines that `sent` leaves in place: a removal line is covered by
+ * a delete of the same statement or of one above it ("delete protocols bgp"
+ * covers "delete protocols bgp group UNDERLAY"). llama3.1:8b, asked to remove
+ * a kept underlay, deleted the BGP group and left the export policy.
+ */
+export function removalLinesNotCovered (removal: string[], sent: string[]): string[] {
+    const deletes = sent
+        .map(line => /^delete\s+(.+)$/.exec(line.trim())?.[1].split(/\s+/))
+        .filter((words): words is string[] => !!words)
+    return removal.filter(line => {
+        const path = line.replace(/^delete\s+/, '').split(/\s+/)
+        return !deletes.some(words => words.length <= path.length && words.every((word, i) => word === path[i]))
+    })
+}
+
+/**
+ * Delete lines that match a known line only when case is ignored, with the
+ * known spelling: Junos names are case-sensitive, and llama3.1:8b deleted
+ * "underlay-export" where the plan had made "UNDERLAY-EXPORT".
+ */
+export function caseFixedLines (sent: string[], known: Iterable<string>): Map<string, string> {
+    const byLower = new Map<string, string>()
+    for (const line of known) {
+        byLower.set(line.toLowerCase(), line)
+    }
+    const fixed = new Map<string, string>()
+    for (const line of sent) {
+        const match = byLower.get(line.toLowerCase())
+        if (match && match !== line) {
+            fixed.set(line, match)
+        }
+    }
+    return fixed
+}
+
 /** The answer with the kept plan under it (see formatKeptPlan). */
 export function withKeptPlan (answer: string, keptPlan: string | undefined): string {
     return keptPlan ? `${answer}\n\n${keptPlan}` : answer
