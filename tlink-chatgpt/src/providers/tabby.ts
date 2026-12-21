@@ -9,7 +9,7 @@
  */
 
 import type { ChatProviderClient, ChatProviderDeps } from './chatProvider'
-import { CHAT_REQUEST_MAX_RETRIES, CHAT_REQUEST_TIMEOUT_MS } from './constants'
+import { CHAT_REQUEST_MAX_RETRIES, CHAT_REQUEST_TIMEOUT_MS, firstByteTimeout } from './constants'
 import { applySamplingParams } from './openaiParams'
 import type { EffectiveChatSettings } from '../types/chat'
 import { assertSecureKeyTransport } from '../utils/keyTransport'
@@ -192,7 +192,7 @@ export function createTabbyProvider (deps: ChatProviderDeps): ChatProviderClient
                 model: settings.model,
                 baseUrl: settings.baseUrl,
                 maxRetries: CHAT_REQUEST_MAX_RETRIES,
-                timeoutMs: CHAT_REQUEST_TIMEOUT_MS,
+                timeoutMs: firstByteTimeout(settings.provider, CHAT_REQUEST_TIMEOUT_MS),
                 onStreamChunk,
                 describeHttpError: status => status === 401 || status === 403 ? tabbyAuthMessage(root, hasToken) : undefined,
             })

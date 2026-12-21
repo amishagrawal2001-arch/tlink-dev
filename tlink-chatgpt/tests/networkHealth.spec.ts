@@ -416,3 +416,42 @@ _Also found by the health check:_
         expect(withUnreportedFindingsNote('All good.', new Map())).toBe('All good.')
     })
 })
+
+describe('down ports nobody uses', () => {
+    // A lab switch: every port carries Junos EVO's own unit 16386, or the factory switching unit.
+    const terse = [
+        'Interface               Admin Link Proto    Local                 Remote',
+        'et-0/0/0                up    up',
+        'et-0/0/0.0              up    up   inet     10.0.0.0/31',
+        'et-0/0/1                up    down',
+        'et-0/0/1.16386          up    down multiservice',
+        'et-0/0/2                up    down',
+        'et-0/0/2.16386          up    down multiservice',
+        'et-0/0/3                up    down',
+        'et-0/0/3.0              up    down eth-switch',
+        'et-0/0/4                up    down',
+        'et-0/0/4.0              up    down inet     10.0.0.2/31',
+        'et-0/0/5                up    down',
+        'et-0/0/5.0              up    down eth-switch',
+    ].join('\n')
+
+    it('leaves out the internal unit', () => {
+        expect(parseJunosTerse(terse).find(port => port.name === 'et-0/0/1')?.units).toEqual([])
+    })
+
+    it('reports a routed port down, and only lists switch ports that never went down lately', () => {
+        const findings = analyzeHealth('junos', ['links'], { terse, log: '', ifErrors: '' })
+        const problems = findings.filter(item => item.severity === 'problem').map(item => item.text)
+        expect(problems).toEqual([expect.stringMatching(/^et-0\/0\/4 is down but configured \(0 inet 10\.0\.0\.2\/31\)/)])
+        const summary = findings.find(item => item.text.startsWith('Ports:'))?.text
+        expect(summary).toContain('1 in use and down')
+        expect(summary).toContain('2 switch ports down with no link-down in the log or the last day')
+        expect(summary).toContain('2 enabled with nothing configured and down')
+    })
+
+    it('still reports a switch port that went down in the log', () => {
+        const log = 'Dec 20 10:00:00 sw1 mib2d[1]: SNMP_TRAP_LINK_DOWN: ifIndex 520, ifAdminStatus up(1), ifOperStatus down(2), ifName et-0/0/5'
+        const problems = analyzeHealth('junos', ['links'], { terse, log, ifErrors: '' }).filter(item => item.severity === 'problem').map(item => item.text)
+        expect(problems.some(text => text.startsWith('et-0/0/5 is down but configured (0 eth-switch). 1 link-down event'))).toBe(true)
+    })
+})

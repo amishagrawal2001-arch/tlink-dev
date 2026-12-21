@@ -366,7 +366,62 @@ export function withNothingReadNote (answer: string, count: DeviceReadCount): st
     return count.tried > 0 && count.read === 0 ? `${answer}\n\n_${NOTHING_READ_NOTE}_` : answer
 }
 
-export const UNAPPLIED_CONFIG_NOTE = '_Configuration lines from this run, not applied. Check them before you use them:_'
+// "What's wrong on these switches", "check the links", "is BGP up?", "why is
+// et-0/0/1 down": the devices' state now, which only a check this turn shows.
+const DEVICE_STATE_QUESTION = /\b(?:what(?:'s|’s|\s+is)\s+wrong|(?:anything|something)\s+wrong|any\s+(?:issues?|problems?|errors?|alarms?|faults?)|health(?:y)?|troubleshoot\w*|(?:is|are)\b[^.?!]{0,60}\b(?:up|down|flapping|established|working)\b|check\b[^.?!]{0,40}\b(?:links?|interfaces?|ports?|bgp|ospf|is-?is|alarms?|routes?|status|sessions?|neighbou?rs?)\b|status\s+of|why\b[^.?!]{0,60}\b(?:down|flapp\w*|not\s+(?:up|working|established))|(?:bgp|ospf|links?|sessions?|ports?|interfaces?)\s+(?:is\s+|are\s+)?(?:down|flapp\w*)|route\s+churn)/i
+// Code to write or a how-to: not a question about these devices.
+const GENERAL_QUESTION = /\b(?:script|code|python|program|regex|playbook|template)\b|\bhow\s+(?:do|can|should|would)\s+(?:i|you|we)\b|\bhow\s+to\b|\bexplain\b/i
+
+/** True when the user's message asks about the devices' state now (health, troubleshooting). */
+export function asksAboutDeviceState (text: string): boolean {
+    return DEVICE_STATE_QUESTION.test(text) && !GENERAL_QUESTION.test(text)
+}
+
+/** True when a reply names a tool that runs commands on devices ("reported by the check_network_health tool"). */
+export function namesDeviceTool (text: string): boolean {
+    return [...DEVICE_COMMAND_TOOLS].some(name => text.includes(name))
+}
+
+// "Bring up the underlay", "configure BGP on these links", "apply it".
+const CONFIGURE_REQUEST = /\b(?:bring\s+up|configure|apply|set\s*up|deploy|build|push|enable|turn\s+up|provision)\b/i
+// "Just plan it", "don't apply", "show me the plan", "dry run".
+const PLAN_ONLY = /\b(?:plan\s+only|only\s+(?:the\s+)?plan|just\s+(?:the\s+)?plan|(?:don'?t|do\s+not|without)\s+(?:apply\w*|configur\w*|commit\w*|chang\w*)|show\s+(?:me\s+)?(?:the\s+)?plan|dry[-\s]?run)/i
+
+/** True when the user's message asks for a change to be made, not only planned or shown. */
+// "Write a script to flap the link", "give me a Python script that…", "create a playbook".
+const WRITE_CODE = /\b(?:write|create|make|give\s+me|generate|draft)\b[^.?!]*\b(?:script|playbook|program|code|automation)\b/i
+
+/**
+ * True when the user asks for a script or other code. Both qwen 3B and
+ * llama3.1:8b, asked to "write a script to flap the link", ran a command
+ * that changes the link instead.
+ */
+export function asksToWriteCode (text: string): boolean {
+    return WRITE_CODE.test(text)
+}
+
+export function asksToConfigure (text: string): boolean {
+    return CONFIGURE_REQUEST.test(text) && !PLAN_ONLY.test(text)
+}
+
+export const NOTHING_CHECKED_NOTE = 'Nothing was run on the devices for this answer, so it doesn\'t show their state now. Ask again to check them.'
+
+/**
+ * The answer with a note when the user asked about the devices' state and
+ * nothing was run on or read from a device: qwen2.5-coder:3b answered
+ * "What's wrong on these switches" with "no issues reported by the
+ * check_network_health tool", and "The BGP session is established" for each
+ * switch, without calling a tool. A reply that asks the user something is
+ * left as it is.
+ */
+export function withNothingCheckedNote (answer: string, count: DeviceReadCount, askedAboutState: boolean): string {
+    if (!askedAboutState || count.tried > 0 || count.read > 0 || answer.trim().endsWith('?')) {
+        return answer
+    }
+    return `${answer}\n\n_${NOTHING_CHECKED_NOTE}_`
+}
+
+export const UNAPPLIED_CONFIG_NOTE ='_Configuration lines from this run, not applied. Check them before you use them:_'
 
 /** Configuration lines from a tool argument: a list, or one string with a line each. */
 export function configLines (value: unknown): string[] {

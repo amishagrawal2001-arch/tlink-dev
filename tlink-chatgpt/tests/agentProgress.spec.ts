@@ -33,6 +33,12 @@ import {
     toolUseLines,
     trimMiddle,
     withNothingReadNote,
+    withNothingCheckedNote,
+    asksAboutDeviceState,
+    asksToConfigure,
+    asksToWriteCode,
+    namesDeviceTool,
+    NOTHING_CHECKED_NOTE,
     argTrue,
     listFromText,
 } from '../src/utils/agentProgress'
@@ -642,5 +648,88 @@ describe('unapplied configuration lines', () => {
         expect(configLines(['  set a ', '', 7, 'set b'])).toEqual(['set a', 'set b'])
         expect(configLines('set a\r\n\nset b')).toEqual(['set a', 'set b'])
         expect(configLines(undefined)).toEqual([])
+    })
+})
+
+describe('asksAboutDeviceState', () => {
+    it('is true for health and troubleshooting questions', () => {
+        for (const text of [
+            'What\'s wrong on these switches',
+            'what is wrong with spine1?',
+            'Check the health of these 4 switches now: links, BGP, alarms, routes',
+            'Any alarms on leaf2?',
+            'is BGP up on all of them',
+            'Why is et-0/0/1 down?',
+            'check the links',
+            'BGP is flapping between leaf1 and spine1',
+            'troubleshoot the uplink',
+            'status of the uplinks',
+        ]) {
+            expect([text, asksAboutDeviceState(text)]).toEqual([text, true])
+        }
+    })
+
+    it('is false for other requests', () => {
+        for (const text of [
+            'How are these switches connected',
+            'Configure the underlay',
+            'Write a python script that checks the links',
+            'How do I check BGP on Junos?',
+            'Explain why a BGP session goes down',
+            'show me the interface config',
+        ]) {
+            expect([text, asksAboutDeviceState(text)]).toEqual([text, false])
+        }
+    })
+})
+
+describe('namesDeviceTool', () => {
+    it('finds a device tool named in a reply', () => {
+        expect(namesDeviceTool('There are no issues reported by the check_network_health tool.')).toBe(true)
+        expect(namesDeviceTool('All links are up.')).toBe(false)
+    })
+})
+
+describe('withNothingCheckedNote', () => {
+    const nothing = { tried: 0, read: 0 }
+
+    it('notes a state answer with nothing run on the devices', () => {
+        expect(withNothingCheckedNote('The BGP session is established.', nothing, true))
+            .toBe(`The BGP session is established.\n\n_${NOTHING_CHECKED_NOTE}_`)
+    })
+
+    it('leaves it alone when something was run or read, the question is about something else, or the reply asks back', () => {
+        expect(withNothingCheckedNote('All up.', { tried: 2, read: 2 }, true)).toBe('All up.')
+        expect(withNothingCheckedNote('All up.', { tried: 0, read: 1 }, true)).toBe('All up.')
+        expect(withNothingCheckedNote('Here is the script.', nothing, false)).toBe('Here is the script.')
+        expect(withNothingCheckedNote('Which switch do you mean?', nothing, true)).toBe('Which switch do you mean?')
+    })
+})
+
+describe('asksToConfigure', () => {
+    it('is true for a change to make', () => {
+        for (const text of ['Bring up the underlay between these switches using LLDP', 'configure BGP on these links', 'apply it', 'Set up eBGP between the spine and leaves']) {
+            expect([text, asksToConfigure(text)]).toEqual([text, true])
+        }
+    })
+
+    it('is false for a plan only, or a question', () => {
+        for (const text of ['Plan the underlay but don\'t apply it', 'Show me the plan to bring up the underlay', 'just plan the underlay', 'dry run: configure BGP', 'How are these switches connected', "What's wrong on these switches"]) {
+            expect([text, asksToConfigure(text)]).toEqual([text, false])
+        }
+    })
+})
+
+describe('asksToWriteCode', () => {
+    it('matches requests for a script or code', () => {
+        for (const text of ['write a script to flap the link', 'Give me a Python script that checks BGP on all switches', 'create an Ansible playbook for the underlay', 'can you generate code to back up the configs']) {
+            expect([text, asksToWriteCode(text)]).toEqual([text, true])
+        }
+    })
+
+    it('leaves out other requests', () => {
+        for (const text of ['flap the link on leaf-1', "what's wrong on these switches", 'write down the BGP neighbors', 'bring up the underlay']) {
+            expect([text, asksToWriteCode(text)]).toEqual([text, false])
+        }
     })
 })

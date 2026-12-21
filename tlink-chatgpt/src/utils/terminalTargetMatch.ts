@@ -121,6 +121,14 @@ export function listOpenTerminals (terminals: OpenTerminal[]): string {
 
 const squash = (value: string): string => value.toLowerCase().replace(/[^a-z0-9]+/g, '')
 
+// "these switches", "all the devices", "the 4 routers", "each switch", "all of them".
+const EVERY_DEVICE = /\b(?:(?:these|those|the|all(?:\s+the)?|every|each|both(?:\s+the)?|my)\s+(?:\d+\s+|open\s+)?(?:switches|routers|devices|boxes|nodes|terminals|firewalls)\b|(?:every|each)\s+(?:switch|router|device|box|node|terminal)\b|all\s+of\s+them\b|everything\b)/i
+
+/** True when the user's message is about the open devices together rather than one of them. */
+export function meansEveryDevice (userText: string): boolean {
+    return EVERY_DEVICE.test(userText)
+}
+
 /**
  * Whether the user named this device: the name is in what they wrote, or
  * one of their device-like words (letters and digits, such as spine-02) is

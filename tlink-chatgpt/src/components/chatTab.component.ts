@@ -30,11 +30,11 @@ import { formatModelBytes, OLLAMA_UPLOAD_CONTEXTS, OLLAMA_UPLOAD_DEFAULT_CONTEXT
 import { blockedCommandHint, canAutoRunCommand, checkCommandSafety as checkCommandSafetyForPrefixes, cleanModelCommand, CommandSafetyVerdict, intersectAllowlists, isConfigKeywordVerdict, matchesAllowedPrefix, RISK_ORDER, splitCodeSpanCommands } from '../utils/commandSafety'
 import { checkCliConfigLines, cliErrors, cliPromptKind, cliWarnings, CONFIG_PLATFORM_LABELS, configDiff, ConfigPlatform, configPlatformFor, EOS_DIFF_COMMAND, eosSessionName, eosStageCommands, eosTimer, extractUnifiedDiff, inConfigModeCommand, indentCliLines, IOS_ARCHIVE_COMMAND, IOS_LAST_CHANGE_COMMAND, IOS_TIMER_STATUS_COMMAND, iosArchiveReady, iosLastChange, iosRevertCommand, iosTimerPending, IOSXR_CONFIGURE_COMMAND, IOSXR_DIFF_COMMAND, IOSXR_MAX_CONFIRM_MINUTES, iosxrDiff, NXOS_CONFIGURE_COMMAND, NXOS_SAVE_COMMAND, nxosDualStagePrompt, platformConfirmMinutes, RUNNING_CONFIG_COMMAND, runningConfigLines, savedToStartup, selfUndoName, trialCommitCommand, trialCommitPlatform, trialCommitProblem, trialConfirmed } from '../utils/cliConfig'
 import { checkConfigLines, clampConfirmMinutes, cliCommand, COMMIT_CONFIRM_DEFAULT_MINUTES, COMMIT_CONFIRM_MAX_MINUTES, commitCheckResult, commitComment, commitConfirmedResult, commitResult, CONFIG_COMPARE_COMMAND, CONFIG_MAX_LINES, CONFIG_TOOL_NAMES, configStepCommands, ConfigStep, diffStats, extractCompare, junosPromptKind, loadErrors, loadSection, sessionError, stageCommands, stagePath } from '../utils/junosConfig'
-import { parseWholeReplyToolCalls, startsWithToolCall, trailingTextToolCall, writtenToolCallNames } from '../utils/inlineToolCall'
+import { onlyWrittenToolCalls, parseWholeReplyToolCalls, startsWithToolCall, trailingTextToolCall, writtenToolCallNames } from '../utils/inlineToolCall'
 import { NO_FINAL_ANSWER_NOTE, incompleteCallNote, repeatedCallNote, replayedAssistantContent, roundLimitNote, withoutAgentNotes, withoutRetriedQuestions, writtenCallNote } from '../utils/agentNotes'
 import { interpretRawCompletion } from '../utils/rawCompletion'
 import { adaptCommandWithFilters, currentPromptLine, FULL_SCREEN_NOT_SENT, isShellPrompt, showsFullScreenProgram } from '../utils/terminalMode'
-import { describeTerminal, listOpenTerminals, matchTerminalTarget, OpenTerminal, skippableTargets, userNamedTarget } from '../utils/terminalTargetMatch'
+import { describeTerminal, listOpenTerminals, matchTerminalTarget, meansEveryDevice, OpenTerminal, skippableTargets, userNamedTarget } from '../utils/terminalTargetMatch'
 import { INSECURE_KEY_TRANSPORT_MESSAGE, requestSendsKeyInsecurely } from '../utils/keyTransport'
 import { extractSuggestedCommandLines } from '../utils/suggestedCommands'
 import { agentOffCommandReply, isTypedCommand } from '../utils/typedCommand'
@@ -103,6 +103,7 @@ import {
     CHAT_REQUEST_MAX_RETRIES,
     CHAT_REQUEST_RETRY_BASE_DELAY_MS,
     CHAT_NONSTREAM_TIMEOUT_MS,
+    firstByteTimeout,
     CHAT_REQUEST_TIMEOUT_MS,
     CHAT_STREAM_IDLE_TIMEOUT_MS,
 } from '../providers/constants'
@@ -130,6 +131,9 @@ import {
     AgentTrailHint,
     AgentTrailStep,
     announcesNextStep,
+    asksAboutDeviceState,
+    asksToConfigure,
+    asksToWriteCode,
     asksToRunCommands,
     countDeviceRead,
     describeAgentToolCall,
@@ -156,6 +160,8 @@ import {
     toolUseLines,
     trimMiddle,
     withNothingReadNote,
+    withNothingCheckedNote,
+    namesDeviceTool,
     withUnappliedConfigNote,
     trackUnappliedConfig,
     configLines,
@@ -179,6 +185,13 @@ const AGENT_ANSWER_NUDGE = 'You ended your turn without a reply. Using the tool 
 const TOOL_CHOICE_NONE_PROVIDERS: string[] = ['openai', 'groq', 'ollama']
 const AGENT_RUN_LISTED_NUDGE = 'Auto-run is on: allowlisted read-only commands run without asking the user, and the app asks the user about any other command itself. Run the commands you listed now with the tools, then give your answer.'
 const AGENT_NEXT_STEP_NUDGE = 'You said what you would run next but made no tool call, so nothing ran. Make the call now, or give your final answer.'
+/** Asked once when the user asked for a change, a plan is ready and the model only wrote its lines. */
+function applyPlanNudge (target: string): string {
+    return `The underlay plan is ready and configuration changes are on. Apply it now: call propose_config_change with from_plan: true and target "${target}". The app shows the user each change to approve, so don't ask for approval in text.`
+}
+/** Asked once when a question about the devices' state gets an answer with nothing run on them. */
+const WRITE_THE_SCRIPT_HINT = 'The user asked for a script, not for this to run now. Write the script in your answer as a code block, with how to run it and what it changes; don\'t run its commands on the devices.'
+const AGENT_CHECK_NOW_NUDGE = 'Nothing has been run on the devices in this turn, so their state now is unknown: output from earlier in this chat may be out of date. Call check_network_health now (targets: the devices asked about, or ["all"]), then answer from its findings.'
 /** Asked once when a turn ends with a change committed in it and not yet kept or rolled back. */
 function configFinishNudge (terminal: string): string {
     return `The configuration change on ${terminal} is applied but not confirmed: the device rolls it back by itself unless it is confirmed. Check it now with read-only commands (for example the running configuration and status of what you changed), then call confirm_config_change to keep it, or rollback_config_change if something is wrong.`
@@ -378,6 +391,8 @@ interface AgentRunProgress {
     healthFindings: Map<string, Finding[]>
     /** The latest plan's lines by device when they can't be applied, shown under the answer if it leaves them out. */
     unappliedPlan?: Map<string, string[]>
+    /** The user asked about the open devices' state now (what's wrong, is BGP up). */
+    askedAboutState?: boolean
 }
 
 /**
@@ -1623,6 +1638,8 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
     private topologyPlan = new Map<string, string[]>()
     /** Terminals whose planned lines were committed (propose_config_change from_plan). */
     private planApplied = new Set<string>()
+    /** When each terminal's health check last read its output. */
+    private healthCheckedAt = new Map<string, number>()
     /** Planned-lines-minus-a-few calls refused once (sent again, they go through). */
     private planSubsetSent = new Set<string>()
     private tabClosed = false
@@ -4973,12 +4990,13 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
         onTrail?: (trail: AgentTrail) => void,
     ): Promise<string | null> {
         const progress: AgentRunProgress = { trail: { plan: [], steps: [] }, onTrail, deviceReads: { tried: 0, read: 0 }, partialOutputs: new Set(), unappliedConfig: new Set(), healthFindings: new Map() }
+        progress.askedAboutState = this.terminalTargets.length > 0 && asksAboutDeviceState(this.latestUserText())
         const startedAt = Date.now()
         const answer = await this.runAgentRounds(settings, progress, onStreamChunk)
         if (answer === null) {
             return null
         }
-        const noted = withPartialOutputNote(withNothingReadNote(withUnappliedConfigNote(withUnappliedPlanNote(withUnreportedFindingsNote(answer, progress.healthFindings), progress.unappliedPlan), progress.unappliedConfig), progress.deviceReads), progress.partialOutputs)
+        const noted = withPartialOutputNote(withNothingCheckedNote(withNothingReadNote(withUnappliedConfigNote(withUnappliedPlanNote(withUnreportedFindingsNote(answer, progress.healthFindings), progress.unappliedPlan), progress.unappliedConfig), progress.deviceReads), progress.deviceReads, !!progress.askedAboutState), progress.partialOutputs)
         return this.withPendingConfigNote(noted, startedAt)
     }
 
@@ -5032,6 +5050,10 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
         let askedToFinishChange = false
         // Asked once to answer with no tools on offer, after repeating a call.
         let askedWithoutTools = false
+        // Asked once to check the devices, for a question about their state answered with nothing run.
+        let askedToCheck = false
+        // Asked once to apply a ready plan the user asked for, instead of writing its lines.
+        let askedToApplyPlan = false
         let noToolsNextRound = false
         const limitNote = roundLimitNote(maxRounds)
 
@@ -5063,7 +5085,7 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
                 model: settings.model,
                 baseUrl: settings.baseUrl,
                 maxRetries: settings.provider === 'ollama' ? 0 : CHAT_REQUEST_MAX_RETRIES,
-                timeoutMs: CHAT_NONSTREAM_TIMEOUT_MS,
+                timeoutMs: firstByteTimeout(settings.provider, CHAT_NONSTREAM_TIMEOUT_MS),
                 // Streamed rounds show their text while it is written.
                 ...wire.streaming && onStreamChunk ? { onStreamChunk } : {},
                 ...describeHttpError ? { describeHttpError } : {},
@@ -5158,7 +5180,10 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
                     continue
                 }
                 const note = writtenCallNote(writtenCall.name)
-                return latestAssistantText.length ? `${latestAssistantText}\n\n_${note}_` : note
+                // Nothing but calls written as text: the note alone, so what the
+                // run found (listed under the answer) isn't buried under them.
+                const onlyCalls = onlyWrittenToolCalls(latestAssistantText, this.agentToolNameSet())
+                return latestAssistantText.length && !onlyCalls ? `${latestAssistantText}\n\n_${note}_` : note
             }
 
             if (!toolCalls.length) {
@@ -5179,6 +5204,27 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
                     askedToFinishChange = true
                     messages.push(reply.assistantMessage(assistantText, []))
                     wire.appendUserText(messages, configFinishNudge(unconfirmed.terminal))
+                    continue
+                }
+                // An answer about the devices with nothing run on them: a
+                // small model reported "no issues" and "BGP established" from
+                // nowhere. Its answer isn't kept in the conversation.
+                const nothingRead = progress.deviceReads.tried === 0 && progress.deviceReads.read === 0
+                if (nothingRead && !askedToCheck && !lastRound && !noTools && round < maxRounds && this.terminalTargets.length > 0
+                    && (progress.askedAboutState || namesDeviceTool(assistantText)) && !assistantText.trim().endsWith('?')) {
+                    askedToCheck = true
+                    latestAssistantText = textBefore
+                    onStreamChunk?.(latestAssistantText)
+                    wire.appendUserText(messages, AGENT_CHECK_NOW_NUDGE)
+                    continue
+                }
+                // llama3.1:8b wrote each device's planned lines and "Once you
+                // confirm the changes, we can apply them" instead of the calls.
+                const planTarget = this.nextUnappliedPlanDevice()
+                if (planTarget && !askedToApplyPlan && !lastRound && !noTools && round < maxRounds && asksToConfigure(this.latestUserText())) {
+                    askedToApplyPlan = true
+                    messages.push(reply.assistantMessage(assistantText, []))
+                    wire.appendUserText(messages, applyPlanNudge(planTarget))
                     continue
                 }
                 const nudge = !lastRound && round < maxRounds ? this.continueNudge(assistantText, askedToContinue) : undefined
@@ -5282,7 +5328,9 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
                 break
             }
             const toolName = String(toolCall?.function?.name || '').trim()
-            const args = this.parseAgentToolArgs(toolCall?.function?.arguments)
+            const parsed = this.parseAgentToolArgs(toolCall?.function?.arguments)
+            const args = this.withEveryDeviceAsked(toolName, parsed)
+            const call = args === parsed ? toolCall : { ...toolCall, 'function': { ...toolCall.function, arguments: JSON.stringify(args) } }
             const shown = describeAgentToolCall(toolName, args)
             const step: AgentTrailStep | undefined = shown ? { ...shown, status: 'running' } : undefined
             if (step) {
@@ -5291,7 +5339,7 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
             }
             const result = toolName === 'update_plan'
                 ? this.applyAgentPlan(progress, args)
-                : await this.executeAgentToolCall(toolCall)
+                : await this.executeAgentToolCall(call)
             if (step) {
                 step.status = result.ok ? 'done' : 'failed'
                 step.detail = stepDetail(result.message)
@@ -6557,6 +6605,14 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
             return { args }
         }
         const listed = typeof args.target === 'string' && args.target.trim() ? [] : targetList(args.targets)
+        const remaining = [...this.topologyPlan.keys()].filter(title => !this.planApplied.has(title))
+        if (!listed.length && !(typeof args.target === 'string' && args.target.trim()) && remaining.length) {
+            // No device named: qwen2.5-coder:3b sent each leaf's change that way
+            // ("Underlay configuration for leaf-1" as the summary), and it went
+            // to the selected switch. The device the summary names, else the next.
+            const summary = typeof args.summary === 'string' ? args.summary : ''
+            args = { ...args, target: remaining.find(title => userNamedTarget(title, summary)) ?? remaining[0], targets: undefined }
+        }
         if (listed.length > 1) {
             // Several named: the first one with planned lines not applied yet; the result names the next.
             const titles = listed.map(name => this.resolveAgentTargets([name]).targets[0]?.title).filter((title): title is string => !!title)
@@ -6583,8 +6639,10 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
      * change waiting for confirmation), one after another; one target as before.
      */
     private async forEachConfigTarget (args: Record<string, any>, run: (args: Record<string, any>) => Promise<AgentToolExecutionResult>): Promise<AgentToolExecutionResult> {
-        const listed = typeof args.target === 'string' && args.target.trim() ? [] : targetList(args.targets)
-        const names = listed.length === 1 && /^(all|\*)$/i.test(listed[0])
+        // Both together (qwen2.5-coder:3b sent target "spine-1" and targets ["leaf-1", "leaf-2"]): all of them.
+        const one = typeof args.target === 'string' && args.target.trim() ? [args.target.trim()] : []
+        const listed = [...new Map([...one, ...targetList(args.targets)].map(name => [name.toLowerCase(), name])).values()]
+        const names = listed.some(name => /^(all|\*)$/i.test(name))
             ? [...new Set(this.configChanges.filter(change => change.status === 'pending-confirm').map(change => change.terminal))]
             : listed
         if (names.length < 2) {
@@ -6595,6 +6653,14 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
             results.push(await run({ ...args, targets: undefined, target: name }))
         }
         return { ok: results.every(result => result.ok), message: results.map(result => result.message).join(' ') }
+    }
+
+    /** The first planned device with no change applied yet, when configuration changes are on. */
+    private nextUnappliedPlanDevice (): string | undefined {
+        if (!this.agentForm.allowConfigChanges) {
+            return undefined
+        }
+        return [...this.topologyPlan.keys()].find(title => !this.planApplied.has(title))
     }
 
     /** Once every planned change is kept: what the answer should say (once). */
@@ -7544,6 +7610,15 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
         if (!change) {
             return { ok: false, message: error ?? 'No change to confirm.' }
         }
+        // A planned change kept before anything checked it: qwen2.5-coder:3b
+        // confirmed all three, then ran the health check. The user can still
+        // keep it from the card.
+        const committedAt = change.deadline ? change.deadline - change.minutes * 60000 : change.createdAt
+        if (this.planApplied.has(change.terminal) && (this.healthCheckedAt.get(change.terminal) ?? 0) < committedAt) {
+            const applied = [...this.planApplied]
+            const at = change.deadline ? ` It rolls back by itself at ${new Date(change.deadline).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} unless confirmed.` : ''
+            return { ok: false, message: `Not kept: nothing has checked ${change.terminal} since the change was committed. Run check_network_health with checks ["bgp", "links"] and targets ${JSON.stringify(applied)} first, then confirm.${at}` }
+        }
         return this.keepConfigChangeFor(change, 'agent')
     }
 
@@ -7994,9 +8069,11 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
         if (blocked.length) {
             const [first] = blocked
             const reason = first.safety.reason || 'Command blocked by safety checks.'
-            const hint = isConfigKeywordVerdict(first.safety)
-                ? this.configKeywordHint(first.variant)
-                : blockedCommandHint(first.safety, this.allowlistForTerminal(first.variant), command)
+            const hint = asksToWriteCode(this.latestUserText())
+                ? WRITE_THE_SCRIPT_HINT
+                : isConfigKeywordVerdict(first.safety)
+                    ? this.configKeywordHint(first.variant)
+                    : blockedCommandHint(first.safety, this.allowlistForTerminal(first.variant), command)
             return {
                 ok: false,
                 message: targets.length > 1
@@ -8100,7 +8177,7 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
     }
 
     /** Terminals named in a tool's `targets`, or `fallback` when none are. */
-    private agentToolTargets (args: Record<string, any>, fallback: 'selected' | 'all'): { targets: TerminalTarget[], error?: string } {
+    private agentToolTargets (args: Record<string, any>, fallback: 'selected' | 'all'): { targets: TerminalTarget[], error?: string, note?: string } {
         const lookups = targetList(args.targets)
         if (!lookups.length && fallback === 'selected') {
             const terminal = this.getTerminalForRun()
@@ -8110,13 +8187,25 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
             return { targets: [this.terminalTargets.find(candidate => candidate.tab === terminal) ?? { id: '', title: terminal.title || 'Terminal', tab: terminal }] }
         }
         const resolved = this.resolveAgentTargets(lookups.length ? lookups : ['all'])
+        let note: string | undefined
         if (resolved.errors.length) {
-            return { targets: [], error: `${resolved.errors.join(' ')} ${this.openTerminalsHint('run')}` }
+            // LLDP neighbors with no open terminal, or made-up names: llama3.1:8b
+            // added two to discover_topology, the call failed, and it wrote the
+            // LLDP output itself. Names the user typed still fail.
+            const skipped = skippableTargets(
+                lookups,
+                lookup => matchTerminalTarget(lookup, this.terminalMatchCandidates()).kind,
+                lookup => userNamedTarget(lookup, this.userTextForTargets()),
+            )
+            if (!skipped || !resolved.targets.length) {
+                return { targets: [], error: `${resolved.errors.join(' ')} ${this.openTerminalsHint('run')}` }
+            }
+            note = `${skipped.map(name => `"${name}"`).join(', ')} ${skipped.length === 1 ? 'is not an open terminal' : 'are not open terminals'}: left out.`
         }
         if (resolved.targets.length > AGENT_MULTI_RUN_MAX_TERMINALS) {
             return { targets: [], error: `Too many terminals (${resolved.targets.length}); use at most ${AGENT_MULTI_RUN_MAX_TERMINALS}.` }
         }
-        return { targets: resolved.targets }
+        return { targets: resolved.targets, ...note ? { note } : {} }
     }
 
     /**
@@ -8227,7 +8316,7 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
     }
 
     private async agentToolCheckNetworkHealth (args: Record<string, any>): Promise<AgentToolExecutionResult> {
-        const { targets, error } = this.agentToolTargets(args, 'selected')
+        const { targets, error, note: targetNote } = this.agentToolTargets(args, 'selected')
         if (error) {
             return { ok: false, message: error }
         }
@@ -8256,6 +8345,7 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
             }
             const findings = analyzeHealth(run.platform, checks, run.outputs)
             byDevice.set(run.target.title, findings)
+            this.healthCheckedAt.set(run.target.title, Date.now())
             reports.push([formatFindings(run.target.title, this.getVariantLabel(run.variant), findings), ...run.notes.map(note => `- NOTE ${note}`)].join('\n'))
             summary.push({
                 terminal: run.target.title,
@@ -8265,11 +8355,12 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
         }
         const checked = summary.length
         const skipped = [...new Set(runs.flatMap(run => run.platform ? supportedChecks(run.platform) : []))].filter(check => !checks.includes(check))
+        const counts = checked
+            ? summary.map(item => `${item.terminal}: ${item.problems} problem${item.problems === 1 ? '' : 's'}, ${item.warnings} warning${item.warnings === 1 ? '' : 's'}`).join('; ')
+            : 'Nothing was checked.'
         return {
             ok: checked > 0,
-            message: checked
-                ? summary.map(item => `${item.terminal}: ${item.problems} problem${item.problems === 1 ? '' : 's'}, ${item.warnings} warning${item.warnings === 1 ? '' : 's'}`).join('; ')
-                : 'Nothing was checked.',
+            message: targetNote ? `${targetNote} ${counts}` : counts,
             data: {
                 checks,
                 output: reports.join('\n\n'),
@@ -8283,7 +8374,9 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
         // Only cabling the user wrote: llama3.1:8b made up ge-0/0/0 links when asked for an underlay.
         const { kept: given, dropped } = linksTheUserNamed(linksFromArgs(listFromText(args.links)), this.userTextForTargets())
         const plan = argTrue(args.plan)
-        let { targets, error } = this.agentToolTargets(args, 'all')
+        const picked = this.agentToolTargets(args, 'all')
+        let { targets, error } = picked
+        const targetNote = picked.note
         let links: TopologyLink[] = []
         if (given.length) {
             // The devices named in the links, as terminals.
@@ -8396,7 +8489,7 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
         }
         return {
             ok: true,
-            message: `${links.length} link${links.length === 1 ? '' : 's'} between the open devices${plan ? planned ? '; underlay plan ready' : '; nothing to plan' : ''}.`,
+            message: `${given.length || !targetNote ? '' : `${targetNote} `}${links.length} link${links.length === 1 ? '' : 's'} between the open devices${plan ? planned ? '; underlay plan ready' : '; nothing to plan' : ''}.`,
             data: { output: [text, ...notes.map(note => `Note: ${note}`)].join('\n'), ...next },
             ...unappliedPlan ? { unappliedPlan } : {},
         }
@@ -9796,6 +9889,32 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
      */
     private userTextForTargets (): string {
         return this.messages.filter(message => message.role === 'user').map(message => String(message.content ?? '')).join('\n')
+    }
+
+    /**
+     * A health check's arguments with every open terminal as its targets when
+     * the user asked about the devices together ("what's wrong on these
+     * switches") and named none of them: qwen2.5-coder:3b checked only the
+     * selected switch and missed an alarm on another. Other calls, and a
+     * question that names a device, keep their arguments.
+     */
+    private withEveryDeviceAsked (toolName: string, args: Record<string, any>): Record<string, any> {
+        const open = this.terminalTargets
+        if (toolName !== 'check_network_health' || open.length < 2 || open.length > AGENT_MULTI_RUN_MAX_TERMINALS) {
+            return args
+        }
+        const userText = this.latestUserText()
+        if (!meansEveryDevice(userText) || open.some(target => userNamedTarget(target.title, userText))) {
+            return args
+        }
+        const given = targetList(args.targets)
+        return given.length === 1 && given[0].toLowerCase() === 'all' ? args : { ...args, targets: ['all'] }
+    }
+
+    /** The user's latest message: what this run answers. */
+    private latestUserText (): string {
+        const latest = [...this.messages].reverse().find(message => message.role === 'user')
+        return String(latest?.content ?? '')
     }
 
     /** Names the user wrote that match no open terminal. */

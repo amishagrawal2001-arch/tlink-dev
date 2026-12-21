@@ -1,4 +1,4 @@
-import { describeTerminal, listOpenTerminals, matchTerminalTarget, skippableTargets, TerminalCandidate, userNamedTarget } from '../src/utils/terminalTargetMatch'
+import { describeTerminal, listOpenTerminals, matchTerminalTarget, meansEveryDevice, skippableTargets, TerminalCandidate, userNamedTarget } from '../src/utils/terminalTargetMatch'
 
 const tab = (id: string, title: string, host = ''): TerminalCandidate => ({ id, fields: [title, title, host, `profile-${id}`] })
 
@@ -140,5 +140,19 @@ describe('skippableTargets', () => {
         expect(skippableTargets(['qfx5130'], kindOf, never)).toBeUndefined()
         expect(skippableTargets(['la', 'la-leaf-03'], kindOf, never)).toBeUndefined()
         expect(skippableTargets(open, kindOf, never)).toBeUndefined()
+    })
+})
+
+describe('meansEveryDevice', () => {
+    it('is true for the open devices together', () => {
+        for (const text of ["What's wrong on these switches", 'Check the health of these 4 switches now', 'is BGP up on all the routers', 'check each switch', 'any alarms on all of them?', 'check everything']) {
+            expect([text, meansEveryDevice(text)]).toEqual([text, true])
+        }
+    })
+
+    it('is false for one device or a group by role', () => {
+        for (const text of ['What is wrong with the switch?', 'is BGP up on spine1', 'check the links', 'what about the spines', 'how are they connected']) {
+            expect([text, meansEveryDevice(text)]).toEqual([text, false])
+        }
     })
 })
