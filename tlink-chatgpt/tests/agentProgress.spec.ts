@@ -36,6 +36,10 @@ import {
     withNothingCheckedNote,
     asksAboutDeviceState,
     asksToConfigure,
+    asksToRemove,
+    NO_CHANGE_NEEDED_NOTE,
+    devicesClaimedWithoutRun,
+    withUntouchedDevicesNote,
     asksToWriteCode,
     namesDeviceTool,
     NOTHING_CHECKED_NOTE,
@@ -756,5 +760,62 @@ describe('stillPendingNote', () => {
         expect(stillPendingNote(['sw-b', 'sw-c', 'sw-b'])).toBe(' Still committed but not confirmed: sw-b, sw-c. Check each, then call confirm_config_change (or rollback_config_change) for each before you answer.')
         expect(stillPendingNote(['sw-b'])).toContain('Check it, then')
         expect(stillPendingNote([])).toBe('')
+    })
+})
+
+describe('asksToRemove', () => {
+    it('takes requests to take configuration out again', () => {
+        for (const text of [
+            'remove the bgp underlay from the lab switches',
+            'also remove it from the other two and delete the export policy on all three',
+            'tear the underlay down',
+            'clean up the config you added',
+            'get rid of the BGP group',
+            'take it off lab-leaf-2',
+        ]) {
+            expect([text, asksToRemove(text)]).toEqual([text, true])
+        }
+    })
+
+    it('leaves other requests and plan-only asks', () => {
+        for (const text of ['bring up the ebgp underlay', 'what is wrong on these switches', 'show me the plan to remove it', 'is BGP up?']) {
+            expect([text, asksToRemove(text)]).toEqual([text, false])
+        }
+    })
+})
+
+describe('claims about devices nothing ran on', () => {
+    const devices = ['lab-spine-1', 'lab-leaf-1', 'lab-leaf-2']
+    // From a real run (names changed): the change was on lab-spine-1 only.
+    const answer = 'The configuration change on lab-leaf-1 is still rolling back by itself. The device has minor chassis and system alarms, and BGP is not running.'
+
+    it('names a device the answer describes that no tool touched', () => {
+        expect(devicesClaimedWithoutRun(answer, devices, new Set(['lab-spine-1']))).toEqual(['lab-leaf-1'])
+        expect(withUntouchedDevicesNote(answer, devices, new Set(['lab-spine-1']))).toBe(`${answer}\n\n_Nothing was run on lab-leaf-1 for this answer, so what it says about it isn't from this run. Ask again to check it._`)
+    })
+
+    it('leaves devices that were touched, questions, and mentions with no claim', () => {
+        expect(devicesClaimedWithoutRun(answer, devices, new Set(['lab-leaf-1']))).toEqual([])
+        expect(devicesClaimedWithoutRun('Removed on lab-spine-1. Should I remove it from lab-leaf-1 and lab-leaf-2 too?', devices, new Set(['lab-spine-1']))).toEqual([])
+        expect(devicesClaimedWithoutRun('lab-leaf-2 is the next one in the list.', devices, new Set())).toEqual([])
+    })
+
+    it('matches whole device names only', () => {
+        expect(devicesClaimedWithoutRun('lab-leaf-10 is down.', devices, new Set())).toEqual([])
+        expect(devicesClaimedWithoutRun('LAB-LEAF-2 still has the BGP group.', devices, new Set())).toEqual(['lab-leaf-2'])
+    })
+})
+
+describe('answers after changes that changed nothing', () => {
+    it('notes a "removed" answer when every change came back with nothing to change', () => {
+        const answer = 'The eBGP underlay has been successfully removed from lab-spine-1.'
+        expect(withNothingChangedNote(answer, { shown: 1, failed: 0, unchanged: 1 })).toBe(`${answer}\n\n${NO_CHANGE_NEEDED_NOTE}`)
+        expect(withNothingChangedNote(answer, { shown: 1, failed: 2, unchanged: 1 })).toBe(`${answer}\n\n${NO_CHANGE_NEEDED_NOTE}`)
+    })
+
+    it('leaves answers that say so, and runs where a change went through', () => {
+        expect(withNothingChangedNote('lab-spine-1 already has this configuration.', { shown: 1, failed: 0, unchanged: 1 })).toBe('lab-spine-1 already has this configuration.')
+        expect(withNothingChangedNote('The delete lines matched nothing on lab-leaf-1.', { shown: 1, failed: 0, unchanged: 1 })).toBe('The delete lines matched nothing on lab-leaf-1.')
+        expect(withNothingChangedNote('Removed from lab-spine-1.', { shown: 2, failed: 0, unchanged: 1 })).toBe('Removed from lab-spine-1.')
     })
 })

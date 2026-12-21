@@ -75,6 +75,61 @@ export function withoutAgentNotes (text: string): string {
         .trim()
 }
 
+/*
+ * The notes the app writes under an answer from what the run found (a change
+ * not confirmed yet, health findings the answer left out, nothing checked).
+ * They stay in the conversation, and llama3.1:8b copied them into a later
+ * answer with another switch's name: "The change on san-2 is committed but
+ * not confirmed…" and "Also found by the health check:" with its alarms, when
+ * nothing had been run on it. A copy in a model's reply is dropped; the app
+ * adds the real ones from the run's own results.
+ */
+/** The app's line under an answer for a change committed in the run and not confirmed yet. */
+export function pendingChangeNote (terminal: string, at: string): string {
+    return `The change on ${terminal} is committed but not confirmed: it rolls back by itself at ${at} unless you click Keep change on its card.`
+}
+
+const PENDING_CHANGE_NOTE = /_?The change on [^\n]+? is committed but not confirmed: it rolls back by itself at [^\n]*? unless you click Keep change on its card\._?/g
+// A heading the app writes over a list of its own: the list goes with it.
+const NOTE_LIST_HEADINGS = /^(?:Also found by the health check:|Underlay as applied \(from the plan\):)$/
+// One-line notes the app writes from the run's results.
+const DATA_NOTE_STARTS: RegExp[] = [
+    /^Nothing was run on the devices for this answer\b/,
+    /^No command succeeded on a device in this run\b/,
+    /^No configuration was changed: (?:the change steps above failed|each change above came back with nothing to change)\./,
+    /^Nothing was run on .+ for this answer, so what it says about (?:it|them) isn't from this run\./,
+]
+
+/** The model's reply without copies of the notes the app writes under answers (see above). */
+export function withoutCopiedAppNotes (text: string): string {
+    const lines = text.replace(PENDING_CHANGE_NOTE, '').split('\n')
+    const kept: string[] = []
+    let inList = false
+    for (const line of lines) {
+        const plain = unwrapped(line)
+        if (NOTE_LIST_HEADINGS.test(plain)) {
+            inList = true
+            continue
+        }
+        if (inList && /^\s*[-*]\s/.test(line)) {
+            continue
+        }
+        inList = false
+        if (plain && DATA_NOTE_STARTS.some(start => start.test(plain))) {
+            continue
+        }
+        kept.push(line)
+    }
+    const out = kept.join('\n').replace(/[ \t]+$/gm, '').replace(/\n{3,}/g, '\n\n').trim()
+    return out === text.trim() ? text : out
+}
+
+/** Text without the app's note on a change not confirmed yet: in an earlier reply it is out of date. */
+export function withoutPendingChangeNote (text: string): string {
+    const out = text.replace(PENDING_CHANGE_NOTE, '').replace(/^[ \t]*_?[ \t]*_?[ \t]*$/gm, '').replace(/\n{3,}/g, '\n\n').trim()
+    return out === text.trim() ? text : out
+}
+
 /**
  * An earlier reply as it is sent back to the model: without the agent's
  * notes, and without a tool call it wrote as text (nothing ran; replaying
@@ -82,7 +137,8 @@ export function withoutAgentNotes (text: string): string {
  * A reply that was only such a call becomes empty, and is left out.
  */
 export function replayedAssistantContent (content: string, knownTools: ReadonlySet<string>): string {
-    const text = withoutAgentNotes(content)
+    // A change "not confirmed" then may be kept or rolled back by now: the cards say how it stands.
+    const text = withoutPendingChangeNote(withoutAgentNotes(content))
     if (parseWholeReplyToolCalls(text, knownTools)) {
         return ''
     }

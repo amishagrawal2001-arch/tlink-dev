@@ -404,6 +404,14 @@ export function asksToConfigure (text: string): boolean {
     return CONFIGURE_REQUEST.test(text) && !PLAN_ONLY.test(text)
 }
 
+// "Remove the bgp underlay", "delete it from the other two", "tear it down", "clean up".
+const REMOVE_REQUEST = /\b(?:remove|delete|undo|unconfigure|deconfigure|get\s+rid\s+of|clean(?:[\s-]?up)|tear\s+(?:\w+\s+){0,2}down|teardown|take\s+(?:\w+\s+){0,2}(?:off|out|down)|back\s+(?:\w+\s+)?out)\b/i
+
+/** True when the user's message asks for configuration to be taken out again. */
+export function asksToRemove (text: string): boolean {
+    return REMOVE_REQUEST.test(text) && !PLAN_ONLY.test(text)
+}
+
 export const NOTHING_CHECKED_NOTE = 'Nothing was run on the devices for this answer, so it doesn\'t show their state now. Ask again to check them.'
 
 /**
@@ -419,6 +427,48 @@ export function withNothingCheckedNote (answer: string, count: DeviceReadCount, 
         return answer
     }
     return `${answer}\n\n_${NOTHING_CHECKED_NOTE}_`
+}
+
+// What an answer says about a device's state: how its change stands, its BGP, links or alarms.
+const STATE_CLAIM = /\b(?:roll(?:s|ing|ed)?\s+back|committed|confirmed|kept|removed|deleted|applied|configured|(?:is|are)\s+(?:not\s+)?running|established|active|idle|down|alarms?|errors?|flapp\w*|pending|no\s+longer|still\s+(?:has|have|had|is|are|shows?)|has\s+no|have\s+no|is\s+now|are\s+now)\b/i
+
+function escapeRegExp (text: string): string {
+    return text.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')
+}
+
+/**
+ * The devices the answer says something about (their change, BGP, links,
+ * alarms) that no tool touched in this run. llama3.1:8b, asked to remove an
+ * underlay from three switches, changed one and then wrote that another's
+ * change "is still rolling back by itself", with its alarms and "BGP is not
+ * running", copied from earlier replies: nothing had been run on it. A
+ * question ("remove it from uef-03 too?") isn't a claim.
+ */
+export function devicesClaimedWithoutRun (answer: string, devices: Iterable<string>, touched: ReadonlySet<string>): string[] {
+    const done = new Set([...touched].map(name => name.toLowerCase()))
+    const sentences = answer.split(/(?<=[.!])\s+|\n+/).filter(sentence => !sentence.trim().endsWith('?'))
+    const claimed: string[] = []
+    for (const device of devices) {
+        if (!device.trim() || done.has(device.toLowerCase()) || claimed.includes(device)) {
+            continue
+        }
+        const named = new RegExp(`(?<![\\w-])${escapeRegExp(device)}(?![\\w-])`, 'i')
+        if (sentences.some(sentence => named.test(sentence) && STATE_CLAIM.test(sentence))) {
+            claimed.push(device)
+        }
+    }
+    return claimed
+}
+
+export function untouchedDevicesNote (devices: string[]): string {
+    const them = devices.length === 1 ? 'it' : 'them'
+    return `Nothing was run on ${devices.join(', ')} for this answer, so what it says about ${them} isn't from this run. Ask again to check ${them}.`
+}
+
+/** The answer with a note naming the devices it makes claims about without having run anything on them. */
+export function withUntouchedDevicesNote (answer: string, devices: Iterable<string>, touched: ReadonlySet<string>): string {
+    const claimed = devicesClaimedWithoutRun(answer, devices, touched)
+    return claimed.length ? `${answer}\n\n_${untouchedDevicesNote(claimed)}_` : answer
 }
 
 export const UNAPPLIED_CONFIG_NOTE ='_Configuration lines from this run, not applied. Check them before you use them:_'
@@ -476,21 +526,33 @@ export function stillPendingNote (pendingDevices: string[]): string {
 }
 
 export const NOTHING_CHANGED_NOTE = '_No configuration was changed: the change steps above failed._'
+export const NO_CHANGE_NEEDED_NOTE = '_No configuration was changed: each change above came back with nothing to change._'
+
+/** propose_config_change calls in a run: shown for approval, failed, and shown with nothing to change. */
+export interface ConfigProposalCount {
+    shown: number
+    failed: number
+    /** Of the shown ones: "No change needed" or "Nothing changed" (a delete that matched nothing). */
+    unchanged?: number
+}
 
 /**
- * The answer with a note when the run tried configuration changes and every
- * one failed, unless the answer says so: llama3.1:8b, asked to remove an
- * underlay, had three failed propose_config_change calls and answered "The
- * BGP underlay on the san switches is now removed."
+ * The answer with a note when the run tried configuration changes and none
+ * changed anything (each failed, or came back with nothing to change), unless
+ * the answer says so: llama3.1:8b, asked to remove an underlay, had three
+ * failed propose_config_change calls and answered "The BGP underlay on the
+ * san switches is now removed." Another time its one change was "No change
+ * needed" and it answered "successfully removed".
  */
-export function withNothingChangedNote (answer: string, proposals: { shown: number, failed: number } | undefined): string {
-    if (!proposals || proposals.shown > 0 || proposals.failed === 0) {
+export function withNothingChangedNote (answer: string, proposals: ConfigProposalCount | undefined): string {
+    const unchanged = proposals?.unchanged ?? 0
+    if (!proposals || proposals.shown > unchanged || proposals.failed + unchanged === 0) {
         return answer
     }
-    if (/\b(?:failed|fails|couldn't|could not|can't|cannot|unable to|nothing (?:was|has been) changed|no (?:configuration|changes?) (?:was|were|has been|have been) (?:changed|made|applied))\b/i.test(answer)) {
+    if (/\b(?:failed|fails|couldn't|could not|can't|cannot|unable to|nothing (?:was|has been) changed|nothing changed|no (?:configuration|changes?) (?:was|were|has been|have been) (?:changed|made|applied)|no change (?:was )?needed|already (?:has|had|have)|matched nothing|didn't match|did not match)\b/i.test(answer)) {
         return answer
     }
-    return `${answer}\n\n${NOTHING_CHANGED_NOTE}`
+    return `${answer}\n\n${unchanged ? NO_CHANGE_NEEDED_NOTE : NOTHING_CHANGED_NOTE}`
 }
 
 /** How a tool call is listed in the trail; null for calls that aren't shown. */

@@ -2,6 +2,8 @@ import {
     NO_FINAL_ANSWER_NOTE,
     incompleteCallNote,
     isAgentNote,
+    pendingChangeNote,
+    withoutCopiedAppNotes,
     repeatedCallNote,
     replayedAssistantContent,
     roundLimitNote,
@@ -12,6 +14,8 @@ import {
 import { parseWholeReplyToolCall } from '../src/utils/inlineToolCall'
 import { openAiStopNotice } from '../src/providers/agentStops'
 import { anthropicStopNotice } from '../src/providers/anthropicAgent'
+import { NO_CHANGE_NEEDED_NOTE, NOTHING_CHANGED_NOTE, NOTHING_CHECKED_NOTE, NOTHING_READ_NOTE, untouchedDevicesNote } from '../src/utils/agentProgress'
+import { withUnreportedFindingsNote } from '../src/utils/networkHealth'
 
 const TOOLS = new Set(['run_terminal_command', 'list_terminal_targets', 'get_terminal_output'])
 const CALL = '{"name": "run_terminal_command", "arguments": {"command":"show interfaces terse","note":"Show interface terse output"}}'
@@ -128,5 +132,45 @@ describe('questions asked again', () => {
             { role: 'user', content: 'and on the spine too' },
         ]
         expect(withoutRetriedQuestions(messages)).toEqual(messages)
+    })
+})
+
+describe('copies of the app\'s answer notes in a reply', () => {
+    // From a real run (names changed): asked to remove an underlay from two
+    // more switches, the model changed nothing on lab-leaf-1 and copied the
+    // notes from an earlier answer with its name.
+    const copied = [
+        'The configuration change on lab-leaf-1 is still rolling back by itself.',
+        '',
+        '_Also found by the health check:_',
+        '- lab-leaf-1: ⚠ WARNING Minor chassis alarm: FPC 0 Voltage Threshold Crossed.',
+        '- lab-leaf-1: ⚠ WARNING Minor system alarm: FPC 0 Voltage Threshold Crossed.',
+        '',
+        `_${pendingChangeNote('lab-leaf-1', '06:59 AM')}_`,
+    ].join('\n')
+
+    test('the findings list and the pending-change line go; the model\'s own sentence stays', () => {
+        expect(withoutCopiedAppNotes(copied)).toBe('The configuration change on lab-leaf-1 is still rolling back by itself.')
+    })
+
+    test('the notes as the app writes them are recognised', () => {
+        const findings = withUnreportedFindingsNote('BGP is down.', new Map([['lab-spine-1', [{ severity: 'problem' as const, check: 'bgp' as const, text: 'BGP peer 10.0.0.1 is Idle' }]]]))
+        expect(findings).toContain('Also found by the health check')
+        expect(withoutCopiedAppNotes(findings)).toBe('BGP is down.')
+        for (const note of [NOTHING_CHECKED_NOTE, NOTHING_READ_NOTE, NOTHING_CHANGED_NOTE.replace(/^_|_$/g, ''), NO_CHANGE_NEEDED_NOTE.replace(/^_|_$/g, ''), untouchedDevicesNote(['lab-leaf-1', 'lab-leaf-2'])]) {
+            expect(withoutCopiedAppNotes(`All links are up.\n\n_${note}_`)).toBe('All links are up.')
+        }
+        const two = `_${pendingChangeNote('lab-leaf-1', '06:59 AM')} ${pendingChangeNote('lab-leaf-2', '07:01 AM')}_`
+        expect(withoutCopiedAppNotes(`Removed on both.\n\n${two}`)).toBe('Removed on both.')
+    })
+
+    test('a reply without copies is returned as it is', () => {
+        const answer = 'BGP is down on lab-leaf-1:\n\n- peer 10.0.0.1 Idle\n- peer 10.0.0.3 Active\n'
+        expect(withoutCopiedAppNotes(answer)).toBe(answer)
+    })
+
+    test('an earlier reply is sent back without its pending-change line, which is out of date by then', () => {
+        const stored = `Removed on lab-leaf-1.\n\n_${pendingChangeNote('lab-leaf-1', '06:59 AM')}_`
+        expect(replayedAssistantContent(stored, TOOLS)).toBe('Removed on lab-leaf-1.')
     })
 })
