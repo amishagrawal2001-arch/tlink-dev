@@ -61,7 +61,7 @@ new AngularWebpackPlugin({
 - ⏳ Runtime testing pending
 
 ## Next Steps
-1. Restart Tlink application
+1. Restart NexTerm application
 2. Verify no `charCodeAt` errors
 3. Test plugin functionality
 
@@ -69,4 +69,4 @@ new AngularWebpackPlugin({
 The post-build fix in `dist/index.js` is a workaround. For a permanent solution, we should:
 - Investigate why `directTemplateLoading: true` doesn't inline templates
 - Or create a webpack plugin to transform template requires automatically
-- Or switch to using Pug templates (like other Tlink plugins)
+- Or switch to using Pug templates (like other NexTerm plugins)

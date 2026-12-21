@@ -56,7 +56,7 @@ export const zhCN: TranslationKeys = {
         shortcutGenerateDesc: '从选择生成命令',
         shortcutExplain: '解释命令',
         shortcutExplainDesc: '解释当前选择',
-        shortcutTip: '快捷键可在 Tlink 设置中自定义'
+        shortcutTip: '快捷键可在 NexTerm 设置中自定义'
     },
 
     chatSettings: {
@@ -150,7 +150,7 @@ export const zhCN: TranslationKeys = {
         glm: 'GLM (ChatGLM)',
         openaiCompatible: 'OpenAI Compatible',
         groq: 'Groq',
-        'tlink-proxy': 'Tlink Agentic',
+        'tlink-proxy': 'NexTerm Agentic',
         ollama: 'Ollama (本地)',
         'ollama-cloud': 'Ollama Cloud',
         vllm: 'vLLM (本地)'

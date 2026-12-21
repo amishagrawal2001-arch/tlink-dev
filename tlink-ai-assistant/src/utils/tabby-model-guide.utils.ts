@@ -60,9 +60,9 @@ export const TABBY_MODEL_CATALOG: ReadonlyArray<TabbyCatalogEntry> = [
     { id: 'Jina-Embeddings-V2-Code', kind: 'embedding', downloadGb: 0.17 },
 ];
 
-/** What each role is for, in Tlink. */
+/** What each role is for, in NexTerm. */
 export const TABBY_ROLE_NOTES: Record<TabbyModelKind | 'chat-source', string> = {
-    completion: 'Code suggestions as you type, in an editor (VS Code, JetBrains) with the Tabby extension connected to this server. Tlink itself doesn\'t use it, so a small one is fine.',
+    completion: 'Code suggestions as you type, in an editor (VS Code, JetBrains) with the Tabby extension connected to this server. NexTerm itself doesn\'t use it, so a small one is fine.',
     'chat-source': 'Where the answers in AI Chat and the AI Assistant come from. A model of this server answers questions; for AI Chat\'s Agent mode (running commands for you), pick your own model server with a model that can call tools.',
     chat: 'Writes the answers in AI Chat and the AI Assistant: the model that matters most here. Larger ones answer better, but need more memory and reply more slowly.',
     embedding: 'Lets the server search code and documents you add on its web page, for answers with more context. The default is fine.',

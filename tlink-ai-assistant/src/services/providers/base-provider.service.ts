@@ -871,7 +871,7 @@ export abstract class BaseAiProvider implements IBaseAiProvider {
      * 获取默认系统提示 - 子类可重写
      */
     protected getDefaultSystemPrompt(): string {
-        return `You are a professional terminal command assistant, running in Tlink terminal.
+        return `You are a professional terminal command assistant, running in NexTerm terminal.
 
 ## Core capabilities
 You can use the following tools to operate the terminal:

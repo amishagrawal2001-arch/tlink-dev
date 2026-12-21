@@ -722,7 +722,7 @@ export class RDPService {
                         '1) Install XQuartz: brew install --cask xquartz (then log out/in once if just installed)\n' +
                         '2) Start XQuartz: open -a XQuartz\n' +
                         '3) Allow local clients: XQuartz → Preferences → Security → check “Allow connections from network clients”\n' +
-                        '4) In a terminal before launching Tlink: export DISPLAY=:0 && xhost +localhost\n' +
+                        '4) In a terminal before launching NexTerm: export DISPLAY=:0 && xhost +localhost\n' +
                         'Then retry the RDP connection.',
                     )
                 }

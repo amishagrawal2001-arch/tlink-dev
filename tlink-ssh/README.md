@@ -1,6 +1,6 @@
-# Tlink SSH
+# NexTerm SSH
 
-The built-in SSH transport for Tlink. Backed by [russh](https://github.com/Eugeny/russh)
+The built-in SSH transport for NexTerm. Backed by [russh](https://github.com/Eugeny/russh)
 (pure-Rust SSH implementation), so connections work without OpenSSH
 installed on the host.
 

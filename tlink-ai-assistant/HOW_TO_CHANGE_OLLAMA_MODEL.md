@@ -1,6 +1,6 @@
 # How to Change Ollama Model
 
-This guide shows you how to change the Ollama model used by Tlink AI Assistant.
+This guide shows you how to change the Ollama model used by NexTerm AI Assistant.
 
 ---
 
@@ -12,7 +12,7 @@ This guide shows you how to change the Ollama model used by Tlink AI Assistant.
 
 ## Method 1: Change to a Different Installed Model
 
-If you already have other models installed, you just need to update Tlink settings:
+If you already have other models installed, you just need to update NexTerm settings:
 
 ### Step 1: Check Available Models
 
@@ -20,9 +20,9 @@ If you already have other models installed, you just need to update Tlink settin
 curl http://localhost:11434/api/tags
 ```
 
-### Step 2: Update Tlink Settings
+### Step 2: Update NexTerm Settings
 
-1. **Open Tlink**
+1. **Open NexTerm**
 2. **Go to Settings** → **AI Assistant** → **Provider Configuration**
 3. **Find "Ollama (Local)"** and expand it
 4. **Change the "Model" field** to your desired model name
@@ -62,16 +62,16 @@ ollama pull mistral:7b
 ollama pull codellama:13b
 ```
 
-#### Option C: Using Tlink's Bundled Ollama
+#### Option C: Using NexTerm's Bundled Ollama
 
-If you're using Tlink's bundled Ollama, you can use the binary directly:
+If you're using NexTerm's bundled Ollama, you can use the binary directly:
 
 ```bash
 # Find the bundled Ollama binary
-/Users/surajsharma/Tlink/extras-ollama/mac/ollama pull llama3.1
+/Users/surajsharma/NexTerm/extras-ollama/mac/ollama pull llama3.1
 
 # Or use the full path
-/Users/surajsharma/Tlink/extras-ollama/mac/ollama pull qwen2.5:7b
+/Users/surajsharma/NexTerm/extras-ollama/mac/ollama pull qwen2.5:7b
 ```
 
 ### Step 2: Verify Installation
@@ -81,9 +81,9 @@ If you're using Tlink's bundled Ollama, you can use the binary directly:
 curl http://localhost:11434/api/tags
 ```
 
-### Step 3: Update Tlink Settings
+### Step 3: Update NexTerm Settings
 
-1. **Open Tlink**
+1. **Open NexTerm**
 2. **Go to Settings** → **AI Assistant** → **Provider Configuration**
 3. **Find "Ollama (Local)"** and expand it
 4. **Change the "Model" field** to the new model name
@@ -147,7 +147,7 @@ ollama pull deepseek-coder:6.7b
 
 ```bash
 # Using bundled Ollama
-/Users/surajsharma/Tlink/extras-ollama/mac/ollama pull qwen2.5:7b
+/Users/surajsharma/NexTerm/extras-ollama/mac/ollama pull qwen2.5:7b
 
 # Or if Ollama CLI is in PATH
 ollama pull qwen2.5:7b
@@ -171,9 +171,9 @@ You should see both models:
 }
 ```
 
-### 3. Update Tlink Settings
+### 3. Update NexTerm Settings
 
-1. Open Tlink → Settings → AI Assistant → Provider Configuration
+1. Open NexTerm → Settings → AI Assistant → Provider Configuration
 2. Find "Ollama (Local)"
 3. Change "Model" from `llama3.1:8b` to `qwen2.5:7b`
 4. Save
@@ -193,7 +193,7 @@ Send a message in the AI Assistant to verify the new model is working.
 # Verify the exact model name
 curl http://localhost:11434/api/tags
 
-# Use the exact name (including tag) in Tlink settings
+# Use the exact name (including tag) in NexTerm settings
 # Example: Use "qwen2.5:7b" not just "qwen2.5"
 ```
 
@@ -202,7 +202,7 @@ curl http://localhost:11434/api/tags
 **Possible Causes:**
 1. **Network issues** - Check internet connection
 2. **Disk space** - Ensure you have enough space
-3. **Ollama not running** - Restart Tlink to restart Ollama
+3. **Ollama not running** - Restart NexTerm to restart Ollama
 
 **Solution:**
 ```bash
@@ -212,12 +212,12 @@ curl http://localhost:11434/api/version
 # Check disk space
 df -h
 
-# Restart Ollama (restart Tlink)
+# Restart Ollama (restart NexTerm)
 ```
 
 ### Issue: Model Name Mismatch
 
-**Problem:** Tlink shows error "Model not found"
+**Problem:** NexTerm shows error "Model not found"
 
 **Solution:**
 1. Check exact model name: `curl http://localhost:11434/api/tags`
@@ -249,13 +249,13 @@ curl http://localhost:11434/api/tags
 ### Install New Model
 ```bash
 # Using bundled Ollama
-/Users/surajsharma/Tlink/extras-ollama/mac/ollama pull <model-name>
+/Users/surajsharma/NexTerm/extras-ollama/mac/ollama pull <model-name>
 
 # Example
-/Users/surajsharma/Tlink/extras-ollama/mac/ollama pull qwen2.5:7b
+/Users/surajsharma/NexTerm/extras-ollama/mac/ollama pull qwen2.5:7b
 ```
 
-### Change Model in Tlink
+### Change Model in NexTerm
 1. Settings → AI Assistant → Provider Configuration
 2. Find "Ollama (Local)"
 3. Update "Model" field
@@ -291,7 +291,7 @@ curl http://localhost:11434/api/tags
 
 1. **Install** (if needed): `ollama pull <model-name>`
 2. **Verify**: `curl http://localhost:11434/api/tags`
-3. **Update Tlink**: Settings → AI Assistant → Provider Configuration → Ollama → Model
+3. **Update NexTerm**: Settings → AI Assistant → Provider Configuration → Ollama → Model
 4. **Test**: Send a message in AI Assistant
 
 **Your Current Model:** `llama3.1:8b` ✅
@@ -302,4 +302,4 @@ curl http://localhost:11434/api/tags
 
 - [How to Check Ollama Model](./HOW_TO_CHECK_OLLAMA_MODEL.md)
 - [How to Update Ollama Model](./HOW_TO_UPDATE_OLLAMA_MODEL.md)
-- [How Tlink Bundles Ollama](./HOW_TLINK_BUNDLES_OLLAMA.md)
+- [How NexTerm Bundles Ollama](./HOW_TLINK_BUNDLES_OLLAMA.md)

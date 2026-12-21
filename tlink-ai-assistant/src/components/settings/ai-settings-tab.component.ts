@@ -204,9 +204,9 @@ export class AiSettingsTabComponent implements OnInit, OnDestroy {
             'minimax': 'Deepseek',
             'glm': 'GLM (ChatGLM)',
             'openai-compatible': 'OpenAI Compatible',
-            'tlink-agentic': 'Tlink Agentic',
-            'tlink-agent': 'Tlink Agentic',
-            'tlink-proxy': 'Tlink Agentic',
+            'tlink-agentic': 'NexTerm Agentic',
+            'tlink-agent': 'NexTerm Agentic',
+            'tlink-proxy': 'NexTerm Agentic',
             'ollama': 'Ollama (Local)',
             'ollama-cloud': 'Ollama Cloud',
             'vllm': 'vLLM (Local)'

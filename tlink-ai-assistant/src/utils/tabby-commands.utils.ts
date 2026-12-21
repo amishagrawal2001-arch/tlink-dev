@@ -77,17 +77,17 @@ export function homebrewTabbyServiceLines(action: TabbyServiceAction): string[] 
 
 /**
  * Printed (exit 1) when the AI server isn't installed: Windows has no
- * tabby.exe on PATH or where Install via Tlink (Windows package) unpacks it;
+ * tabby.exe on PATH or where Install via NexTerm (Windows package) unpacks it;
  * Linux has no `tabby` on PATH or in ~/tabby (Install by hand) and no Docker
  * container.
  */
 export const WINDOWS_TABBY_MISSING_MARKER = 'TLINK_TABBY_NOT_INSTALLED';
 
-/** Printed when the command acted on the AI server's Docker container (Install via Tlink (Docker)). */
+/** Printed when the command acted on the AI server's Docker container (Install via NexTerm (Docker)). */
 export const TABBY_DOCKER_MARKER = 'TLINK_TABBY_DOCKER';
 
 /**
- * sh: when Install via Tlink (Docker) made the AI server's container, run
+ * sh: when Install via NexTerm (Docker) made the AI server's container, run
  * `docker <action> tabby` and exit: its server isn't a process here, and
  * Start/Stop/Restart had nothing else to act on.
  */
@@ -119,7 +119,7 @@ export const WINDOWS_STOP_TABBY_SERVER =
 
 /**
  * PowerShell that sets $tabby to tabby.exe: the one on PATH, else the one
- * Install via Tlink (Windows package) unpacked under %LOCALAPPDATA%\Tlink\Tabby
+ * Install via NexTerm (Windows package) unpacked under %LOCALAPPDATA%\Tlink\Tabby
  * (tabbyWindowsInstallCommand), which isn't on PATH. Neither: prints
  * WINDOWS_TABBY_MISSING_MARKER and exits 1.
  */
@@ -348,7 +348,7 @@ export function dockerFailureHint(output: string): string | null {
         (text.includes('cuda') && text.includes('cannot open shared object file'));
 
     if (cudaRuntimeMissing) {
-        return 'The AI server\'s Docker image needs the NVIDIA CUDA runtime (libcuda.so.1), which this computer doesn\'t have. Use Install via Tlink (Windows package) on Windows, or Install by hand on Linux.';
+        return 'The AI server\'s Docker image needs the NVIDIA CUDA runtime (libcuda.so.1), which this computer doesn\'t have. Use Install via NexTerm (Windows package) on Windows, or Install by hand on Linux.';
     }
 
     const daemonUnavailable =
@@ -416,13 +416,13 @@ export interface TabbyDockerOptions extends Omit<TabbyServeOptions, 'dataFolder'
      * again after the computer restarts.
      */
     local?: boolean;
-    /** Windows: the command is for PowerShell (Install by hand), not cmd.exe (what Install via Tlink runs). */
+    /** Windows: the command is for PowerShell (Install by hand), not cmd.exe (what Install via NexTerm runs). */
     powershell?: boolean;
 }
 
 /**
  * `docker run` for the AI server, with the models picked on the page: the
- * command shown under Install by hand, and the one Install via Tlink (Docker)
+ * command shown under Install by hand, and the one Install via NexTerm (Docker)
  * runs. On arm64 it runs the x86-64 image (`--platform linux/amd64`). Not
  * for macOS: the image needs NVIDIA CUDA.
  */

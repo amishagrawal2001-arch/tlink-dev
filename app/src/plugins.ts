@@ -119,7 +119,7 @@ const compatibilityMappings: Record<string, string> = {
 
 // Helper function to resolve module name with compatibility aliases
 function resolveModuleName (query: string): string {
-    // Check if it's a legacy Tabby module name and map it to Tlink
+    // Check if it's a legacy Tabby module name and map it to NexTerm
     if (compatibilityMappings[query]) {
         const mappedName = compatibilityMappings[query]
         // If the mapped module is loaded, use it and set the alias for future lookups
@@ -212,7 +212,7 @@ export function initModuleLookup (userPluginsPath: string): void {
     })
 
     // Add compatibility aliases for legacy "Tabby" module names
-    // This allows plugins written for Tabby (e.g., tabby-copilot) to work with Tlink
+    // This allows plugins written for Tabby (e.g., tabby-copilot) to work with NexTerm
     // Add these as direct aliases in cachedBuiltinModules for faster lookup
     for (const [legacyName, newName] of Object.entries(compatibilityMappings)) {
         if (cachedBuiltinModules[newName] && !cachedBuiltinModules[legacyName]) {

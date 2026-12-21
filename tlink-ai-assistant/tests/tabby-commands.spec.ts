@@ -96,7 +96,7 @@ describe('Tabby start / restart / stop', () => {
         expect(tabbyStartCommand(serve('win32'))).toContain("$serveArgs='serve --model Star''Coder-1B --chat-model Qwen2-1.5B-Instruct --chat-device cpu --host 127.0.0.1 --port 8080 --device cpu'")
     })
 
-    test('Windows finds tabby.exe on PATH, else where Install via Tlink (Windows package) unpacked it', () => {
+    test('Windows finds tabby.exe on PATH, else where Install via NexTerm (Windows package) unpacked it', () => {
         const commands = [
             tabbyStartCommand(serve('win32')),
             tabbyRestartCommand(serve('win32')),
@@ -289,7 +289,7 @@ describe('install commands use the picked models', () => {
         expect(install).not.toContain('$args=')
     })
 
-    test('Install via Tlink (Docker): only this computer reaches the server, and it starts again after a restart', () => {
+    test('Install via NexTerm (Docker): only this computer reaches the server, and it starts again after a restart', () => {
         const local = tabbyDockerRunCommand({ platform: 'linux', arm64: false, local: true, ...defaults })
         expect(local).toBe(before.dockerUnix.replace('--name tabby -p 8080:8080', '--name tabby --restart unless-stopped -p 127.0.0.1:8080:8080'))
     })

@@ -15,7 +15,7 @@
     "dist",
     "typings"
   ],
-  "author": "Tlink Developers",
+  "author": "NexTerm Developers",
   "license": "MIT",
   "peerDependencies": {
     "@angular/core": "^15"

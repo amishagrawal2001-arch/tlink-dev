@@ -1,6 +1,6 @@
-# Tlink Telnet
+# NexTerm Telnet
 
-The built-in Telnet transport for Tlink. Plain `net.Socket` underneath
+The built-in Telnet transport for NexTerm. Plain `net.Socket` underneath
 with a small inline implementation of the Telnet option negotiation
 protocol (RFC 854/855) — IAC commands, terminal-type, window-size,
 echo, suppress-go-ahead, etc.

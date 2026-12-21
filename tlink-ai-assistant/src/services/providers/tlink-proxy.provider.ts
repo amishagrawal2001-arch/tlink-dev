@@ -2,7 +2,7 @@ import { Injectable } from '@angular/core';
 import { OpenAiCompatibleProviderService } from './openai-compatible.service';
 
 /**
- * Tlink Agentic provider (formerly tlink-proxy).
+ * NexTerm Agentic provider (formerly tlink-proxy).
  * Uses the OpenAI-compatible flow, but keeps a distinct provider identity so we do not
  * fall back to the generic OpenAI-compatible provider when users select "tlink-agentic-auto".
  */
@@ -10,7 +10,7 @@ import { OpenAiCompatibleProviderService } from './openai-compatible.service';
 export class TlinkProxyProviderService extends OpenAiCompatibleProviderService {
     // Canonical id
     readonly name: string = 'tlink-agentic';
-    readonly displayName: string = 'Tlink Agentic';
+    readonly displayName: string = 'NexTerm Agentic';
 
     // Override the chatStream method to provide better error messages
     chatStream(request: any): any {

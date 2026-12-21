@@ -6,8 +6,8 @@ This guide explains how to update the Ollama model used by the AI Assistant.
 
 ### Step-by-Step Instructions
 
-1. **Open Tlink Settings**
-   - Click on the **Settings** icon in Tlink (gear icon)
+1. **Open NexTerm Settings**
+   - Click on the **Settings** icon in NexTerm (gear icon)
    - Or use the keyboard shortcut (varies by platform)
 
 2. **Navigate to AI Assistant Settings**
@@ -165,7 +165,7 @@ Based on your earlier setup, here's how to update to `llama3.1:8b`:
    # Should show: llama3.1:8b
    ```
 
-2. **Open Tlink Settings:**
+2. **Open NexTerm Settings:**
    - Settings → AI Assistant → Provider Configuration
 
 3. **Find Ollama:**
@@ -187,7 +187,7 @@ Based on your earlier setup, here's how to update to `llama3.1:8b`:
 
 **Settings Path:**
 ```
-Tlink → Settings → AI Assistant → Provider Configuration → Ollama (Local) → Model
+NexTerm → Settings → AI Assistant → Provider Configuration → Ollama (Local) → Model
 ```
 
 **Default Model:** `llama3.1`

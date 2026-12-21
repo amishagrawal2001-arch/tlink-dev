@@ -1,6 +1,6 @@
 # Some background
 
-Tlink is an Electron app, with the frontend written in Typescript with the help of Angular framework. It's built using Webpack.
+NexTerm is an Electron app, with the frontend written in Typescript with the help of Angular framework. It's built using Webpack.
 
 # Getting started
 
@@ -25,13 +25,13 @@ yarn
 
 _⚠️Note: If you forked this repository, you may need to pull down the tags from this repository before installing node modules. `git pull --tags upstream master`_
 
-Build Tlink:
+Build NexTerm:
 
 ```
 yarn run build
 ```
 
-Start Tlink
+Start NexTerm
 
 ```
 yarn start
@@ -95,7 +95,7 @@ The app will load all plugins from the source checkout in the dev mode, from the
 
 Only modules whose `package.json` file contains a `tlink-plugin` keyword will be loaded.
 
-If you're currently in your plugin's directory, start Tlink as `TLINK_PLUGINS=$(pwd) tlink --debug`
+If you're currently in your plugin's directory, start NexTerm as `TLINK_PLUGINS=$(pwd) tlink --debug`
 
 A plugin should only provide a default export, which should be a `NgModule` class (or a `NgModuleWithDependencies` where applicable). This module will be injected as a dependency to the app's root module.
 

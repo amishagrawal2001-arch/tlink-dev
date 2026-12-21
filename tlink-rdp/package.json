@@ -1,7 +1,7 @@
 {
   "name": "tlink-rdp",
   "version": "1.0.197-nightly.1",
-  "description": "RDP (Remote Desktop Protocol) connections for Tlink",
+  "description": "RDP (Remote Desktop Protocol) connections for NexTerm",
   "keywords": [
     "tlink-builtin-plugin"
   ],
@@ -16,7 +16,7 @@
     "dist",
     "typings"
   ],
-  "author": "Tlink Developers",
+  "author": "NexTerm Developers",
   "license": "MIT",
   "devDependencies": {
     "@types/jest": "^29.5.11",

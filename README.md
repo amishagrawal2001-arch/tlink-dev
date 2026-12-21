@@ -22,7 +22,7 @@
 
 ### About NexTerm
 
-NexTerm is a fork of [Tlink](https://tlink.sh) with enhanced AI capabilities, integrated code editor, and business-focused features. See [BUSINESS_ENHANCEMENTS.md](./BUSINESS_ENHANCEMENTS.md) for detailed enhancement plans.
+NexTerm is a fork of [NexTerm](https://tlink.sh) with enhanced AI capabilities, integrated code editor, and business-focused features. See [BUSINESS_ENHANCEMENTS.md](./BUSINESS_ENHANCEMENTS.md) for detailed enhancement plans.
 
 ### Install from Git (tlink-dev)
 
@@ -49,8 +49,8 @@ Notes:
 - Ollama is optional and not bundled. By default, `install_tlink.sh` will attempt to install Ollama. Use `--no-install-ollama` to skip, or run `./install_tlink.sh --install-ollama` to only install Ollama.
 - Tabby is optional. Install/start it via Homebrew with `./install_tlink.sh --install-tabby`, or Docker with `./install_tlink.sh --install-tabby-docker`.
 - If macOS Launchpad does not show the installed app, run `./install_tlink.sh --refresh-launchpad` (or `--register-app` for registration only).
-- Dev mode now uses an isolated profile by default (`.../Tlink-dev`), so you can run the repo app and Launchpad app at the same time. Set `TLINK_DEV_SEPARATE_PROFILE=0` to use the shared profile.
-- Packaged copies launched outside `/Applications/Tlink.app` also use isolated local profiles by default. Set `TLINK_PACKAGED_SEPARATE_PROFILE=0` to force shared profile behavior.
+- Dev mode now uses an isolated profile by default (`.../NexTerm-dev`), so you can run the repo app and Launchpad app at the same time. Set `TLINK_DEV_SEPARATE_PROFILE=0` to use the shared profile.
+- Packaged copies launched outside `/Applications/NexTerm.app` also use isolated local profiles by default. Set `TLINK_PACKAGED_SEPARATE_PROFILE=0` to force shared profile behavior.
 - macOS DMG build (optional):
   ```bash
   TLINK_BUILD_TARGETS=mac TLINK_BUILD_MAC_DMG_ONLY=1 ./build.sh
@@ -67,7 +67,7 @@ Notes:
 * **Enhanced Collaboration** - Real-time terminal sharing, workspace templates, and team workspaces
 * **Remote Desktop (RDP)** - Connect to Windows servers with bundled FreeRDP, embedded viewer, or system RDP client
 * **Dashboards** - Compose live telemetry tiles from gNMI and collector profiles on one page, with threshold alerts and JSON import/export ([docs](./docs/dashboards.md))
-* **All Original Tlink Features** - SSH, serial terminal, theming, split panes, and more
+* **All Original NexTerm Features** - SSH, serial terminal, theming, split panes, and more
 
 <br/>
 <p align="center">
@@ -234,7 +234,7 @@ See [SESSION_SHARING_NETWORK_ACCESS.md](./SESSION_SHARING_NETWORK_ACCESS.md) for
 
 # Workspace Management
 
-Manage and share your Tlink environment configurations with workspace features.
+Manage and share your NexTerm environment configurations with workspace features.
 
 ## Features
 
@@ -355,7 +355,7 @@ Each backup includes:
 
 # Portable
 
-NexTerm will run as a portable app on Windows, if you create a `data` folder in the same location where `Tlink.exe` lives.
+NexTerm will run as a portable app on Windows, if you create a `data` folder in the same location where `NexTerm.exe` lives.
 
 <a name="plugins"></a>
 
@@ -370,23 +370,23 @@ Plugins and themes can be installed directly from the Settings view inside NexTe
 * [sync-config](https://github.com/starxg/terminus-sync-config) - sync the config to Gist or Gitee
 * [clippy](https://github.com/Eugeny/tlink-clippy) - an example plugin which annoys you all the time
 * [workspace-manager](https://github.com/composer404/tlink-workspace-manager) - allows creating custom workspace profiles based on the given config
-* [search-in-browser](https://github.com/composer404/tlink-search-in-browser) - opens default system browser with a text selected from the Tlink's tab
+* [search-in-browser](https://github.com/composer404/tlink-search-in-browser) - opens default system browser with a text selected from the NexTerm's tab
 * [sftp-tab](https://github.com/wljince007/tlink-sftp-tab) - open sftp tab for ssh connection like SecureCRT
-* [background](https://github.com/moemoechu/tlink-background) - change Tlink background image and more...
-* [highlight](https://github.com/moemoechu/tlink-highlight) - Tlink terminal keyword highlight plugin
+* [background](https://github.com/moemoechu/tlink-background) - change NexTerm background image and more...
+* [highlight](https://github.com/moemoechu/tlink-highlight) - NexTerm terminal keyword highlight plugin
 * [web-auth-handler](https://github.com/Jazzmoon/tlink-web-auth-handler) - In-app web authentication popups (Built primarily for warpgate in-browser auth)
-* [mcp-server](https://github.com/thuanpham582002/tlink-mcp-server) - Powerful Model Context Protocol server integration for Tlink that seamlessly connects with AI assistants through MCP clients like Cursor and Windsurf, enhancing your terminal workflow with intelligent AI capabilities.
+* [mcp-server](https://github.com/thuanpham582002/tlink-mcp-server) - Powerful Model Context Protocol server integration for NexTerm that seamlessly connects with AI assistants through MCP clients like Cursor and Windsurf, enhancing your terminal workflow with intelligent AI capabilities.
 
 <a name="themes"></a>
 
 # Themes
 
 * [hype](https://github.com/Eugeny/tlink-theme-hype) - a Hyper inspired theme
-* [relaxed](https://github.com/Relaxed-Theme/relaxed-terminal-themes#terminus) - the Relaxed theme for Tlink
+* [relaxed](https://github.com/Relaxed-Theme/relaxed-terminal-themes#terminus) - the Relaxed theme for NexTerm
 * [gruvbox](https://github.com/porkloin/terminus-theme-gruvbox)
 * [windows10](https://www.npmjs.com/package/terminus-theme-windows10)
 * [altair](https://github.com/yxuko/terminus-altair)
-* [catppuccin](https://github.com/catppuccin/tlink) - Soothing pastel theme for Tlink
+* [catppuccin](https://github.com/catppuccin/tlink) - Soothing pastel theme for NexTerm
 * [noctis](https://github.com/aaronhuggins/tlink-colors-noctis) - color themes inspired by Noctis VS Code theme
 
 # Sponsors <!-- omit in toc -->
@@ -422,7 +422,7 @@ Three client types for connecting to Windows remote desktops:
 * Dynamic resolution — resize window to adjust remote desktop
 
 ### Built-in Client (node-rdpjs)
-* Renders remote desktop **directly inside the Tlink tab** using HTML5 Canvas
+* Renders remote desktop **directly inside the NexTerm tab** using HTML5 Canvas
 * SSL security only — may not work with servers requiring NLA
 * No external dependencies
 

@@ -1,7 +1,7 @@
 {
   "name": "tlink-serial",
   "version": "1.0.197-nightly.1",
-  "description": "Serial connections for Tlink",
+  "description": "Serial connections for NexTerm",
   "keywords": [
     "tlink-builtin-plugin"
   ],
@@ -15,7 +15,7 @@
     "dist",
     "typings"
   ],
-  "author": "Tlink Developers",
+  "author": "NexTerm Developers",
   "license": "MIT",
   "devDependencies": {
     "@types/node": "14.14.14",

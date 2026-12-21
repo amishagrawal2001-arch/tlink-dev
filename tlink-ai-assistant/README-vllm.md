@@ -1,15 +1,15 @@
-# vLLM with Tlink AI Assistant
+# vLLM with NexTerm AI Assistant
 
-This README describes how to run vLLM and connect it to the Tlink AI Assistant plugin.
+This README describes how to run vLLM and connect it to the NexTerm AI Assistant plugin.
 
 ## What
-vLLM is a high-performance inference server that exposes an OpenAI-compatible Chat Completions API. Tlink AI Assistant uses `POST /v1/chat/completions`.
+vLLM is a high-performance inference server that exposes an OpenAI-compatible Chat Completions API. NexTerm AI Assistant uses `POST /v1/chat/completions`.
 
 ## Where
-Run vLLM on a machine you control (local workstation, on-prem server, or private VM). Tlink will connect to `http://<host>:8000/v1`.
+Run vLLM on a machine you control (local workstation, on-prem server, or private VM). NexTerm will connect to `http://<host>:8000/v1`.
 
 ## Who
-Use vLLM with Tlink AI Assistant if you need:
+Use vLLM with NexTerm AI Assistant if you need:
 - Local inference with low latency
 - Full control over prompts and data
 - An OpenAI-compatible endpoint for the assistant
@@ -94,8 +94,8 @@ curl -s http://10.83.6.106:8000/v1/chat/completions \
 
 
 
-### 3) Configure Tlink AI Assistant
-1. Open Tlink settings -> AI Assistant -> AI Providers
+### 3) Configure NexTerm AI Assistant
+1. Open NexTerm settings -> AI Assistant -> AI Providers
 2. Select **vLLM (Local)**
 3. Set:
    - Base URL: `http://<host>:8000/v1`
@@ -107,7 +107,7 @@ curl -s http://10.83.6.106:8000/v1/chat/completions \
 
 ### Common errors
 - **400 Bad Request: model not found**  
-  The model name in Tlink must match the vLLM server model list. Check `GET /v1/models`.
+  The model name in NexTerm must match the vLLM server model list. Check `GET /v1/models`.
 
 - **400 Bad Request: tools not supported**  
   Some models do not support tool calls. Disable tools or use a tool-capable model.
@@ -121,8 +121,8 @@ curl -s http://localhost:8000/v1/models | head -n 20
 ```
 
 ## Notes
-- Keep the model name in Tlink in sync with the vLLM server.
-- If the server is remote, ensure the host and port are reachable from the Tlink machine.
+- Keep the model name in NexTerm in sync with the vLLM server.
+- If the server is remote, ensure the host and port are reachable from the NexTerm machine.
 
 ## Supported Models (Common Choices)
 - **Llama family**: Llama 2, Llama 3/3.1 (e.g., `meta-llama/Meta-Llama-3-8B`, `Meta-Llama-3-70B`), CodeLlama/CodeQwen-style code variants.  
@@ -138,7 +138,7 @@ curl -s http://localhost:8000/v1/models | head -n 20
 - **Code models**: StarCoder2, SantaCoder, other OpenAI-compatible causal LMs (GPTQ/AWQ/FP16/BF16).  
   _Use case_: Code completion, explanation, refactoring; pick quantized variants for limited VRAM.
 
-Always verify the exact model name via `GET /v1/models` on your vLLM server and use that exact string in Tlink.
+Always verify the exact model name via `GET /v1/models` on your vLLM server and use that exact string in NexTerm.
 
 ## Hardware Guidelines (Rough VRAM for FP16/BF16)
 - **7B class** (Llama/Mistral/Gemma 7B, Phi-3 medium): ~14–16 GB VRAM; 8 GB may work with 8-bit/4-bit quantization (lower throughput).
@@ -153,7 +153,7 @@ Tips:
 - If you see OOM at load time, use a smaller or quantized checkpoint.
 
 ## Running Multiple Models
-- **Separate servers (simplest)**: run one model per vLLM server on different ports (e.g., port 8000 for Mistral, 8001 for Llama). Point Tlink to the desired port.
+- **Separate servers (simplest)**: run one model per vLLM server on different ports (e.g., port 8000 for Mistral, 8001 for Llama). Point NexTerm to the desired port.
 - **Single server, multiple models (if supported)**: use `--served-models` with aliases and enough VRAM. Example:
   ```bash
   python -m vllm.entrypoints.openai.api_server \
@@ -163,7 +163,7 @@ Tips:
   Then call `/v1/chat/completions` with `model: "llama8b"` or `model: "mistral"`. If VRAM is tight, enable eviction/limits so vLLM can swap models.
 - **Hardware reminder**: two 7B models resident in FP16/BF16 need roughly 2 × (14–16 GB) VRAM. Quantization or eviction reduces footprint but adds switching cost.
 
-In Tlink, set the `model` field to the exact name/alias exposed by `/v1/models` on the target port.
+In NexTerm, set the `model` field to the exact name/alias exposed by `/v1/models` on the target port.
 
 ## Concurrency (Multiple Users)
 - vLLM batches concurrent requests automatically (dynamic/continuous batching) using paged attention and a scheduler, so multiple users can hit `/v1/chat/completions` in parallel without extra app logic.

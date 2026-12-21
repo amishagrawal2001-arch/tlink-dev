@@ -1,6 +1,6 @@
-# Tlink API Client
+# NexTerm API Client
 
-A built-in HTTP + realtime API client for Tlink. Postman-equivalent
+A built-in HTTP + realtime API client for NexTerm. Postman-equivalent
 features without leaving the terminal.
 
 Open via the toolbar globe icon, or press the API-client toolbar

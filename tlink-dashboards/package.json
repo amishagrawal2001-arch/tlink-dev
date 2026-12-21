@@ -1,7 +1,7 @@
 {
   "name": "tlink-dashboards",
   "version": "1.0.0-nightly.1",
-  "description": "Dashboards plugin for Tlink — compose live-telemetry tiles from gNMI and collector profiles.",
+  "description": "Dashboards plugin for NexTerm — compose live-telemetry tiles from gNMI and collector profiles.",
   "keywords": [
     "tlink-builtin-plugin",
     "dashboards",
@@ -19,7 +19,7 @@
     "dist",
     "typings"
   ],
-  "author": "Tlink Developers",
+  "author": "NexTerm Developers",
   "license": "MIT",
   "devDependencies": {
     "@types/jest": "^29.5.11",

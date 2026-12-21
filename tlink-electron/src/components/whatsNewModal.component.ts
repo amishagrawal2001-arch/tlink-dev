@@ -18,7 +18,7 @@ import { NgbActiveModal } from '@ng-bootstrap/ng-bootstrap'
                 <pre class="notes-content">{{ releaseNotes }}</pre>
             </div>
             <div class="no-notes" *ngIf="!releaseNotes">
-                <p>Tlink has been updated to version {{ version }}.</p>
+                <p>NexTerm has been updated to version {{ version }}.</p>
                 <p>Check the release notes on GitHub for details.</p>
             </div>
         </div>

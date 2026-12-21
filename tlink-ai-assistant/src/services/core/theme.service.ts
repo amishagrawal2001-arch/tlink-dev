@@ -243,7 +243,7 @@ export class ThemeService implements OnDestroy {
         const savedTheme = this.config.get<string>('theme', 'auto') as ThemeType;
         this.setTheme(savedTheme);
 
-        // Listen to Tlink theme changes (with debounce)
+        // Listen to NexTerm theme changes (with debounce)
         this.tlinkSubscription = this.tlinkConfig.changed$.pipe(
             debounceTime(100)
         ).subscribe(() => {
@@ -648,7 +648,7 @@ ${this.containerSelectors.join(',\n')} {
     }
 
     /**
-     * Get Tlink's current effective theme
+     * Get NexTerm's current effective theme
      */
     /**
      * Light or dark, decided the way the app decides it (tlink-core

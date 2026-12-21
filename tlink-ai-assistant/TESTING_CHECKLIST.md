@@ -13,9 +13,9 @@
 
 ## Manual Testing Steps
 
-### Step 1: Start Tlink Application
+### Step 1: Start NexTerm Application
 ```bash
-cd /Users/surajsharma/Tlink
+cd /Users/surajsharma/NexTerm
 npm start
 # or
 yarn start
@@ -32,7 +32,7 @@ yarn start
 **Action**: Open DevTools (F12 or Cmd+Option+I) and check console
 
 **Expected Console Messages**:
-- `Loading ai-assistant: /Users/surajsharma/Tlink/tlink-ai-assistant/dist/index.js`
+- `Loading ai-assistant: /Users/surajsharma/NexTerm/tlink-ai-assistant/dist/index.js`
 - No errors related to `charCodeAt` or template parsing
 
 **Check**:
@@ -42,7 +42,7 @@ yarn start
 
 ### Step 3: Access Settings UI
 **Action**: 
-1. Open Tlink Settings (gear icon or Ctrl/Cmd + ,)
+1. Open NexTerm Settings (gear icon or Ctrl/Cmd + ,)
 2. Look for "AI Assistant" in settings menu
 
 **Expected**: 

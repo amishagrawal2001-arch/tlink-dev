@@ -39,7 +39,7 @@
 
 ### 4.6 Externals Configuration
 - ✅ No plugin-specific externals needed
-- ✅ Shared config handles all standard externals (Angular, RxJS, Tlink plugins, etc.)
+- ✅ Shared config handles all standard externals (Angular, RxJS, NexTerm plugins, etc.)
 
 ## 📝 Build Configuration Details
 
@@ -110,7 +110,7 @@ export default () => {
 1. ✅ **Build Integration**: Complete
 2. ⏭️ **Test Build**: Run full build from root to verify integration
 3. ⏭️ **Verify Typings**: Run `yarn build:typings` from root to generate typings
-4. ⏭️ **Runtime Testing**: Test plugin loads correctly in Tlink
+4. ⏭️ **Runtime Testing**: Test plugin loads correctly in NexTerm
 
 ## 📋 Summary
 

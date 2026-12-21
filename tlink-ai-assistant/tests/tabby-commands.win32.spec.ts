@@ -135,7 +135,7 @@ onWindows('Windows server commands (cmd.exe → PowerShell, fake tabby.exe)', ()
         }
     })
 
-    test('tabby.exe where Install via Tlink (Windows package) unpacks it, not on PATH: download, start and restart use it', async () => {
+    test('tabby.exe where Install via NexTerm (Windows package) unpacks it, not on PATH: download, start and restart use it', async () => {
         const localAppData = path.join(root, 'installed')
         const exe = path.join(localAppData, 'Tlink', 'Tabby', 'tabby_x86_64-windows-msvc-cpu', 'tabby.exe')
         buildFakeTabby(exe)

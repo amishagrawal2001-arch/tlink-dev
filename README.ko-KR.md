@@ -26,7 +26,7 @@ This README is also available in: <a  href="./README.md">:gb: English</a> · <a 
 
 ----
 
-**Tlink** (구 **Terminus**)는 Windows, macOS 및 Linux용으로 뛰어난 구성의 터미널 에뮬레이터, SSH 및 시리얼 클라이언트입니다.
+**NexTerm** (구 **Terminus**)는 Windows, macOS 및 Linux용으로 뛰어난 구성의 터미널 에뮬레이터, SSH 및 시리얼 클라이언트입니다.
 
 * 통합 SSH 클라이언트 및 연결 관리자
 * 통합 시리얼 터미널
@@ -43,7 +43,7 @@ This README is also available in: <a  href="./README.md">:gb: English</a> · <a 
 
 # 목차 <!-- omit in toc -->
 
-- [Tlink는 무엇인가](#tlink는-무엇인가)
+- [NexTerm는 무엇인가](#tlink는-무엇인가)
 - [터미널 기능](#터미널-기능)
 - [SSH 클라이언트](#ssh-클라이언트)
 - [시리얼 터미널](#시리얼-터미널)
@@ -54,11 +54,11 @@ This README is also available in: <a  href="./README.md">:gb: English</a> · <a 
 
 <a name="about"></a>
 
-# Tlink는 무엇인가
+# NexTerm는 무엇인가
 
-* **Tlink는** Windows의 표준 터미널 (conhost), PowerShell ISE, PuTTY 또는 iTerm의 대안 프로그램입니다.
+* **NexTerm는** Windows의 표준 터미널 (conhost), PowerShell ISE, PuTTY 또는 iTerm의 대안 프로그램입니다.
 
-* **Tlink는** 새로운 셸이나 MinGW 또는 Cygwin을 대체하지 **않습니다**. 가볍지도 않습니다. - RAM 사용량이 중요한 경우, [Conemu](https://conemu.github.io) 또는 [Alacritty](https://github.com/jwilm/alacritty)를 고려하십시오.
+* **NexTerm는** 새로운 셸이나 MinGW 또는 Cygwin을 대체하지 **않습니다**. 가볍지도 않습니다. - RAM 사용량이 중요한 경우, [Conemu](https://conemu.github.io) 또는 [Alacritty](https://github.com/jwilm/alacritty)를 고려하십시오.
 
 <a name="terminal"></a>
 
@@ -100,12 +100,12 @@ This README is also available in: <a  href="./README.md">:gb: English</a> · <a 
 <a name="portable"></a>
 # 포터블
 
-`Tlink.exe`가 있는 동일한 위치에 `data` 폴더를 생성하면 Windows에서 Tlink가 포터블 앱으로 실행됩니다.
+`NexTerm.exe`가 있는 동일한 위치에 `data` 폴더를 생성하면 Windows에서 NexTerm가 포터블 앱으로 실행됩니다.
 
 <a name="plugins"></a>
 # 플러그인
 
-플러그인과 테마는 Tlink 내부의 설정에서 직접 설치할 수 있습니다.
+플러그인과 테마는 NexTerm 내부의 설정에서 직접 설치할 수 있습니다.
 
 * [clickable-links](https://github.com/Eugeny/tlink-clickable-links) - 터미널의 경로 및 URL을 클릭 가능하게
 * [docker](https://github.com/Eugeny/tlink-docker) - Docker 컨테이너에 연결
@@ -115,15 +115,15 @@ This README is also available in: <a  href="./README.md">:gb: English</a> · <a 
 * [sync-config](https://github.com/starxg/terminus-sync-config) - 구성을 Gist 또는 Gitee에 동기화
 * [clippy](https://github.com/Eugeny/tlink-clippy) - 항상 당신을 귀찮게 하는 예제 플러그인
 * [workspace-manager](https://github.com/composer404/tlink-workspace-manager) - 주어진 구성을 기반으로 사용자 정의 작업 공간 프로필을 생성할 수 있습니다
-* [search-in-browser](https://github.com/composer404/tlink-search-in-browser) - Tlink의 탭에서 선택한 텍스트로 기본 시스템 브라우저를 엽니다
+* [search-in-browser](https://github.com/composer404/tlink-search-in-browser) - NexTerm의 탭에서 선택한 텍스트로 기본 시스템 브라우저를 엽니다
 * [sftp-tab](https://github.com/wljince007/tlink-sftp-tab) - SecureCRT와 유사하게 SSH 연결에 대한 SFTP 탭을 엽니다.
 * [web-auth-handler](https://github.com/Jazzmoon/tlink-web-auth-handler) - 앱 내 웹 인증 팝업 (주로 warpgate 브라우저 인증을 위해 구축)
-* [mcp-server](https://github.com/thuanpham582002/tlink-mcp-server) - Cursor 및 Windsurf와 같은 MCP 클라이언트를 통해 AI 어시스턴트와 원활하게 연결되는 Tlink용 강력한 모델 컨텍스트 프로토콜 서버 통합으로, 지능형 AI 기능으로 터미널 워크플로우를 향상시킵니다.
+* [mcp-server](https://github.com/thuanpham582002/tlink-mcp-server) - Cursor 및 Windsurf와 같은 MCP 클라이언트를 통해 AI 어시스턴트와 원활하게 연결되는 NexTerm용 강력한 모델 컨텍스트 프로토콜 서버 통합으로, 지능형 AI 기능으로 터미널 워크플로우를 향상시킵니다.
 <a name="themes"></a>
 # 테마
 
 * [hype](https://github.com/Eugeny/tlink-theme-hype) - Hyper에서 영감을 받은 테마
-* [relaxed](https://github.com/Relaxed-Theme/relaxed-terminal-themes#terminus) - Tlink를 위해 여유로움을 제공하는 테마
+* [relaxed](https://github.com/Relaxed-Theme/relaxed-terminal-themes#terminus) - NexTerm를 위해 여유로움을 제공하는 테마
 * [gruvbox](https://github.com/porkloin/terminus-theme-gruvbox)
 * [windows10](https://www.npmjs.com/package/terminus-theme-windows10)
 * [altair](https://github.com/yxuko/terminus-altair)

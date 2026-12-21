@@ -62,7 +62,7 @@ const migrationMap: { [key: string]: string } = {
 };
 ```
 
-**Reason**: These are needed to migrate old localStorage keys from Tabby plugin to Tlink plugin. This is correct and should remain.
+**Reason**: These are needed to migrate old localStorage keys from Tabby plugin to NexTerm plugin. This is correct and should remain.
 
 ### 2. Old Key Check in data-settings.component.ts
 **Location**: `src/components/settings/data-settings.component.ts` (line 443)
@@ -112,7 +112,7 @@ These are mostly:
 
 The remaining "tabby" references are:
 1. ✅ **Intentional** - for backward compatibility and data migration
-2. ✅ **Correct** - they help users migrate from old Tabby plugin to Tlink plugin
+2. ✅ **Correct** - they help users migrate from old Tabby plugin to NexTerm plugin
 
 **Phase 1**: ✅ Complete - No issues
 **Phase 2**: ✅ Complete - No issues  

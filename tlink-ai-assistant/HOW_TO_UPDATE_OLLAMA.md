@@ -81,14 +81,14 @@ brew install ollama
 2. **Replace Current Binary**
    ```bash
    # Backup current binary (if needed)
-   cp /Users/surajsharma/Tlink/extras-ollama/mac/ollama /Users/surajsharma/Tlink/extras-ollama/mac/ollama.backup
+   cp /Users/surajsharma/NexTerm/extras-ollama/mac/ollama /Users/surajsharma/NexTerm/extras-ollama/mac/ollama.backup
    
    # Replace with new binary
    # (Download location depends on where you saved it)
-   cp ~/Downloads/ollama-darwin /Users/surajsharma/Tlink/extras-ollama/mac/ollama
+   cp ~/Downloads/ollama-darwin /Users/surajsharma/NexTerm/extras-ollama/mac/ollama
    
    # Make it executable
-   chmod +x /Users/surajsharma/Tlink/extras-ollama/mac/ollama
+   chmod +x /Users/surajsharma/NexTerm/extras-ollama/mac/ollama
    ```
 
 3. **Restart Ollama**
@@ -133,24 +133,24 @@ To see what the latest version is:
 
 Based on your system:
 - **Current Version:** 0.13.5
-- **Ollama Location:** `/Users/surajsharma/Tlink/extras-ollama/mac/ollama`
-- **This appears to be bundled with Tlink**
+- **Ollama Location:** `/Users/surajsharma/NexTerm/extras-ollama/mac/ollama`
+- **This appears to be bundled with NexTerm**
 
 ### Considerations
 
 1. **Bundled Ollama:**
-   - Your Ollama is located in Tlink's extras folder
-   - This might be a bundled version that Tlink manages
-   - Updating it manually might affect Tlink's integration
+   - Your Ollama is located in NexTerm's extras folder
+   - This might be a bundled version that NexTerm manages
+   - Updating it manually might affect NexTerm's integration
 
 2. **System Ollama vs Bundled:**
    - If you install from the official website, it will install to `/Applications/Ollama.app`
    - This creates a system-wide installation
-   - Tlink might continue using its bundled version
+   - NexTerm might continue using its bundled version
 
 3. **Recommended Approach:**
-   - **Option A:** Install official Ollama to `/Applications` and ensure Tlink uses it
-   - **Option B:** Wait for Tlink to update its bundled Ollama version
+   - **Option A:** Install official Ollama to `/Applications` and ensure NexTerm uses it
+   - **Option B:** Wait for NexTerm to update its bundled Ollama version
    - **Option C:** Manually replace the bundled binary (more risky)
 
 ---
@@ -168,8 +168,8 @@ Based on your system:
    # Your models should still be there
    ```
 
-3. **Test with Tlink:**
-   - Open Tlink AI Assistant
+3. **Test with NexTerm:**
+   - Open NexTerm AI Assistant
    - Try sending a message
    - Verify it works with the updated Ollama
 
@@ -201,12 +201,12 @@ pkill -f ollama
   ollama pull llama3.1:8b
   ```
 
-### Issue: Tlink Still Using Old Version
+### Issue: NexTerm Still Using Old Version
 
 **Solution:**
-- Check Tlink's Ollama path configuration
-- Update Tlink's Ollama base URL if needed
-- Restart Tlink application
+- Check NexTerm's Ollama path configuration
+- Update NexTerm's Ollama base URL if needed
+- Restart NexTerm application
 
 ---
 

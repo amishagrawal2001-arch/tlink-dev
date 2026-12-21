@@ -56,7 +56,7 @@ export const enUS: TranslationKeys = {
         shortcutGenerateDesc: 'Generate command from selection',
         shortcutExplain: 'Explain Command',
         shortcutExplainDesc: 'Explain current selection',
-        shortcutTip: 'Shortcuts can be customized in Tlink settings'
+        shortcutTip: 'Shortcuts can be customized in NexTerm settings'
     },
 
     chatSettings: {
@@ -150,7 +150,7 @@ export const enUS: TranslationKeys = {
         glm: 'GLM (ChatGLM)',
         openaiCompatible: 'OpenAI Compatible',
         groq: 'Groq',
-        'tlink-proxy': 'Tlink Agentic',
+        'tlink-proxy': 'NexTerm Agentic',
         ollama: 'Ollama (Local)',
         'ollama-cloud': 'Ollama Cloud',
         vllm: 'vLLM (Local)'

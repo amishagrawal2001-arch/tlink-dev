@@ -1232,7 +1232,7 @@ const PROVIDER_BY_ID: Record<ChatProvider, ProviderDefinition> = {
     },
     'tlink-agentic': {
         id: 'tlink-agentic',
-        label: 'Tlink Agentic',
+        label: 'NexTerm Agentic',
         defaultModel: DEFAULT_TLINK_AGENTIC_MODEL,
         defaultBaseUrl: DEFAULT_TLINK_AGENTIC_BASE_URL,
         requiresApiKey: false,
@@ -4051,7 +4051,7 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
      * Under the Model field in settings: what the chosen model costs, e.g.
      * "$4.00 in / $20.00 out per 1M tokens · 50k in + 5k out ≈ $0.300".
      * Self-hosted providers have no per-token charge; a model without a
-     * price entry (or the Tlink Agentic gateway, which picks) shows nothing.
+     * price entry (or the NexTerm Agentic gateway, which picks) shows nothing.
      */
     get modelCostPreview (): string {
         const provider = this.profileForm.provider
@@ -4474,7 +4474,7 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
         if (provider === 'tabby') {
             return this.selfHostedAgentBlock
         }
-        return `Agent mode isn't available for ${getProviderDefinition(provider).label}, so AI Chat answers in regular chat. It works with Ollama, Self-hosted AI, OpenAI-compatible servers, OpenAI, Groq, Anthropic and Tlink Agentic.`
+        return `Agent mode isn't available for ${getProviderDefinition(provider).label}, so AI Chat answers in regular chat. It works with Ollama, Self-hosted AI, OpenAI-compatible servers, OpenAI, Groq, Anthropic and NexTerm Agentic.`
     }
 
     private updateAgentSupport (provider: ChatProvider): void {

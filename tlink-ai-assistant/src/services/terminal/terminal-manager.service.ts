@@ -55,7 +55,7 @@ export interface TerminalOutputEvent {
 
 /**
  * Terminal management service
- * Encapsulates Tlink terminal API, provides ability to read, write and manage terminals
+ * Encapsulates NexTerm terminal API, provides ability to read, write and manage terminals
  */
 @Injectable({ providedIn: 'root' })
 export class TerminalManagerService {
@@ -89,7 +89,7 @@ export class TerminalManagerService {
 
     /**
      * Get current active terminal
-     * Note: Tlink wraps terminals in SplitTabComponent
+     * Note: NexTerm wraps terminals in SplitTabComponent
      */
     getActiveTerminal(): TerminalTab | null {
         const tab = this.app.activeTab;
@@ -126,7 +126,7 @@ export class TerminalManagerService {
 
     /**
      * Get all terminal tabs
-     * Note: Tlink wraps terminals in SplitTabComponent
+     * Note: NexTerm wraps terminals in SplitTabComponent
      */
     getAllTerminals(): TerminalTab[] {
         const allTabs = this.app.tabs || [];
@@ -245,7 +245,7 @@ export class TerminalManagerService {
         }
 
         try {
-            // Tlink uses frontend.getSelection() to get selected content
+            // NexTerm uses frontend.getSelection() to get selected content
             const selection = terminal.frontend.getSelection?.();
             return selection || '';
         } catch (error) {

@@ -4,7 +4,7 @@
   "private": true,
   "repository": "https://github.com/Eugeny/tlink",
   "author": {
-    "name": "Tlink Developers",
+    "name": "NexTerm Developers",
     "email": "e@ajenti.org"
   },
   "main": "dist/main.js",

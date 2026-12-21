@@ -149,7 +149,7 @@ export class ElectronUpdaterService extends UpdaterService {
             if ((await this.platform.showMessageBox(
                 {
                     type: 'warning',
-                    message: this.translate.instant('Installing the update will close all tabs and restart Tlink.'),
+                    message: this.translate.instant('Installing the update will close all tabs and restart NexTerm.'),
                     // The Windows installer runs silently and, with antivirus
                     // scanning every file, can take many minutes; a NexTerm
                     // started meanwhile opens on half-copied files and hangs.
@@ -180,7 +180,7 @@ export class ElectronUpdaterService extends UpdaterService {
         if ((await this.platform.showMessageBox(
             {
                 type: 'warning',
-                message: this.translate.instant('Installing the update will close all tabs and restart Tlink.'),
+                message: this.translate.instant('Installing the update will close all tabs and restart NexTerm.'),
                 buttons: [
                     this.translate.instant('Update'),
                     this.translate.instant('Cancel'),

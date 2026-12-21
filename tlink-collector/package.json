@@ -1,7 +1,7 @@
 {
   "name": "tlink-collector",
   "version": "1.0.0-nightly.1",
-  "description": "Metrics-collector client for Tlink — pull data from Telegraf / Prometheus / any HTTP scrape endpoint (or a built-in Mock generator). Separate from tlink-gnmi (which subscribes to devices directly).",
+  "description": "Metrics-collector client for NexTerm — pull data from Telegraf / Prometheus / any HTTP scrape endpoint (or a built-in Mock generator). Separate from tlink-gnmi (which subscribes to devices directly).",
   "keywords": [
     "tlink-builtin-plugin",
     "prometheus",
@@ -20,7 +20,7 @@
     "dist",
     "typings"
   ],
-  "author": "Tlink Developers",
+  "author": "NexTerm Developers",
   "license": "MIT",
   "devDependencies": {
     "@types/jest": "^29.5.11",

@@ -251,7 +251,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
     private tabbySavedRoles: TabbyModelRoles | null = null;
     private tabbyComputerInfo: TabbyComputer | null = null;
 
-    // Tlink Agentic models cache
+    // NexTerm Agentic models cache
     proxyModels: { id: string; ownedBy?: string; provider?: string }[] = [];
     proxyModelsLoading = false;
     private lastProxyManualModel?: string;
@@ -285,7 +285,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
     tabbyManualSystem: TabbyInstallSystem = this.thisTabbySystem();
     /**
      * Linux: the computer has an NVIDIA graphics card: the CUDA download and
-     * Docker with the GPU (Install by hand, Install via Tlink), and Start
+     * Docker with the GPU (Install by hand, Install via NexTerm), and Start
      * server runs on it.
      */
     tabbyManualNvidia = false;
@@ -318,9 +318,9 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
         'ollama-cloud': 'Ollama Cloud',
         'vllm': 'vLLM',
         'tabby': 'Self-hosted AI',
-        'tlink-agentic': 'Tlink Agentic',
-        'tlink-agent': 'Tlink Agentic',
-        'tlink-proxy': 'Tlink Agentic',
+        'tlink-agentic': 'NexTerm Agentic',
+        'tlink-agent': 'NexTerm Agentic',
+        'tlink-proxy': 'NexTerm Agentic',
     };
 
     // API Key 格式校验规则
@@ -436,8 +436,8 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             ]
         },
         'tlink-agentic': {
-            name: 'Tlink Agentic',
-            description: 'Tlink Agentic gateway (no API key required, supports proxy tokens)',
+            name: 'NexTerm Agentic',
+            description: 'NexTerm Agentic gateway (no API key required, supports proxy tokens)',
             icon: 'fa-cloud',
             fields: [
                 { key: 'apiKey', label: 'API Key (Not needed)', type: 'password', required: false, placeholder: 'Only if your gateway asks for a proxy token' },
@@ -932,12 +932,12 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
         }
         if (this.isWindowsPlatform()) {
             return this.isInstallingTabby('native')
-                ? 'Installing via Tlink...'
-                : 'Install via Tlink (Windows package)';
+                ? 'Installing via NexTerm...'
+                : 'Install via NexTerm (Windows package)';
         }
         return this.isInstallingTabby('native')
-            ? 'Installing via Tlink...'
-            : 'Install via Tlink (Homebrew)';
+            ? 'Installing via NexTerm...'
+            : 'Install via NexTerm (Homebrew)';
     }
 
     getTabbyPrimaryInstallIcon(): string {
@@ -1680,7 +1680,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
         const text = withMessage
             ? [
                 `You're invited to the self-hosted AI server at ${root}.`,
-                'In Tlink: Settings → Self-hosted AI → Sign in → I have an invitation.',
+                'In NexTerm: Settings → Self-hosted AI → Sign in → I have an invitation.',
                 `Email: ${invitation.email}`,
                 `Invitation code: ${invitation.code}`,
                 'The code works once, and only with this email address.',
@@ -1895,7 +1895,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
     }
 
     /**
-     * Before Install via Tlink (Homebrew): the Homebrew service starts the
+     * Before Install via NexTerm (Homebrew): the Homebrew service starts the
      * server with config.toml's models and no --model, so without that file it
      * ran with no model at all and AI Chat had no chat model. Writes the
      * models picked here, unless the file exists.
@@ -1928,7 +1928,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
     /** After a start/restart through launchd, say where Tabby's models come from. */
     private noteHomebrewTabbyService(output: string): void {
         if (output.includes(HOMEBREW_TABBY_SERVICE_MARKER)) {
-            this.toast.info(`The AI server runs as a Homebrew service, so it uses the models in ${this.tabbyFolderLabel}/config.toml; the model choices here apply only when Tlink starts the server itself.`, 9000);
+            this.toast.info(`The AI server runs as a Homebrew service, so it uses the models in ${this.tabbyFolderLabel}/config.toml; the model choices here apply only when NexTerm starts the server itself.`, 9000);
         }
     }
 
@@ -1993,7 +1993,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
             // the label stays as it was
         }
         if (outcome.result === 'moved') {
-            this.toast.info(`Moved the AI server's folder from ~/.tabby to ~/.tlinkAI (models, config.toml and accounts).${outcome.linked ? ' ~/.tabby now links to it, for a server started outside Tlink.' : ''}`, 9000);
+            this.toast.info(`Moved the AI server's folder from ~/.tabby to ~/.tlinkAI (models, config.toml and accounts).${outcome.linked ? ' ~/.tabby now links to it, for a server started outside NexTerm.' : ''}`, 9000);
             this.logger.info('Moved ~/.tabby to ~/.tlinkAI', { linked: outcome.linked });
         } else if (outcome.result === 'failed') {
             this.logger.warn('Could not move ~/.tabby to ~/.tlinkAI', { error: outcome.error });
@@ -2022,7 +2022,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
         return tabbyDownloadCommand(this.getPlatform(), modelId, this.tabbyDataFolderPath());
     }
 
-    /** The command Install via Tlink (Docker) runs, with the models picked under Active server models. */
+    /** The command Install via NexTerm (Docker) runs, with the models picked under Active server models. */
     getDockerCommandForCurrentPlatform(): string {
         return tabbyDockerRunCommand({
             platform: this.getPlatform(),
@@ -2141,7 +2141,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
 
             if (timeoutMs && timeoutMs > 0) {
                 timeoutId = setTimeout(() => {
-                    append(`\n[Tlink] Command timed out after ${Math.round(timeoutMs / 1000)}s. Terminating process.`);
+                    append(`\n[NexTerm] Command timed out after ${Math.round(timeoutMs / 1000)}s. Terminating process.`);
                     try {
                         child.kill('SIGTERM');
                     } catch {
@@ -2325,7 +2325,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
         if (isWindowsTabbyMissing(output)) {
             const how = this.isWindowsPlatform()
                 ? `Press ${this.getTabbyPrimaryInstallLabel()} first`
-                : 'Press Install via Tlink (Docker) first (if you installed it with Docker, start Docker), or install it by hand into ~/tabby';
+                : 'Press Install via NexTerm (Docker) first (if you installed it with Docker, start Docker), or install it by hand into ~/tabby';
             return `\n\nThe AI server isn't installed on this computer. ${how}, then try again.`;
         }
         const shortOutput = tailOutput(output, maxLines);
@@ -2748,7 +2748,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
                 ...(allConfigs['tlink-agentic'] || {}),
                 ...savedAgentConfig,
                 name: 'tlink-agentic',
-                displayName: 'Tlink Agentic'
+                displayName: 'NexTerm Agentic'
             };
             allConfigs['tlink-agentic'] = migratedAgenticConfig;
         }
@@ -2757,7 +2757,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
                 ...(allConfigs['tlink-agentic'] || {}),
                 ...savedProxyConfig,
                 name: 'tlink-agentic',
-                displayName: 'Tlink Agentic'
+                displayName: 'NexTerm Agentic'
             };
             allConfigs['tlink-agentic'] = migratedAgenticConfig;
         }
@@ -4094,7 +4094,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
 
             this.toast.success(`Updated ${this.tabbyFolderLabel}/config.toml model sections.`);
             this.toast.info('Click Restart server to apply the new models.');
-            this.logger.info('Tabby model config updated via Tlink UI', {
+            this.logger.info('Tabby model config updated via NexTerm UI', {
                 completion,
                 chat: chatServer ? `${chatServer.model} on ${chatServer.endpoint}` : chat,
                 embedding
@@ -4354,20 +4354,20 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
     }
 
     /**
-     * Refresh Tlink Proxy models from /models endpoint on the proxy
+     * Refresh NexTerm Proxy models from /models endpoint on the proxy
      */
     async refreshTlinkProxyModels(silent: boolean = false): Promise<void> {
         const providerConfig = this.getAgenticConfig();
         if (!providerConfig || !providerConfig.baseURL) {
             if (!silent) {
-                this.toast.error('Please set Tlink Agentic Base URL first');
+                this.toast.error('Please set NexTerm Agentic Base URL first');
             }
             return;
         }
 
         const baseURL = (providerConfig.baseURL || '').replace(/\/$/, '');
         this.proxyModelsLoading = true;
-        this.logger.info('Refreshing Tlink Agentic models...', { baseURL, silent });
+        this.logger.info('Refreshing NexTerm Agentic models...', { baseURL, silent });
 
         try {
             const headers: Record<string, string> = {
@@ -4417,18 +4417,18 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
                 }
             }
 
-            this.logger.info('Tlink Agentic models list', { models: uniqueModels });
+            this.logger.info('NexTerm Agentic models list', { models: uniqueModels });
 
             if (!silent) {
                 this.toast.success(`Loaded ${uniqueModels.length} models`);
             }
-            this.logger.info('Tlink Agentic models refreshed', { count: uniqueModels.length, silent });
+            this.logger.info('NexTerm Agentic models refreshed', { count: uniqueModels.length, silent });
         } catch (error) {
             const message = error instanceof Error ? error.message : String(error);
             if (!silent) {
                 this.toast.error(`Failed to refresh models: ${message.substring(0, 200)}`);
             }
-            this.logger.error('Tlink Agentic models refresh failed', { error: message });
+            this.logger.error('NexTerm Agentic models refresh failed', { error: message });
         } finally {
             this.proxyModelsLoading = false;
         }

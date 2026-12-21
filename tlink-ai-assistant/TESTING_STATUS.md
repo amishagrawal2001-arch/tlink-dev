@@ -16,7 +16,7 @@
 ### Registration
 - [x] Plugin registered in `scripts/vars.mjs` as builtin plugin
 - [x] Plugin has `tlink-builtin-plugin` keyword in package.json
-- [x] Plugin follows Tlink plugin structure
+- [x] Plugin follows NexTerm plugin structure
 
 ### Testing Infrastructure
 - [x] Jest configuration exists
@@ -29,15 +29,15 @@
 ### Manual Testing Required
 
 #### Phase 1: Plugin Loading
-- [ ] Start Tlink application
+- [ ] Start NexTerm application
 - [ ] Check console for plugin initialization messages
 - [ ] Verify no errors during plugin load
 - [ ] Check if AI Assistant appears in UI
 
 **How to Test**:
 ```bash
-# Start Tlink in development mode
-cd /Users/surajsharma/Tlink
+# Start NexTerm in development mode
+cd /Users/surajsharma/NexTerm
 TLINK_DEV=1 npm start
 # or
 yarn start
@@ -49,7 +49,7 @@ yarn start
 - Plugin module loads successfully
 
 #### Phase 2: Settings UI
-- [ ] Open Tlink Settings
+- [ ] Open NexTerm Settings
 - [ ] Navigate to "AI Assistant" section
 - [ ] Verify all settings tabs are accessible:
   - General Settings
@@ -60,7 +60,7 @@ yarn start
   - MCP Settings (if applicable)
 
 **How to Test**:
-1. Open Tlink Settings (gear icon or Ctrl/Cmd + ,)
+1. Open NexTerm Settings (gear icon or Ctrl/Cmd + ,)
 2. Look for "AI Assistant" in the settings menu
 3. Click to open AI Assistant settings
 4. Verify all tabs are accessible
@@ -100,7 +100,7 @@ yarn start
 - [ ] Test command explanation feature
 
 **How to Test**:
-1. Open a terminal tab in Tlink
+1. Open a terminal tab in NexTerm
 2. Use AI Assistant: "List all files in current directory"
 3. Verify generated command (should be `ls` or similar)
 4. Ask AI to explain a command: "Explain: rm -rf"
@@ -146,7 +146,7 @@ This enables:
 
 ## 🚀 Next Steps
 
-1. **Start Tlink and test plugin loading**
+1. **Start NexTerm and test plugin loading**
    - Check console for initialization
    - Verify no errors
 

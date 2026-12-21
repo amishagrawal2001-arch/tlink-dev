@@ -3,8 +3,8 @@ import { SettingsTabProvider } from 'tlink-settings';
 import { AiSettingsTabComponent } from '../../components/settings/ai-settings-tab.component';
 
 /**
- * Tlink settings page provider
- * Adds AI assistant settings page to Tlink
+ * NexTerm settings page provider
+ * Adds AI assistant settings page to NexTerm
  */
 @Injectable()
 export class AiSettingsTabProvider extends SettingsTabProvider {

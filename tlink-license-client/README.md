@@ -1,12 +1,12 @@
-# Tlink License — activating & managing
+# NexTerm License — activating & managing
 
 **How to sign in, activate a license, and keep your installation licensed.**
 
-Tlink runs a free 30-day local trial on first launch. After that you either sign in to a paid plan (Individual or Team) or activate with an offline code supplied by your admin. Everything is managed from the pill in the bottom-right of the window.
+NexTerm runs a free 30-day local trial on first launch. After that you either sign in to a paid plan (Individual or Team) or activate with an offline code supplied by your admin. Everything is managed from the pill in the bottom-right of the window.
 
 ## Quickstart (first launch)
 
-1. **Install and open Tlink.** A **"Sign in to activate"** modal opens automatically. The bottom-right pill shows **Trial: 30d**.
+1. **Install and open NexTerm.** A **"Sign in to activate"** modal opens automatically. The bottom-right pill shows **Trial: 30d**.
 2. **Try before you buy.** Click the modal's **×** button (or press Escape) — you have a full 30-day local trial. The pill keeps counting down.
 3. **When you're ready to pay**, click the green **Upgrade** pill next to the trial countdown. The pricing page opens in your browser; after paying you'll receive a sign-in email.
 4. **Sign in.** Click the trial pill → **"Sign in to activate"** → enter the email + password you set during purchase → **Sign in**.
@@ -33,7 +33,7 @@ Hover any pill for a tooltip explaining the exact state (e.g. *"Trial: 5 days re
 3. Click **Sign in**.
 4. On success the modal closes and the pill flips to your plan name.
 
-Tokens are stored in your OS keychain (macOS Keychain · Windows Credential Manager · Linux libsecret) so you stay signed in across restarts. Tlink refreshes the session automatically in the background every hour.
+Tokens are stored in your OS keychain (macOS Keychain · Windows Credential Manager · Linux libsecret) so you stay signed in across restarts. NexTerm refreshes the session automatically in the background every hour.
 
 ## Offline activation (air-gapped / restricted networks)
 
@@ -62,13 +62,13 @@ The **license dropdown** in the bottom-right pill is a lighter version of the sa
 
 ## What happens when things go wrong
 
-Tlink prefers to keep working rather than block you. The failure modes:
+NexTerm prefers to keep working rather than block you. The failure modes:
 
 - **Trial expired, you haven't paid yet** → **Reactivate** pill, read-only mode. Existing tabs stay viewable, new sessions blocked. Click the pill to sign in or activate.
 - **Paid license expired (billing failed, card declined)** → same **Reactivate** pill, same read-only mode. Fix billing in your account, click **Refresh from server** in Settings → License, and you're back.
 - **Seat revoked by admin** → **Reactivate** pill with tooltip *"Your seat was revoked by your admin — contact them"*. Read-only mode.
 - **Device limit reached** (you've installed on more devices than your plan allows) → **Reactivate** pill with tooltip *"Device limit reached — sign out of another device or upgrade your plan"*. Sign out of an older device from this one via Settings → License → **Sign out of this device**, or do it from your account web page.
-- **License server unreachable** → **"Offline"** banner briefly. Tlink grants a **48-hour offline grace** so a flaky VPN or an airport Wi-Fi dropout doesn't lock you out. After 48h without server contact the Reactivate pill appears.
+- **License server unreachable** → **"Offline"** banner briefly. NexTerm grants a **48-hour offline grace** so a flaky VPN or an airport Wi-Fi dropout doesn't lock you out. After 48h without server contact the Reactivate pill appears.
 
 In all failure modes the activation dialog is **non-blocking** — you can close it, keep looking at existing tabs, and open it again whenever you're ready. The **"Clear local session and start over"** link in the modal is the nuclear option: wipes the keychain token and local trial state, drops you back to the first-launch flow.
 
@@ -76,14 +76,14 @@ In all failure modes the activation dialog is **non-blocking** — you can close
 
 - Your admin invites you by email from the Team dashboard. You'll get a sign-in email; sign in as usual.
 - The admin can also mint **offline codes** for team members on restricted networks — same offline flow as above.
-- The **Admin panel** inside Tlink (visible only to admins) shows seat usage, pending invites, and lets you remove devices. Open it via Settings → License → **Open admin panel** (admins only).
+- The **Admin panel** inside NexTerm (visible only to admins) shows seat usage, pending invites, and lets you remove devices. Open it via Settings → License → **Open admin panel** (admins only).
 - Team plans ship with a **self-hostable license server** — point `Settings → License → Server URL` at your deployment.
 
 ## FAQ
 
-**I don't want to sign up for an account to try Tlink.** You don't have to — the 30-day local trial starts automatically on first launch. The sign-in modal is skippable with Escape.
+**I don't want to sign up for an account to try NexTerm.** You don't have to — the 30-day local trial starts automatically on first launch. The sign-in modal is skippable with Escape.
 
-**Do I need to be online for Tlink to work?** Only to activate. After sign-in Tlink heartbeats every hour but tolerates up to 48 hours offline before asking you to reconnect. Offline-activated installs don't heartbeat at all until their code expires.
+**Do I need to be online for NexTerm to work?** Only to activate. After sign-in NexTerm heartbeats every hour but tolerates up to 48 hours offline before asking you to reconnect. Offline-activated installs don't heartbeat at all until their code expires.
 
 **Can I use one license on multiple devices?** Individual plan: 2 devices concurrent. Team plan: configured per-seat by your admin (typically 1-3 devices per seat).
 

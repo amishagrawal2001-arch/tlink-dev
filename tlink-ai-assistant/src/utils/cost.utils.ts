@@ -112,7 +112,7 @@ function getDefaultPricingForProvider(provider: AIProvider): ModelPricing | unde
     // provider's mid-tier model. Self-hosted providers (vllm/ollama/
     // tabby) report 0 because the user is paying for hardware/power,
     // not per-token. tlink-* are routed through our own cloud and
-    // billed via the user's Tlink plan, not by-token here.
+    // billed via the user's NexTerm plan, not by-token here.
     const providerDefaults: Record<AIProvider, Partial<ModelPricing>> = {
         'openai': { inputPricePerMillion: 2.5, outputPricePerMillion: 10 },
         'anthropic': { inputPricePerMillion: 3, outputPricePerMillion: 15 },

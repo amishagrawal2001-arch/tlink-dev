@@ -11,7 +11,7 @@
     "data",
     "dist"
   ],
-  "author": "Tlink Developers",
+  "author": "NexTerm Developers",
   "license": "MIT",
   "devDependencies": {
     "@types/webpack-env": "^1.16.0"

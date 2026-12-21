@@ -1,6 +1,6 @@
-# Tlink AI Assistant Plugin
+# NexTerm AI Assistant Plugin
 
-A powerful Tlink terminal AI assistant plugin that supports multiple AI providers, providing intelligent command generation, explanation, and security validation features.
+A powerful NexTerm terminal AI assistant plugin that supports multiple AI providers, providing intelligent command generation, explanation, and security validation features.
 
 ## 🌟 Features
 
@@ -19,7 +19,7 @@ A powerful Tlink terminal AI assistant plugin that supports multiple AI provider
 - **Password Protection** - High-risk commands require password verification
 - **Security Mode** - Automatically blocks extremely dangerous operations
 
-### Tlink Integration
+### NexTerm Integration
 - **Settings Page** - Dedicated configuration tab
 - **Toolbar Button** - One-click access to AI assistant
 - **Hotkey Support** - Customizable shortcuts + intelligent terminal context awareness
@@ -62,16 +62,16 @@ The GLM provider supports two API formats and automatically selects based on Bas
 | **vLLM** | `http://localhost:8000/v1` | Llama-3.1-8B | High-performance inference framework |
 | **OpenAI Compatible** | Custom | Custom | Compatible with DeepSeek, OneAPI and other third-party sites, supports disabling streaming response |
 
-## vLLM with Tlink AI Assistant (What / Where / Who / When / How)
+## vLLM with NexTerm AI Assistant (What / Where / Who / When / How)
 
 ### What
-In Tlink AI Assistant, vLLM is a local provider that speaks the OpenAI-compatible Chat Completions API. The assistant calls `POST /v1/chat/completions` with your configured model.
+In NexTerm AI Assistant, vLLM is a local provider that speaks the OpenAI-compatible Chat Completions API. The assistant calls `POST /v1/chat/completions` with your configured model.
 
 ### Where
-Run vLLM on a machine you control (local workstation, on-prem server, or private VM). Tlink connects to `http://<host>:8000/v1`.
+Run vLLM on a machine you control (local workstation, on-prem server, or private VM). NexTerm connects to `http://<host>:8000/v1`.
 
 ### Who
-Use vLLM with Tlink AI Assistant if you need:
+Use vLLM with NexTerm AI Assistant if you need:
 - Local inference with low latency
 - Full control of prompts and data
 - An OpenAI-compatible endpoint for the assistant
@@ -93,8 +93,8 @@ curl -i http://localhost:8000/v1/chat/completions \
   -H "Content-Type: application/json" \
   -d '{"model":"mistralai/Mistral-7B-Instruct-v0.3","messages":[{"role":"user","content":"ping"}],"stream":false}'
 ```
-3) Configure Tlink AI Assistant:
-   - Open Tlink settings -> AI Assistant -> Local Providers
+3) Configure NexTerm AI Assistant:
+   - Open NexTerm settings -> AI Assistant -> Local Providers
    - Select **vLLM (Local)**
    - Base URL: `http://<host>:8000/v1`
    - Model: must match a name from `GET /v1/models`
@@ -102,8 +102,8 @@ curl -i http://localhost:8000/v1/chat/completions \
 4) Save config and select vLLM as the active provider.
 
 Notes:
-- Keep the model name in Tlink in sync with the vLLM server.
-- If the server is remote, ensure the host and port are reachable from the Tlink machine.
+- Keep the model name in NexTerm in sync with the vLLM server.
+- If the server is remote, ensure the host and port are reachable from the NexTerm machine.
 
 ## 🔌 MCP Server Support
 
@@ -121,7 +121,7 @@ MCP (Model Context Protocol) is an open protocol proposed by Anthropic that allo
 
 ### Configuring MCP Servers
 
-1. Open Tlink settings → AI Assistant → **MCP Server** tab
+1. Open NexTerm settings → AI Assistant → **MCP Server** tab
 2. Click **Add Server** button
 3. Select transport type and fill in configuration:
    - **Stdio**: Enter command, arguments, environment variables, and working directory
@@ -191,16 +191,16 @@ npm install
 npm run build
 ```
 
-### Enable in Tlink
-1. Open Tlink settings
+### Enable in NexTerm
+1. Open NexTerm settings
 2. Navigate to "Plugins" tab
 3. Find "AI Assistant" plugin and enable it
-4. Restart Tlink
+4. Restart NexTerm
 
 ## ⚙️ Configuration
 
 ### 1. Set API Keys
-1. Open Tlink settings → AI Assistant
+1. Open NexTerm settings → AI Assistant
 2. Select AI provider
 3. Enter API key (local services like Ollama don't require keys)
 4. Select model
@@ -534,7 +534,7 @@ This project is licensed under the MIT License - see the [LICENSE](LICENSE) file
 
 ## 🙏 Acknowledgments
 
-- [Tlink](https://github.com/amishagrawal2001-arch/tlink) - Powerful terminal emulator
+- [NexTerm](https://github.com/amishagrawal2001-arch/tlink) - Powerful terminal emulator
 - [Anthropic](https://anthropic.com/) - Claude AI
 - [Minimax](https://minimaxi.com/) - AI services
 - [Zhipu AI](https://open.bigmodel.cn/) - GLM

@@ -3,8 +3,8 @@ import { ConfigProvider } from 'tlink-core';
 import { ConfigProviderService } from '../../services/core/config-provider.service';
 
 /**
- * Tlink configuration provider
- * Provides AI assistant configuration management for Tlink
+ * NexTerm configuration provider
+ * Provides AI assistant configuration management for NexTerm
  */
 @Injectable()
 export class AiConfigProvider extends ConfigProvider {

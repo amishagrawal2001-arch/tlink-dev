@@ -1,6 +1,6 @@
-# Tlink Serial
+# NexTerm Serial
 
-The built-in serial transport for Tlink. Backed by `@serialport/stream`,
+The built-in serial transport for NexTerm. Backed by `@serialport/stream`,
 so it works with USB-serial adapters, FTDI / CP2102 / CH340 chipsets,
 and native serial ports on platforms that have them.
 

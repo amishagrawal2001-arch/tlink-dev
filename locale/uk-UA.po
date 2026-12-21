@@ -121,8 +121,8 @@ msgid "Application settings"
 msgstr "Налаштування"
 
 #: tlink-web/src/services/hostWindow.service.ts:19
-msgid "Are you sure you want to close Tlink? You can disable this prompt in Settings -> Window."
-msgstr "Ви впевнені, що хочете закрити Tlink? Це попередження можна вимкнути в Налаштування -> Вікно."
+msgid "Are you sure you want to close NexTerm? You can disable this prompt in Settings -> Window."
+msgstr "Ви впевнені, що хочете закрити NexTerm? Це попередження можна вимкнути в Налаштування -> Вікно."
 
 #: tlink-core/src/services/config.service.ts:440
 msgid "Are you sure?"
@@ -968,8 +968,8 @@ msgid "Get"
 msgstr "Отримати"
 
 #: locale/tmp-html/tlink-settings/src/components/configSyncSettingsTab.component.html:18
-msgid "Get it from the Tlink Web settings window"
-msgstr "Скопіюйте з вікна налаштувань web-версії Tlink"
+msgid "Get it from the NexTerm Web settings window"
+msgstr "Скопіюйте з вікна налаштувань web-версії NexTerm"
 
 #: locale/tmp-html/tlink-settings/src/components/windowSettingsTab.component.html:29
 msgid "Gives the window a blurred transparent background"
@@ -992,12 +992,12 @@ msgid "Hacks"
 msgstr "Проблеми"
 
 #: locale/tmp-html/tlink-core/src/components/welcomeTab.component.html:33
-msgid "Help track the number of Tlink installs across the world!"
-msgstr "Допоможіть відстежувати скільки встановлено Tlink по всьому світу!"
+msgid "Help track the number of NexTerm installs across the world!"
+msgstr "Допоможіть відстежувати скільки встановлено NexTerm по всьому світу!"
 
 #: locale/tmp-html/tlink-settings/src/components/settingsTab.component.html:50
-msgid "Help translate Tlink"
-msgstr "Допоможіть перекласти Tlink"
+msgid "Help translate NexTerm"
+msgstr "Допоможіть перекласти NexTerm"
 
 #: tlink-terminal/src/components/streamProcessingSettings.component.ts:32
 #: tlink-terminal/src/components/streamProcessingSettings.component.ts:45
@@ -1051,8 +1051,8 @@ msgid "Hotkeys"
 msgstr "Гарячі клавіші"
 
 #: locale/tmp-html/tlink-settings/src/components/profilesSettingsTab.component.html:83
-msgid "How Tlink presents itself through environment vars"
-msgstr "Як Tlink представляє себе за допомогою змінних оточення"
+msgid "How NexTerm presents itself through environment vars"
+msgstr "Як NexTerm представляє себе за допомогою змінних оточення"
 
 #: locale/tmp-html/tlink-ssh/src/components/sshProfileSettings.component.html:24
 msgid "HTTP proxy"
@@ -1113,8 +1113,8 @@ msgid "Installed"
 msgstr "Встановлено"
 
 #: tlink-electron/src/services/updater.service.ts:131
-msgid "Installing the update will close all tabs and restart Tlink."
-msgstr "Встановлення оновлення закриє всі вкладки й перезавантажить Tlink."
+msgid "Installing the update will close all tabs and restart NexTerm."
+msgstr "Встановлення оновлення закриє всі вкладки й перезавантажить NexTerm."
 
 #: tlink-terminal/src/hotkeys.ts:66
 msgid "Intelligent Ctrl-C (copy/abort)"
@@ -1200,8 +1200,8 @@ msgstr "Запустити WinSCP для поточної SSH сесії"
 
 #: locale/tmp-html/tlink-ssh/src/components/sftpPanel.component.html:16
 #: locale/tmp-html/tlink-ssh/src/components/sshTab.component.html:7
-msgid "Learn how to allow Tlink to detect remote shell's working directory."
-msgstr "Дізнайтеся, як дозволити Tlink визначати робочий каталог віддаленої оболонки."
+msgid "Learn how to allow NexTerm to detect remote shell's working directory."
+msgstr "Дізнайтеся, як дозволити NexTerm визначати робочий каталог віддаленої оболонки."
 
 #: locale/tmp-html/tlink-settings/src/components/windowSettingsTab.component.html:134
 #: locale/tmp-html/tlink-settings/src/components/windowSettingsTab.component.html:76
@@ -1658,8 +1658,8 @@ msgid "Purple"
 msgstr "Фіолетовий"
 
 #: locale/tmp-html/tlink-settings/src/components/vaultSettingsTab.component.html:38
-msgid "Puts all of Tlink's configuration into the vault"
-msgstr "Поміщає конфігурацію Tlink у зашифроване сховище"
+msgid "Puts all of NexTerm's configuration into the vault"
+msgstr "Поміщає конфігурацію NexTerm у зашифроване сховище"
 
 #: tlink-core/src/index.ts:219
 #: tlink-core/src/services/profiles.service.ts:295
@@ -1951,8 +1951,8 @@ msgid "Set password"
 msgstr "Встановити пароль"
 
 #: locale/tmp-html/tlink-terminal/src/components/terminalSettingsTab.component.html:168
-msgid "Set Tlink as %COMSPEC%"
-msgstr "Встановити Tlink як %COMSPEC%"
+msgid "Set NexTerm as %COMSPEC%"
+msgstr "Встановити NexTerm як %COMSPEC%"
 
 #: locale/tmp-html/tlink-settings/src/components/profilesSettingsTab.component.html:69
 msgid "Set to 0 to disable recent profiles"
@@ -2226,12 +2226,12 @@ msgid "Tab activity"
 msgstr "Активність вкладки"
 
 #: locale/tmp-html/tlink-core/src/components/safeModeModal.component.html:3
-msgid "Tlink could not start with your plugins, so all third party plugins have been disabled in this session. The error was:"
-msgstr "Tlink не зміг запуститися з вашими плагінами, тому всі сторонні плагіни були відключені у цій сесії. Помилка:"
+msgid "NexTerm could not start with your plugins, so all third party plugins have been disabled in this session. The error was:"
+msgstr "NexTerm не зміг запуститися з вашими плагінами, тому всі сторонні плагіни були відключені у цій сесії. Помилка:"
 
 #: locale/tmp-html/tlink-settings/src/components/settingsTab.component.html:41
-msgid "Tlink news and updates on Twitter"
-msgstr "Новини та оновлення Tlink у Twitter"
+msgid "NexTerm news and updates on Twitter"
+msgstr "Новини та оновлення NexTerm у Twitter"
 
 #: locale/tmp-html/tlink-settings/src/components/windowSettingsTab.component.html:123
 msgid "Tabs"
@@ -2267,8 +2267,8 @@ msgid "Terminal identification"
 msgstr "Ідентифікація терміналу"
 
 #: locale/tmp-html/tlink-core/src/components/welcomeTab.component.html:7
-msgid "Thank you for downloading Tlink!"
-msgstr "Дякуємо що завантажили Tlink!"
+msgid "Thank you for downloading NexTerm!"
+msgstr "Дякуємо що завантажили NexTerm!"
 
 #: locale/tmp-html/tlink-settings/src/components/windowSettingsTab.component.html:5
 msgid "Theme"
@@ -2311,8 +2311,8 @@ msgid "Toggle terminal window"
 msgstr "Приховати/показати вікно терміналу"
 
 #: locale/tmp-html/tlink-core/src/components/welcomeTab.component.html:40
-msgid "Toggles the Tlink window visibility"
-msgstr "Перемикає видимість вікна Tlink"
+msgid "Toggles the NexTerm window visibility"
+msgstr "Перемикає видимість вікна NexTerm"
 
 #: locale/tmp-html/tlink-settings/src/components/windowSettingsTab.component.html:130
 #: locale/tmp-html/tlink-settings/src/components/windowSettingsTab.component.html:74
@@ -2461,8 +2461,8 @@ msgid "Warning: remote host's key has suddenly changed!"
 msgstr "Попередження: ключ віддаленого хоста раптом змінився!"
 
 #: locale/tmp-html/tlink-settings/src/components/settingsTab.component.html:67
-msgid "We're only tracking your Tlink and OS versions."
-msgstr "Відстежується лише версія ОС і Tlink."
+msgid "We're only tracking your NexTerm and OS versions."
+msgstr "Відстежується лише версія ОС і NexTerm."
 
 #: tlink-core/src/components/welcomeTab.component.ts:25
 msgid "Welcome"

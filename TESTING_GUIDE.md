@@ -17,9 +17,9 @@ npm run build
 yarn build
 ```
 
-### Step 2: Start Tlink Terminal
+### Step 2: Start NexTerm Terminal
 
-Launch Tlink with your AI assistant plugin enabled.
+Launch NexTerm with your AI assistant plugin enabled.
 
 ### Step 3: Open the AI Chat
 

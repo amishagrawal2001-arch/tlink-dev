@@ -1,4 +1,4 @@
-# Tlink Settings Plugin
+# NexTerm Settings Plugin
 
 * tabbed settings interface
 

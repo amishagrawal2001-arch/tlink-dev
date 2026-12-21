@@ -1,7 +1,7 @@
 {
   "name": "@tlink/license-client",
   "version": "1.1.0",
-  "description": "Reusable Angular license management UI components for Tlink apps",
+  "description": "Reusable Angular license management UI components for NexTerm apps",
   "author": "Tlink Technologies",
   "license": "SEE LICENSE IN LICENSE",
   "private": true,

@@ -21,7 +21,7 @@
 
 ### Next Steps
 1. Continue Chinese text removal from remaining ~87 files
-2. Test plugin in Tlink application
+2. Test plugin in NexTerm application
 3. Verify all features work correctly
 
 ## Dependencies Status

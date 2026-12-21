@@ -1,4 +1,4 @@
-# Tlink Core Plugin
+# NexTerm Core Plugin
 
 See also:
 
