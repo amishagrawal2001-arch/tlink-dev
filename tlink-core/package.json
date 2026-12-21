@@ -29,7 +29,7 @@
     "messageformat": "^2.3.0",
     "mixpanel": "^0.17.0",
     "ngx-translate-messageformat-compiler": "^4.11.0",
-    "readable-stream": "4.7.0",
+    "readable-stream": "4.8.0",
     "ts-jest": "^29.1.1",
     "uuid": "^9.0.0"
   },
