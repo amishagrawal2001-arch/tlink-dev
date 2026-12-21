@@ -57,7 +57,7 @@
                                     .small.text-muted.update-status(
                                         *ngSwitchCase='"downloading"',
                                         translate='Downloading version {version}: {percent}%',
-                                        [translateParams]='{ version: download.version, percent: (download.percent ?? 0).toFixed(0) }'
+                                        [translateParams]='{ version: download.version, percent: wholePercent(download.percent) }'
                                     )
                                     .small.text-muted.update-status(
                                         *ngSwitchCase='"ready"',

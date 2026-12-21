@@ -306,6 +306,11 @@ export class SettingsTabComponent extends BaseTabComponent {
         }
     }
 
+    /** Rounded down: 99.6 isn't "100%" while the download is still running. */
+    wholePercent (percent?: number): number {
+        return Math.floor(percent ?? 0)
+    }
+
     async checkForUpdates () {
         this.checkingForUpdate = true
         this.updateAvailable = await this.updater.check()
