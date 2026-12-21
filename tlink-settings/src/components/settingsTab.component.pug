@@ -52,6 +52,20 @@
                                     i.fas.fa-sync
                                     span(translate) Update
 
+                                //- The found release downloading; Update installs it once it's here.
+                                ng-container(*ngIf='updateAvailable && updater.download as download', [ngSwitch]='download.state')
+                                    .small.text-muted.update-status(
+                                        *ngSwitchCase='"downloading"',
+                                        translate='Downloading version {version}: {percent}%',
+                                        [translateParams]='{ version: download.version, percent: (download.percent ?? 0).toFixed(0) }'
+                                    )
+                                    .small.text-muted.update-status(
+                                        *ngSwitchCase='"ready"',
+                                        translate='Version {version} is downloaded: Update installs it.',
+                                        [translateParams]='{ version: download.version }'
+                                    )
+                                    .small.text-warning.update-status(*ngSwitchCase='"failed"', translate) The download failed: Update opens the release page.
+
                                 //- Result of the last check (the app also checks at launch).
                                 ng-container(*ngIf='!checkingForUpdate && !updateAvailable', [ngSwitch]='updater.lastCheckResult')
                                     .small.text-muted.update-status(*ngSwitchCase='"up-to-date"', translate) You have the latest version.

@@ -146,6 +146,8 @@ export class SettingsTabComponent extends BaseTabComponent {
     ) {
         super(injector)
         this.setTitle(translate.instant(_('Settings')))
+        // The launch-time check may have found one already.
+        this.updateAvailable = updater.lastCheckResult === 'available'
         this.serverUrl = licenseSvc.serverUrl
         this.productCode = licenseSvc.productCode
         // Pre-fill the sign-in email field. Prefer the live `userEmail`

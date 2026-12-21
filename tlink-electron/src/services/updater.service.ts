@@ -1,8 +1,8 @@
-import { Injectable } from '@angular/core'
+import { Injectable, NgZone } from '@angular/core'
 import axios from 'axios'
 import { BehaviorSubject } from 'rxjs'
 
-import { Logger, LogService, ConfigService, UpdaterService, PlatformService, TranslateService } from 'tlink-core'
+import { Logger, LogService, ConfigService, UpdaterService, UpdateDownload, PlatformService, TranslateService } from 'tlink-core'
 import { ElectronService } from '../services/electron.service'
 
 // Releases are published on this repo's GitHub Releases. Windows and Linux
@@ -73,6 +73,7 @@ export class ElectronUpdaterService extends UpdaterService {
         private translate: TranslateService,
         private platform: PlatformService,
         private electron: ElectronService,
+        private zone: NgZone,
     ) {
         super()
         this.logger = log.create('updater')
@@ -107,7 +108,9 @@ export class ElectronUpdaterService extends UpdaterService {
             }
             handlers['updater:update-available'] = () => {
                 this.lastCheckResult = 'available'
-                done(this.downloaded)
+                // Don't wait for the download (minutes for ~270 MB): Settings
+                // shows Update and the download's progress meanwhile.
+                done(true)
             }
             // No feed in this build, an unsigned app, offline...: look for a
             // newer release on GitHub instead.
@@ -193,9 +196,19 @@ export class ElectronUpdaterService extends UpdaterService {
         }
     }
 
+    /** Updates what Settings shows; IPC events arrive outside Angular's zone. */
+    private setDownload (download: UpdateDownload|null): void {
+        this.zone.run(() => {
+            this.download = download
+        })
+    }
+
     private listenToMacUpdater (): void {
         this.electron.ipcRenderer.on('updater:mac-progress', (_event, percent: number) => {
             this.downloadProgress$.next(percent)
+            if (this.download?.state === 'downloading') {
+                this.setDownload({ ...this.download, percent })
+            }
         })
         this.electron.ipcRenderer.on('updater:mac-install-failed', (_event, reason: string) => {
             this.logger.warn('macOS update install failed', reason)
@@ -230,11 +243,13 @@ export class ElectronUpdaterService extends UpdaterService {
             handlers['updater:mac-downloaded'] = (_event, downloadedVersion: string) => {
                 if (downloadedVersion === version) {
                     this.logger.info('Update downloaded:', version)
+                    this.setDownload({ version, state: 'ready' })
                     done(true)
                 }
             }
             handlers['updater:mac-failed'] = (_event, reason: string) => {
                 this.logger.warn('macOS update download failed', reason)
+                this.setDownload({ version, state: 'failed' })
                 done(false)
             }
             for (const [channel, handler] of Object.entries(handlers)) {
@@ -242,6 +257,7 @@ export class ElectronUpdaterService extends UpdaterService {
             }
         })
         this.macUpdate = { version, downloaded }
+        this.setDownload({ version, state: 'downloading' })
         downloaded.then(ok => {
             if (!ok && this.macUpdate?.downloaded === downloaded) {
                 // A later check tries again.
@@ -266,6 +282,9 @@ export class ElectronUpdaterService extends UpdaterService {
             if (info?.version) {
                 this.updateVersion$.next(info.version)
             }
+            if (this.download?.state !== 'ready') {
+                this.setDownload({ version: String(info?.version ?? ''), state: 'downloading' })
+            }
             this.updateAvailable$.next(true)
             void this.fetchReleaseNotes()
         })
@@ -277,16 +296,26 @@ export class ElectronUpdaterService extends UpdaterService {
         this.electron.ipcRenderer.on('updater:download-progress', (_event, progress) => {
             if (progress?.percent !== undefined) {
                 this.downloadProgress$.next(progress.percent)
+                if (this.download?.state === 'downloading') {
+                    this.setDownload({ ...this.download, percent: progress.percent })
+                }
             }
         })
 
         this.electron.ipcRenderer.on('updater:error', (_event, err) => {
             this.logger.warn('Electron updater failed, using GitHub releases', err)
             this.electronUpdaterAvailable = false
+            if (this.download?.state === 'downloading') {
+                // Update then opens the release page (checkLatestRelease).
+                this.setDownload(null)
+            }
         })
 
         this.downloaded = new Promise<boolean>(resolve => {
-            this.electron.ipcRenderer.once('updater:update-downloaded', () => resolve(true))
+            this.electron.ipcRenderer.once('updater:update-downloaded', () => {
+                this.setDownload({ version: this.updateVersion$.value, state: 'ready' })
+                resolve(true)
+            })
         })
     }
 
@@ -315,8 +344,10 @@ export class ElectronUpdaterService extends UpdaterService {
             }
             this.updateAvailable$.next(true)
             if (process.platform === 'darwin' && Array.isArray(data.assets)) {
-                // Download it first, as on Windows; Update then installs it.
-                await this.downloadMacUpdate(latest, data.assets)
+                // Download it, as on Windows; Update then installs it. Not
+                // awaited: the ~350 MB dmg took minutes behind a spinning
+                // "Check for updates"; Settings shows its progress instead.
+                void this.downloadMacUpdate(latest, data.assets)
             }
             return true
         } catch (error) {
