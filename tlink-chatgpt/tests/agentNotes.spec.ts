@@ -14,7 +14,7 @@ import {
 import { parseWholeReplyToolCall } from '../src/utils/inlineToolCall'
 import { openAiStopNotice } from '../src/providers/agentStops'
 import { anthropicStopNotice } from '../src/providers/anthropicAgent'
-import { NOTHING_CHANGED_NOTE, NOTHING_CHECKED_NOTE, NOTHING_READ_NOTE, untouchedDevicesNote } from '../src/utils/agentProgress'
+import { NO_CHANGE_NEEDED_NOTE, NOTHING_CHANGED_NOTE, NOTHING_CHECKED_NOTE, NOTHING_READ_NOTE, untouchedDevicesNote } from '../src/utils/agentProgress'
 import { withUnreportedFindingsNote } from '../src/utils/networkHealth'
 
 const TOOLS = new Set(['run_terminal_command', 'list_terminal_targets', 'get_terminal_output'])
@@ -157,7 +157,7 @@ describe('copies of the app\'s answer notes in a reply', () => {
         const findings = withUnreportedFindingsNote('BGP is down.', new Map([['lab-spine-1', [{ severity: 'problem' as const, check: 'bgp' as const, text: 'BGP peer 10.0.0.1 is Idle' }]]]))
         expect(findings).toContain('Also found by the health check')
         expect(withoutCopiedAppNotes(findings)).toBe('BGP is down.')
-        for (const note of [NOTHING_CHECKED_NOTE, NOTHING_READ_NOTE, NOTHING_CHANGED_NOTE.replace(/^_|_$/g, ''), untouchedDevicesNote(['lab-leaf-1', 'lab-leaf-2'])]) {
+        for (const note of [NOTHING_CHECKED_NOTE, NOTHING_READ_NOTE, NOTHING_CHANGED_NOTE.replace(/^_|_$/g, ''), NO_CHANGE_NEEDED_NOTE.replace(/^_|_$/g, ''), untouchedDevicesNote(['lab-leaf-1', 'lab-leaf-2'])]) {
             expect(withoutCopiedAppNotes(`All links are up.\n\n_${note}_`)).toBe('All links are up.')
         }
         const two = `_${pendingChangeNote('lab-leaf-1', '06:59 AM')} ${pendingChangeNote('lab-leaf-2', '07:01 AM')}_`

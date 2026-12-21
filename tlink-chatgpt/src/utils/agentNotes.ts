@@ -96,7 +96,7 @@ const NOTE_LIST_HEADINGS = /^(?:Also found by the health check:|Underlay as appl
 const DATA_NOTE_STARTS: RegExp[] = [
     /^Nothing was run on the devices for this answer\b/,
     /^No command succeeded on a device in this run\b/,
-    /^No configuration was changed: the change steps above failed\./,
+    /^No configuration was changed: (?:the change steps above failed|each change above came back with nothing to change)\./,
     /^Nothing was run on .+ for this answer, so what it says about (?:it|them) isn't from this run\./,
 ]
 

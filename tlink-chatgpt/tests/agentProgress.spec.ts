@@ -37,6 +37,7 @@ import {
     asksAboutDeviceState,
     asksToConfigure,
     asksToRemove,
+    NO_CHANGE_NEEDED_NOTE,
     devicesClaimedWithoutRun,
     withUntouchedDevicesNote,
     asksToWriteCode,
@@ -802,5 +803,19 @@ describe('claims about devices nothing ran on', () => {
     it('matches whole device names only', () => {
         expect(devicesClaimedWithoutRun('lab-leaf-10 is down.', devices, new Set())).toEqual([])
         expect(devicesClaimedWithoutRun('LAB-LEAF-2 still has the BGP group.', devices, new Set())).toEqual(['lab-leaf-2'])
+    })
+})
+
+describe('answers after changes that changed nothing', () => {
+    it('notes a "removed" answer when every change came back with nothing to change', () => {
+        const answer = 'The eBGP underlay has been successfully removed from lab-spine-1.'
+        expect(withNothingChangedNote(answer, { shown: 1, failed: 0, unchanged: 1 })).toBe(`${answer}\n\n${NO_CHANGE_NEEDED_NOTE}`)
+        expect(withNothingChangedNote(answer, { shown: 1, failed: 2, unchanged: 1 })).toBe(`${answer}\n\n${NO_CHANGE_NEEDED_NOTE}`)
+    })
+
+    it('leaves answers that say so, and runs where a change went through', () => {
+        expect(withNothingChangedNote('lab-spine-1 already has this configuration.', { shown: 1, failed: 0, unchanged: 1 })).toBe('lab-spine-1 already has this configuration.')
+        expect(withNothingChangedNote('The delete lines matched nothing on lab-leaf-1.', { shown: 1, failed: 0, unchanged: 1 })).toBe('The delete lines matched nothing on lab-leaf-1.')
+        expect(withNothingChangedNote('Removed from lab-spine-1.', { shown: 2, failed: 0, unchanged: 1 })).toBe('Removed from lab-spine-1.')
     })
 })

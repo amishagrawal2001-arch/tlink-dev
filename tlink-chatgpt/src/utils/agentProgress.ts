@@ -526,21 +526,33 @@ export function stillPendingNote (pendingDevices: string[]): string {
 }
 
 export const NOTHING_CHANGED_NOTE = '_No configuration was changed: the change steps above failed._'
+export const NO_CHANGE_NEEDED_NOTE = '_No configuration was changed: each change above came back with nothing to change._'
+
+/** propose_config_change calls in a run: shown for approval, failed, and shown with nothing to change. */
+export interface ConfigProposalCount {
+    shown: number
+    failed: number
+    /** Of the shown ones: "No change needed" or "Nothing changed" (a delete that matched nothing). */
+    unchanged?: number
+}
 
 /**
- * The answer with a note when the run tried configuration changes and every
- * one failed, unless the answer says so: llama3.1:8b, asked to remove an
- * underlay, had three failed propose_config_change calls and answered "The
- * BGP underlay on the san switches is now removed."
+ * The answer with a note when the run tried configuration changes and none
+ * changed anything (each failed, or came back with nothing to change), unless
+ * the answer says so: llama3.1:8b, asked to remove an underlay, had three
+ * failed propose_config_change calls and answered "The BGP underlay on the
+ * san switches is now removed." Another time its one change was "No change
+ * needed" and it answered "successfully removed".
  */
-export function withNothingChangedNote (answer: string, proposals: { shown: number, failed: number } | undefined): string {
-    if (!proposals || proposals.shown > 0 || proposals.failed === 0) {
+export function withNothingChangedNote (answer: string, proposals: ConfigProposalCount | undefined): string {
+    const unchanged = proposals?.unchanged ?? 0
+    if (!proposals || proposals.shown > unchanged || proposals.failed + unchanged === 0) {
         return answer
     }
-    if (/\b(?:failed|fails|couldn't|could not|can't|cannot|unable to|nothing (?:was|has been) changed|no (?:configuration|changes?) (?:was|were|has been|have been) (?:changed|made|applied))\b/i.test(answer)) {
+    if (/\b(?:failed|fails|couldn't|could not|can't|cannot|unable to|nothing (?:was|has been) changed|nothing changed|no (?:configuration|changes?) (?:was|were|has been|have been) (?:changed|made|applied)|no change (?:was )?needed|already (?:has|had|have)|matched nothing|didn't match|did not match)\b/i.test(answer)) {
         return answer
     }
-    return `${answer}\n\n${NOTHING_CHANGED_NOTE}`
+    return `${answer}\n\n${unchanged ? NO_CHANGE_NEEDED_NOTE : NOTHING_CHANGED_NOTE}`
 }
 
 /** How a tool call is listed in the trail; null for calls that aren't shown. */
