@@ -93,11 +93,30 @@ const PENDING_CHANGE_NOTE = /_?The change on [^\n]+? is committed but not confir
 // A heading the app writes over a list of its own: the list goes with it.
 const NOTE_LIST_HEADINGS = /^(?:Also found by the health check:|Underlay as applied \(from the plan\):)$/
 // One-line notes the app writes from the run's results.
+/**
+ * Under an answer: changes the devices rolled back by themselves because no
+ * one kept them in time. On the real switches two of three underlay changes
+ * timed out while the screen was locked, and the next answer only said the
+ * third switch's BGP peers were down.
+ */
+export function expiredChangesNote (changes: { terminal: string, at?: string }[]): string {
+    if (!changes.length) {
+        return ''
+    }
+    if (changes.length === 1) {
+        const [{ terminal, at }] = changes
+        return `The change on ${terminal} wasn't kept in time, so the device rolled it back by itself${at ? ` at ${at}` : ''}: its configuration is as it was before the change.`
+    }
+    const named = changes.map(({ terminal, at }) => at ? `${terminal} (${at})` : terminal)
+    return `The changes on ${named.slice(0, -1).join(', ')} and ${named[named.length - 1]} weren't kept in time, so the devices rolled them back by themselves: their configuration is as it was before the change.`
+}
+
 const DATA_NOTE_STARTS: RegExp[] = [
     /^Nothing was run on the devices for this answer\b/,
     /^No command succeeded on a device in this run\b/,
     /^No configuration was changed: (?:the change steps above failed|each change above came back with nothing to change)\./,
     /^Nothing was run on .+ for this answer, so what it says about (?:it|them) isn't from this run\./,
+    /^The changes? on .+ (?:wasn't|weren't) kept in time, so the devices? rolled (?:it|them) back by (?:itself|themselves)\b/,
 ]
 
 /** The model's reply without copies of the notes the app writes under answers (see above). */

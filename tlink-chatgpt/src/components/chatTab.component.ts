@@ -31,7 +31,7 @@ import { blockedCommandHint, canAutoRunCommand, checkCommandSafety as checkComma
 import { checkCliConfigLines, cliErrors, cliPromptKind, cliWarnings, CONFIG_PLATFORM_LABELS, configDiff, ConfigPlatform, configPlatformFor, EOS_DIFF_COMMAND, eosSessionName, eosStageCommands, eosTimer, extractUnifiedDiff, inConfigModeCommand, indentCliLines, IOS_ARCHIVE_COMMAND, IOS_LAST_CHANGE_COMMAND, IOS_TIMER_STATUS_COMMAND, iosArchiveReady, iosLastChange, iosRevertCommand, iosTimerPending, IOSXR_CONFIGURE_COMMAND, IOSXR_DIFF_COMMAND, IOSXR_MAX_CONFIRM_MINUTES, iosxrDiff, NXOS_CONFIGURE_COMMAND, NXOS_SAVE_COMMAND, nxosDualStagePrompt, platformConfirmMinutes, RUNNING_CONFIG_COMMAND, runningConfigLines, savedToStartup, selfUndoName, trialCommitCommand, trialCommitPlatform, trialCommitProblem, trialConfirmed } from '../utils/cliConfig'
 import { checkConfigLines, clampConfirmMinutes, cliCommand, COMMIT_CONFIRM_DEFAULT_MINUTES, COMMIT_CONFIRM_MAX_MINUTES, commitCheckResult, commitComment, commitConfirmedResult, commitResult, CONFIG_COMPARE_COMMAND, CONFIG_MAX_LINES, CONFIG_TOOL_NAMES, configStepCommands, ConfigStep, diffStats, extractCompare, junosPromptKind, loadErrors, loadSection, sessionError, stageCommands, stagePath } from '../utils/junosConfig'
 import { onlyWrittenToolCalls, parseWholeReplyToolCalls, startsWithToolCall, trailingTextToolCall, withoutToolNames, writtenToolCallNames } from '../utils/inlineToolCall'
-import { NO_FINAL_ANSWER_NOTE, incompleteCallNote, pendingChangeNote, repeatedCallNote, replayedAssistantContent, roundLimitNote, withoutAgentNotes, withoutCopiedAppNotes, withoutRetriedQuestions, writtenCallNote } from '../utils/agentNotes'
+import { NO_FINAL_ANSWER_NOTE, expiredChangesNote, incompleteCallNote, pendingChangeNote, repeatedCallNote, replayedAssistantContent, roundLimitNote, withoutAgentNotes, withoutCopiedAppNotes, withoutRetriedQuestions, writtenCallNote } from '../utils/agentNotes'
 import { interpretRawCompletion } from '../utils/rawCompletion'
 import { adaptCommandWithFilters, currentPromptLine, FULL_SCREEN_NOT_SENT, isShellPrompt, showsFullScreenProgram } from '../utils/terminalMode'
 import { describeTerminal, listOpenTerminals, matchTerminalTarget, meansEveryDevice, OpenTerminal, skippableTargets, userNamedTarget } from '../utils/terminalTargetMatch'
@@ -1678,6 +1678,9 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
     private selectedRunRefused = new Set<string>()
     /** When the current agent run started. */
     private agentRunStartedAt = 0
+    /** Changes that timed out and rolled back, already told to the user (by id). Only ones settled after the tab opened. */
+    private expiryReported = new Set<string>()
+    private readonly expiryWatchSince = Date.now()
     /** Terminals whose planned lines were committed (propose_config_change from_plan). */
     private planApplied = new Set<string>()
     /** When each terminal's health check last read its output. */
@@ -5060,7 +5063,33 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
         }
         const claims = this.withClaimsNote(withoutToolNames(answer, this.agentToolNameSet(), this.latestUserText()), progress, startedAt)
         const noted = withPartialOutputNote(withNothingCheckedNote(withNothingReadNote(withUnappliedConfigNote(withUnappliedPlanNote(withKeptPlan(withNothingChangedNote(withUnreportedFindingsNote(claims, progress.healthFindings), progress.configProposals), progress.keptPlan), progress.unappliedPlan), progress.unappliedConfig), progress.deviceReads), progress.deviceReads, !!progress.askedAboutState), progress.partialOutputs)
-        return this.withPendingConfigNote(noted, startedAt)
+        return this.withExpiredChangesNote(this.withPendingConfigNote(noted, startedAt))
+    }
+
+    /** Changes the devices rolled back by themselves (not kept in time) that no answer has told the user about yet. */
+    private unreportedExpiredChanges (): { id: string, terminal: string, lines: string[], at?: string }[] {
+        return this.configChanges
+            .filter(change => change.status === 'expired' && !this.expiryReported.has(change.id) && (change.settledAt ?? 0) >= this.expiryWatchSince)
+            .map(change => ({
+                id: change.id,
+                terminal: change.terminal,
+                lines: change.lines,
+                ...change.settledAt ? { at: new Date(change.settledAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) } : {},
+            }))
+    }
+
+    /**
+     * The answer with a note on changes that rolled back by themselves since
+     * the last answer. Always added: llama3.1:8b's answer said "rolled back"
+     * about the wrong thing and still called the rolled-back line configured.
+     */
+    private withExpiredChangesNote (answer: string): string {
+        const expired = this.unreportedExpiredChanges()
+        for (const item of expired) {
+            this.expiryReported.add(item.id)
+        }
+        const note = expiredChangesNote(expired)
+        return note ? `${answer}\n\n_${note}_` : answer
     }
 
     /**
@@ -6750,7 +6779,8 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
                 return removal
             }
             // The planned lines copied into lines (gemma4 does): the same change, with the same next steps.
-            const given = configLines(args.lines)
+            // Once each: the same line sent twice is still the plan.
+            const given = [...new Set(configLines(args.lines))]
             const { target } = given.length && this.topologyPlan.size ? this.configTarget(args) : { target: undefined }
             const plan = target ? this.topologyPlan.get(target.title) : undefined
             const same = plan?.length === given.length && plan.every(line => given.includes(line))
@@ -7001,6 +7031,10 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
         const { target, error } = this.configTarget(args)
         if (!target) {
             return { ok: false, message: error ?? 'No terminal.' }
+        }
+        // Restored at start-up and not shown since: commands start it, so a change does too.
+        if (terminalNotStarted(target.tab)) {
+            await this.showHeldTerminal(target.tab)
         }
         if (!target.tab.session?.open) {
             return { ok: false, message: `${target.title} is disconnected. Reconnect with open_connection first.` }
@@ -10136,6 +10170,14 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
         const removal = this.keptPlanRemovalContext()
         if (removal) {
             parts.push(removal)
+        }
+        const expired = this.unreportedExpiredChanges()
+        if (expired.length) {
+            // Facts only: llama3.1:8b repeated an example sentence given here as its own finding.
+            parts.push([
+                'Since your last answer, these changes were not kept in time, so the devices rolled them back by themselves. Their lines are no longer configured:',
+                ...expired.map(item => `${item.terminal}${item.at ? ` (rolled back at ${item.at})` : ''}: ${item.lines.slice(0, 5).join('; ')}${item.lines.length > 5 ? `; and ${item.lines.length - 5} more` : ''}`),
+            ].join('\n'))
         }
         const combined = parts.join('\n\n')
         return redactor ? redactor(combined) : combined

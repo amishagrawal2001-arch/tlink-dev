@@ -4,6 +4,7 @@ import {
     isAgentNote,
     pendingChangeNote,
     withoutCopiedAppNotes,
+    expiredChangesNote,
     repeatedCallNote,
     replayedAssistantContent,
     roundLimitNote,
@@ -172,5 +173,20 @@ describe('copies of the app\'s answer notes in a reply', () => {
     test('an earlier reply is sent back without its pending-change line, which is out of date by then', () => {
         const stored = `Removed on lab-leaf-1.\n\n_${pendingChangeNote('lab-leaf-1', '06:59 AM')}_`
         expect(replayedAssistantContent(stored, TOOLS)).toBe('Removed on lab-leaf-1.')
+    })
+})
+
+describe('changes the devices rolled back by themselves', () => {
+    it('names each change and when it rolled back', () => {
+        expect(expiredChangesNote([{ terminal: 'lab-leaf-1', at: '01:10' }]))
+            .toBe('The change on lab-leaf-1 wasn\'t kept in time, so the device rolled it back by itself at 01:10: its configuration is as it was before the change.')
+        expect(expiredChangesNote([{ terminal: 'lab-spine-1', at: '01:10' }, { terminal: 'lab-leaf-1', at: '01:11' }, { terminal: 'lab-leaf-2' }]))
+            .toBe('The changes on lab-spine-1 (01:10), lab-leaf-1 (01:11) and lab-leaf-2 weren\'t kept in time, so the devices rolled them back by themselves: their configuration is as it was before the change.')
+        expect(expiredChangesNote([])).toBe('')
+    })
+
+    it('drops a copy of the note from the model\'s reply', () => {
+        const copied = `BGP is down on lab-spine-1.\n\n_${expiredChangesNote([{ terminal: 'lab-leaf-1', at: '01:10' }])}_`
+        expect(withoutCopiedAppNotes(copied).trim()).toBe('BGP is down on lab-spine-1.')
     })
 })

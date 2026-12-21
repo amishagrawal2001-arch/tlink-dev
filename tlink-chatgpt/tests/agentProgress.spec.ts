@@ -655,6 +655,10 @@ describe('unapplied configuration lines', () => {
         expect(configLines(['  set a ', '', 7, 'set b'])).toEqual(['set a', 'set b'])
         expect(configLines('set a\r\n\nset b')).toEqual(['set a', 'set b'])
         expect(configLines(undefined)).toEqual([])
+        // llama3.1:8b sent the planned lines as one string holding a list.
+        expect(configLines('["set policy-options policy-statement UNDERLAY-EXPORT term loopback then accept", "set protocols bgp group UNDERLAY type external"]'))
+            .toEqual(['set policy-options policy-statement UNDERLAY-EXPORT term loopback then accept', 'set protocols bgp group UNDERLAY type external'])
+        expect(configLines(["['set a', 'set b']"])).toEqual(['set a', 'set b'])
     })
 })
 
