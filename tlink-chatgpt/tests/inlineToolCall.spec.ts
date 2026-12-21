@@ -1,4 +1,4 @@
-import { onlyWrittenToolCalls, parseWholeReplyToolCall, parseWholeReplyToolCalls, startsWithToolCall, trailingTextToolCall, writtenToolCallNames } from '../src/utils/inlineToolCall'
+import { onlyWrittenToolCalls, parseWholeReplyToolCall, parseWholeReplyToolCalls, startsWithToolCall, trailingTextToolCall, withoutToolNames, writtenToolCallNames } from '../src/utils/inlineToolCall'
 
 const TOOLS = new Set(['list_terminal_targets', 'select_terminal_target', 'get_terminal_output', 'run_terminal_command', 'open_connection', 'disconnect_connection', 'task_complete'])
 
@@ -224,5 +224,27 @@ describe('onlyWrittenToolCalls', () => {
         expect(onlyWrittenToolCalls('BGP is down on leaf-1.\n{"name": "run_terminal_command", "arguments": {"command": "show bgp summary"}}', known)).toBe(false)
         expect(onlyWrittenToolCalls('All links are up.', known)).toBe(false)
         expect(onlyWrittenToolCalls('', known)).toBe(false)
+    })
+})
+
+describe('withoutToolNames', () => {
+    const tools = new Set(['run_terminal_command', 'check_network_health'])
+
+    it('drops the sentence that tells the user to use a tool (llama3.1:8b, real switches)', () => {
+        const answer = [
+            'leaf-1: 0 problems, 1 warning.',
+            '',
+            'The user can use `run_terminal_command` to investigate each problem and warning further.',
+            '- ae1 is down. Run check_network_health again to see it change.',
+        ].join('\n')
+        expect(withoutToolNames(answer, tools)).toBe('leaf-1: 0 problems, 1 warning.\n\n- ae1 is down.')
+    })
+
+    it('keeps code blocks, answers about tools, and an answer that would be left empty', () => {
+        const fenced = '```\nrun_terminal_command\n```'
+        expect(withoutToolNames(fenced, tools)).toBe(fenced)
+        expect(withoutToolNames('check_network_health reads the alarms.', tools, 'which tools do you have?')).toBe('check_network_health reads the alarms.')
+        expect(withoutToolNames('Use run_terminal_command.', tools)).toBe('Use run_terminal_command.')
+        expect(withoutToolNames('No tool names here.', tools)).toBe('No tool names here.')
     })
 })

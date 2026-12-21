@@ -255,3 +255,41 @@ export function writtenToolCallNames (text: string, knownTools: ReadonlySet<stri
     }
     return names
 }
+
+
+/**
+ * The answer without the sentences that name the agent's own tools: those are
+ * for the model to call, not for the user (llama3.1:8b ended a health report
+ * with "The user can use run_terminal_command to investigate each problem").
+ * Code blocks stay as they are, and so does the answer when the user asked
+ * about tools or when nothing else would be left.
+ */
+export function withoutToolNames (answer: string, knownTools: ReadonlySet<string>, userText = ''): string {
+    if (!knownTools.size || /\btools?\b/i.test(userText)) {
+        return answer
+    }
+    const names = [...knownTools].map(name => name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')
+    const named = new RegExp(`(?<![\\w-])(?:${names})(?![\\w-])`)
+    if (named.test(userText)) {
+        return answer
+    }
+    const out: string[] = []
+    let inFence = false
+    for (const line of answer.split('\n')) {
+        if (/^\s*```/.test(line)) {
+            inFence = !inFence
+            out.push(line)
+            continue
+        }
+        if (inFence || !named.test(line)) {
+            out.push(line)
+            continue
+        }
+        const kept = line.split(/(?<=[.!?])\s+/).filter(sentence => !named.test(sentence)).join(' ')
+        if (kept.trim() && !/^\s*(?:[-*]|\d+\.)\s*$/.test(kept)) {
+            out.push(kept)
+        }
+    }
+    const result = out.join('\n').replace(/\n{3,}/g, '\n\n')
+    return result.trim() ? result : answer
+}

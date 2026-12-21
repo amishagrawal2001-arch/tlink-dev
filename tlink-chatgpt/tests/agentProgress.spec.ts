@@ -41,6 +41,9 @@ import {
     NOTHING_CHECKED_NOTE,
     argTrue,
     listFromText,
+    NOTHING_CHANGED_NOTE,
+    stillPendingNote,
+    withNothingChangedNote,
 } from '../src/utils/agentProgress'
 
 describe('asksToRunCommands', () => {
@@ -731,5 +734,27 @@ describe('asksToWriteCode', () => {
         for (const text of ['flap the link on leaf-1', "what's wrong on these switches", 'write down the BGP neighbors', 'bring up the underlay']) {
             expect([text, asksToWriteCode(text)]).toEqual([text, false])
         }
+    })
+})
+
+describe('withNothingChangedNote', () => {
+    it('says nothing was changed when every change failed (llama3.1:8b said "now removed")', () => {
+        const answer = 'The BGP underlay on the san switches is now removed.'
+        expect(withNothingChangedNote(answer, { shown: 0, failed: 3 })).toBe(`${answer}\n\n${NOTHING_CHANGED_NOTE}`)
+    })
+
+    it('leaves the answer when a change was shown, none was tried, or the answer says it failed', () => {
+        expect(withNothingChangedNote('Removed.', { shown: 1, failed: 2 })).toBe('Removed.')
+        expect(withNothingChangedNote('All good.', undefined)).toBe('All good.')
+        expect(withNothingChangedNote('All good.', { shown: 0, failed: 0 })).toBe('All good.')
+        expect(withNothingChangedNote('The change failed: no plan.', { shown: 0, failed: 1 })).toBe('The change failed: no plan.')
+    })
+})
+
+describe('stillPendingNote', () => {
+    it('names the devices still waiting, once each', () => {
+        expect(stillPendingNote(['sw-b', 'sw-c', 'sw-b'])).toBe(' Still committed but not confirmed: sw-b, sw-c. Check each, then call confirm_config_change (or rollback_config_change) for each before you answer.')
+        expect(stillPendingNote(['sw-b'])).toContain('Check it, then')
+        expect(stillPendingNote([])).toBe('')
     })
 })

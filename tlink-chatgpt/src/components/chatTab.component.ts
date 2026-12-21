@@ -30,7 +30,7 @@ import { formatModelBytes, OLLAMA_UPLOAD_CONTEXTS, OLLAMA_UPLOAD_DEFAULT_CONTEXT
 import { blockedCommandHint, canAutoRunCommand, checkCommandSafety as checkCommandSafetyForPrefixes, cleanModelCommand, CommandSafetyVerdict, intersectAllowlists, isConfigKeywordVerdict, matchesAllowedPrefix, RISK_ORDER, splitCodeSpanCommands } from '../utils/commandSafety'
 import { checkCliConfigLines, cliErrors, cliPromptKind, cliWarnings, CONFIG_PLATFORM_LABELS, configDiff, ConfigPlatform, configPlatformFor, EOS_DIFF_COMMAND, eosSessionName, eosStageCommands, eosTimer, extractUnifiedDiff, inConfigModeCommand, indentCliLines, IOS_ARCHIVE_COMMAND, IOS_LAST_CHANGE_COMMAND, IOS_TIMER_STATUS_COMMAND, iosArchiveReady, iosLastChange, iosRevertCommand, iosTimerPending, IOSXR_CONFIGURE_COMMAND, IOSXR_DIFF_COMMAND, IOSXR_MAX_CONFIRM_MINUTES, iosxrDiff, NXOS_CONFIGURE_COMMAND, NXOS_SAVE_COMMAND, nxosDualStagePrompt, platformConfirmMinutes, RUNNING_CONFIG_COMMAND, runningConfigLines, savedToStartup, selfUndoName, trialCommitCommand, trialCommitPlatform, trialCommitProblem, trialConfirmed } from '../utils/cliConfig'
 import { checkConfigLines, clampConfirmMinutes, cliCommand, COMMIT_CONFIRM_DEFAULT_MINUTES, COMMIT_CONFIRM_MAX_MINUTES, commitCheckResult, commitComment, commitConfirmedResult, commitResult, CONFIG_COMPARE_COMMAND, CONFIG_MAX_LINES, CONFIG_TOOL_NAMES, configStepCommands, ConfigStep, diffStats, extractCompare, junosPromptKind, loadErrors, loadSection, sessionError, stageCommands, stagePath } from '../utils/junosConfig'
-import { onlyWrittenToolCalls, parseWholeReplyToolCalls, startsWithToolCall, trailingTextToolCall, writtenToolCallNames } from '../utils/inlineToolCall'
+import { onlyWrittenToolCalls, parseWholeReplyToolCalls, startsWithToolCall, trailingTextToolCall, withoutToolNames, writtenToolCallNames } from '../utils/inlineToolCall'
 import { NO_FINAL_ANSWER_NOTE, incompleteCallNote, repeatedCallNote, replayedAssistantContent, roundLimitNote, withoutAgentNotes, withoutRetriedQuestions, writtenCallNote } from '../utils/agentNotes'
 import { interpretRawCompletion } from '../utils/rawCompletion'
 import { adaptCommandWithFilters, currentPromptLine, FULL_SCREEN_NOT_SENT, isShellPrompt, showsFullScreenProgram } from '../utils/terminalMode'
@@ -161,6 +161,8 @@ import {
     trimMiddle,
     withNothingReadNote,
     withNothingCheckedNote,
+    withNothingChangedNote,
+    stillPendingNote,
     namesDeviceTool,
     withUnappliedConfigNote,
     trackUnappliedConfig,
@@ -170,7 +172,7 @@ import {
     listFromText,
 } from '../utils/agentProgress'
 import { analyzeHealth, Finding, followUpCommands, formatFindings, HEALTH_CHECKS, HealthCommand, healthCommands, supportedChecks, withUnreportedFindingsNote } from '../utils/networkHealth'
-import { buildTopology, checkGivenLinks, DEFAULT_PLAN_OPTIONS, formatPlan, formatTopology, hostnameFromPrompt, linksFromArgs, linksTheUserNamed, parseJunosDeviceConfig, parseLldpLocal, parseLldpNeighbors, planUnderlay, PlanOptions, TopologyDevice, TopologyLink, withUnappliedPlanNote } from '../utils/topology'
+import { buildTopology, checkGivenLinks, DEFAULT_PLAN_OPTIONS, formatKeptPlan, formatPlan, formatTopology, hostnameFromPrompt, linksFromArgs, linksTheUserNamed, parseJunosDeviceConfig, parseLldpLocal, parseLldpNeighbors, planUnderlay, PlanOptions, planRemovalLines, TopologyDevice, TopologyLink, withKeptPlan, withUnappliedPlanNote } from '../utils/topology'
 import { createGeminiProvider } from '../providers/gemini'
 import { cachedTabbyHealth, createTabbyProvider, DEFAULT_TABBY_BASE_URL, resolveTabbyModel, TABBY_EMPTY_REPLY_MESSAGE, tabbyAgentUnavailableMessage, tabbyAuthMessage, tabbyRootUrl, tabbyUnreachableMessage } from '../providers/tabby'
 import { buildNetworkSystemPrompt } from '../prompts/networkSystemPrompt'
@@ -393,6 +395,10 @@ interface AgentRunProgress {
     unappliedPlan?: Map<string, string[]>
     /** The user asked about the open devices' state now (what's wrong, is BGP up). */
     askedAboutState?: boolean
+    /** Every planned change is kept: the plan's devices and links, shown under the answer. */
+    keptPlan?: string
+    /** propose_config_change calls in this run: how many showed a change, how many failed. */
+    configProposals?: { shown: number, failed: number }
 }
 
 /**
@@ -505,6 +511,8 @@ interface AgentToolExecutionResult {
     healthFindings?: Map<string, Finding[]>
     /** A plan's lines by device that can't be applied (configuration changes off), for the answer; not sent to the model. */
     unappliedPlan?: Map<string, string[]>
+    /** Every planned change is kept: the plan for under the answer; not sent to the model. */
+    keptPlan?: string
 }
 
 type DeviceVendor = 'juniper' | 'cisco' | 'arista'
@@ -1642,6 +1650,10 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
     private stopRequestCount = 0
     /** discover_topology's last underlay plan: config lines by terminal title, for propose_config_change from_plan. */
     private topologyPlan = new Map<string, string[]>()
+    /** The latest plan's devices and links, for under the answer once every change is kept. */
+    private keptPlanSummary = ''
+    /** The last kept plan's lines by terminal title, to remove it again when asked. */
+    private keptPlanLines = new Map<string, string[]>()
     /** Terminals whose planned lines were committed (propose_config_change from_plan). */
     private planApplied = new Set<string>()
     /** When each terminal's health check last read its output. */
@@ -5016,7 +5028,7 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
         if (answer === null) {
             return null
         }
-        const noted = withPartialOutputNote(withNothingCheckedNote(withNothingReadNote(withUnappliedConfigNote(withUnappliedPlanNote(withUnreportedFindingsNote(answer, progress.healthFindings), progress.unappliedPlan), progress.unappliedConfig), progress.deviceReads), progress.deviceReads, !!progress.askedAboutState), progress.partialOutputs)
+        const noted = withPartialOutputNote(withNothingCheckedNote(withNothingReadNote(withUnappliedConfigNote(withUnappliedPlanNote(withKeptPlan(withNothingChangedNote(withUnreportedFindingsNote(withoutToolNames(answer, this.agentToolNameSet(), this.latestUserText()), progress.healthFindings), progress.configProposals), progress.keptPlan), progress.unappliedPlan), progress.unappliedConfig), progress.deviceReads), progress.deviceReads, !!progress.askedAboutState), progress.partialOutputs)
         return this.withPendingConfigNote(noted, startedAt)
     }
 
@@ -5371,7 +5383,14 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
             countDeviceRead(progress.deviceReads, toolName, { ok: result.ok, isMcpTool: isMcpToolName(toolName) })
             updatePartialOutputs(progress.partialOutputs, result.data)
             trackUnappliedConfig(progress.unappliedConfig, { toolName, args }, result)
-            const { trailHints, healthFindings, unappliedPlan, ...forModel } = result
+            const { trailHints, healthFindings, unappliedPlan, keptPlan, ...forModel } = result
+            if (toolName === 'propose_config_change') {
+                const proposals = progress.configProposals ??= { shown: 0, failed: 0 }
+                proposals[result.ok ? 'shown' : 'failed']++
+            }
+            if (keptPlan) {
+                progress.keptPlan = keptPlan
+            }
             for (const [device, findings] of healthFindings ?? []) {
                 progress.healthFindings.set(device, findings)
             }
@@ -5636,7 +5655,12 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
                 }
                 case 'confirm_config_change': {
                     const result = await this.forEachConfigTarget(args, each => this.agentToolConfirmConfig(each))
-                    return result.ok ? { ...result, message: `${result.message}${this.planDoneNote()}` } : result
+                    if (!result.ok) {
+                        return result
+                    }
+                    const done = this.planDone()
+                    const pending = stillPendingNote(this.configChanges.filter(change => change.status === 'pending-confirm').map(change => change.terminal))
+                    return { ...result, message: `${result.message}${done.note}${pending}`, ...done.keptPlan ? { keptPlan: done.keptPlan } : {} }
                 }
                 case 'rollback_config_change':
                     return await this.forEachConfigTarget(args, each => this.agentToolRollbackConfig(each))
@@ -6547,7 +6571,7 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
                                 minItems: 1,
                                 maxItems: CONFIG_MAX_LINES,
                             },
-                            from_plan: { type: 'boolean', description: 'true to apply the lines discover_topology planned for this target, instead of lines.' },
+                            from_plan: { type: 'boolean', description: 'true to apply the lines discover_topology planned for this target, instead of lines. Not for removing configuration: pass delete lines in lines.' },
                             summary: { type: 'string', description: 'One line for the user (and the Junos commit comment), e.g. "IPv4 on et-0/0/1, drop VLAN v100".' },
                             target,
                         },
@@ -6648,7 +6672,15 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
         const lines = this.topologyPlan.get(target.title)
         if (!lines) {
             const planned = [...this.topologyPlan.keys()]
-            return { error: `No planned lines for ${target.title}. ${planned.length ? `The plan covers ${planned.join(', ')}: pass one of them as target.` : 'Run discover_topology with plan: true first.'}` }
+            if (planned.length) {
+                return { error: `No planned lines for ${target.title}. The plan covers ${planned.join(', ')}: pass one of them as target.` }
+            }
+            // Asked to remove a kept underlay, llama3.1:8b called this with from_plan on each switch.
+            const removal = planRemovalLines(this.keptPlanLines.get(target.title) ?? [])
+            if (removal.length) {
+                return { error: `Nothing is planned now: the underlay plan on ${target.title} was applied and kept. To remove it, call propose_config_change with target "${target.title}" and these lines (without from_plan): ${removal.join('; ')}` }
+            }
+            return { error: `Nothing is planned for ${target.title}. To plan an underlay, run discover_topology with plan: true first. To remove configuration, read it (show configuration ... | display set) and pass the delete lines in lines, without from_plan.` }
         }
         const summary = typeof args.summary === 'string' && args.summary.trim() ? args.summary : 'Underlay links and BGP (discover_topology plan)'
         return { args: { ...args, target: target.title, targets: undefined, lines, summary }, planned: target.title }
@@ -6683,19 +6715,25 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
         return [...this.topologyPlan.keys()].find(title => !this.planApplied.has(title))
     }
 
-    /** Once every planned change is kept: what the answer should say (once). */
-    private planDoneNote (): string {
+    /** Once every planned change is kept: what the answer should say, and the plan for under it (once). */
+    private planDone (): { note: string, keptPlan?: string } {
         const applied = [...this.planApplied]
         if (!applied.length || applied.length < this.topologyPlan.size) {
-            return ''
+            return { note: '' }
         }
         const kept = applied.every(title => this.configChanges.some(change => change.terminal === title && change.status === 'confirmed'))
         if (!kept) {
-            return ''
+            return { note: '' }
         }
+        const keptPlan = this.keptPlanSummary
+        this.keptPlanLines = new Map(this.topologyPlan)
         this.planApplied = new Set()
         this.topologyPlan = new Map()
-        return ' All planned changes are kept. In your answer, list for each device its AS number, loopback and link addresses (from the plan), say the BGP sessions are established, and name any link the plan left out and why.'
+        this.keptPlanSummary = ''
+        return {
+            note: ' All planned changes are kept. Each device\'s AS number, loopback and link addresses are listed under your answer from the plan, so don\'t list addresses yourself: say the changes are kept, say whether the BGP sessions are established (from the health check), and name any link the plan left out and why.',
+            keptPlan,
+        }
     }
 
     /**
@@ -8384,7 +8422,7 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
             data: {
                 checks,
                 output: reports.join('\n\n'),
-                hint: `Report the PROBLEM lines first, naming the device and the port or peer, then the WARNING lines; say what was fine in one line. These findings come from the devices' output. Use run_terminal_command to look closer at a problem.${skipped.length ? ` Not checked: ${skipped.join(', ')} (call again without checks to run everything).` : ''}`,
+                hint: `Report the PROBLEM lines first, naming the device and the port or peer, then the WARNING lines; say what was fine in one line. These findings come from the devices' output. To look closer at a problem, call run_terminal_command yourself; never tell the user to use a tool.${skipped.length ? ` Not checked: ${skipped.join(', ')} (call again without checks to run everything).` : ''}`,
             },
             healthFindings: byDevice,
         }
@@ -8489,6 +8527,7 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
                 text += `\n\nNo plan: ${underlay.error}`
             } else {
                 this.topologyPlan = new Map(underlay.devices.filter(device => device.lines.length).map(device => [device.terminal, device.lines]))
+                this.keptPlanSummary = formatKeptPlan(underlay)
                 this.planApplied = new Set()
                 planned = this.topologyPlan.size > 0
                 text += `\n\n${formatPlan(underlay, options)}`

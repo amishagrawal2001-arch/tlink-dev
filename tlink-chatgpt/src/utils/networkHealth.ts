@@ -876,7 +876,8 @@ export function formatFindings (device: string, deviceType: string, findings: Fi
 
 /** The words that show an answer covers a finding: its port or peer address, else what it is about. */
 function findingKeys (finding: Finding): string[] {
-    const named = finding.text.match(/\b(?:\d{1,3}(?:\.\d{1,3}){3}|(?:et|xe|ge|mge|fte|ae)-\d[\w/:.]*|(?:Ethernet|Eth|Gi|Te|Fo|Hu)[\d/.]+)/g)
+    // Junos aggregated ports have no dash (ae1), nor do EOS/IOS port-channels (Port-Channel1, Po1).
+    const named = finding.text.match(/\b(?:\d{1,3}(?:\.\d{1,3}){3}|(?:et|xe|ge|mge|fte|ae)-\d[\w/:.]*|ae\d+(?:\.\d+)?|(?:Port-[Cc]hannel|Po)\d+|(?:Ethernet|Eth|Gi|Te|Fo|Hu)[\d/.]+)/g)
     if (named?.length) {
         return [named[0].replace(/[.:]$/, '')]
     }
@@ -896,7 +897,8 @@ function findingKeys (finding: Finding): string[] {
     if (topic) {
         return topic[1]
     }
-    return [finding.text.slice(0, 40)]
+    // Whole words: a key cut mid-word never matches the answer's whole-word test.
+    return [finding.text.length > 40 ? finding.text.slice(0, 40).replace(/\s+\S*$/, '') : finding.text]
 }
 
 /**
