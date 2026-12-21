@@ -460,6 +460,24 @@ export function withUnappliedConfigNote (answer: string, unapplied: Iterable<str
     return `${answer}\n\n${UNAPPLIED_CONFIG_NOTE}\n\n\`\`\`text\n${lines.join('\n')}\n\`\`\``
 }
 
+export const NOTHING_CHANGED_NOTE = '_No configuration was changed: the change steps above failed._'
+
+/**
+ * The answer with a note when the run tried configuration changes and every
+ * one failed, unless the answer says so: llama3.1:8b, asked to remove an
+ * underlay, had three failed propose_config_change calls and answered "The
+ * BGP underlay on the san switches is now removed."
+ */
+export function withNothingChangedNote (answer: string, proposals: { shown: number, failed: number } | undefined): string {
+    if (!proposals || proposals.shown > 0 || proposals.failed === 0) {
+        return answer
+    }
+    if (/\b(?:failed|fails|couldn't|could not|can't|cannot|unable to|nothing (?:was|has been) changed|no (?:configuration|changes?) (?:was|were|has been|have been) (?:changed|made|applied))\b/i.test(answer)) {
+        return answer
+    }
+    return `${answer}\n\n${NOTHING_CHANGED_NOTE}`
+}
+
 /** How a tool call is listed in the trail; null for calls that aren't shown. */
 export function describeAgentToolCall (name: string, args: Record<string, unknown>): { text: string, code?: string } | null {
     const command = clip(stringArg(args, 'command'), STEP_CODE_MAX_CHARS)

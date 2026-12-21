@@ -26,7 +26,9 @@ export const CONFIG_TOOL_NAMES = ['propose_config_change', 'confirm_config_chang
 
 export const CONFIG_MAX_LINES = 200
 const CONFIG_MAX_LINE_CHARS = 1000
-export const COMMIT_CONFIRM_DEFAULT_MINUTES = 5
+// 10, not 5: on a real 3-switch underlay a local model (llama3.1:8b on a laptop
+// CPU) kept the first change about 4 minutes after committing it.
+export const COMMIT_CONFIRM_DEFAULT_MINUTES = 10
 export const COMMIT_CONFIRM_MAX_MINUTES = 60
 /** At most this many characters per typed shell line when staging the file. */
 const STAGE_CHUNK_CHARS = 2500

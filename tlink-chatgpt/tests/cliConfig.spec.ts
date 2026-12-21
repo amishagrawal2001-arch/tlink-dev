@@ -191,7 +191,7 @@ describe('EOS steps', () => {
     it('writes the commit timer as hh:mm:ss', () => {
         expect(eosTimer(5)).toBe('00:05:00')
         expect(eosTimer(60)).toBe('01:00:00')
-        expect(eosTimer(0)).toBe('00:05:00')
+        expect(eosTimer(0)).toBe('00:10:00')
         expect(eosTimer(500)).toBe('01:00:00')
     })
 

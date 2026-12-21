@@ -82,10 +82,10 @@ describe('commitComment', () => {
 })
 
 describe('clampConfirmMinutes', () => {
-    it('defaults to 5 and stays within 1 to 60', () => {
-        expect(clampConfirmMinutes(undefined)).toBe(5)
-        expect(clampConfirmMinutes('abc')).toBe(5)
-        expect(clampConfirmMinutes(0)).toBe(5)
+    it('defaults to 10 and stays within 1 to 60', () => {
+        expect(clampConfirmMinutes(undefined)).toBe(10)
+        expect(clampConfirmMinutes('abc')).toBe(10)
+        expect(clampConfirmMinutes(0)).toBe(10)
         expect(clampConfirmMinutes(3)).toBe(3)
         expect(clampConfirmMinutes(600)).toBe(60)
     })

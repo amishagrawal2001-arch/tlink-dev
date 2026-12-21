@@ -51,7 +51,7 @@ export class ChatGPTConfigProvider extends ConfigProvider {
                 autoRunSafeCommands: false,
                 autoDisabled: false,
                 allowConfigChanges: false,
-                commitConfirmMinutes: 5,
+                commitConfirmMinutes: 10,
             },
             profiles: [],
             activeProfileId: '',

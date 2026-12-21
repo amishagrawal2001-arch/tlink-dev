@@ -639,6 +639,66 @@ export function formatTopology (topology: Topology, devices: string[]): string {
 }
 
 /** The plan as lines for the model and the user (the per-device config lines are listed too). */
+/**
+ * A kept plan, for under the answer: each device's AS and loopback, then both
+ * ends of each link. Built here because llama3.1:8b, asked to list the links
+ * from the plan, wrote 8 /31s from the two ends of 4 links and left the other
+ * 4 out.
+ */
+export function formatKeptPlan (plan: UnderlayPlan): string {
+    return [
+        '_Underlay as applied (from the plan):_',
+        ...plan.devices.map(device => `- ${device.terminal}: AS ${device.asn}, loopback ${device.loopback}`),
+        ...plan.links.map(link => `- ${link.a} ${link.aPort} ${link.aAddress} ↔ ${link.b} ${link.bPort} ${link.bAddress}`),
+        ...plan.skipped.map(item => `- Left out: ${item}`),
+    ].join('\n')
+}
+
+/** The delete line for one planned set line (see planRemovalLines). */
+function removalLine (line: string, createdGroups: Set<string>): string | undefined {
+    const group = /^set protocols bgp group (\S+)(?: neighbor (\S+))?/.exec(line)
+    if (group) {
+        return createdGroups.has(group[1]) || !group[2] ? `delete protocols bgp group ${group[1]}` : `delete protocols bgp group ${group[1]} neighbor ${group[2]}`
+    }
+    const policy = /^set policy-options policy-statement (\S+)/.exec(line)
+    if (policy) {
+        return `delete policy-options policy-statement ${policy[1]}`
+    }
+    const description = /^set interfaces (\S+) description /.exec(line)
+    if (description) {
+        return `delete interfaces ${description[1]} description`
+    }
+    const routing = /^set routing-options (router-id|autonomous-system) /.exec(line)
+    if (routing) {
+        return `delete routing-options ${routing[1]}`
+    }
+    return line.startsWith('set ') ? `delete ${line.slice(4)}` : undefined
+}
+
+/**
+ * Junos lines that take out what a plan's lines added, so a kept underlay can
+ * be removed again: llama3.1:8b, asked to remove one, called propose_config_change
+ * with from_plan on each switch and then said it was removed. The plan writes
+ * a group's "type external" and the export policy only when it creates them, so
+ * those go whole; otherwise only the neighbors it added.
+ */
+export function planRemovalLines (planned: string[]): string[] {
+    const createdGroups = new Set(planned.map(line => /^set protocols bgp group (\S+) type external$/.exec(line)?.[1]).filter((name): name is string => !!name))
+    const out: string[] = []
+    for (const line of planned) {
+        const removal = removalLine(line, createdGroups)
+        if (removal && !out.includes(removal)) {
+            out.push(removal)
+        }
+    }
+    return out
+}
+
+/** The answer with the kept plan under it (see formatKeptPlan). */
+export function withKeptPlan (answer: string, keptPlan: string | undefined): string {
+    return keptPlan ? `${answer}\n\n${keptPlan}` : answer
+}
+
 export function formatPlan (plan: UnderlayPlan, options: PlanOptions): string {
     const out: string[] = [`eBGP underlay plan (group ${options.group}, links from ${options.p2pPool}, loopbacks from ${options.loopbackPool}):`]
     for (const device of plan.devices) {

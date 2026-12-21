@@ -415,6 +415,16 @@ _Also found by the health check:_
         expect(withUnreportedFindingsNote(answer, latest)).toBe(answer)
         expect(withUnreportedFindingsNote('All good.', new Map())).toBe('All good.')
     })
+
+    it('knows an aggregated port the answer names (real switch: ae1 was listed twice)', () => {
+        const ae = new Map([['sw-c', [
+            { severity: 'problem' as const, check: 'links' as const, text: 'ae1 is down but configured (0 ethernet-switching).' },
+            { severity: 'warning' as const, check: 'alarms' as const, text: 'Something without a port or a known topic that runs on for a long while.' },
+        ]]])
+        const answer = 'sw-c: ae1 is down but configured (0 ethernet-switching). Something without a port or a known topic that runs on for a long while.'
+        expect(withUnreportedFindingsNote(answer, ae)).toBe(answer)
+        expect(withUnreportedFindingsNote('sw-c is fine.', ae)).toContain('- sw-c: PROBLEM ae1 is down')
+    })
 })
 
 describe('down ports nobody uses', () => {

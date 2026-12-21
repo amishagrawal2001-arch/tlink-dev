@@ -39,6 +39,22 @@
         color: var(--chat-error-fg);
         border-color: var(--chat-error-fg);
     }
+
+    // The colors above hold in every state, so a hovered button (filled with
+    // the same color) had no visible label: Keep change, Roll back now.
+    .btn-outline-primary:hover,
+    .btn-outline-primary:focus-visible,
+    .btn-outline-primary:active {
+        color: #fff;
+        background: var(--chat-user-bg);
+    }
+
+    .btn-outline-danger:hover,
+    .btn-outline-danger:focus-visible,
+    .btn-outline-danger:active {
+        color: #fff;
+        background: var(--chat-error-fg);
+    }
 }
 
 :host-context(.has-side-panel-tabs) {

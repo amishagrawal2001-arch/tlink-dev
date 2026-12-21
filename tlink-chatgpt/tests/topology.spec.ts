@@ -1,18 +1,21 @@
 import {
     buildTopology,
+    checkGivenLinks,
     DEFAULT_PLAN_OPTIONS,
+    formatKeptPlan,
     formatPlan,
     formatTopology,
     hostnameFromPrompt,
+    linksFromArgs,
+    linksTheUserNamed,
     parseJunosDeviceConfig,
     parseLldpLocal,
     parseLldpNeighbors,
+    planRemovalLines,
     planUnderlay,
     TopologyDevice,
     UnderlayPlan,
-    linksFromArgs,
-    checkGivenLinks,
-    linksTheUserNamed,
+    withKeptPlan,
     withUnappliedPlanNote,
 } from '../src/utils/topology'
 
@@ -217,6 +220,61 @@ describe('planUnderlay', () => {
         expect(text).toContain('spine-1: AS 65101 (new), loopback 10.200.255.1 (new)')
         expect(text).toContain('- spine-1 et-0/0/2:0 10.200.0.0/31 ↔ admin@leaf-1 et-0/0/2:0 10.200.0.1/31')
         expect(text).toContain('admin@leaf-1 (')
+    })
+})
+
+describe('formatKeptPlan', () => {
+    it('lists each device and both ends of every link, so the answer can\'t garble them', () => {
+        const result = planUnderlay(buildTopology(devices()).links, new Map([
+            ['spine-1', parseJunosDeviceConfig({})],
+            ['admin@leaf-1', parseJunosDeviceConfig({})],
+            ['Lab leaf two', parseJunosDeviceConfig({})],
+        ]), DEFAULT_PLAN_OPTIONS)
+        if ('error' in result) {
+            throw new Error(result.error)
+        }
+        const text = formatKeptPlan(result)
+        expect(text).toContain('- spine-1: AS 65101, loopback 10.200.255.1')
+        expect(text).toContain('- spine-1 et-0/0/2:0 10.200.0.0/31 ↔ admin@leaf-1 et-0/0/2:0 10.200.0.1/31')
+        expect(text.split('\n').filter(line => line.includes(' ↔ '))).toHaveLength(result.links.length)
+        expect(withKeptPlan('Done.', text)).toBe(`Done.\n\n${text}`)
+        expect(withKeptPlan('Done.', undefined)).toBe('Done.')
+    })
+})
+
+describe('planRemovalLines', () => {
+    it('takes out a group and policy the plan created, whole', () => {
+        expect(planRemovalLines([
+            'set interfaces et-0/0/1 description "to leaf-1 et-0/0/9"',
+            'set interfaces et-0/0/1 unit 0 family inet address 10.200.0.0/31',
+            'set interfaces lo0 unit 0 family inet address 10.200.255.1/32',
+            'set routing-options router-id 10.200.255.1',
+            'set routing-options autonomous-system 65101',
+            'set policy-options policy-statement UNDERLAY-EXPORT term loopback from interface lo0.0',
+            'set policy-options policy-statement UNDERLAY-EXPORT term loopback then accept',
+            'set protocols bgp group UNDERLAY type external',
+            'set protocols bgp group UNDERLAY export UNDERLAY-EXPORT',
+            'set protocols bgp group UNDERLAY multipath multiple-as',
+            'set protocols bgp group UNDERLAY neighbor 10.200.0.1 peer-as 65102',
+        ])).toEqual([
+            'delete interfaces et-0/0/1 description',
+            'delete interfaces et-0/0/1 unit 0 family inet address 10.200.0.0/31',
+            'delete interfaces lo0 unit 0 family inet address 10.200.255.1/32',
+            'delete routing-options router-id',
+            'delete routing-options autonomous-system',
+            'delete policy-options policy-statement UNDERLAY-EXPORT',
+            'delete protocols bgp group UNDERLAY',
+        ])
+    })
+
+    it('takes out only the neighbors it added to a group that was there', () => {
+        expect(planRemovalLines([
+            'set protocols bgp group UNDERLAY neighbor 10.200.0.1 peer-as 65102',
+            'set protocols bgp group UNDERLAY neighbor 10.200.0.3 peer-as 65103',
+        ])).toEqual([
+            'delete protocols bgp group UNDERLAY neighbor 10.200.0.1',
+            'delete protocols bgp group UNDERLAY neighbor 10.200.0.3',
+        ])
     })
 })
 
