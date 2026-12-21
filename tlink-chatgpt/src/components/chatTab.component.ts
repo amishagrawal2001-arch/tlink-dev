@@ -5446,6 +5446,10 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
             const args = this.withEveryDeviceAsked(toolName, parsed)
             const call = args === parsed ? toolCall : { ...toolCall, 'function': { ...toolCall.function, arguments: JSON.stringify(args) } }
             const shown = describeAgentToolCall(toolName, args)
+            // from_plan sends the kept underlay's delete lines when the user asked to remove it.
+            if (shown && toolName === 'propose_config_change' && argTrue(args.from_plan) && this.removalAsked && !this.topologyPlan.size) {
+                shown.text = shown.text.replace(/^Apply the underlay plan/, 'Remove the kept underlay')
+            }
             const step: AgentTrailStep | undefined = shown ? { ...shown, status: 'running' } : undefined
             if (step) {
                 progress.trail.steps.push(step)
