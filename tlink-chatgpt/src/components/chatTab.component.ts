@@ -7139,7 +7139,7 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
                 const fixed = caseFixedLines(deletes, [...this.keptPlanRemoval.values()].flat())
                 const spelling = fixed.size
                     ? ` Junos names are case-sensitive: ${[...fixed].map(([sent, known]) => `"${known}", not "${sent}"`).join('; ')}.`
-                    : ' Junos names are case-sensitive: read the names it has (show configuration | display set | match <name>) and delete those.'
+                    : ' It doesn\'t have that configuration (any more). If you meant something it has, read its names (show configuration | display set | match <name>): Junos names are case-sensitive.'
                 // The kept underlay isn't on it any more (removed by hand): nothing to remove there.
                 const kept = this.keptPlanRemoval.get(where)
                 if (kept && !removalLinesNotCovered(kept, deletes).length) {
