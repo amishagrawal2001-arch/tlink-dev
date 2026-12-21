@@ -2251,10 +2251,10 @@ retry@^0.12.0:
   resolved "https://registry.npmjs.org/retry/-/retry-0.12.0.tgz"
   integrity sha1-G0KmJmoh8HQh0bC1S33BZ7AcATs=
 
-russh@0.1.31:
-  version "0.1.31"
-  resolved "https://registry.yarnpkg.com/russh/-/russh-0.1.31.tgz#3680b2326c02d53b0e7d2d0312c202c1f34bb00c"
-  integrity sha512-QRFkzS7YflxjaDJ+2mKcKJBOjfkHE606ET73f0P5g5eThalo9BxBmJqMmMYj7jzQ7hJTCo48nlkNHIf1GgstFg==
+russh@0.1.38:
+  version "0.1.38"
+  resolved "https://registry.yarnpkg.com/russh/-/russh-0.1.38.tgz#174d6dd9fe271885dc349eb734e1b72d97826d78"
+  integrity sha512-vYT03vTTFTQMeGTTnXb5ZvYUBoJKct6UjiKZ3EOgwubWRHkQpXjbzumvtSuEDKfckZp3YSwtBNAEgmtsa+TYsA==
   dependencies:
     "@napi-rs/cli" "^2.18.3"
 
