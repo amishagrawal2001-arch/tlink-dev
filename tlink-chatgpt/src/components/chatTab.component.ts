@@ -162,6 +162,7 @@ import {
     withNothingReadNote,
     withNothingCheckedNote,
     withNothingChangedNote,
+    stillPendingNote,
     namesDeviceTool,
     withUnappliedConfigNote,
     trackUnappliedConfig,
@@ -5658,7 +5659,8 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
                         return result
                     }
                     const done = this.planDone()
-                    return { ...result, message: `${result.message}${done.note}`, ...done.keptPlan ? { keptPlan: done.keptPlan } : {} }
+                    const pending = stillPendingNote(this.configChanges.filter(change => change.status === 'pending-confirm').map(change => change.terminal))
+                    return { ...result, message: `${result.message}${done.note}${pending}`, ...done.keptPlan ? { keptPlan: done.keptPlan } : {} }
                 }
                 case 'rollback_config_change':
                     return await this.forEachConfigTarget(args, each => this.agentToolRollbackConfig(each))

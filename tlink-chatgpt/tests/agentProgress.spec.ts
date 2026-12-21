@@ -42,6 +42,7 @@ import {
     argTrue,
     listFromText,
     NOTHING_CHANGED_NOTE,
+    stillPendingNote,
     withNothingChangedNote,
 } from '../src/utils/agentProgress'
 
@@ -747,5 +748,13 @@ describe('withNothingChangedNote', () => {
         expect(withNothingChangedNote('All good.', undefined)).toBe('All good.')
         expect(withNothingChangedNote('All good.', { shown: 0, failed: 0 })).toBe('All good.')
         expect(withNothingChangedNote('The change failed: no plan.', { shown: 0, failed: 1 })).toBe('The change failed: no plan.')
+    })
+})
+
+describe('stillPendingNote', () => {
+    it('names the devices still waiting, once each', () => {
+        expect(stillPendingNote(['sw-b', 'sw-c', 'sw-b'])).toBe(' Still committed but not confirmed: sw-b, sw-c. Check each, then call confirm_config_change (or rollback_config_change) for each before you answer.')
+        expect(stillPendingNote(['sw-b'])).toContain('Check it, then')
+        expect(stillPendingNote([])).toBe('')
     })
 })

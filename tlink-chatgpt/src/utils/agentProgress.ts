@@ -460,6 +460,21 @@ export function withUnappliedConfigNote (answer: string, unapplied: Iterable<str
     return `${answer}\n\n${UNAPPLIED_CONFIG_NOTE}\n\n\`\`\`text\n${lines.join('\n')}\n\`\`\``
 }
 
+/**
+ * For a kept change's result: the devices whose changes are still committed
+ * but not confirmed. llama3.1:8b, removing an underlay from three switches,
+ * checked and kept the first one and answered; the other two would have
+ * rolled back by themselves.
+ */
+export function stillPendingNote (pendingDevices: string[]): string {
+    const names = [...new Set(pendingDevices)]
+    if (!names.length) {
+        return ''
+    }
+    const them = names.length === 1 ? 'it' : 'each'
+    return ` Still committed but not confirmed: ${names.join(', ')}. Check ${them}, then call confirm_config_change (or rollback_config_change) for ${them} before you answer.`
+}
+
 export const NOTHING_CHANGED_NOTE = '_No configuration was changed: the change steps above failed._'
 
 /**
