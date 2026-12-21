@@ -56,11 +56,11 @@ module: {
 - ✅ Plugin builds successfully
 - ✅ Main application rebuilds successfully
 - ✅ No template parsing errors in build output
-- ⏳ Runtime testing pending (requires starting Tlink)
+- ⏳ Runtime testing pending (requires starting NexTerm)
 
 ### Testing
 To verify the fix:
-1. Start Tlink application
+1. Start NexTerm application
 2. Check console for plugin loading messages
 3. Verify no `charCodeAt` errors appear
 4. Test Settings UI accessibility

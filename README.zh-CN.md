@@ -26,7 +26,7 @@
 
 ----
 
-[**Tlink**](https://tlink.sh) (前身是 **Terminus**) 是一个可高度配置的终端模拟器和 SSH 或串口客户端，支持 Windows，macOS 和 Linux
+[**NexTerm**](https://tlink.sh) (前身是 **Terminus**) 是一个可高度配置的终端模拟器和 SSH 或串口客户端，支持 Windows，macOS 和 Linux
 
 * 集成 SSH，Telnet 客户端和连接管理器
 * 集成串行终端
@@ -44,7 +44,7 @@
 
 # 目录 <!-- omit in toc -->
 
-- [Tlink是什么](#tlink是什么)
+- [NexTerm是什么](#tlink是什么)
 - [终端特性](#终端特性)
 - [SSH 客户端](#ssh-客户端)
 - [串行终端](#串行终端)
@@ -55,11 +55,11 @@
 
 <a name="about"></a>
 
-# Tlink是什么
+# NexTerm是什么
 
-* **Tlink 是** Windows 标准终端 (conhost)、PowerShell ISE、PuTTY、macOS Terminal.app 和 iTerm 的替代品
+* **NexTerm 是** Windows 标准终端 (conhost)、PowerShell ISE、PuTTY、macOS Terminal.app 和 iTerm 的替代品
 
-* **Tlink 不是**一个全新的 shell，也不是 MinGW 或 Cygwin 的替代品。它也不是轻量级的 - 如果你对内存的占用很敏感，请考虑 [Conemu](https://conemu.github.io) 或 [Alacritty](https://github.com/jwilm/alacritty)
+* **NexTerm 不是**一个全新的 shell，也不是 MinGW 或 Cygwin 的替代品。它也不是轻量级的 - 如果你对内存的占用很敏感，请考虑 [Conemu](https://conemu.github.io) 或 [Alacritty](https://github.com/jwilm/alacritty)
 <a name="terminal"></a>
 
 # 终端特性
@@ -100,12 +100,12 @@
 <a name="portable"></a>
 # 便携式应用
 
-如果在 Tlink.exe 所在的目录创建一个名为`data`文件夹，Tlink 将可以在 Windows 上作为便携式的应用程序运行。
+如果在 NexTerm.exe 所在的目录创建一个名为`data`文件夹，NexTerm 将可以在 Windows 上作为便携式的应用程序运行。
 
 <a name="plugins"></a>
 # 插件
 
-插件和主题可以直接在 Tlink 设置中安装。
+插件和主题可以直接在 NexTerm 设置中安装。
 
 * [clickable-links](https://github.com/Eugeny/tlink-clickable-links) - 使终端中的路径和 URL 可点击
 * [docker](https://github.com/Eugeny/tlink-docker) - 连接 Docker 容器
@@ -115,15 +115,15 @@
 * [sync-config](https://github.com/starxg/terminus-sync-config) - 将配置同步到 Gist 或 Gitee
 * [clippy](https://github.com/Eugeny/tlink-clippy) - 一个可以一直烦你的示例插件
 * [workspace-manager](https://github.com/composer404/tlink-workspace-manager) - 允许根据给定的配置创建自定义工作区配置文件
-* [search-in-browser](https://github.com/composer404/tlink-search-in-browser) - 从 Tlink 标签页带有选中的文本来打开系统默认浏览器
+* [search-in-browser](https://github.com/composer404/tlink-search-in-browser) - 从 NexTerm 标签页带有选中的文本来打开系统默认浏览器
 * [sftp-tab](https://github.com/wljince007/tlink-sftp-tab) - 为ssh连接打开类似SecureCRT的sftp标签页
 * [web-auth-handler](https://github.com/Jazzmoon/tlink-web-auth-handler) - 应用内网页认证弹出窗口（主要为warpgate浏览器认证而建）
-* [mcp-server](https://github.com/thuanpham582002/tlink-mcp-server) - 为 Tlink 提供强大的模型上下文协议服务器集成，可通过 Cursor 和 Windsurf 等 MCP 客户端无缝连接 AI 助手，利用智能 AI 功能增强您的终端工作流程。
+* [mcp-server](https://github.com/thuanpham582002/tlink-mcp-server) - 为 NexTerm 提供强大的模型上下文协议服务器集成，可通过 Cursor 和 Windsurf 等 MCP 客户端无缝连接 AI 助手，利用智能 AI 功能增强您的终端工作流程。
 <a name="themes"></a>
 # 主题
 
 * [hype](https://github.com/Eugeny/tlink-theme-hype) - 受 Hyper 启发的主题
-* [relaxed](https://github.com/Relaxed-Theme/relaxed-terminal-themes#terminus) - 为 Tlink 打造的 Relaxed 主题
+* [relaxed](https://github.com/Relaxed-Theme/relaxed-terminal-themes#terminus) - 为 NexTerm 打造的 Relaxed 主题
 * [gruvbox](https://github.com/porkloin/terminus-theme-gruvbox)
 * [windows10](https://www.npmjs.com/package/terminus-theme-windows10)
 * [altair](https://github.com/yxuko/terminus-altair)

@@ -1,4 +1,4 @@
-# Tlink Terminal Plugin
+# NexTerm Terminal Plugin
 
 * terminal tabs
 * terminal frontends

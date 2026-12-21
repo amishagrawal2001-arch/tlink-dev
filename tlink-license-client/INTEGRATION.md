@@ -1,6 +1,6 @@
 # @tlink/license-client
 
-Reusable Angular library for license management UI in Tlink applications. Provides license activation, trial management, server communication, and pre-built UI components.
+Reusable Angular library for license management UI in NexTerm applications. Provides license activation, trial management, server communication, and pre-built UI components.
 
 ## Installation
 

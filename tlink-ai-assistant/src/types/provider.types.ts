@@ -161,7 +161,7 @@ export const PROVIDER_DEFAULTS: Record<string, ProviderDefaults> = {
         retries: 3,
         contextWindow: 128000,
         authConfig: { type: 'none', credentials: {} },  // No API key needed - proxy handles auth
-        displayName: 'Tlink Agentic'
+        displayName: 'NexTerm Agentic'
     },
     tabby: {
         baseURL: 'http://localhost:8080',
@@ -184,7 +184,7 @@ export const PROVIDER_DEFAULTS: Record<string, ProviderDefaults> = {
         retries: 3,
         contextWindow: 128000,
         authConfig: { type: 'none', credentials: {} },
-        displayName: 'Tlink Agentic (legacy id)'
+        displayName: 'NexTerm Agentic (legacy id)'
     }
 };
 
@@ -208,7 +208,7 @@ export namespace ProviderConfigUtils {
         if (providerName === 'tlink-proxy' || providerName === 'tlink-agent' || canonicalName === 'tlink-agentic') {
             const legacy = displayName?.toLowerCase() || '';
             if (!displayName || legacy.includes('tlink edge')) {
-                displayName = 'Tlink Agentic';
+                displayName = 'NexTerm Agentic';
             }
         }
         // This provider was called "Tabby": the old default name (also with an

@@ -8,9 +8,9 @@ The AI Assistant **does use the same Ollama binary** stored in `extras-ollama/ma
 
 ## How It Works
 
-### 1. Tlink Starts Bundled Ollama (Automatic)
+### 1. NexTerm Starts Bundled Ollama (Automatic)
 
-When Tlink starts, it automatically launches the bundled Ollama:
+When NexTerm starts, it automatically launches the bundled Ollama:
 
 **Location:** `app/lib/index.ts` (line 128)
 ```typescript
@@ -56,10 +56,10 @@ Based on your system:
 
 ```bash
 # Process 1: Main Ollama server
-/Users/surajsharma/Tlink/extras-ollama/mac/ollama serve
+/Users/surajsharma/NexTerm/extras-ollama/mac/ollama serve
 
 # Process 2: Model runner (when processing requests)
-/Users/surajsharma/Tlink/extras-ollama/mac/ollama runner --model ...
+/Users/surajsharma/NexTerm/extras-ollama/mac/ollama runner --model ...
 ```
 
 ### ✅ AI Assistant Configuration
@@ -75,7 +75,7 @@ Based on your system:
 
 ```
 ┌─────────────────────────────────────────────────────────┐
-│                    Tlink Application                     │
+│                    NexTerm Application                     │
 │                                                          │
 │  ┌──────────────────┐         ┌──────────────────────┐ │
 │  │  app/lib/ollama  │         │  AI Assistant Plugin │ │
@@ -106,7 +106,7 @@ Based on your system:
 
 ### 1. **Same Binary, Different Access Methods**
 
-- **Tlink Core** (`app/lib/ollama.ts`): 
+- **NexTerm Core** (`app/lib/ollama.ts`): 
   - Directly executes the binary: `spawn(binary, ['serve'])`
   - Manages the Ollama process lifecycle
 
@@ -117,7 +117,7 @@ Based on your system:
 ### 2. **Process Lifecycle**
 
 ```
-1. Tlink starts
+1. NexTerm starts
    ↓
 2. ensureBundledOllama() called
    ↓
@@ -138,10 +138,10 @@ Based on your system:
 - Base URL: `http://localhost:11434` (default)
 - Model: `llama3.1:8b` (configured in settings)
 
-**Tlink Core:**
+**NexTerm Core:**
 - Binary: `extras-ollama/mac/ollama` (auto-detected)
 - Host: `127.0.0.1:11434` (Ollama's own address, the one the app's Ollama profiles use)
-- Models: `~/Library/Application Support/Tlink/ollama/` (user data)
+- Models: `~/Library/Application Support/NexTerm/ollama/` (user data)
 
 ---
 
@@ -154,8 +154,8 @@ Based on your system:
 ps aux | grep ollama | grep -v grep
 
 # Should show:
-# /Users/surajsharma/Tlink/extras-ollama/mac/ollama serve
-# /Users/surajsharma/Tlink/extras-ollama/mac/ollama runner ...
+# /Users/surajsharma/NexTerm/extras-ollama/mac/ollama serve
+# /Users/surajsharma/NexTerm/extras-ollama/mac/ollama runner ...
 ```
 
 ### Check AI Assistant Connection
@@ -171,10 +171,10 @@ curl http://localhost:11434/api/tags
 
 ```bash
 # Verify the binary exists
-ls -lh /Users/surajsharma/Tlink/extras-ollama/mac/ollama
+ls -lh /Users/surajsharma/NexTerm/extras-ollama/mac/ollama
 
 # Check version (if binary supports --version)
-/Users/surajsharma/Tlink/extras-ollama/mac/ollama --version
+/Users/surajsharma/NexTerm/extras-ollama/mac/ollama --version
 ```
 
 ---
@@ -184,26 +184,26 @@ ls -lh /Users/surajsharma/Tlink/extras-ollama/mac/ollama
 ### 1. **Single Instance**
 
 - Only **one Ollama server** runs on `localhost:11434`
-- If you have a system Ollama running, Tlink's bundled Ollama won't start (it detects existing instance)
+- If you have a system Ollama running, NexTerm's bundled Ollama won't start (it detects existing instance)
 - The AI Assistant connects to **whichever Ollama is running** on that port
 
 ### 2. **Model Storage**
 
-- Models are stored in: `~/Library/Application Support/Tlink/ollama/`
+- Models are stored in: `~/Library/Application Support/NexTerm/ollama/`
 - Models persist across Ollama updates
 - Both bundled and system Ollama can use the same models directory (if configured)
 
 ### 3. **Port Conflict**
 
 If port `11434` is already in use:
-- Tlink's bundled Ollama won't start
+- NexTerm's bundled Ollama won't start
 - AI Assistant will connect to the existing Ollama instance
 - This could be a system Ollama or another bundled instance
 
 ### 4. **Updating Bundled Ollama**
 
 When you update `extras-ollama/mac/ollama`:
-- **Restart Tlink** to use the new binary
+- **Restart NexTerm** to use the new binary
 - The AI Assistant will automatically use the new version (same HTTP API)
 - No changes needed in AI Assistant configuration
 
@@ -214,10 +214,10 @@ When you update `extras-ollama/mac/ollama`:
 ✅ **Yes, the AI Assistant uses the same Ollama binary** (`extras-ollama/mac/ollama`)
 
 **How:**
-1. Tlink automatically starts the bundled Ollama as a server
+1. NexTerm automatically starts the bundled Ollama as a server
 2. AI Assistant connects to it via HTTP API (`http://localhost:11434`)
 3. Both use the same binary, but access it differently:
-   - **Tlink Core**: Direct execution (`spawn`)
+   - **NexTerm Core**: Direct execution (`spawn`)
    - **AI Assistant**: HTTP API (`fetch`)
 
 **Current Status:**
@@ -230,7 +230,7 @@ When you update `extras-ollama/mac/ollama`:
 
 ## Related Files
 
-- `app/lib/ollama.ts` - Tlink's Ollama management (starts bundled binary)
+- `app/lib/ollama.ts` - NexTerm's Ollama management (starts bundled binary)
 - `app/lib/index.ts` - Calls `ensureBundledOllama()` on app start
 - `tlink-ai-assistant/src/services/providers/ollama-provider.service.ts` - AI Assistant's HTTP client
 - `extras-ollama/mac/ollama` - The bundled Ollama binary

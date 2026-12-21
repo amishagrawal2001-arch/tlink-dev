@@ -14,9 +14,9 @@
 ---
 
 
-> 👋 Zarządzasz zdalnymi środowiskami? Rzuć okiem na [WarpGate, inteligentny serwer typu bastion SSH/HTTP/MySQL](https://github.com/warp-tech/warpgate), świetnie współdziała z Tlink, pokochasz go!
+> 👋 Zarządzasz zdalnymi środowiskami? Rzuć okiem na [WarpGate, inteligentny serwer typu bastion SSH/HTTP/MySQL](https://github.com/warp-tech/warpgate), świetnie współdziała z NexTerm, pokochasz go!
 
-> 👋 [Tlink-Web](https://github.com/Eugeny/tlink-web) poszukuje sponsorów. Nie jestem w stanie pokryć kosztów hostowania całej infrastruktury, jeśli jesteś zainteresowany wsparciem, proszę [skontakuj się ze mną!](https://twitter.com/eugeeeeny)
+> 👋 [NexTerm-Web](https://github.com/Eugeny/tlink-web) poszukuje sponsorów. Nie jestem w stanie pokryć kosztów hostowania całej infrastruktury, jeśli jesteś zainteresowany wsparciem, proszę [skontakuj się ze mną!](https://twitter.com/eugeeeeny)
 
 
 ----
@@ -34,7 +34,7 @@ Ten plik README jest również dostępny w językach: <a  href="./README.md">:gb
 
 ----
 
-[**Tlink**](https://tlink.sh) (formalnie **Terminus**) to wysoce konfigurowalny emulator konsoli, SSH oraz klienta konsoli szeregowej na systemy Windows 10, macOS oraz Linux
+[**NexTerm**](https://tlink.sh) (formalnie **Terminus**) to wysoce konfigurowalny emulator konsoli, SSH oraz klienta konsoli szeregowej na systemy Windows 10, macOS oraz Linux
 
 * Zintegrowany klient SSH i Telnet oraz menedżer sesji
 * Zintegrowany klient terminala szeregowego
@@ -52,7 +52,7 @@ Ten plik README jest również dostępny w językach: <a  href="./README.md">:gb
 
 # Spis treści <!-- omit in toc -->
 
-- [Czym jest, a czym nie jest Tlink](#what-tlink-is-and-isnt)
+- [Czym jest, a czym nie jest NexTerm](#what-tlink-is-and-isnt)
 - [Funkcje konsoli](#terminal-features)
 - [Klient SSH](#ssh-client)
 - [Konsola szeregowa](#serial-terminal)
@@ -63,11 +63,11 @@ Ten plik README jest również dostępny w językach: <a  href="./README.md">:gb
 
 <a name="about"></a>
 
-# Czym jest, a czym nie jest Tlink
+# Czym jest, a czym nie jest NexTerm
 
-* **Tlink jest** alternatywą dla standardowej konsoli Windows (conhost), PowerShell ISE, PuTTY, Terminal.app oraz iTerm z macOS
+* **NexTerm jest** alternatywą dla standardowej konsoli Windows (conhost), PowerShell ISE, PuTTY, Terminal.app oraz iTerm z macOS
 
-* **Tlink nie jest** nową powłoką lub zamiennikiem dla MinGW czy Cygwin. Nie jest również zatrważająco szybki - jeśli ważne jest dla Ciebie użycie pamięci RAM, rozważ użycie [Conemu](https://conemu.github.io) lub [Alacritty](https://github.com/jwilm/alacritty)
+* **NexTerm nie jest** nową powłoką lub zamiennikiem dla MinGW czy Cygwin. Nie jest również zatrważająco szybki - jeśli ważne jest dla Ciebie użycie pamięci RAM, rozważ użycie [Conemu](https://conemu.github.io) lub [Alacritty](https://github.com/jwilm/alacritty)
 
 <a name="terminal"></a>
 
@@ -112,13 +112,13 @@ Ten plik README jest również dostępny w językach: <a  href="./README.md">:gb
 
 # Wersja przenośna
 
-Tlink będzie uruchamiał się jako aplikacja przenośna, tylko wtedy, kiedy utworzysz folder `data` w tej samej lokacji, w której znajduje się `Tlink.exe`.
+NexTerm będzie uruchamiał się jako aplikacja przenośna, tylko wtedy, kiedy utworzysz folder `data` w tej samej lokacji, w której znajduje się `NexTerm.exe`.
 
 <a name="plugins"></a>
 
 # Wtyczki
 
-Wtyczki (jak i motywy) mogą być instalowane bezpośrednio z widoku ustawień w środku aplikacji Tlink.
+Wtyczki (jak i motywy) mogą być instalowane bezpośrednio z widoku ustawień w środku aplikacji NexTerm.
 
 * [docker](https://github.com/Eugeny/tlink-docker) - połączenie z kontenerami Docker
 * [title-control](https://github.com/kbjr/terminus-title-control) - pozwala na zmienianie tytułu konsoli jako prefiks, sufiks lub/albo tekst do usunięcia
@@ -127,12 +127,12 @@ Wtyczki (jak i motywy) mogą być instalowane bezpośrednio z widoku ustawień w
 * [sync-config](https://github.com/starxg/terminus-sync-config) - synchronizuj konfigurację przez Gista lub Gitee
 * [clippy](https://github.com/Eugeny/tlink-clippy) - przykładowa wtyczka, która zwyczajnie denerwuje
 * [workspace-manager](https://github.com/composer404/tlink-workspace-manager) - pozwala na utworzenie niestandardowego profilu pracy w aplikacji odpowiednio do konfiguracji
-* [search-in-browser](https://github.com/composer404/tlink-search-in-browser) - otwiera domyślną przeglądarkę z zaznaczonym tekstem w oknie Tlink
+* [search-in-browser](https://github.com/composer404/tlink-search-in-browser) - otwiera domyślną przeglądarkę z zaznaczonym tekstem w oknie NexTerm
 * [sftp-tab](https://github.com/wljince007/tlink-sftp-tab) - otwiera okno z połączeniem SFTP dla połączeń SSH jak SecureCRT
-* [background](https://github.com/moemoechu/tlink-background) - zmień tło Tlink oraz wiele więcej
-* [highlight](https://github.com/moemoechu/tlink-highlight) - Tlink terminal keyword highlight plugin
+* [background](https://github.com/moemoechu/tlink-background) - zmień tło NexTerm oraz wiele więcej
+* [highlight](https://github.com/moemoechu/tlink-highlight) - NexTerm terminal keyword highlight plugin
 * [web-auth-handler](https://github.com/Jazzmoon/tlink-web-auth-handler) - okienka autoryzacji wewnątrz konsoli (Zbudowany głównie pod autoryzację projektu Warpgate w przeglądarce)
-* [mcp-server](https://github.com/thuanpham582002/tlink-mcp-server) - Potężna integracja serwera Model Context Protocol dla Tlink, która bezproblemowo łączy się z asystentami AI poprzez klientów MCP, takich jak Cursor i Windsurf, usprawniając przepływ pracy w terminalu dzięki inteligentnym możliwościom AI.
+* [mcp-server](https://github.com/thuanpham582002/tlink-mcp-server) - Potężna integracja serwera Model Context Protocol dla NexTerm, która bezproblemowo łączy się z asystentami AI poprzez klientów MCP, takich jak Cursor i Windsurf, usprawniając przepływ pracy w terminalu dzięki inteligentnym możliwościom AI.
 
 <a name="themes"></a>
 
@@ -143,7 +143,7 @@ Wtyczki (jak i motywy) mogą być instalowane bezpośrednio z widoku ustawień w
 * [gruvbox](https://github.com/porkloin/terminus-theme-gruvbox) - Motyw zainspirowany konsolą "Hyper" (kolejny)
 * [windows10](https://www.npmjs.com/package/terminus-theme-windows10) - Motyw zainspirowany Microsoftem
 * [altair](https://github.com/yxuko/terminus-altair) - Motwy autorstwa Yacine Kanzari
-* [catppuccin](https://github.com/catppuccin/tlink) - Paleta pastelowa dla Tlink
+* [catppuccin](https://github.com/catppuccin/tlink) - Paleta pastelowa dla NexTerm
 * [noctis](https://github.com/aaronhuggins/tlink-colors-noctis) - Paleta kolorów zainspirowana motywem Noctis z VS Code
 
 # Sponsorzy <!-- omit in toc -->

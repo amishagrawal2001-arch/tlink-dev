@@ -1,6 +1,6 @@
 # Changelog
 
-All notable changes to the Tlink AI Assistant plugin will be documented in this file.
+All notable changes to the NexTerm AI Assistant plugin will be documented in this file.
 
 ## [1.0.40] - Agent Hardening + Observability
 
@@ -130,13 +130,13 @@ of regressions this release fixes can't silently return.
 
 ---
 
-## [1.0.38] - Migration to Tlink
+## [1.0.38] - Migration to NexTerm
 
 ### Changed
-- **Migration from Tabby to Tlink**: Complete rebranding and migration
+- **Migration from Tabby to NexTerm**: Complete rebranding and migration
   - Plugin renamed from `tabby-ai-assistant` to `tlink-ai-assistant`
   - All imports updated from `tabby-*` to `tlink-*`
-  - All module declarations updated to use Tlink plugins
+  - All module declarations updated to use NexTerm plugins
   - Configuration keys updated (with backward compatibility for migration)
   - Default language changed from `zh-CN` to `en-US`
   
@@ -152,7 +152,7 @@ of regressions this release fixes can't silently return.
   - Created `tsconfig.typings.json` for TypeScript declarations
   - Added HTML loader for Angular component templates
   - Added coverage configuration with 50% minimum thresholds
-  - Plugin registered in Tlink's build system (`scripts/vars.mjs`)
+  - Plugin registered in NexTerm's build system (`scripts/vars.mjs`)
 
 ### Testing
 - **Jest Configuration**: Complete testing infrastructure
@@ -162,7 +162,7 @@ of regressions this release fixes can't silently return.
   - Added coverage reporting
 
 ### Documentation
-- **README Updates**: Updated all references to Tlink
+- **README Updates**: Updated all references to NexTerm
 - **CHANGELOG**: Created comprehensive changelog
 
 ---
@@ -393,12 +393,12 @@ of regressions this release fixes can't silently return.
 
 ## Migration Notes
 
-### From Tabby to Tlink (v1.0.38+)
+### From Tabby to NexTerm (v1.0.38+)
 
 When upgrading from `tabby-ai-assistant` to `tlink-ai-assistant`:
 
 1. **Data Migration**: The plugin will automatically detect old `tabby-ai-assistant-*` keys in localStorage and prompt for migration
-2. **Configuration**: All configuration is automatically migrated to Tlink's configuration system
+2. **Configuration**: All configuration is automatically migrated to NexTerm's configuration system
 3. **Storage**: Data is migrated from browser localStorage to file storage system
 4. **No Data Loss**: All chat history, memories, and settings are preserved during migration
 

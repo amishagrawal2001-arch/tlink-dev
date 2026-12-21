@@ -471,7 +471,7 @@ export class GnmiService {
     ): childProcess.ChildProcess {
         const bin = this.discovery.getGnmicPath()
         if (!bin) {
-            throw new Error('gnmic binary not found. Reinstall Tlink or `brew install gnmic`.')
+            throw new Error('gnmic binary not found. Reinstall NexTerm or `brew install gnmic`.')
         }
         this.logger.debug(`spawn ${bin} ${args.join(' ')}`)
         const proc = childProcess.spawn(bin, args, { stdio: ['ignore', 'pipe', 'pipe'], env })
@@ -499,7 +499,7 @@ export class GnmiService {
 
     private assertGnmicAvailable (): void {
         if (!this.discovery.getGnmicPath()) {
-            throw new Error('gnmic binary not found. Reinstall Tlink or `brew install gnmic`.')
+            throw new Error('gnmic binary not found. Reinstall NexTerm or `brew install gnmic`.')
         }
     }
 }

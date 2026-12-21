@@ -48,11 +48,11 @@
 ### 6. System Prompts Still Mention "Tabby"
 **Location**: `src/services/providers/base-provider.service.ts` (line 625)
 **Issue**: System prompt says "运行在 Tabby 终端中" (running in Tabby terminal)
-**Fix Required**: Change to "running in Tlink terminal" or equivalent
+**Fix Required**: Change to "running in NexTerm terminal" or equivalent
 
 ### 7. Comments Still Reference "Tabby"
 **Location**: Multiple files
-**Issue**: Comments still mention Tabby instead of Tlink
+**Issue**: Comments still mention Tabby instead of NexTerm
 **Files Affected**:
 - `src/services/terminal/terminal-manager.service.ts` (line 248): "Tabby 使用 frontend.getSelection()"
 - `src/services/terminal/terminal-context.service.ts` (lines 333, 445, 454): Multiple Tabby references
@@ -63,7 +63,7 @@
 - `src/services/core/theme.service.ts` (line 635): "获取 Tabby 当前的有效主题"
 - `src/styles/ai-assistant.scss` (line 2): "Tabby AI Assistant 全局样式"
 
-**Fix Required**: Replace all "Tabby" references with "Tlink" in comments
+**Fix Required**: Replace all "Tabby" references with "NexTerm" in comments
 
 ## Package Configuration Issues
 
@@ -75,11 +75,11 @@
 "repository": "https://github.com/zhangyang-crazy-one/tabby-ai-assistant",
 "homepage": "https://github.com/zhangyang-crazy-one/tabby-ai-assistant"
 ```
-**Fix Required**: Update to `tlink-ai-assistant` (or appropriate Tlink repository)
+**Fix Required**: Update to `tlink-ai-assistant` (or appropriate NexTerm repository)
 
 ### 9. package.json Description Still Has Chinese Text
 **Location**: `package.json` (line 4)
-**Issue**: Description contains Chinese: "Tlink终端AI助手插件 - 支持多AI提供商..."
+**Issue**: Description contains Chinese: "NexTerm终端AI助手插件 - 支持多AI提供商..."
 **Fix Required**: Translate to English or remove Chinese text
 
 ## Documentation Issues
@@ -87,7 +87,7 @@
 ### 10. README.md Still Has Tabby References
 **Location**: `README.md`
 **Issue**: README still mentions Tabby throughout
-**Fix Required**: Replace all Tabby references with Tlink
+**Fix Required**: Replace all Tabby references with NexTerm
 
 ### 11. i18n Translation Files Have Tabby References
 **Location**: 
@@ -95,7 +95,7 @@
 - `src/i18n/translations/zh-CN.ts` (line 63)
 - `src/i18n/translations/ja-JP.ts` (line 63)
 **Issue**: Translation strings mention "Tabby settings"
-**Fix Required**: Change to "Tlink settings" (or keep if referring to actual Tabby settings compatibility)
+**Fix Required**: Change to "NexTerm settings" (or keep if referring to actual Tabby settings compatibility)
 
 ## Summary
 

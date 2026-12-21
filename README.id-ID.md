@@ -26,7 +26,7 @@ This README is also available in: <a  href="./README.md">:gb: English</a> · <a 
 
 ----
 
-[**Tlink**](https://tlink.sh) (sebelumnya **Terminus**) adalah emulator terminal, SSH, dan klien serial yang sangat dapat dikonfigurasi untuk Windows, macOS, dan Linux
+[**NexTerm**](https://tlink.sh) (sebelumnya **Terminus**) adalah emulator terminal, SSH, dan klien serial yang sangat dapat dikonfigurasi untuk Windows, macOS, dan Linux
 
 * Integrasi SSH dan klien Telnet dan Koneksi Manager
 * Integrasi terminal serial
@@ -44,7 +44,7 @@ This README is also available in: <a  href="./README.md">:gb: English</a> · <a 
 
 # Contents <!-- omit in toc -->
 
-- [Apa itu Tlink dan bukan Tlink](#what-tlink-is-and-isnt)
+- [Apa itu NexTerm dan bukan NexTerm](#what-tlink-is-and-isnt)
 - [Fitur Terminal](#terminal-features)
 - [SSH Client](#ssh-client)
 - [Serial Terminal](#serial-terminal)
@@ -55,11 +55,11 @@ This README is also available in: <a  href="./README.md">:gb: English</a> · <a 
 
 <a name="about"></a>
 
-# Apa itu Tlink dan bukan Tlink
+# Apa itu NexTerm dan bukan NexTerm
 
-* **Tlink adalah** sebuah alternatif untuk terminal standar Windows' (conhost), PowerShell ISE, PuTTY, macOS Terminal.app dan iTerm
+* **NexTerm adalah** sebuah alternatif untuk terminal standar Windows' (conhost), PowerShell ISE, PuTTY, macOS Terminal.app dan iTerm
 
-* **Tlink bukan** shell yang baru atau pengganti MinGW atau Cygwin. Dan bukan aplikasi ringan - jika mengutamakan penggunaan RAM, mungkin boleh mencoba [Conemu](https://conemu.github.io) atau [Alacritty](https://github.com/jwilm/alacritty)
+* **NexTerm bukan** shell yang baru atau pengganti MinGW atau Cygwin. Dan bukan aplikasi ringan - jika mengutamakan penggunaan RAM, mungkin boleh mencoba [Conemu](https://conemu.github.io) atau [Alacritty](https://github.com/jwilm/alacritty)
 
 <a name="terminal"></a>
 
@@ -104,13 +104,13 @@ This README is also available in: <a  href="./README.md">:gb: English</a> · <a 
 
 # Portabel
 
-Tlink tetap bisa berjalan sebagai aplikasi portabel di Windows, jika anda membuat folder `data` di tempat yang sama dengan `Tlink.exe`.
+NexTerm tetap bisa berjalan sebagai aplikasi portabel di Windows, jika anda membuat folder `data` di tempat yang sama dengan `NexTerm.exe`.
 
 <a name="plugins"></a>
 
 # Plugins
 
-Tema dan Plugin bisa langsung di install dari Pengaturan di dalam Tlink.
+Tema dan Plugin bisa langsung di install dari Pengaturan di dalam NexTerm.
 
 * [docker](https://github.com/Eugeny/tlink-docker) - untuk koneksi ke Docker containers
 * [title-control](https://github.com/kbjr/terminus-title-control) - memperbolehkan untuk mengganti judul di tab terminal dengan menyediakan prefix, suffix, dan/atau strings untuk di buang
@@ -119,16 +119,16 @@ Tema dan Plugin bisa langsung di install dari Pengaturan di dalam Tlink.
 * [sync-config](https://github.com/starxg/terminus-sync-config) - sinkronisasi konfigurasi ke Gist atau Gitee
 * [clippy](https://github.com/Eugeny/tlink-clippy) - suatu contoh plugin yang akan mengganggu anda setiap saat
 * [workspace-manager](https://github.com/composer404/tlink-workspace-manager) - memperbolehkan membuat kustom profil workspace dari konfigurasi yang diberikan
-* [search-in-browser](https://github.com/composer404/tlink-search-in-browser) - membuka browser default dengan text yang dipilih dari Tab Tlink
+* [search-in-browser](https://github.com/composer404/tlink-search-in-browser) - membuka browser default dengan text yang dipilih dari Tab NexTerm
 * [sftp-tab](https://github.com/wljince007/tlink-sftp-tab) - membuka tab sftp untuk koneksi ssh seperti SecureCRT
 * [web-auth-handler](https://github.com/Jazzmoon/tlink-web-auth-handler) - Pop-up otentikasi web di dalam aplikasi (Dibangun terutama untuk otentikasi in-browser warpgate)
-* [mcp-server](https://github.com/thuanpham582002/tlink-mcp-server) - Integrasi server Model Context Protocol yang kuat untuk Tlink yang terhubung secara mulus dengan asisten AI melalui klien MCP seperti Cursor dan Windsurf, meningkatkan alur kerja terminal Anda dengan kemampuan AI yang cerdas.
+* [mcp-server](https://github.com/thuanpham582002/tlink-mcp-server) - Integrasi server Model Context Protocol yang kuat untuk NexTerm yang terhubung secara mulus dengan asisten AI melalui klien MCP seperti Cursor dan Windsurf, meningkatkan alur kerja terminal Anda dengan kemampuan AI yang cerdas.
 <a name="themes"></a>
 
 # Tema
 
 * [hype](https://github.com/Eugeny/tlink-theme-hype) - inspirasi dari tema Hyper
-* [relaxed](https://github.com/Relaxed-Theme/relaxed-terminal-themes#terminus) - Tlink, tapi lebih santuy
+* [relaxed](https://github.com/Relaxed-Theme/relaxed-terminal-themes#terminus) - NexTerm, tapi lebih santuy
 * [gruvbox](https://github.com/porkloin/terminus-theme-gruvbox)
 * [windows10](https://www.npmjs.com/package/terminus-theme-windows10)
 * [altair](https://github.com/yxuko/terminus-altair)

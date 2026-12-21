@@ -23,7 +23,7 @@ ul.nav-tabs(ngbNav, #nav='ngbNav')
             .form-line(*ngIf='config.store.configSync.host')
                 .header
                     .title(translate) Secret sync token
-                    .description(translate) Get it from the Tlink Web settings window
+                    .description(translate) Get it from the NexTerm Web settings window
 
                 .input-group
                     input.form-control(
@@ -38,7 +38,7 @@ ul.nav-tabs(ngbNav, #nav='ngbNav')
 
             .alert.alert-info.d-flex.align-items-center
                 .me-auto
-                    span(translate) Config sync requires an instance of the Tlink Web service.
+                    span(translate) Config sync requires an instance of the NexTerm Web service.
                     a.ms-1((click)='openTlinkWebInfo()', href='#', translate) Learn more
 
             ng-container(*ngIf='config.store.configSync.token')

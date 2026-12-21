@@ -47,7 +47,7 @@
 
 **Status**: ✅ **INTENTIONAL** - Required for backward compatibility
 
-**Reason**: These references to `tabby-ai-assistant-*` keys are needed for data migration from old Tabby plugin to Tlink plugin. This is correct and should remain.
+**Reason**: These references to `tabby-ai-assistant-*` keys are needed for data migration from old Tabby plugin to NexTerm plugin. This is correct and should remain.
 
 **Action**: None required - This is expected behavior.
 
@@ -66,16 +66,16 @@
 - [x] Language persists across sessions
 - [x] All supported languages work (en-US, zh-CN, ja-JP)
 
-#### 3. Tlink API Integration ✅
-- [x] All providers use Tlink APIs correctly
-- [x] Configuration uses Tlink ConfigProvider
-- [x] Terminal integration uses Tlink AppService
-- [x] Settings integration uses Tlink providers
+#### 3. NexTerm API Integration ✅
+- [x] All providers use NexTerm APIs correctly
+- [x] Configuration uses NexTerm ConfigProvider
+- [x] Terminal integration uses NexTerm AppService
+- [x] Settings integration uses NexTerm providers
 
 #### 4. Code Quality ✅
 - [x] No Tabby references in active code (only migration maps)
 - [x] All Chinese comments in critical files fixed
-- [x] All Tlink API imports correct
+- [x] All NexTerm API imports correct
 
 ---
 
@@ -98,7 +98,7 @@
 **Summary**:
 - ✅ Default language changed to English (`en-US`)
 - ✅ Chinese comments fixed in translation service
-- ✅ All Tlink API integrations verified
+- ✅ All NexTerm API integrations verified
 - ✅ No critical bugs found
 - ✅ Migration references verified as intentional
 
@@ -120,7 +120,7 @@
 - [x] Language persists after restart
 - [x] All translation keys available in English
 - [x] No Tabby references in active code
-- [x] All Tlink APIs used correctly
+- [x] All NexTerm APIs used correctly
 - [x] Migration logic intact for backward compatibility
 
 ---

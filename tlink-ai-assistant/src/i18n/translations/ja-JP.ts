@@ -56,7 +56,7 @@ export const jaJP: TranslationKeys = {
         shortcutGenerateDesc: '選択範囲からコマンドを生成',
         shortcutExplain: 'コマンドを解説',
         shortcutExplainDesc: '現在の選択を解説',
-        shortcutTip: 'ショートカットキーはTlink設定でカスタマイズ可能'
+        shortcutTip: 'ショートカットキーはNexTerm設定でカスタマイズ可能'
     },
 
     chatSettings: {
@@ -150,7 +150,7 @@ export const jaJP: TranslationKeys = {
         glm: 'GLM (ChatGLM)',
         openaiCompatible: 'OpenAI互換',
         groq: 'Groq',
-        'tlink-proxy': 'Tlink Agentic',
+        'tlink-proxy': 'NexTerm Agentic',
         ollama: 'Ollama (ローカル)',
         'ollama-cloud': 'Ollama Cloud',
         vllm: 'vLLM (ローカル)'

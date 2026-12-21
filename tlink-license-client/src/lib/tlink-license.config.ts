@@ -52,7 +52,7 @@ export const DEFAULT_LICENSE_CONFIG: Required<TlinkLicenseConfig> = {
     gracePeriodHours: 48,
     trialDurationDays: 30,
     purchaseUrl: 'https://www.tyllink.net/',
-    appName: 'Tlink Dev',
+    appName: 'NexTerm Dev',
     appLogoUrl: '',
     splashDurationMs: 2500,
     teamOnlyFeatures: ['team.collab', 'team.share-sessions', 'team.audit-log'],

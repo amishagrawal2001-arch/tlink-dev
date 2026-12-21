@@ -31,7 +31,7 @@
                             .logo-area
                                 .tlink-logo.mt-3
 
-                                h1.tlink-title Tlink
+                                h1.tlink-title NexTerm
                                     sup α
                                 .text-muted {{homeBase.appVersion}}
 
@@ -84,7 +84,7 @@
                         .header
                             .title(translate) Language
                             a.description((click)='homeBase.openTranslations()')
-                                span(translate) Help translate Tlink
+                                span(translate) Help translate NexTerm
                                 i.fas.fa-external-link-square-alt.ms-1
                         select.form-control([(ngModel)]='config.store.language', (ngModelChange)='saveConfiguration(true)')
                             option([ngValue]='null', translate) Automatic
@@ -116,7 +116,7 @@
                     .form-line(*ngIf='hostApp.platform !== Platform.Web && homeBase.analyticsAvailable')
                         .header
                             .title(translate) Enable analytics
-                            .description(translate) We're only tracking your Tlink and OS versions.
+                            .description(translate) We're only tracking your NexTerm and OS versions.
                         toggle(
                             [(ngModel)]='config.store.enableAnalytics',
                             (ngModelChange)='saveConfiguration(true)',

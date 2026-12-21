@@ -1,4 +1,4 @@
-# How Tlink Bundles Ollama and How to Update It
+# How NexTerm Bundles Ollama and How to Update It
 
 The "-ollama" installers carry an Ollama server so AI Chat works on a computer
 with nothing else installed. The lean installers leave Ollama to the user.

@@ -1,7 +1,7 @@
 {
   "name": "tlink-linkifier",
   "version": "1.0.197-nightly.1",
-  "description": "Makes URLs, IPs and file paths clickable in Tlink",
+  "description": "Makes URLs, IPs and file paths clickable in NexTerm",
   "keywords": [
     "tlink-builtin-plugin"
   ],
@@ -15,7 +15,7 @@
     "dist",
     "typings"
   ],
-  "author": "Tlink Developers",
+  "author": "NexTerm Developers",
   "license": "MIT",
   "devDependencies": {
     "@xterm/addon-web-links": "^0.12.0",

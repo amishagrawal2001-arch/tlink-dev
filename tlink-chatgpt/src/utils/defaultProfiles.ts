@@ -4,7 +4,7 @@ import { ChatProvider } from '../types/chat'
  * The providers AI Chat keeps a ready profile for, with each provider's own
  * URL and current model: the local ones work as they are, a cloud one once
  * its API key is in. Not OpenAI-compatible (it needs the user's own server
- * URL) or Tlink Agentic (a proxy server the user runs themselves).
+ * URL) or NexTerm Agentic (a proxy server the user runs themselves).
  */
 export const DEFAULT_PROFILE_PROVIDERS: readonly ChatProvider[] = ['ollama', 'tabby', 'openai', 'anthropic', 'gemini', 'groq']
 

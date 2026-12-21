@@ -56,10 +56,10 @@ export class GeneralSettingsComponent implements OnInit, OnDestroy {
         'minimax': 'Deepseek',
         'glm': 'GLM (ChatGLM)',
         'openai-compatible': 'OpenAI Compatible',
-        'tlink-agentic': 'Tlink Agentic',
-        'tlink-agent': 'Tlink Agentic',
+        'tlink-agentic': 'NexTerm Agentic',
+        'tlink-agent': 'NexTerm Agentic',
         // Legacy alias for backward compatibility
-        'tlink-proxy': 'Tlink Agentic',
+        'tlink-proxy': 'NexTerm Agentic',
         'ollama': 'Ollama (Local)',
         'ollama-cloud': 'Ollama Cloud',
         'vllm': 'vLLM (Local)',
@@ -203,8 +203,8 @@ export class GeneralSettingsComponent implements OnInit, OnDestroy {
             'ollama-cloud': 'Ollama Cloud hosted models',
             'vllm': 'Locally running vLLM service (port 8000)',
             'tabby': 'Self-hosted AI server (default port 8080)',
-            'tlink-agentic': 'Tlink Agentic gateway (agent tools enabled)',
-            'tlink-agent': 'Tlink Agentic gateway (legacy alias)'
+            'tlink-agentic': 'NexTerm Agentic gateway (agent tools enabled)',
+            'tlink-agent': 'NexTerm Agentic gateway (legacy alias)'
         };
         return descriptions[key] || `${this.providerNames[key] || key} provider`;
     }

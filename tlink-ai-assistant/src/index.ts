@@ -11,7 +11,7 @@ import './styles/ai-assistant.scss';
 // i18n Services
 import { TranslateService } from './i18n';
 
-// Tlink modules
+// NexTerm modules
 import TlinkCorePlugin, { AppService, ConfigService, ToolbarButtonProvider, ConfigProvider, CLIHandler } from 'tlink-core';
 import TlinkTerminalPlugin from 'tlink-terminal';
 import { SettingsTabProvider } from 'tlink-settings';
@@ -64,7 +64,7 @@ import { RemoteTabbyInstallComponent } from './components/settings/remote-tabby-
 
 import { DocViewerComponent } from './components/doc-viewer/doc-viewer.component';
 
-// Tlink Integration Providers (enabled for proper integration)
+// NexTerm Integration Providers (enabled for proper integration)
 import { TabbyToolbarButtonProvider } from './providers/tlink/tabby-toolbar-button.provider';
 import { AiSettingsTabProvider } from './providers/tlink/ai-settings-tab.provider';
 import { TabbyServerSettingsTabProvider } from './providers/tlink/tabby-server-settings-tab.provider';
@@ -125,7 +125,7 @@ import { AiAssistantCLIHandler } from './cli';
         // File Storage Service
         FileStorageService,
 
-        // Tlink Integration Providers. The chat itself is AI Chat (tlink-chatgpt),
+        // NexTerm Integration Providers. The chat itself is AI Chat (tlink-chatgpt),
         // which also owns the AI hotkeys; this plugin keeps the AI settings,
         // the Self-hosted AI page (it runs Tabby) and the Tabby status dot.
         { provide: ToolbarButtonProvider, useClass: TabbyToolbarButtonProvider, multi: true },

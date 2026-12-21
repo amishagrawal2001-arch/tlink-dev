@@ -7,7 +7,7 @@
  * (RemoteTabbyInstallComponent) runs these over an SSH exec channel.
  *
  * Tabby is published on the server's loopback only (-p 127.0.0.1:…), so it
- * is never exposed on the network; Tlink reaches it through an SSH local
+ * is never exposed on the network; NexTerm reaches it through an SSH local
  * port forward. That also keeps the admin sign-up (open until the first
  * account exists) private.
  */

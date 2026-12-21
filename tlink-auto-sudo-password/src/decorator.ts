@@ -22,7 +22,7 @@ export class AutoSudoPasswordMiddleware extends SessionMiddleware {
     // Names whose password it is: from a nested `ssh` on the server, the same
     // prompt text can come from another machine.
     private get pasteHint (): string {
-        return `${colors.black.bgBlackBright(' Tlink ')} ${colors.gray(`Press Enter to type the saved password of ${this.profile.options.user}@${this.profile.options.host}`)}`
+        return `${colors.black.bgBlackBright(' NexTerm ')} ${colors.gray(`Press Enter to type the saved password of ${this.profile.options.user}@${this.profile.options.host}`)}`
     }
 
     private get pasteHintLength (): number {

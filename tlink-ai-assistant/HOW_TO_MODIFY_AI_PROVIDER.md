@@ -1,10 +1,10 @@
 # How to Modify AI Provider Settings
 
-This guide explains how to configure and modify AI providers in the Tlink AI Assistant plugin.
+This guide explains how to configure and modify AI providers in the NexTerm AI Assistant plugin.
 
 ## Accessing AI Provider Settings
 
-1. **Open Tlink Application**
+1. **Open NexTerm Application**
 2. **Navigate to Settings**
    - Click on the **Settings** icon in the left sidebar
    - Or use the keyboard shortcut: `Ctrl+Shift+,` (Windows/Linux) or `Cmd+,` (Mac)
@@ -169,7 +169,7 @@ TabbyML is a self-hosted AI coding assistant that provides an OpenAI-compatible 
 1. Install Tabby: `brew install tabbyml/tabby/tabby` (macOS) or see [Tabby docs](https://tabby.tabbyml.com)
 2. Start server: `tabby serve --model StarCoder-1B --host 0.0.0.0 --port 8080`
 3. Generate auth token from web UI (http://localhost:8080)
-4. Configure in Tlink AI Assistant settings
+4. Configure in NexTerm AI Assistant settings
 
 ### OpenAI Compatible Services
 For services like DeepSeek, OneAPI, or other OpenAI-compatible APIs:

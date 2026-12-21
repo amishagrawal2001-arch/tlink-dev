@@ -1,14 +1,14 @@
 # Phase 3: API Compatibility Report
 
 ## Summary
-This document verifies that all APIs used by the tlink-ai-assistant plugin are compatible with Tlink.
+This document verifies that all APIs used by the tlink-ai-assistant plugin are compatible with NexTerm.
 
 ## ✅ Core API Compatibility (tlink-core)
 
 ### AppService
 **Status**: ✅ All APIs Compatible
 
-| API Used | Tlink Equivalent | Status |
+| API Used | NexTerm Equivalent | Status |
 |----------|------------------|--------|
 | `app.activeTab` | `app.activeTab` (getter) | ✅ Compatible |
 | `app.tabs` | `app.tabs` (property) | ✅ Compatible |
@@ -22,7 +22,7 @@ This document verifies that all APIs used by the tlink-ai-assistant plugin are c
 ### ConfigService
 **Status**: ✅ All APIs Compatible
 
-| API Used | Tlink Equivalent | Status |
+| API Used | NexTerm Equivalent | Status |
 |----------|------------------|--------|
 | `config.store` | `config.store` (property) | ✅ Compatible |
 | `config.changed$` | `config.changed$` (Observable) | ✅ Compatible |
@@ -34,7 +34,7 @@ This document verifies that all APIs used by the tlink-ai-assistant plugin are c
 ### HotkeysService
 **Status**: ✅ Compatible
 
-| API Used | Tlink Equivalent | Status |
+| API Used | NexTerm Equivalent | Status |
 |----------|------------------|--------|
 | `hotkeys.hotkey$` | `hotkeys.hotkey$` (Observable) | ✅ Compatible |
 
@@ -43,7 +43,7 @@ This document verifies that all APIs used by the tlink-ai-assistant plugin are c
 ### ToolbarButtonProvider
 **Status**: ✅ Compatible
 
-| API Used | Tlink Equivalent | Status |
+| API Used | NexTerm Equivalent | Status |
 |----------|------------------|--------|
 | `provide()` | `provide()` (method) | ✅ Compatible |
 
@@ -52,7 +52,7 @@ This document verifies that all APIs used by the tlink-ai-assistant plugin are c
 ### ConfigProvider
 **Status**: ✅ Compatible
 
-| API Used | Tlink Equivalent | Status |
+| API Used | NexTerm Equivalent | Status |
 |----------|------------------|--------|
 | `provide()` | `provide()` (method) | ✅ Compatible |
 
@@ -61,7 +61,7 @@ This document verifies that all APIs used by the tlink-ai-assistant plugin are c
 ### HotkeyProvider
 **Status**: ✅ Compatible
 
-| API Used | Tlink Equivalent | Status |
+| API Used | NexTerm Equivalent | Status |
 |----------|------------------|--------|
 | `provide()` | `provide()` (method) | ✅ Compatible |
 
@@ -72,7 +72,7 @@ This document verifies that all APIs used by the tlink-ai-assistant plugin are c
 ### BaseTerminalTabComponent
 **Status**: ✅ All APIs Compatible
 
-| API Used | Tlink Equivalent | Status |
+| API Used | NexTerm Equivalent | Status |
 |----------|------------------|--------|
 | `terminal.sendInput()` | `sendInput(text)` (method) | ✅ Compatible |
 | `terminal.session` | `session` (property) | ✅ Compatible |
@@ -91,7 +91,7 @@ This document verifies that all APIs used by the tlink-ai-assistant plugin are c
 ### SplitTabComponent
 **Status**: ✅ Compatible
 
-| API Used | Tlink Equivalent | Status |
+| API Used | NexTerm Equivalent | Status |
 |----------|------------------|--------|
 | `splitTab.getAllTabs()` | `getAllTabs()` (method) | ✅ Compatible |
 | `splitTab.getFocusedTab()` | `getFocusedTab()` (method) | ✅ Compatible |
@@ -108,7 +108,7 @@ This document verifies that all APIs used by the tlink-ai-assistant plugin are c
 ### SettingsTabProvider
 **Status**: ✅ Compatible
 
-| API Used | Tlink Equivalent | Status |
+| API Used | NexTerm Equivalent | Status |
 |----------|------------------|--------|
 | `id` | `id` (property) | ✅ Compatible |
 | `icon` | `icon` (property) | ✅ Compatible |
@@ -133,7 +133,7 @@ This document verifies that all APIs used by the tlink-ai-assistant plugin are c
 - **Status**: ✅ Compatible
 - Primary: `terminal.sendInput(command)`
 - Fallback: `terminal.session.write(command)`
-- Both methods are available in Tlink
+- Both methods are available in NexTerm
 
 ### 4. Configuration Persistence
 - **Status**: ✅ Compatible
@@ -173,6 +173,6 @@ This document verifies that all APIs used by the tlink-ai-assistant plugin are c
 
 **Overall Status**: ✅ **ALL APIs ARE COMPATIBLE**
 
-All APIs used by the tlink-ai-assistant plugin are available and compatible with Tlink. The plugin should work correctly without any API compatibility issues.
+All APIs used by the tlink-ai-assistant plugin are available and compatible with NexTerm. The plugin should work correctly without any API compatibility issues.
 
 **Recommendation**: Proceed to Phase 4 (Build System Integration)

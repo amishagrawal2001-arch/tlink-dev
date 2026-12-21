@@ -43,7 +43,7 @@ ps aux | grep "ollama.*runner.*model" | grep -v grep
 
 **Output Example:**
 ```
-/Users/surajsharma/Tlink/extras-ollama/mac/ollama runner --model .../llama3.1:8b ...
+/Users/surajsharma/NexTerm/extras-ollama/mac/ollama runner --model .../llama3.1:8b ...
 ```
 
 ---
@@ -60,15 +60,15 @@ ollama list
 ollama show llama3.1:8b
 ```
 
-**Note:** If you're using Tlink's bundled Ollama, the CLI might not be in your PATH. Use Method 1 instead.
+**Note:** If you're using NexTerm's bundled Ollama, the CLI might not be in your PATH. Use Method 1 instead.
 
 ---
 
-## Method 3: Check in Tlink AI Assistant Settings
+## Method 3: Check in NexTerm AI Assistant Settings
 
 ### Step-by-Step:
 
-1. **Open Tlink**
+1. **Open NexTerm**
 2. **Go to Settings** (gear icon or `Cmd+,`)
 3. **Navigate to:** `AI Assistant` → `Provider Configuration`
 4. **Find "Ollama (Local)"** and expand it
@@ -143,26 +143,26 @@ Based on your system:
 # Check if Ollama is running
 curl http://localhost:11434/api/version
 
-# If not running, start it (Tlink should auto-start it)
+# If not running, start it (NexTerm should auto-start it)
 ```
 
 ### Issue: Model name mismatch
 
-**Problem:** Tlink settings show `llama3.1` but installed model is `llama3.1:8b`
+**Problem:** NexTerm settings show `llama3.1` but installed model is `llama3.1:8b`
 
 **Solution:**
-1. Go to Tlink AI Assistant settings
+1. Go to NexTerm AI Assistant settings
 2. Update the Model field to match exactly: `llama3.1:8b`
 3. Save settings
 
 ### Issue: Model not found
 
-**Problem:** API shows model exists, but Tlink can't use it
+**Problem:** API shows model exists, but NexTerm can't use it
 
 **Solution:**
 1. Verify the exact model name (including tag)
-2. Update Tlink settings to match exactly
-3. Restart Tlink if needed
+2. Update NexTerm settings to match exactly
+3. Restart NexTerm if needed
 
 ---
 
@@ -196,11 +196,11 @@ curl http://localhost:11434/api/generate -d '{
 **Your Current Model:**
 - **Name:** `llama3.1:8b`
 - **Status:** ✅ Installed and Running
-- **Location:** Configured in Tlink AI Assistant settings
+- **Location:** Configured in NexTerm AI Assistant settings
 
 **To Check:**
 1. **Quick:** `curl http://localhost:11434/api/tags`
-2. **Settings:** Tlink → Settings → AI Assistant → Provider Configuration → Ollama
+2. **Settings:** NexTerm → Settings → AI Assistant → Provider Configuration → Ollama
 3. **Running:** `ps aux | grep ollama`
 
 ---
@@ -208,5 +208,5 @@ curl http://localhost:11434/api/generate -d '{
 ## Related Guides
 
 - [How to Update Ollama Model](./HOW_TO_UPDATE_OLLAMA_MODEL.md)
-- [How Tlink Bundles Ollama](./HOW_TLINK_BUNDLES_OLLAMA.md)
+- [How NexTerm Bundles Ollama](./HOW_TLINK_BUNDLES_OLLAMA.md)
 - [Ollama Connection Explained](./OLLAMA_CONNECTION_EXPLAINED.md)

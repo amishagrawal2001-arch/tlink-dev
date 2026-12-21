@@ -1,7 +1,7 @@
 {
   "name": "tlink-local",
   "version": "1.0.197-nightly.1",
-  "description": "Tlink's local shell plugin",
+  "description": "NexTerm's local shell plugin",
   "keywords": [
     "tlink-builtin-plugin"
   ],
@@ -15,7 +15,7 @@
     "dist",
     "typings"
   ],
-  "author": "Tlink Developers",
+  "author": "NexTerm Developers",
   "license": "MIT",
   "devDependencies": {
     "ansi-colors": "^4.1.3",

@@ -289,4 +289,4 @@ Based on the original repository's features, test the following:
 ## References
 
 - Original Repository: https://github.com/zhangyang-crazy-one/tabby-ai-assistant
-- Our Implementation: `/Users/surajsharma/Tlink/tlink-ai-assistant`
+- Our Implementation: `/Users/surajsharma/NexTerm/tlink-ai-assistant`

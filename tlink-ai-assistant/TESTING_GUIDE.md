@@ -11,7 +11,7 @@
 - [x] Plugin builds successfully
 - [x] Dependencies installed
 - [x] Webpack version compatibility resolved
-- [ ] Plugin loads in Tlink
+- [ ] Plugin loads in NexTerm
 - [ ] Settings UI accessible
 - [ ] AI providers initialize
 - [ ] Basic chat functionality works
@@ -31,13 +31,13 @@
 - Source map: `dist/index.js.map` (4.0MB)
 
 ### Phase 2: Plugin Loading
-- [ ] Verify plugin loads in Tlink without errors
+- [ ] Verify plugin loads in NexTerm without errors
 - [ ] Check for console errors/warnings
 - [ ] Verify plugin appears in plugin manager (if applicable)
 - [ ] Check Angular module initialization
 
 **How to Test**:
-1. Start Tlink application
+1. Start NexTerm application
 2. Check browser/Electron console for errors
 3. Verify plugin module loads correctly
 4. Check for any missing dependencies
@@ -52,7 +52,7 @@
 - [ ] Test data management settings
 
 **How to Test**:
-1. Open Tlink settings
+1. Open NexTerm settings
 2. Navigate to "AI Assistant" section
 3. Verify all settings tabs are accessible
 4. Test saving/loading settings
@@ -97,7 +97,7 @@
 - [ ] Verify terminal tools work correctly
 
 **How to Test**:
-1. Open a terminal tab in Tlink
+1. Open a terminal tab in NexTerm
 2. Use AI Assistant to generate a command
 3. Verify command is correctly formatted
 4. Test command explanation feature
@@ -143,7 +143,7 @@ npm test
 ```
 
 ### Manual Testing Steps
-1. Start Tlink application
+1. Start NexTerm application
 2. Check console for initialization messages
 3. Open AI Assistant sidebar
 4. Configure a provider in settings
@@ -155,13 +155,13 @@ npm test
 - **OS**: macOS (darwin 24.2.0)
 - **Node**: v25.2.1
 - **NPM**: (check with `npm --version`)
-- **Tlink**: (version from parent directory)
+- **NexTerm**: (version from parent directory)
 - **Webpack**: 5.86.0 (from parent)
 
 ## Success Criteria
 
 - ✅ Plugin builds without errors
-- ⏳ Plugin loads in Tlink without errors
+- ⏳ Plugin loads in NexTerm without errors
 - ⏳ Settings UI is accessible and functional
 - ⏳ At least one AI provider works end-to-end
 - ⏳ Basic chat functionality works
@@ -169,7 +169,7 @@ npm test
 
 ## Next Steps
 
-1. Test plugin loading in Tlink
+1. Test plugin loading in NexTerm
 2. Test settings UI accessibility
 3. Configure at least one AI provider
 4. Test basic chat functionality

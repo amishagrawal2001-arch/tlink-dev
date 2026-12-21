@@ -30,7 +30,7 @@
 - ✅ All service files: Updated imports
 - ✅ All component files: Updated imports
 - ✅ All utility files: Updated imports
-- ✅ Comments: All "Tabby" references → "Tlink"
+- ✅ Comments: All "Tabby" references → "NexTerm"
 
 **Issues Found: 0**
 **Bugs Fixed: 0** (none needed)
@@ -63,7 +63,7 @@
 ### 1. Migration Map - Backward Compatibility
 **Location**: `src/services/core/file-storage.service.ts` (lines 295-303)
 
-**Purpose**: Migrate data from old Tabby plugin to Tlink plugin
+**Purpose**: Migrate data from old Tabby plugin to NexTerm plugin
 
 **Code**: Includes both `tabby-ai-assistant-*` and `tlink-ai-assistant-*` keys
 
@@ -129,7 +129,7 @@
 
 **ALL PHASE 1, 2, AND 3 BUGS HAVE BEEN FIXED!** ✅
 
-The plugin is now properly migrated from Tabby to Tlink:
+The plugin is now properly migrated from Tabby to NexTerm:
 - ✅ All naming updated
 - ✅ All imports updated
 - ✅ All APIs compatible

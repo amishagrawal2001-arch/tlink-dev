@@ -229,7 +229,7 @@ export class AiAssistantService {
                     }
 
                     // Register to manager (don't auto-set as active - let initialize() handle it)
-                    // Special handling for Tlink Agentic: register primary id and legacy alias
+                    // Special handling for NexTerm Agentic: register primary id and legacy alias
                     if (name === 'tlink-agentic') {
                         this.providerManager.registerProvider(provider, false);
                         // Also register legacy alias if the internal map is available

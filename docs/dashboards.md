@@ -18,7 +18,7 @@ shareable JSON exports.
 Save. The dashboard opens as a tab; tiles light up as data flows.
 
 If a tile stays grey, the source profile has likely never been opened in a
-session tab — open it once so Tlink can authenticate and the broker can
+session tab — open it once so NexTerm can authenticate and the broker can
 spin up the underlying subscription.
 
 ## Tile types
@@ -53,8 +53,8 @@ Behavior:
 - **Cooldown**: if a value flaps rapidly across the threshold, notifications
   still fire at most once per `cooldownSec`. The tile badge stays accurate
   per sample.
-- **Focus-aware**: when the Tlink window has focus, the alert shows as an
-  in-app toast. When Tlink is in the background or hidden, a native OS
+- **Focus-aware**: when the NexTerm window has focus, the alert shows as an
+  in-app toast. When NexTerm is in the background or hidden, a native OS
   notification fires instead (so you see it in Notification Center / the
   taskbar).
 - **Ephemeral**: badge and alert state do not persist across closing the
@@ -132,7 +132,7 @@ stop polling, close every tab/tile observing that path.
 
 ### Tile shows no data / stays grey
 
-- Open the source profile in a session tab at least once so Tlink can
+- Open the source profile in a session tab at least once so NexTerm can
   authenticate and the underlying subscription can spin up.
 - Verify the `path` exists on the source. For gNMI, use the **Add path**
   catalog in a session tab to confirm. For collector, open a session tab
@@ -146,9 +146,9 @@ stop polling, close every tab/tile observing that path.
   Latest view — string values (textual state, enums) don't trigger alerts.
 - Check the cooldown: if the condition already fired, you'll wait up to
   `cooldownSec` before the next notification even if the value crossed again.
-- Native notifications only appear when Tlink is in the background. If Tlink
+- Native notifications only appear when NexTerm is in the background. If NexTerm
   is focused, look for a toast instead.
-- On macOS / Windows, confirm the OS allows notifications from Tlink in
+- On macOS / Windows, confirm the OS allows notifications from NexTerm in
   system Settings → Notifications.
 
 ### Import fails

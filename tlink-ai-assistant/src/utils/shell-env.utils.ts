@@ -4,9 +4,9 @@
  * folders added when its PATH lacks them.
  *
  * - macOS: an app opened from the Dock or Finder gets launchd's PATH
- *   (/usr/bin:/bin:/usr/sbin:/sbin), without Homebrew, so Install via Tlink
+ *   (/usr/bin:/bin:/usr/sbin:/sbin), without Homebrew, so Install via NexTerm
  *   (Homebrew) failed with "brew: command not found".
- * - Windows: right after Install via Tlink installs Docker Desktop, the app's
+ * - Windows: right after Install via NexTerm installs Docker Desktop, the app's
  *   PATH (read when it started) doesn't have docker yet.
  * - Linux: /usr/local/bin and /snap/bin, for a desktop session started
  *   without them.

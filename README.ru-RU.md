@@ -26,7 +26,7 @@
 
 ----
 
-[**Tlink**](https://tlink.sh) (ранее **Terminus**) — широко конфигурируемый эмулятор терминала, SSH- и COM-клиент для Windows, macOS и Linux:
+[**NexTerm**](https://tlink.sh) (ранее **Terminus**) — широко конфигурируемый эмулятор терминала, SSH- и COM-клиент для Windows, macOS и Linux:
 
 * Встроенный SSH- и Telnet-клиент и менеджер подключений;
 * Встроенный последовательный терминал;
@@ -44,7 +44,7 @@
 
 # Содержание <!-- omit in toc -->
 
-- [Правда и ложь про Tlink](#правда-и-ложь-про-tlink)
+- [Правда и ложь про NexTerm](#правда-и-ложь-про-tlink)
 - [Функции терминала](#функции-терминала)
 - [SSH-клиент](#ssh-клиент)
 - [Терминал последовательного порта](#терминал-последовательного-порта)
@@ -55,11 +55,11 @@
 
 <a name="about"></a>
 
-# Правда и ложь про Tlink
+# Правда и ложь про NexTerm
 
-* **Правда:** Tlink — это альтернатива стандартному терминалу Windows (conhost), PowerShell ISE, PuTTY, macOS Terminal.app и iTerm.
+* **Правда:** NexTerm — это альтернатива стандартному терминалу Windows (conhost), PowerShell ISE, PuTTY, macOS Terminal.app и iTerm.
 
-* **Ложь:** Tlink — это не новая оболочка или замена MinGW или Cygwin. Также он нелёгок — если потребление ОЗУ крайне важно для вас, лучше взгляните на [Conemu](https://conemu.github.io) или [Alacritty](https://github.com/jwilm/alacritty).
+* **Ложь:** NexTerm — это не новая оболочка или замена MinGW или Cygwin. Также он нелёгок — если потребление ОЗУ крайне важно для вас, лучше взгляните на [Conemu](https://conemu.github.io) или [Alacritty](https://github.com/jwilm/alacritty).
 
 <a name="terminal"></a>
 
@@ -101,12 +101,12 @@
 <a name="portable"></a>
 # Портативность
 
-На Windows Tlink будет работать в портативном режиме, если создать папку `data` там же, где расположен файл `Tlink.exe`.
+На Windows NexTerm будет работать в портативном режиме, если создать папку `data` там же, где расположен файл `NexTerm.exe`.
 
 <a name="plugins"></a>
 # Плагины
 
-Плагины и темы можно установить напрямую из Настроек Tlink.
+Плагины и темы можно установить напрямую из Настроек NexTerm.
 
 * [clickable-links](https://github.com/Eugeny/tlink-clickable-links) — делает пути и URL в терминале гиперссылками;
 * [docker](https://github.com/Eugeny/tlink-docker) — подключения к Docker-контейнерам;
@@ -116,15 +116,15 @@
 * [sync-config](https://github.com/starxg/terminus-sync-config) — синхронизация конфига в Gist или Gitee;
 * [clippy](https://github.com/Eugeny/tlink-clippy) — плагин-пример, который постоянно будет вас бесить;
 * [workspace-manager](https://github.com/composer404/tlink-workspace-manager) — позволяет создавать пользовательские профили рабочего окружения на основе конфига;
-* [search-in-browser](https://github.com/composer404/tlink-search-in-browser) — открывает браузер по умолчанию с текстом, выделенном во вкладке Tlink.
+* [search-in-browser](https://github.com/composer404/tlink-search-in-browser) — открывает браузер по умолчанию с текстом, выделенном во вкладке NexTerm.
 * [sftp-tab](https://github.com/wljince007/tlink-sftp-tab) - открывает sftp вкладку для ssh соединения, похож на SecureCRT
 * [web-auth-handler](https://github.com/Jazzmoon/tlink-web-auth-handler) - Встроенные всплывающие окна веб-аутентификации (Основано в основном для аутентификации в браузере warpgate)
-* [mcp-server](https://github.com/thuanpham582002/tlink-mcp-server) - Мощная интеграция сервера протокола Model Context Protocol для Tlink, которая беспрепятственно соединяется с ИИ-ассистентами через MCP-клиенты, такие как Cursor и Windsurf, улучшая рабочий процесс в терминале с помощью интеллектуальных возможностей искусственного интеллекта.
+* [mcp-server](https://github.com/thuanpham582002/tlink-mcp-server) - Мощная интеграция сервера протокола Model Context Protocol для NexTerm, которая беспрепятственно соединяется с ИИ-ассистентами через MCP-клиенты, такие как Cursor и Windsurf, улучшая рабочий процесс в терминале с помощью интеллектуальных возможностей искусственного интеллекта.
 <a name="themes"></a>
 # Темы
 
 * [hype](https://github.com/Eugeny/tlink-theme-hype) — тема, вдохновлённая Hyper;
-* [relaxed](https://github.com/Relaxed-Theme/relaxed-terminal-themes#terminus) — тема Relaxed для Tlink;
+* [relaxed](https://github.com/Relaxed-Theme/relaxed-terminal-themes#terminus) — тема Relaxed для NexTerm;
 * [gruvbox](https://github.com/porkloin/terminus-theme-gruvbox);
 * [windows10](https://www.npmjs.com/package/terminus-theme-windows10);
 * [altair](https://github.com/yxuko/terminus-altair).

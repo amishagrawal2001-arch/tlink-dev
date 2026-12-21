@@ -121,10 +121,12 @@ export function checkConfigLines (raw: unknown): ConfigLinesCheck {
 /** The commit comment: the model's summary, reduced to plain characters. */
 export function commitComment (summary: string, suffix = ''): string {
     const clean = String(summary || '').replace(/[^\w .,:/@+()=-]/g, ' ').replace(/\s+/g, ' ').trim()
+    const prefix = 'nexterm-ai: '
     const tail = suffix ? ` (${suffix})` : ''
-    const room = 60 - tail.length
+    // 70 characters in all.
+    const room = 70 - prefix.length - tail.length
     const body = clean.length > room ? `${clean.slice(0, room - 3).trim()}...` : clean
-    return `tlink-ai: ${body || 'change'}${tail}`
+    return `${prefix}${body || 'change'}${tail}`
 }
 
 export function clampConfirmMinutes (value: unknown): number {
@@ -134,7 +136,7 @@ export function clampConfirmMinutes (value: unknown): number {
 
 /** Where the lines are staged on the device for `load set`, at a shell prompt. */
 export function stagePath (id: string): string {
-    return `/var/tmp/tlink-ai-${id.replace(/[^a-z0-9]/gi, '').slice(0, 16) || 'change'}.set`
+    return `/var/tmp/nexterm-ai-${id.replace(/[^a-z0-9]/gi, '').slice(0, 16) || 'change'}.set`
 }
 
 function shellQuote (text: string): string {
@@ -176,7 +178,7 @@ export type ConfigStep = 'open' | 'commit' | 'discard' | 'confirm' | 'rollback'
 /** The Junos CLI commands of one step, in order. open leaves the session open; commit and discard close it. */
 export function configStepCommands (step: ConfigStep, options: { lines?: string[], path?: string, minutes?: number, comment?: string }): string[] {
     const load = options.path ? [`load set ${options.path}`] : options.lines ?? []
-    const comment = `comment "${options.comment ?? 'tlink-ai'}"`
+    const comment = `comment "${options.comment ?? 'nexterm-ai'}"`
     switch (step) {
         case 'open':
             return ['configure exclusive', ...load, CONFIG_COMPARE_COMMAND, 'commit check']

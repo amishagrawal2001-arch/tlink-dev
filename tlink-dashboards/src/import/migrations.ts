@@ -14,10 +14,10 @@ import { DashboardExport, DashboardExportAny } from '../api'
  * UP, never down.
  */
 export function migrate (payload: DashboardExportAny): { ok: true, value: DashboardExport } | { ok: false, error: string } {
-    if (payload.tlinkDashboardFormat === 1) {
+    // Read as unknown: imported files can carry any version, whatever the type says.
+    const v = (payload as { tlinkDashboardFormat?: unknown }).tlinkDashboardFormat
+    if (v === 1) {
         return { ok: true, value: payload }
     }
-    // Unreachable today — kept here as the shape for the v2+ switch.
-    const v = (payload as { tlinkDashboardFormat?: unknown }).tlinkDashboardFormat
-    return { ok: false, error: `Format version ${String(v)} not supported by this build of Tlink — upgrade and retry.` }
+    return { ok: false, error: `Format version ${String(v)} not supported by this build of NexTerm — upgrade and retry.` }
 }

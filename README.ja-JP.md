@@ -15,7 +15,7 @@
 ---
 
 
-> 👋 リモート環境の管理に困ってませんか？ [WarpgateというSSH/HTTP/MySQL向けの便利な踏み台サーバー](https://github.com/warp-tech/warpgate)も作ってます。Tlinkとも相性ばっちりなので良かったらお試しください。
+> 👋 リモート環境の管理に困ってませんか？ [WarpgateというSSH/HTTP/MySQL向けの便利な踏み台サーバー](https://github.com/warp-tech/warpgate)も作ってます。NexTermとも相性ばっちりなので良かったらお試しください。
 
 
 ----
@@ -33,7 +33,7 @@
 
 ----
 
-[**Tlink**](https://tlink.sh)(旧**Terminus**)は、Windows、macOS、Linux向けの高度なカスタマイズに対応した端末エミュレータ、SSH、シリアルコンソールです
+[**NexTerm**](https://tlink.sh)(旧**Terminus**)は、Windows、macOS、Linux向けの高度なカスタマイズに対応した端末エミュレータ、SSH、シリアルコンソールです
 
 * SSH、Telnetクライアントと接続マネージャーの統合
 * シリアルコンソールの統合
@@ -51,7 +51,7 @@
 
 # コンテンツ <!-- omit in toc -->
 
-- [Tlinkとは](#tlinkとは)
+- [NexTermとは](#tlinkとは)
 - [ターミナル機能](#ターミナル機能)
 - [SSHクライアント](#sshクライアント)
 - [シリアルコンソール](#シリアルコンソール)
@@ -62,11 +62,11 @@
 
 <a name="about"></a>
 
-# Tlinkとは
+# NexTermとは
 
-* **Tlinkは**Windows 標準のターミナル（conhost）、PowerShell ISE、PuTTY、macOSのTerminal.appおよびiTermの代替となるアプリケーションです。
+* **NexTermは**Windows 標準のターミナル（conhost）、PowerShell ISE、PuTTY、macOSのTerminal.appおよびiTermの代替となるアプリケーションです。
 
-* **Tlink**は新しいシェル**でもなければ**、MinGWやCygwinの置き換え**でもありません**。また、軽量**でもありません**。RAMの使用量を重視するのではあれば、[Conemu](https://conemu.github.io)や[Alacritty](https://github.com/jwilm/alacritty)の利用をお勧めします。
+* **NexTerm**は新しいシェル**でもなければ**、MinGWやCygwinの置き換え**でもありません**。また、軽量**でもありません**。RAMの使用量を重視するのではあれば、[Conemu](https://conemu.github.io)や[Alacritty](https://github.com/jwilm/alacritty)の利用をお勧めします。
 
 <a name="terminal"></a>
 
@@ -111,13 +111,13 @@
 
 # ポータブル機能
 
-Windows上では、`Tlink.exe`がある場所と同じ場所に`data`フォルダを作成すれば、ポータブルアプリとして実行することができます。
+Windows上では、`NexTerm.exe`がある場所と同じ場所に`data`フォルダを作成すれば、ポータブルアプリとして実行することができます。
 
 <a name="plugins"></a>
 
 # プラグイン
 
-プラグインやテーマは、Tlink内の設定画面から直接インストールすることができます。
+プラグインやテーマは、NexTerm内の設定画面から直接インストールすることができます。
 
 * [docker](https://github.com/Eugeny/tlink-docker) - Dockerコンテナに接続することができます
 * [title-control](https://github.com/kbjr/terminus-title-control) - タブ名の前後に文字を入れたり指定した文字の削除をすることができます
@@ -126,16 +126,16 @@ Windows上では、`Tlink.exe`がある場所と同じ場所に`data`フォル�
 * [sync-config](https://github.com/starxg/terminus-sync-config) - GistやGiteeで設定ファイルを同期することができます
 * [clippy](https://github.com/Eugeny/tlink-clippy) - プラグインの作例として、いつも厄介なあいつが出てくるプラグイン
 * [workspace-manager](https://github.com/composer404/tlink-workspace-manager) - 指定された設定からカスタマイズされたワークスペースを作成することができます
-* [search-in-browser](https://github.com/composer404/tlink-search-in-browser) - Tlink内の端末で選択したテキストを既定ブラウザで開くことができます。
+* [search-in-browser](https://github.com/composer404/tlink-search-in-browser) - NexTerm内の端末で選択したテキストを既定ブラウザで開くことができます。
 * [sftp-tab](https://github.com/wljince007/tlink-sftp-tab) - SecureCRTのようにSSH接続のSFTPタブを開く
 * [web-auth-handler](https://github.com/Jazzmoon/tlink-web-auth-handler) - アプリ内ウェブ認証ポップアップ（主にwarpgateのブラウザ認証用に構築）
-* [mcp-server](https://github.com/thuanpham582002/tlink-mcp-server) - TlinkのためのパワフルなModel Context Protocolサーバー統合機能で、CursorやWindsurfなどのMCPクライアントを通じてAIアシスタントとシームレスに接続し、インテリジェントなAI機能によってターミナルワークフローを強化します。
+* [mcp-server](https://github.com/thuanpham582002/tlink-mcp-server) - NexTermのためのパワフルなModel Context Protocolサーバー統合機能で、CursorやWindsurfなどのMCPクライアントを通じてAIアシスタントとシームレスに接続し、インテリジェントなAI機能によってターミナルワークフローを強化します。
 <a name="themes"></a>
 
 # テーマ
 
 * [hype](https://github.com/Eugeny/tlink-theme-hype) - Hyperをイメージしたテーマ
-* [relaxed](https://github.com/Relaxed-Theme/relaxed-terminal-themes#terminus) - Tlink向けのRelaxedテーマ
+* [relaxed](https://github.com/Relaxed-Theme/relaxed-terminal-themes#terminus) - NexTerm向けのRelaxedテーマ
 * [gruvbox](https://github.com/porkloin/terminus-theme-gruvbox)
 * [windows10](https://www.npmjs.com/package/terminus-theme-windows10)
 * [altair](https://github.com/yxuko/terminus-altair)

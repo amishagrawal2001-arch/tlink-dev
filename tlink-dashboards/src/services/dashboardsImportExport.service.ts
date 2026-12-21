@@ -80,7 +80,7 @@ export class DashboardsImportExportService {
                 title: this.translate.instant('Export dashboard'),
                 defaultPath: `${slugifyDashboardName(dashboard.name)}.tlink-dashboard.json`,
                 filters: [
-                    { name: this.translate.instant('Tlink Dashboard'), extensions: ['tlink-dashboard.json', 'json'] },
+                    { name: this.translate.instant('NexTerm Dashboard'), extensions: ['tlink-dashboard.json', 'json'] },
                     { name: this.translate.instant('All Files'), extensions: ['*'] },
                 ],
             })
@@ -114,7 +114,7 @@ export class DashboardsImportExportService {
                 title: this.translate.instant('Import dashboard'),
                 properties: ['openFile'],
                 filters: [
-                    { name: this.translate.instant('Tlink Dashboard'), extensions: ['tlink-dashboard.json', 'json'] },
+                    { name: this.translate.instant('NexTerm Dashboard'), extensions: ['tlink-dashboard.json', 'json'] },
                     { name: this.translate.instant('All Files'), extensions: ['*'] },
                 ],
             })

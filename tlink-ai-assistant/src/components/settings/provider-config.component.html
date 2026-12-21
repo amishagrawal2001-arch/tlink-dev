@@ -10,7 +10,7 @@
             <div class="aesb-hero-icon"><i class="fa fa-wand-magic-sparkles" aria-hidden="true"></i></div>
             <div class="aesb-hero-text">
                 <h4>Welcome — pick a provider to start chatting</h4>
-                <p>Connect one AI provider below and Tlink's assistant is ready. These three are the fastest ways in.</p>
+                <p>Connect one AI provider below and NexTerm's assistant is ready. These three are the fastest ways in.</p>
             </div>
         </div>
 
@@ -278,7 +278,7 @@
                             [disabled]="tabbyInstallInProgress"
                             (click)="installTabbyWithInstaller('docker', $event)">
                             <i class="fa" [ngClass]="isInstallingTabby('docker') ? 'fa-spinner fa-spin' : 'fa-cube'"></i>
-                            {{ isInstallingTabby('docker') ? 'Installing via Tlink...' : 'Install via Tlink (Docker)' }}
+                            {{ isInstallingTabby('docker') ? 'Installing via NexTerm...' : 'Install via NexTerm (Docker)' }}
                         </button>
                         <button
                             type="button"
@@ -503,7 +503,7 @@
                     </div>
 
                     <div class="tabby-platform-note" *ngIf="!isNativeTabbyInstallSupported() && !isMacPlatform()">
-                        On Linux, Tlink installs the server with Docker. To install it without Docker, see Install by hand below.
+                        On Linux, NexTerm installs the server with Docker. To install it without Docker, see Install by hand below.
                     </div>
                     <div class="tabby-platform-note" *ngIf="isIntelMac()">
                         The AI server has no build for Intel Macs, so it can't run on this Mac. Run it on another computer
@@ -641,7 +641,7 @@
                                 <a
                                     href="https://www.docker.com/products/docker-desktop/"
                                     (click)="openExternal('https://www.docker.com/products/docker-desktop/', $event)"
-                                    rel="noopener">Docker Desktop</a><ng-container *ngIf="tabbyManualIsThisComputer()">. Install via Tlink (Docker)
+                                    rel="noopener">Docker Desktop</a><ng-container *ngIf="tabbyManualIsThisComputer()">. Install via NexTerm (Docker)
                                 installs and starts it when it's missing</ng-container>.
                             </div>
                             <div class="tabby-guide-note" *ngIf="tabbyManualSystem === 'linux'">
@@ -942,7 +942,7 @@
                                 </select>
                             </div>
 
-                            <!-- Tlink Agentic model selector with refresh -->
+                            <!-- NexTerm Agentic model selector with refresh -->
                             <div class="input-with-toggle"
                                  *ngIf="isAgentic(providerName) && field.key === 'model' && configs[providerName] && proxyModels.length > 0">
                                 <select

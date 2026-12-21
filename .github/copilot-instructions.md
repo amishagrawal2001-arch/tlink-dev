@@ -1,7 +1,7 @@
-# Tlink (formerly Tabby/Terminus) - AI Coding Assistant Instructions
+# NexTerm (formerly Tabby/Terminus) - AI Coding Assistant Instructions
 
 ## Project Overview
-Tlink is an Electron-based terminal emulator and SSH/serial client built with Angular and TypeScript. It features a plugin-based architecture where functionality is provided through modular plugins that extend the core application.
+NexTerm is an Electron-based terminal emulator and SSH/serial client built with Angular and TypeScript. It features a plugin-based architecture where functionality is provided through modular plugins that extend the core application.
 
 ## Architecture
 - **Main App**: `app/` - Electron main/renderer processes
@@ -61,4 +61,4 @@ node scripts/build-macos.mjs  # or build-linux.mjs, build-windows.mjs
 - `scripts/vars.mjs`: Plugin list and build configuration
 - `tlink-core/src/api.ts`: Core extension points
 - `package.json`: Build scripts and dependencies</content>
-<parameter name="filePath">/Users/surajsharma/Tlink/.github/copilot-instructions.md
+<parameter name="filePath">/Users/surajsharma/NexTerm/.github/copilot-instructions.md

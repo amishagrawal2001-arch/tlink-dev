@@ -199,7 +199,7 @@ export class RDPTabComponent extends BaseTabComponent implements AfterViewInit, 
             hints.push(
                 'X server not available – ensure XQuartz/X11 is running and DISPLAY is set. ' +
                 'Steps: install XQuartz (brew install --cask xquartz or latest .dmg from xquartz.org), start it (open -a XQuartz), ' +
-                'allow network clients in XQuartz Security prefs, then in a terminal run: export DISPLAY=:0 && /opt/X11/bin/xhost +localhost before launching Tlink.'
+                'allow network clients in XQuartz Security prefs, then in a terminal run: export DISPLAY=:0 && /opt/X11/bin/xhost +localhost before launching NexTerm.'
             )
         }
 
@@ -213,7 +213,7 @@ export class RDPTabComponent extends BaseTabComponent implements AfterViewInit, 
             '1) brew install freerdp\n' +
             '2) brew install --cask xquartz\n' +
             '3) Log out/in once, then run: open -a XQuartz\n' +
-            '4) In terminal before launching Tlink: export DISPLAY=:0 && xhost +localhost'
+            '4) In terminal before launching NexTerm: export DISPLAY=:0 && xhost +localhost'
 
         const windowsHint = 'Windows:\n' +
             '1) Install MSYS2\n' +

@@ -6,7 +6,7 @@ import { ChatProvider } from '../types/chat'
  * a new AI Chat profile: the API key, model and URL the user already set
  * there.
  *
- * The AI Assistant saves them in its own data file, not in Tlink's config:
+ * The AI Assistant saves them in its own data file, not in NexTerm's config:
  * `aiAssistant.providers` in the config only ever holds that plugin's
  * built-in defaults (e.g. the model "claude-3-sonnet", which the API
  * rejects), so it isn't read.

@@ -9,7 +9,7 @@ Yes! **You can install multiple Ollama models** and switch between them easily. 
 Ollama allows you to:
 - ✅ Install multiple models simultaneously
 - ✅ Keep all models on your system
-- ✅ Switch between models in Tlink settings
+- ✅ Switch between models in NexTerm settings
 - ✅ Use different models for different tasks
 
 **Storage:** Each model is stored separately, so you can have as many as your disk space allows.
@@ -31,11 +31,11 @@ Ollama allows you to:
 You can install multiple models using the same `ollama pull` command:
 
 ```bash
-# Using Tlink's bundled Ollama
-/Users/surajsharma/Tlink/extras-ollama/mac/ollama pull qwen2.5:7b
-/Users/surajsharma/Tlink/extras-ollama/mac/ollama pull mistral:7b
-/Users/surajsharma/Tlink/extras-ollama/mac/ollama pull codellama:13b
-/Users/surajsharma/Tlink/extras-ollama/mac/ollama pull tinyllama
+# Using NexTerm's bundled Ollama
+/Users/surajsharma/NexTerm/extras-ollama/mac/ollama pull qwen2.5:7b
+/Users/surajsharma/NexTerm/extras-ollama/mac/ollama pull mistral:7b
+/Users/surajsharma/NexTerm/extras-ollama/mac/ollama pull codellama:13b
+/Users/surajsharma/NexTerm/extras-ollama/mac/ollama pull tinyllama
 ```
 
 **Or if Ollama CLI is in PATH:**
@@ -79,9 +79,9 @@ curl -s http://localhost:11434/api/tags | python3 -m json.tool
 }
 ```
 
-### Step 3: Switch Between Models in Tlink
+### Step 3: Switch Between Models in NexTerm
 
-1. **Open Tlink** → **Settings** → **AI Assistant** → **Provider Configuration**
+1. **Open NexTerm** → **Settings** → **AI Assistant** → **Provider Configuration**
 2. **Find "Ollama (Local)"** and expand it
 3. **Change the "Model" field** to any installed model:
    - `llama3.1:8b`
@@ -130,7 +130,7 @@ print(f'Total size: {total / (1024**3):.1f} GB')
 
 ```bash
 # Delete a model you no longer need
-/Users/surajsharma/Tlink/extras-ollama/mac/ollama rm llama3.1:8b
+/Users/surajsharma/NexTerm/extras-ollama/mac/ollama rm llama3.1:8b
 
 # Or if Ollama CLI is in PATH
 ollama rm llama3.1:8b
@@ -223,7 +223,7 @@ ollama pull llama3.1:70b       # ~40GB (if you have space)
 
 ---
 
-## Switching Models in Tlink
+## Switching Models in NexTerm
 
 ### Quick Switch
 
@@ -284,7 +284,7 @@ ollama rm <model-name>
 
 **Step 1: Install a fast model**
 ```bash
-/Users/surajsharma/Tlink/extras-ollama/mac/ollama pull tinyllama
+/Users/surajsharma/NexTerm/extras-ollama/mac/ollama pull tinyllama
 ```
 
 **Step 2: Verify both models**
@@ -293,7 +293,7 @@ curl http://localhost:11434/api/tags
 # Should show: llama3.1:8b and tinyllama
 ```
 
-**Step 3: Switch in Tlink**
+**Step 3: Switch in NexTerm**
 - For quick tasks: Set Model to `tinyllama`
 - For quality: Set Model to `llama3.1:8b`
 
@@ -305,14 +305,14 @@ curl http://localhost:11434/api/tags
 
 ## Troubleshooting
 
-### Issue: Model Not Showing in Tlink
+### Issue: Model Not Showing in NexTerm
 
-**Problem:** Installed model doesn't appear in Tlink settings
+**Problem:** Installed model doesn't appear in NexTerm settings
 
 **Solution:**
 1. Verify exact model name: `curl http://localhost:11434/api/tags`
-2. Use the **exact name** (including tag) in Tlink settings
-3. Restart Tlink if needed
+2. Use the **exact name** (including tag) in NexTerm settings
+3. Restart NexTerm if needed
 
 ### Issue: Running Out of Disk Space
 
@@ -356,9 +356,9 @@ ollama pull <model-name>
 
 ### Install Multiple Models
 ```bash
-/Users/surajsharma/Tlink/extras-ollama/mac/ollama pull model1
-/Users/surajsharma/Tlink/extras-ollama/mac/ollama pull model2
-/Users/surajsharma/Tlink/extras-ollama/mac/ollama pull model3
+/Users/surajsharma/NexTerm/extras-ollama/mac/ollama pull model1
+/Users/surajsharma/NexTerm/extras-ollama/mac/ollama pull model2
+/Users/surajsharma/NexTerm/extras-ollama/mac/ollama pull model3
 ```
 
 ### List All Models
@@ -366,7 +366,7 @@ ollama pull <model-name>
 curl http://localhost:11434/api/tags
 ```
 
-### Switch Model in Tlink
+### Switch Model in NexTerm
 1. Settings → AI Assistant → Provider Configuration
 2. Ollama (Local) → Model field
 3. Change to desired model name

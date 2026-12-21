@@ -14,23 +14,25 @@ try {
 
 @Injectable({ providedIn: 'root' })
 export class ShellIntegrationService {
-    private automatorWorkflows = ['Open Tlink here.workflow', 'Paste path into Tlink.workflow']
+    private automatorWorkflows = ['Open NexTerm here.workflow', 'Paste path into NexTerm.workflow']
+    // Installed under these names before the app was renamed; replaced on the next start.
+    private legacyAutomatorWorkflows = ['Open Tlink here.workflow', 'Paste path into Tlink.workflow']
     private automatorWorkflowsLocation: string
     private automatorWorkflowsDestination: string
     private registryKeys = [
         {
             path: 'Software\\Classes\\Directory\\Background\\shell\\Tlink',
-            value: 'Open Tlink here',
+            value: 'Open NexTerm here',
             command: 'open "%V"',
         },
         {
             path: 'SOFTWARE\\Classes\\Directory\\shell\\Tlink',
-            value: 'Open Tlink here',
+            value: 'Open NexTerm here',
             command: 'open "%V"',
         },
         {
             path: 'Software\\Classes\\*\\shell\\Tlink',
-            value: 'Paste path into Tlink',
+            value: 'Paste path into NexTerm',
             command: 'paste "%V"',
         },
     ]
@@ -53,7 +55,8 @@ export class ShellIntegrationService {
 
     async isInstalled (): Promise<boolean> {
         if (this.hostApp.platform === Platform.macOS) {
-            return fs.exists(path.join(this.automatorWorkflowsDestination, this.automatorWorkflows[0]))
+            return await fs.exists(path.join(this.automatorWorkflowsDestination, this.automatorWorkflows[0]))
+                || await this.hasLegacyWorkflows()
         } else if (this.hostApp.platform === Platform.Windows) {
             return !!wnr.getRegistryKey(wnr.HK.CU, this.registryKeys[0].path)
         }
@@ -64,6 +67,7 @@ export class ShellIntegrationService {
         const exe: string = process.env.PORTABLE_EXECUTABLE_FILE ?? this.electron.app.getPath('exe')
         if (this.hostApp.platform === Platform.macOS) {
             await fs.mkdir(this.automatorWorkflowsDestination, { recursive: true })
+            await this.removeLegacyWorkflows()
             for (const wf of this.automatorWorkflows) {
                 const target = path.join(this.automatorWorkflowsDestination, wf)
                 // A fresh copy, not merged into an older install.
@@ -99,6 +103,7 @@ export class ShellIntegrationService {
             for (const wf of this.automatorWorkflows) {
                 await exec(`rm -rf ${shellQuote(path.join(this.automatorWorkflowsDestination, wf))}`)
             }
+            await this.removeLegacyWorkflows()
         } else if (this.hostApp.platform === Platform.Windows) {
             for (const registryKey of this.registryKeys) {
                 wnr.deleteRegistryKey(wnr.HK.CU, registryKey.path)
@@ -106,12 +111,31 @@ export class ShellIntegrationService {
         }
     }
 
+    private async hasLegacyWorkflows (): Promise<boolean> {
+        for (const wf of this.legacyAutomatorWorkflows) {
+            if (await fs.exists(path.join(this.automatorWorkflowsDestination, wf))) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private async removeLegacyWorkflows (): Promise<void> {
+        for (const wf of this.legacyAutomatorWorkflows) {
+            await exec(`rm -rf ${shellQuote(path.join(this.automatorWorkflowsDestination, wf))}`)
+        }
+    }
+
     private async updatePaths (): Promise<void> {
-        // Update paths in case of an update
+        // Update paths in case of an update. On Windows that also relabels
+        // the menu items; on macOS, Quick Actions under the old app name are
+        // replaced by the new ones.
         if (this.hostApp.platform === Platform.Windows) {
             if (await this.isInstalled()) {
                 await this.install()
             }
+        } else if (this.hostApp.platform === Platform.macOS && await this.hasLegacyWorkflows()) {
+            await this.install()
         }
     }
 }

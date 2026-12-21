@@ -74,8 +74,8 @@ describe('checkConfigLines', () => {
 
 describe('commitComment', () => {
     it('keeps plain characters, prefixes and caps it', () => {
-        expect(commitComment('IP on et-0/0/24:0; drop "v100"')).toBe('tlink-ai: IP on et-0/0/24:0 drop v100')
-        expect(commitComment('', 'confirmed')).toBe('tlink-ai: change (confirmed)')
+        expect(commitComment('IP on et-0/0/24:0; drop "v100"')).toBe('nexterm-ai: IP on et-0/0/24:0 drop v100')
+        expect(commitComment('', 'confirmed')).toBe('nexterm-ai: change (confirmed)')
         expect(commitComment('x'.repeat(100)).length).toBeLessThanOrEqual(70)
         expect(commitComment('it\'s $(reboot) `x`')).not.toMatch(/['$`]/)
     })
@@ -94,7 +94,7 @@ describe('clampConfirmMinutes', () => {
 describe('stageCommands', () => {
     it('writes the lines with printf, single-quoting each one', () => {
         const path = stagePath('abc123')
-        expect(path).toBe('/var/tmp/tlink-ai-abc123.set')
+        expect(path).toBe('/var/tmp/nexterm-ai-abc123.set')
         expect(stageCommands(path, ['set interfaces et-0/0/1 description "it\'s up"', 'delete vlans v100'])).toEqual([
             `printf '%s\\n' 'set interfaces et-0/0/1 description "it'\\''s up"' 'delete vlans v100' > ${path}`,
         ])

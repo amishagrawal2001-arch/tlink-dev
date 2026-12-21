@@ -26,7 +26,7 @@ Este fichero README está disponible en: <a  href="./README.md">:gb: English</a>
 
 ----
 
-[**Tlink**](https://tlink.sh) (anteriormente **Terminus**) es un emulador de terminal, SSH y cliente serie altamente configurable parar Windows, macOS y Linux
+[**NexTerm**](https://tlink.sh) (anteriormente **Terminus**) es un emulador de terminal, SSH y cliente serie altamente configurable parar Windows, macOS y Linux
 
 * Cliente y gestor de conexiones SSH y Telnet integrados
 * Terminal serie integrado
@@ -44,7 +44,7 @@ Este fichero README está disponible en: <a  href="./README.md">:gb: English</a>
 
 # Contenidos <!-- omit in toc -->
 
-- [¿Qué es Tlink y que no es?](#what-tlink-is-and-isnt)
+- [¿Qué es NexTerm y que no es?](#what-tlink-is-and-isnt)
 - [Características de Terminal](#terminal-features)
 - [Cliente SSH](#ssh-client)
 - [Terminal Serie](#serial-terminal)
@@ -55,11 +55,11 @@ Este fichero README está disponible en: <a  href="./README.md">:gb: English</a>
 
 <a name="about"></a>
 
-# ¿Qué es Tlink y que no es?
+# ¿Qué es NexTerm y que no es?
 
-* **Tlink es** una alternativa al terminal estándar de Windows (cohost), PowerShell ISE, PuTTY, macOS Terminal.app e iTerm
+* **NexTerm es** una alternativa al terminal estándar de Windows (cohost), PowerShell ISE, PuTTY, macOS Terminal.app e iTerm
 
-* **Tlink no es** un nuevo shell o un sustituto de MinGW o de Cygwin. Tampo es ligero - si el uso de RAM es importante, considera [Conemu](https://conemu.github.io) o [Alacritty](https://github.com/jwilm/alacritty)
+* **NexTerm no es** un nuevo shell o un sustituto de MinGW o de Cygwin. Tampo es ligero - si el uso de RAM es importante, considera [Conemu](https://conemu.github.io) o [Alacritty](https://github.com/jwilm/alacritty)
 
 <a name="terminal"></a>
 
@@ -104,13 +104,13 @@ Este fichero README está disponible en: <a  href="./README.md">:gb: English</a>
 
 # Portable
 
-Tlink se ejecutará como una aplicación portátil en Windows, si crea una carpeta `data` en la misma ubicación donde se encuentra `Tlink.exe`.
+NexTerm se ejecutará como una aplicación portátil en Windows, si crea una carpeta `data` en la misma ubicación donde se encuentra `NexTerm.exe`.
 
 <a name="plugins"></a>
 
 # Plugins
 
-Los plugins y los temas se pueden instalar directamente desde la vista de Configuración dentro de Tlink.
+Los plugins y los temas se pueden instalar directamente desde la vista de Configuración dentro de NexTerm.
 
 * [docker](https://github.com/Eugeny/tlink-docker) - conectarse a los contenedores Docker
 * [title-control](https://github.com/kbjr/terminus-title-control) - permite modificar el título de las pestañas de los terminales proporcionando un prefijo, un sufijo y/o cadenas a eliminar
@@ -119,16 +119,16 @@ Los plugins y los temas se pueden instalar directamente desde la vista de Config
 * [sync-config](https://github.com/starxg/terminus-sync-config) - sincronizar la configuración con Gist o Gitee
 * [clippy](https://github.com/Eugeny/tlink-clippy) - un ejemplo de plugin que te molesta todo el tiempo
 * [workspace-manager](https://github.com/composer404/tlink-workspace-manager) - permite crear perfiles de espacio de trabajo personalizados basados en la configuración dada
-* [search-in-browser](https://github.com/composer404/tlink-search-in-browser) - abre el navegador del sistema por defecto con un texto seleccionado en la pestaña de Tlink's
+* [search-in-browser](https://github.com/composer404/tlink-search-in-browser) - abre el navegador del sistema por defecto con un texto seleccionado en la pestaña de NexTerm's
 * [sftp-tab](https://github.com/wljince007/tlink-sftp-tab) - abre una pestaña sftp para la conexión ssh como SecureCRT
 * [web-auth-handler](https://github.com/Jazzmoon/tlink-web-auth-handler) - Ventanas emergentes de autenticación web dentro de la app (Construidas principalmente para la autenticación en el navegador de warpgate)
-* [mcp-server](https://github.com/thuanpham582002/tlink-mcp-server) - Potente integración del servidor de Protocolo de Contexto de Modelo para Tlink que se conecta sin problemas con asistentes de IA a través de clientes MCP como Cursor y Windsurf, mejorando tu flujo de trabajo en terminal con capacidades inteligentes de IA.
+* [mcp-server](https://github.com/thuanpham582002/tlink-mcp-server) - Potente integración del servidor de Protocolo de Contexto de Modelo para NexTerm que se conecta sin problemas con asistentes de IA a través de clientes MCP como Cursor y Windsurf, mejorando tu flujo de trabajo en terminal con capacidades inteligentes de IA.
 <a name="themes"></a>
 
 # Temas
 
 * [hype](https://github.com/Eugeny/tlink-theme-hype) - Tema inspirado en Hyper
-* [relaxed](https://github.com/Relaxed-Theme/relaxed-terminal-themes#terminus) - El tema relajado para Tlink
+* [relaxed](https://github.com/Relaxed-Theme/relaxed-terminal-themes#terminus) - El tema relajado para NexTerm
 * [gruvbox](https://github.com/porkloin/terminus-theme-gruvbox)
 * [windows10](https://www.npmjs.com/package/terminus-theme-windows10)
 * [altair](https://github.com/yxuko/terminus-altair)

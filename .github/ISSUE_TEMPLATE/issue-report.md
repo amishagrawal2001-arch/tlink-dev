@@ -12,7 +12,7 @@ assignees: ''
 
 * **ENGLISH ONLY** - this issue tracker is English-only. Please respect the people who take time to help you with your problems.
 * Search existing issues first: https://github.com/Eugeny/tlink/issues
-* Test with the latest Tlink version: https://github.com/Eugeny/tlink/releases
+* Test with the latest NexTerm version: https://github.com/Eugeny/tlink/releases
 * Disable third-party plugins.
 -->
 

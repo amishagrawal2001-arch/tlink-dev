@@ -100,7 +100,7 @@ export class OpenAiCompatibleProviderService extends BaseAiProvider {
         const cfg = this.config;
         const allowUnauthenticated = cfg?.authConfig?.type === 'none';
         const isAgentic = cfg?.name === 'tlink-agentic' || cfg?.name === 'tlink-proxy' || cfg?.name === 'tlink-agent';
-        const allowMissingKey = allowUnauthenticated || isAgentic; // Tlink Agentic can be used without a token, but should send one if provided
+        const allowMissingKey = allowUnauthenticated || isAgentic; // NexTerm Agentic can be used without a token, but should send one if provided
 
         if (!cfg?.baseURL) {
             this.logger.warn('OpenAI compatible provider configuration incomplete (missing baseURL)');
