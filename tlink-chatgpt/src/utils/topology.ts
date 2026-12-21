@@ -575,26 +575,36 @@ export function planUnderlay (links: TopologyLink[], configs: Map<string, Device
         if (group?.type && group.type !== 'external') {
             notes.push(`BGP group ${options.group} exists here as type ${group.type}: no BGP lines were planned; pick another group name.`)
         } else {
-            if (config.policies.has(policy)) {
-                notes.push(`Policy ${policy} already exists and is used as it is.`)
-            } else {
-                out.push(`set policy-options policy-statement ${policy} term loopback from interface lo0.0`)
-                out.push(`set policy-options policy-statement ${policy} term loopback then accept`)
-            }
-            if (!group) {
-                out.push(`set protocols bgp group ${options.group} type external`)
-                out.push(`set protocols bgp group ${options.group} export ${policy}`)
-                out.push(`set protocols bgp group ${options.group} multipath multiple-as`)
-            } else {
-                notes.push(`BGP group ${options.group} exists; only the missing neighbors are added.`)
-            }
+            // A peer already configured in another group stays there: Junos refuses one neighbor
+            // in two groups, and that session may already be up (seen on a real lab, 2026-12-21).
+            const neighbors: string[] = []
             for (const link of mine) {
                 const peerTerminal = link.a === terminal ? link.b : link.a
                 const [peerAddress] = (link.a === terminal ? link.bAddress : link.aAddress).split('/')
-                if (group?.neighbors.has(peerAddress)) {
-                    continue
+                const other = [...config.bgpGroups].find(([name, item]) => name !== options.group && item.neighbors.has(peerAddress))?.[0]
+                if (other) {
+                    notes.push(`${peerAddress} (${peerTerminal}) is already a BGP neighbor in group ${other}: left as it is.`)
+                } else if (!group?.neighbors.has(peerAddress)) {
+                    neighbors.push(`set protocols bgp group ${options.group} neighbor ${peerAddress} peer-as ${asnOf.get(peerTerminal)!.asn}`)
                 }
-                out.push(`set protocols bgp group ${options.group} neighbor ${peerAddress} peer-as ${asnOf.get(peerTerminal)!.asn}`)
+            }
+            if (!neighbors.length && !group) {
+                notes.push('Every link peer here is already a BGP neighbor: no BGP lines were planned.')
+            } else {
+                if (config.policies.has(policy)) {
+                    notes.push(`Policy ${policy} already exists and is used as it is.`)
+                } else if (!group) {
+                    out.push(`set policy-options policy-statement ${policy} term loopback from interface lo0.0`)
+                    out.push(`set policy-options policy-statement ${policy} term loopback then accept`)
+                }
+                if (!group) {
+                    out.push(`set protocols bgp group ${options.group} type external`)
+                    out.push(`set protocols bgp group ${options.group} export ${policy}`)
+                    out.push(`set protocols bgp group ${options.group} multipath multiple-as`)
+                } else {
+                    notes.push(`BGP group ${options.group} exists; only the missing neighbors are added.`)
+                }
+                out.push(...neighbors)
             }
         }
         devices.push({ terminal, asn: asn.asn, asnNew: asn.fresh, loopback: loopback.address, loopbackNew: loopback.fresh, lines: out, notes })
