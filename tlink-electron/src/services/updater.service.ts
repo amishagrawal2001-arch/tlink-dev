@@ -150,6 +150,12 @@ export class ElectronUpdaterService extends UpdaterService {
                 {
                     type: 'warning',
                     message: this.translate.instant('Installing the update will close all tabs and restart Tlink.'),
+                    // The Windows installer runs silently and, with antivirus
+                    // scanning every file, can take many minutes; a NexTerm
+                    // started meanwhile opens on half-copied files and hangs.
+                    detail: process.platform === 'win32'
+                        ? this.translate.instant('The new version installs in the background, which can take several minutes. NexTerm opens again by itself when it\'s done; please don\'t start it before then.')
+                        : undefined,
                     buttons: [
                         this.translate.instant('Update'),
                         this.translate.instant('Cancel'),
