@@ -667,7 +667,7 @@ mark.current { background: #facc15; color: #1a1a2e; }
 </ul>
 <p>If IOS reports that its revert timer didn't start, the card says <b>Applied, no automatic rollback</b>: the change is in the running configuration but not saved. Check it, and undo it yourself if needed.</p>
 <p>The cards sit between the conversation and the message box. A finished card folds to its first line (click its title to open it again), <b>Clear finished</b> removes finished cards, and the bar above them folds the whole panel to one line; it opens again by itself when a change needs your answer.</p>
-<p>Junos commits show up in <code>show system commit</code> with a <code>tlink-ai:</code> comment. One change at a time per terminal; to change several devices, the agent proposes one change per device and you approve each card. AI Chat tells device types apart from each terminal's output (its login banner or <code>show version</code>) and the <b>Device type</b> setting, so with several kinds of devices the agent runs <code>show version</code> first.</p>
+<p>Junos commits show up in <code>show system commit</code> with a <code>nexterm-ai:</code> comment (<code>tlink-ai:</code> before 2.1.27). One change at a time per terminal; to change several devices, the agent proposes one change per device and you approve each card. AI Chat tells device types apart from each terminal's output (its login banner or <code>show version</code>) and the <b>Device type</b> setting, so with several kinds of devices the agent runs <code>show version</code> first.</p>
 
 <h3>MCP servers</h3>
 <p>MCP servers are add-ons that give the agent extra tools, such as reading the files in a folder. Settings &rarr; <b>MCP</b>:</p>
