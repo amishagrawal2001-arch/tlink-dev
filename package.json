@@ -48,7 +48,7 @@
     "axios": "^1.22.0",
     "babel-loader": "^9.1.2",
     "binstring": "^0.2.1",
-    "bootstrap": "^5.3.8",
+    "bootstrap": "^5.3.9",
     "bowser": "^2.13.1",
     "browserify-sign": "^4.2.1",
     "buffer-replace": "^2.0.0",
