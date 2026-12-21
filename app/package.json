@@ -43,7 +43,7 @@
     "patch-package": "^8.0.1",
     "serialport": "11.0.1",
     "serialport-binding-webserialapi": "^1.0.3",
-    "utf-8-validate": "^6.0.6",
+    "utf-8-validate": "^6.1.0",
     "windows-native-registry": "^3.2.1"
   },
   "devDependencies": {
