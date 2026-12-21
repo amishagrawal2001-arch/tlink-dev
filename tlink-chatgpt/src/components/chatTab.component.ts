@@ -1330,11 +1330,15 @@ function hasGitFolder (folder: string): boolean {
 }
 
 /** @hidden */
+/** How soon a model missing from the installed list makes AI Chat list them again. */
+const OLLAMA_MODELS_RECHECK_MS = 3000
+
 @Component({
     selector: 'chat-tab',
     templateUrl: './chatTab.component.pug',
     styleUrls: ['./chatTab.component.scss'],
 })
+
 export class ChatTabComponent extends BaseTabComponent implements AfterViewInit {
     @HostBinding('class.chat-tab-host') hostClass = true
     @HostBinding('style.--chat-bg') chatBg = 'var(--body-bg)'
@@ -1447,6 +1451,8 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
     private ownModelAbort: AbortController | null = null
     private ownModelProgressShownAt = 0
     private ollamaInstalledModelsLastBase = ''
+    private ollamaInstalledModelsFetchedAt = 0
+    private ollamaModelRecheckTimer: ReturnType<typeof setTimeout> | undefined = undefined
 
     // Header status pill — single source of truth for whether the active
     // provider is reachable. 'unknown' before the first probe lands so we
@@ -1873,6 +1879,7 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
         // Closing the tab must stop an agent run (it keeps issuing commands
         // otherwise), stop following the terminal, and not lose pending saves.
         this.tabClosed = true
+        clearTimeout(this.ollamaModelRecheckTimer)
         this.cancelActiveRequest()
         // A committed, unconfirmed change rolls back on the device by itself.
         for (const change of this.configChanges) {
@@ -2642,6 +2649,7 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
             this.settingsCollapsed = false
             this.loadProfiles()
             this.captureContextBaseline()
+            void this.loadOllamaInstalledModels()
         }
     }
 
@@ -3696,7 +3704,12 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
             return
         }
         const base = (this.profileForm.baseUrl || DEFAULT_OLLAMA_BASE_URL).trim().replace(/\/+$/, '')
-        if (!force && base === this.ollamaInstalledModelsLastBase && this.ollamaInstalledModels.length) {
+        // A model pulled elsewhere (AI Assistant settings, a terminal) isn't in
+        // the list yet: look again rather than warn it isn't installed.
+        const wanted = (this.profileForm.model || '').trim()
+        const maybeStale = !!wanted && !ollamaModelInstalled(wanted, this.ollamaInstalledModels)
+            && Date.now() - this.ollamaInstalledModelsFetchedAt > OLLAMA_MODELS_RECHECK_MS
+        if (!force && !maybeStale && base === this.ollamaInstalledModelsLastBase && this.ollamaInstalledModels.length) {
             return
         }
         // Ollama's /api/tags lives on the ROOT, not under /v1 — strip the
@@ -3716,6 +3729,7 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
             const names = Array.isArray(data?.models) ? data.models.map((m: any) => m?.name).filter(Boolean) : []
             this.ollamaInstalledModels = names
             this.ollamaInstalledModelsLastBase = base
+            this.ollamaInstalledModelsFetchedAt = Date.now()
             // >500ms round-trip for a localhost /api/tags call is a signal
             // the box is under load or the server's slow — amber dot rather
             // than green, so the user has a hint before a chat stalls.
@@ -3729,6 +3743,12 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
         } finally {
             this.ollamaInstalledModelsLoading = false
         }
+    }
+
+    /** The Model field changed: re-list the server's models once typing pauses. */
+    onProfileModelChange (): void {
+        clearTimeout(this.ollamaModelRecheckTimer)
+        this.ollamaModelRecheckTimer = setTimeout(() => void this.loadOllamaInstalledModels(), 600)
     }
 
     toggleOwnModel (): void {
