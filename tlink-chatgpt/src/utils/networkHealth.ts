@@ -143,6 +143,8 @@ export interface InterfaceRow {
     units: string[]
 }
 
+// Units Junos adds by itself (16386 on every port, 32767 for VLAN tagging).
+const INTERNAL_UNIT = /^(?:16386|32767)$/
 // Ports that carry traffic; management, loopback and internal interfaces aren't checked.
 const DATA_PORT = /^(?:et|xe|ge|mge|fte|ae)-?\d/
 
@@ -161,6 +163,9 @@ export function parseJunosTerse (text: string | undefined): InterfaceRow[] {
         }
         if (name === physical) {
             ports.set(name, { name, admin: admin as 'up' | 'down', link: link as 'up' | 'down', units: ports.get(name)?.units ?? [] })
+        } else if (INTERNAL_UNIT.test(name.slice(physical.length + 1))) {
+            // Junos EVO puts unit 16386 (multiservice) on every port: not configuration.
+            continue
         } else {
             const port = ports.get(physical) ?? { name: physical, admin: 'up', link: 'down', units: [] }
             port.units.push(`${name.slice(physical.length + 1)} ${rest.trim().replace(/\s+/g, ' ')}`.trim())
@@ -589,6 +594,10 @@ function portToward (peer: string, ports: InterfaceRow[]): { port: InterfaceRow,
 // ---------------------------------------------------------------- analysis
 
 const RECENT_SECONDS = 3600
+/** A port that went down within this long still counts as lost. */
+const RECENT_DOWN_SECONDS = 86400
+/** A unit that only puts the port in switching (`0 eth-switch`), as switches ship every port. */
+const SWITCHING_ONLY_UNIT = /^\d+\s+(?:eth-switch|multiservice)$/
 const FLAPPING_EVENTS = 3
 
 function list (items: string[], max = 8): string {
@@ -605,9 +614,17 @@ function analyzeLinks (outputs: Partial<Record<string, string>>, findings: Findi
     const counters = new Map(parseJunosInterfaceErrors(outputs.ifErrors).map(item => [item.name, item]))
     const downsOf = (name: string) => log.linkDown.get(name) ?? 0
     const enabled = ports.filter(port => port.admin === 'up')
-    // Down and in use: configured, or (with nothing configured) seen going down in the log.
-    const lost = enabled.filter(port => port.link === 'down' && (port.units.length || downsOf(port.name)))
-    const idleDown = enabled.filter(port => port.link === 'down' && !lost.includes(port))
+    // Went down lately: link-down events in the log, or a flap in the last day.
+    const recentlyDown = (port: InterfaceRow) => {
+        const since = counters.get(port.name)?.lastFlapSeconds
+        return downsOf(port.name) > 0 || since !== null && since !== undefined && since < RECENT_DOWN_SECONDS
+    }
+    // Down and in use: routed or otherwise set up (an address, a LAG), or seen going down lately.
+    // A switch's factory switching unit on every port isn't use: a lab QFX with
+    // nothing plugged in had 60 such "problems" and the answer timed out.
+    const lost = enabled.filter(port => port.link === 'down' && (port.units.some(unit => !SWITCHING_ONLY_UNIT.test(unit)) || recentlyDown(port)))
+    const switchingDown = enabled.filter(port => port.link === 'down' && !lost.includes(port) && port.units.length)
+    const idleDown = enabled.filter(port => port.link === 'down' && !lost.includes(port) && !port.units.length)
     for (const port of lost) {
         const optics = outputs[`optics:${port.name}`]
         const verdict = optics === undefined ? '' : ` ${commandUnsupported(optics) ? 'Optics readings aren\'t available here.' : opticsVerdict(port.name, parseJunosOptics(optics))}`
@@ -622,7 +639,7 @@ function analyzeLinks (outputs: Partial<Record<string, string>>, findings: Findi
     findings.push({
         severity: lost.length ? 'info' : 'ok',
         check: 'links',
-        text: `Ports: ${up} up, ${lost.length} in use and down${idleDown.length ? `, ${idleDown.length} enabled with nothing configured and down (likely unused: ${list(idleDown.map(port => port.name), 6)})` : ''}${adminDown ? `, ${adminDown} disabled` : ''}.`,
+        text: `Ports: ${up} up, ${lost.length} in use and down${switchingDown.length ? `, ${switchingDown.length} switch ports down with no link-down in the log or the last day (nothing plugged in?: ${list(switchingDown.map(port => port.name), 6)})` : ''}${idleDown.length ? `, ${idleDown.length} enabled with nothing configured and down (likely unused: ${list(idleDown.map(port => port.name), 6)})` : ''}${adminDown ? `, ${adminDown} disabled` : ''}.`,
     })
 
     for (const item of counters.values()) {

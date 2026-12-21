@@ -1,4 +1,4 @@
-import { parseWholeReplyToolCall, parseWholeReplyToolCalls, startsWithToolCall, trailingTextToolCall, writtenToolCallNames } from '../src/utils/inlineToolCall'
+import { onlyWrittenToolCalls, parseWholeReplyToolCall, parseWholeReplyToolCalls, startsWithToolCall, trailingTextToolCall, writtenToolCallNames } from '../src/utils/inlineToolCall'
 
 const TOOLS = new Set(['list_terminal_targets', 'select_terminal_target', 'get_terminal_output', 'run_terminal_command', 'open_connection', 'disconnect_connection', 'task_complete'])
 
@@ -205,5 +205,24 @@ describe('startsWithToolCall', () => {
         expect(startsWithToolCall(`Let me check. ${call('show version')}`, known)).toBe(false)
         expect(startsWithToolCall('{"name": "rm", "arguments": {}}\n{"na', known)).toBe(false)
         expect(startsWithToolCall('{"name": "run_terminal_command", "argu', known)).toBe(false)
+    })
+})
+
+describe('onlyWrittenToolCalls', () => {
+    const known = new Set(['run_terminal_command', 'check_network_health'])
+
+    it('is true for calls one per line, fenced or not', () => {
+        const calls = [
+            '{"name": "run_terminal_command", "arguments": {"command": "show bgp summary | no-more"}}',
+            '{"name": "run_terminal_command", "arguments": {"command": "show chassis alarms | no-more"}}',
+        ].join('\n')
+        expect(onlyWrittenToolCalls(calls, known)).toBe(true)
+        expect(onlyWrittenToolCalls('```json\n' + calls + '\n```', known)).toBe(true)
+    })
+
+    it('is false when there is prose', () => {
+        expect(onlyWrittenToolCalls('BGP is down on leaf-1.\n{"name": "run_terminal_command", "arguments": {"command": "show bgp summary"}}', known)).toBe(false)
+        expect(onlyWrittenToolCalls('All links are up.', known)).toBe(false)
+        expect(onlyWrittenToolCalls('', known)).toBe(false)
     })
 })

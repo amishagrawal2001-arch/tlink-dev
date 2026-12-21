@@ -35,6 +35,7 @@ import {
     withNothingReadNote,
     withNothingCheckedNote,
     asksAboutDeviceState,
+    asksToConfigure,
     namesDeviceTool,
     NOTHING_CHECKED_NOTE,
     argTrue,
@@ -701,5 +702,19 @@ describe('withNothingCheckedNote', () => {
         expect(withNothingCheckedNote('All up.', { tried: 0, read: 1 }, true)).toBe('All up.')
         expect(withNothingCheckedNote('Here is the script.', nothing, false)).toBe('Here is the script.')
         expect(withNothingCheckedNote('Which switch do you mean?', nothing, true)).toBe('Which switch do you mean?')
+    })
+})
+
+describe('asksToConfigure', () => {
+    it('is true for a change to make', () => {
+        for (const text of ['Bring up the underlay between these switches using LLDP', 'configure BGP on these links', 'apply it', 'Set up eBGP between the spine and leaves']) {
+            expect([text, asksToConfigure(text)]).toEqual([text, true])
+        }
+    })
+
+    it('is false for a plan only, or a question', () => {
+        for (const text of ['Plan the underlay but don\'t apply it', 'Show me the plan to bring up the underlay', 'just plan the underlay', 'dry run: configure BGP', 'How are these switches connected', "What's wrong on these switches"]) {
+            expect([text, asksToConfigure(text)]).toEqual([text, false])
+        }
     })
 })

@@ -10,7 +10,7 @@ import type {
     ChatProviderDeps,
     FetchContext,
 } from './chatProvider'
-import { CHAT_REQUEST_MAX_RETRIES, CHAT_REQUEST_TIMEOUT_MS } from './constants'
+import { CHAT_REQUEST_MAX_RETRIES, CHAT_REQUEST_TIMEOUT_MS, firstByteTimeout } from './constants'
 import { filterAndStructureModelsPayload } from './modelsPayload'
 import { applyReasoningEffort } from './reasoning'
 import { applySamplingParams, isOpenAiReasoningModel } from './openaiParams'
@@ -53,7 +53,7 @@ export function createOpenAiProvider (deps: ChatProviderDeps): ChatProviderClien
                 model: settings.model,
                 baseUrl: settings.baseUrl,
                 maxRetries: settings.provider === 'ollama' ? 0 : CHAT_REQUEST_MAX_RETRIES,
-                timeoutMs: CHAT_REQUEST_TIMEOUT_MS,
+                timeoutMs: firstByteTimeout(settings.provider, CHAT_REQUEST_TIMEOUT_MS),
                 onStreamChunk,
             }
 

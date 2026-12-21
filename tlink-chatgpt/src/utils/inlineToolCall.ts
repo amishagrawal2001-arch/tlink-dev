@@ -221,6 +221,18 @@ export function startsWithToolCall (text: string, knownTools: ReadonlySet<string
     return !!object && !!toolCallIn(object, knownTools)
 }
 
+/**
+ * True when a reply is nothing but tool calls written as text, one per line,
+ * in a code fence or not (qwen2.5-coder:3b ended a run with eleven).
+ */
+export function onlyWrittenToolCalls (text: string, knownTools: ReadonlySet<string>): boolean {
+    if (parseWholeReplyToolCalls(text, knownTools)) {
+        return true
+    }
+    const rows = text.split('\n').map(row => row.trim()).filter(row => row && !row.startsWith('```'))
+    return rows.length > 0 && rows.every(row => startsWithToolCall(row, knownTools))
+}
+
 // How much of a reply to search for tool calls written as text.
 const WRITTEN_CALL_SCAN_CHARS = 20000
 

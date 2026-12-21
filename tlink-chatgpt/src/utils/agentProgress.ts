@@ -382,6 +382,16 @@ export function namesDeviceTool (text: string): boolean {
     return [...DEVICE_COMMAND_TOOLS].some(name => text.includes(name))
 }
 
+// "Bring up the underlay", "configure BGP on these links", "apply it".
+const CONFIGURE_REQUEST = /\b(?:bring\s+up|configure|apply|set\s*up|deploy|build|push|enable|turn\s+up|provision)\b/i
+// "Just plan it", "don't apply", "show me the plan", "dry run".
+const PLAN_ONLY = /\b(?:plan\s+only|only\s+(?:the\s+)?plan|just\s+(?:the\s+)?plan|(?:don'?t|do\s+not|without)\s+(?:apply\w*|configur\w*|commit\w*|chang\w*)|show\s+(?:me\s+)?(?:the\s+)?plan|dry[-\s]?run)/i
+
+/** True when the user's message asks for a change to be made, not only planned or shown. */
+export function asksToConfigure (text: string): boolean {
+    return CONFIGURE_REQUEST.test(text) && !PLAN_ONLY.test(text)
+}
+
 export const NOTHING_CHECKED_NOTE = 'Nothing was run on the devices for this answer, so it doesn\'t show their state now. Ask again to check them.'
 
 /**
