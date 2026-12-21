@@ -6750,7 +6750,8 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
                 return removal
             }
             // The planned lines copied into lines (gemma4 does): the same change, with the same next steps.
-            const given = configLines(args.lines)
+            // Once each: the same line sent twice is still the plan.
+            const given = [...new Set(configLines(args.lines))]
             const { target } = given.length && this.topologyPlan.size ? this.configTarget(args) : { target: undefined }
             const plan = target ? this.topologyPlan.get(target.title) : undefined
             const same = plan?.length === given.length && plan.every(line => given.includes(line))

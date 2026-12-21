@@ -1,3 +1,5 @@
+import { configLineItems } from './junosConfig'
+
 /**
  * What an agent run shows while it works and keeps afterwards: the model's
  * plan (from the update_plan tool) and one line per tool call.
@@ -473,10 +475,14 @@ export function withUntouchedDevicesNote (answer: string, devices: Iterable<stri
 
 export const UNAPPLIED_CONFIG_NOTE ='_Configuration lines from this run, not applied. Check them before you use them:_'
 
-/** Configuration lines from a tool argument: a list, or one string with a line each. */
+/**
+ * Configuration lines from a tool argument: a list, or one string with a line
+ * each, or either holding a list written as text. llama3.1:8b sent the
+ * planned lines as one string '["set …", "set …"]', so the plan check didn't
+ * see them as the plan.
+ */
 export function configLines (value: unknown): string[] {
-    const items = Array.isArray(value) ? value : typeof value === 'string' ? value.split(/\r?\n/) : []
-    return items.filter((line): line is string => typeof line === 'string').map(line => line.trim()).filter(Boolean)
+    return configLineItems(value).map(line => line.trim()).filter(Boolean)
 }
 
 /**
