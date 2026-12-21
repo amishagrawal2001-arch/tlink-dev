@@ -186,6 +186,24 @@ describe('planUnderlay', () => {
         expect(leaf2.notes[0]).toContain('type internal')
     })
 
+    it('leaves peers already configured in another BGP group as they are', () => {
+        const peered = (lines: string[]) => parseJunosDeviceConfig({ routingOptions: 'set routing-options autonomous-system 65000', bgp: lines.join('\n') })
+        const spine = peered(['set protocols bgp group FABRIC type external', 'set protocols bgp group FABRIC neighbor 10.200.0.1 peer-as 65102', 'set protocols bgp group FABRIC neighbor 10.200.0.3 peer-as 65102', 'set protocols bgp group FABRIC neighbor 10.200.0.5 peer-as 65103'])
+        const result = plan(new Map([['spine-1', spine], ['admin@leaf-1', empty()], ['Lab leaf two', empty()]]))
+        const spinePlan = result.devices.find(device => device.terminal === 'spine-1')!
+        // Every peer is in FABRIC: no empty UNDERLAY group or unused policy either.
+        expect(spinePlan.lines.some(line => line.includes('protocols bgp') || line.includes('policy-options'))).toBe(false)
+        expect(spinePlan.notes).toEqual(expect.arrayContaining([
+            '10.200.0.1 (admin@leaf-1) is already a BGP neighbor in group FABRIC: left as it is.',
+            'Every link peer here is already a BGP neighbor: no BGP lines were planned.',
+        ]))
+        // With one peer left, only that one is added.
+        const partly = plan(new Map([['spine-1', peered(['set protocols bgp group FABRIC neighbor 10.200.0.1 peer-as 65102'])], ['admin@leaf-1', empty()], ['Lab leaf two', empty()]]))
+        const lines = partly.devices.find(device => device.terminal === 'spine-1')!.lines.filter(line => line.includes(' neighbor '))
+        // The spine has AS 65000, so the leaves get 65101 and 65102.
+        expect(lines).toEqual(['set protocols bgp group UNDERLAY neighbor 10.200.0.3 peer-as 65101', 'set protocols bgp group UNDERLAY neighbor 10.200.0.5 peer-as 65102'])
+    })
+
     it('checks its options', () => {
         const configs = new Map([['spine-1', empty()], ['admin@leaf-1', empty()], ['Lab leaf two', empty()]])
         expect(planUnderlay([], configs, { ...DEFAULT_PLAN_OPTIONS, p2pPool: 'nope' })).toEqual({ error: expect.stringContaining('IPv4 prefixes') })

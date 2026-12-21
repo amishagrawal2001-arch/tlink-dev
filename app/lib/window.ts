@@ -595,7 +595,9 @@ export class Window {
         })
 
         this.on('updater:quit-and-install', () => {
-            autoUpdater.quitAndInstall()
+            // Silent, then start the app again: the installer isn't one-click, so without
+            // isSilent Windows showed the whole setup wizard (Next, Finish) on every update.
+            autoUpdater.quitAndInstall(true, true)
         })
 
         // macOS (see macUpdate.ts): the renderer passes the newer release it
