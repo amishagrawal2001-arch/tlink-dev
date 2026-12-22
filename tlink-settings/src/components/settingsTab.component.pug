@@ -54,12 +54,12 @@
 
                                 //- The found release downloading; Update installs it once it's here.
                                 ng-container(*ngIf='updateAvailable && updater.download as download', [ngSwitch]='download.state')
-                                    .small.text-muted.update-status(
+                                    .small.update-status(
                                         *ngSwitchCase='"downloading"',
                                         translate='Downloading version {version}: {percent}%',
                                         [translateParams]='{ version: download.version, percent: wholePercent(download.percent) }'
                                     )
-                                    .small.text-muted.update-status(
+                                    .small.update-status(
                                         *ngSwitchCase='"ready"',
                                         translate='Version {version} is downloaded: Update installs it.',
                                         [translateParams]='{ version: download.version }'
@@ -68,8 +68,8 @@
 
                                 //- Result of the last check (the app also checks at launch).
                                 ng-container(*ngIf='!checkingForUpdate && !updateAvailable', [ngSwitch]='updater.lastCheckResult')
-                                    .small.text-muted.update-status(*ngSwitchCase='"up-to-date"', translate) You have the latest version.
-                                    .small.text-muted.update-status(*ngSwitchCase='"dev-build"', translate) Development build: it updates from the source code (git pull, then rebuild), not from releases.
+                                    .small.update-status(*ngSwitchCase='"up-to-date"', translate) You have the latest version.
+                                    .small.update-status(*ngSwitchCase='"dev-build"', translate) Development build: it updates from the source code (git pull, then rebuild), not from releases.
                                     .small.text-warning.update-status(*ngSwitchCase='"failed"', translate) Could not check for updates. Check your connection and try again.
 
                         .col-12.col-md-6
