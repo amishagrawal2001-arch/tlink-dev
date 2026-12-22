@@ -13,6 +13,20 @@ export interface UpdateDownload {
     state: 'downloading' | 'ready' | 'failed'
     /** 0 to 100 while downloading, once the download reports it. */
     percent?: number
+    /** Why it failed, as shown under Update. */
+    error?: string
+    /** After a failure, Update downloads it again (macOS); otherwise Update opens the release page. */
+    retry?: boolean
+}
+
+/**
+ * A download error as Settings shows it after "failed:": one line, no
+ * trailing full stop, a leading capital lowered ("The download stalled" →
+ * "the download stalled"; "HTTP 503" stays).
+ */
+export function downloadErrorText (reason: unknown): string {
+    const text = String((reason as { message?: unknown } | null)?.message ?? reason ?? '').replace(/\s+/g, ' ').trim().replace(/[.\s]+$/, '')
+    return (text || 'no reason given').replace(/^([A-Z])(?=[a-z])/, letter => letter.toLowerCase())
 }
 
 export abstract class UpdaterService {
