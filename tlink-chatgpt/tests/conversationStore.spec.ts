@@ -307,6 +307,16 @@ describe('ConversationStore config changes', () => {
         expect(fs.dirs.has('/cfg/ai-chat/index.lock')).toBe(false)
     })
 
+    it('saves the kept underlay in its own file', () => {
+        const fs = memoryFs()
+        const store = new ConversationStore('/cfg/ai-chat', fs)
+        expect(store.readKeptPlans()).toEqual([])
+        store.updateKeptPlans(saved => [...saved, { deviceKey: 'host:10.0.0.1' }])
+        expect(store.readKeptPlans()).toEqual([{ deviceKey: 'host:10.0.0.1' }])
+        expect(store.readConfigChanges()).toEqual([])
+        expect(fs.modes.get('/cfg/ai-chat/kept-underlay.json')).toBe(0o600)
+    })
+
     it('reads a damaged file as no cards', () => {
         const fs = memoryFs()
         fs.files.set('/cfg/ai-chat/config-changes.json', '{not json')

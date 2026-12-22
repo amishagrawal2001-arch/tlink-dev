@@ -31,7 +31,7 @@ import { blockedCommandHint, canAutoRunCommand, checkCommandSafety as checkComma
 import { checkCliConfigLines, cliErrors, cliPromptKind, cliWarnings, CONFIG_PLATFORM_LABELS, configDiff, ConfigPlatform, configPlatformFor, EOS_DIFF_COMMAND, eosSessionName, eosStageCommands, eosTimer, extractUnifiedDiff, inConfigModeCommand, indentCliLines, IOS_ARCHIVE_COMMAND, IOS_LAST_CHANGE_COMMAND, IOS_TIMER_STATUS_COMMAND, iosArchiveReady, iosLastChange, iosRevertCommand, iosTimerPending, IOSXR_CONFIGURE_COMMAND, IOSXR_DIFF_COMMAND, IOSXR_MAX_CONFIRM_MINUTES, iosxrDiff, NXOS_CONFIGURE_COMMAND, NXOS_SAVE_COMMAND, nxosDualStagePrompt, platformConfirmMinutes, RUNNING_CONFIG_COMMAND, runningConfigLines, savedToStartup, selfUndoName, trialCommitCommand, trialCommitPlatform, trialCommitProblem, trialConfirmed } from '../utils/cliConfig'
 import { checkConfigLines, clampConfirmMinutes, cliCommand, COMMIT_CONFIRM_DEFAULT_MINUTES, COMMIT_CONFIRM_MAX_MINUTES, commitCheckResult, commitComment, commitConfirmedResult, commitResult, CONFIG_COMPARE_COMMAND, CONFIG_MAX_LINES, CONFIG_TOOL_NAMES, configStepCommands, ConfigStep, diffStats, extractCompare, junosPromptKind, loadErrors, loadSection, sessionError, stageCommands, stagePath } from '../utils/junosConfig'
 import { onlyWrittenToolCalls, parseWholeReplyToolCalls, startsWithToolCall, trailingTextToolCall, withoutToolNames, writtenToolCallNames } from '../utils/inlineToolCall'
-import { NO_FINAL_ANSWER_NOTE, expiredChangesNote, incompleteCallNote, pendingChangeNote, repeatedCallNote, replayedAssistantContent, roundLimitNote, withoutAgentNotes, withoutCopiedAppNotes, withoutRetriedQuestions, writtenCallNote } from '../utils/agentNotes'
+import { NO_FINAL_ANSWER_NOTE, expiredChangesNote, incompleteCallNote, pendingChangeNote, planLeftNote, repeatedCallNote, replayedAssistantContent, roundLimitNote, withoutAgentNotes, withoutCopiedAppNotes, withoutRetriedQuestions, writtenCallNote } from '../utils/agentNotes'
 import { interpretRawCompletion } from '../utils/rawCompletion'
 import { adaptCommandWithFilters, currentPromptLine, FULL_SCREEN_NOT_SENT, isShellPrompt, showsFullScreenProgram } from '../utils/terminalMode'
 import { describeTerminal, listOpenTerminals, matchTerminalTarget, meansEveryDevice, OpenTerminal, skippableTargets, userNamedTarget } from '../utils/terminalTargetMatch'
@@ -57,6 +57,7 @@ import { systemCaBundle } from '../mcp/caBundle'
 import { McpServerConfig, McpTool, RemovedMcpServer } from '../mcp/types'
 import { ConversationMeta, ConversationSnapshot, ConversationStore, deferredSwitchAction, deviceConversationKey, GENERAL_DEVICE_KEY, mergeConversationMessages, messageIds } from '../utils/conversationStore'
 import { claimConfigChanges, ConfigChangeOwner, ConfigChangeSettledBy, ConfigChangeStatus, mergeConfigChanges, restoredConfigChange, settledConfigChangeAnswer, StoredConfigChange } from '../utils/configChangeStore'
+import { keptPlansFor, withKeptPlanEntry } from '../utils/keptPlanStore'
 import { BatchCommandResult, BatchCommandStatus, batchHasOutput, batchRejectedByShell, buildBatchAnalysisPrompt, cleanCapturedOutput, commandFinished, CommandWaitOptions, describeRunTarget, noResponse, shellRejectedCommand } from '../utils/runAll'
 import { stripTerminalControls, TerminalTextCleaner } from '../utils/terminalText'
 import { RemovedItem, removeItems, restoreItems } from '../utils/removeUndo'
@@ -1664,8 +1665,9 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
     /** The latest plan's devices and links, for under the answer once every change is kept. */
     private keptPlanSummary = ''
     /**
-     * The last kept plan's delete lines by terminal title, to remove it again
-     * when asked; a device leaves once a kept change has deleted all of them.
+     * The kept plan's delete lines by terminal title, to remove it again when
+     * asked; a device leaves once a kept change has deleted all of them. Saved
+     * by device (setKeptPlanRemoval) and read again when each run starts.
      */
     private keptPlanRemoval = new Map<string, string[]>()
     /** The user's message in this run asks to take configuration out while a kept plan is on the devices. */
@@ -1676,6 +1678,8 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
     private partialRemovalSent = new Set<string>()
     /** run_terminal_command calls refused once because the selected terminal isn't one this run changed. */
     private selectedRunRefused = new Set<string>()
+    /** A check or keep refused once in this run because planned devices were still left to apply. */
+    private midPlanRefused = false
     /** When the current agent run started. */
     private agentRunStartedAt = 0
     /** Changes that timed out and rolled back, already told to the user (by id). Only ones settled after the tab opened. */
@@ -5052,9 +5056,12 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
         progress.askedAboutState = this.terminalTargets.length > 0 && asksAboutDeviceState(this.latestUserText())
         const startedAt = Date.now()
         this.agentRunStartedAt = startedAt
+        // Saved: kept before the app restarted, or in another window.
+        this.keptPlanRemoval = this.savedKeptPlans() ?? this.keptPlanRemoval
         this.removalAsked = this.keptPlanRemoval.size > 0 && asksToRemove(this.latestUserText())
         this.removalCommitted = new Set()
         this.selectedRunRefused = new Set()
+        this.midPlanRefused = false
         const answer = await this.runAgentRounds(settings, progress, onStreamChunk).finally(() => {
             this.removalAsked = false
         })
@@ -5063,7 +5070,7 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
         }
         const claims = this.withClaimsNote(withoutToolNames(answer, this.agentToolNameSet(), this.latestUserText()), progress, startedAt)
         const noted = withPartialOutputNote(withNothingCheckedNote(withNothingReadNote(withUnappliedConfigNote(withUnappliedPlanNote(withKeptPlan(withNothingChangedNote(withUnreportedFindingsNote(claims, progress.healthFindings), progress.configProposals), progress.keptPlan), progress.unappliedPlan), progress.unappliedConfig), progress.deviceReads), progress.deviceReads, !!progress.askedAboutState), progress.partialOutputs)
-        return this.withExpiredChangesNote(this.withPendingConfigNote(noted, startedAt))
+        return this.withExpiredChangesNote(this.withPendingConfigNote(this.withPlanLeftNote(noted), startedAt))
     }
 
     /** Changes the devices rolled back by themselves (not kept in time) that no answer has told the user about yet. */
@@ -5192,7 +5199,8 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
         // Asked once to check the devices, for a question about their state answered with nothing run.
         let askedToCheck = false
         // Asked once to apply a ready plan the user asked for, instead of writing its lines.
-        let askedToApplyPlan = false
+        // planApplied's size when the model was last asked to apply the plan: asked again only after it applied another device.
+        let applyPlanAskedAt = -1
         // Asked once to remove a kept plan from the devices the answer left it on.
         let askedToRemovePlan = false
         let noToolsNextRound = false
@@ -5355,8 +5363,8 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
                 // llama3.1:8b wrote each device's planned lines and "Once you
                 // confirm the changes, we can apply them" instead of the calls.
                 const planTarget = this.nextUnappliedPlanDevice()
-                if (planTarget && !askedToApplyPlan && !lastRound && !noTools && round < maxRounds && asksToConfigure(this.latestUserText())) {
-                    askedToApplyPlan = true
+                if (planTarget && this.planApplied.size > applyPlanAskedAt && !lastRound && !noTools && round < maxRounds && asksToConfigure(this.latestUserText())) {
+                    applyPlanAskedAt = this.planApplied.size
                     messages.push(reply.assistantMessage(assistantText, []))
                     wire.appendUserText(messages, applyPlanNudge(planTarget))
                     continue
@@ -5754,6 +5762,10 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
     private async executeAgentToolCall (toolCall: any): Promise<AgentToolExecutionResult> {
         const toolName = String(toolCall?.function?.name || '').trim()
         const args = this.parseAgentToolArgs(toolCall?.function?.arguments)
+        const midPlan = this.midPlanRefusal(toolName)
+        if (midPlan) {
+            return { ok: false, message: midPlan }
+        }
 
         try {
             switch (toolName) {
@@ -6928,7 +6940,7 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
         if (planned && planned.length === change.lines.length && planned.every(line => change.lines.includes(line))) {
             const removal = planRemovalLines(planned)
             if (removal.length) {
-                this.keptPlanRemoval.set(change.terminal, removal)
+                this.setKeptPlanRemoval(change.terminal, removal)
             }
             return
         }
@@ -6937,10 +6949,42 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
             return
         }
         const rest = removalLinesNotCovered(left, change.lines)
-        if (!rest.length) {
-            this.keptPlanRemoval.delete(change.terminal)
-        } else if (rest.length < left.length) {
-            this.keptPlanRemoval.set(change.terminal, rest)
+        if (rest.length < left.length) {
+            this.setKeptPlanRemoval(change.terminal, rest)
+        }
+    }
+
+    /** What is left of the kept underlay on `title` (none: it's gone), here and in the saved file. */
+    private setKeptPlanRemoval (title: string, lines: string[]): void {
+        if (lines.length) {
+            this.keptPlanRemoval.set(title, lines)
+        } else {
+            this.keptPlanRemoval.delete(title)
+        }
+        const store = this.getConversationStore()
+        if (!store) {
+            return
+        }
+        const target = this.terminalTargets.find(item => item.title === title)
+        const deviceKey = target ? this.deviceKeyOf(target.tab) : this.configChanges.find(change => change.terminal === title)?.deviceKey ?? GENERAL_DEVICE_KEY
+        try {
+            store.updateKeptPlans(saved => withKeptPlanEntry(saved, { deviceKey, terminal: title, lines, keptAt: Date.now() }))
+        } catch (err) {
+            console.error('[chat-tab] saving the kept underlay failed', err)
+        }
+    }
+
+    /** The saved kept underlay for the terminals open now, by title; undefined when it can't be read. */
+    private savedKeptPlans (): Map<string, string[]> | undefined {
+        const store = this.getConversationStore()
+        if (!store) {
+            return undefined
+        }
+        try {
+            return keptPlansFor(store.readKeptPlans(), this.terminalTargets.map(target => ({ title: target.title, deviceKey: this.deviceKeyOf(target.tab) })))
+        } catch (err) {
+            console.error('[chat-tab] reading the kept underlay failed', err)
+            return undefined
         }
     }
 
@@ -6965,6 +7009,54 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
         return { ok: results.every(result => result.ok), message: results.map(result => result.message).join(' ') }
     }
 
+    /**
+     * The planned devices this run applied, and those it still has to: only
+     * the ones the user named when they named some. Empty when the run
+     * applied none (a check asked for later isn't held up by an older plan).
+     */
+    private planProgressThisRun (): { applied: string[], left: string[] } {
+        if (!this.agentForm.allowConfigChanges || !this.topologyPlan.size) {
+            return { applied: [], left: [] }
+        }
+        const appliedNow = this.configChanges.some(change => change.createdAt >= this.agentRunStartedAt && this.planApplied.has(change.terminal)
+            && (change.status === 'pending-confirm' || change.status === 'confirmed'))
+        if (!appliedNow) {
+            return { applied: [], left: [] }
+        }
+        const text = this.latestUserText()
+        const planned = [...this.topologyPlan.keys()]
+        const named = planned.filter(title => userNamedTarget(title, text))
+        const scope = named.length ? named : planned
+        return { applied: planned.filter(title => this.planApplied.has(title)), left: scope.filter(title => !this.planApplied.has(title)) }
+    }
+
+    /**
+     * The first check or keep in a run while planned devices are left: refused
+     * once and pointed at the next one (sent again, it goes through).
+     * llama3.1:8b applied the first of three switches, then checked it (BGP
+     * down: the other ends weren't configured yet) or kept it, and answered.
+     */
+    private midPlanRefusal (toolName: string): string | undefined {
+        if (this.midPlanRefused || !['check_network_health', 'run_on_terminals', 'run_terminal_command', 'confirm_config_change'].includes(toolName)) {
+            return undefined
+        }
+        const { applied, left } = this.planProgressThisRun()
+        if (!left.length) {
+            return undefined
+        }
+        this.midPlanRefused = true
+        const keep = toolName === 'confirm_config_change'
+        const then = left.length > 1 ? ` (then ${left.slice(1).map(title => `"${title}"`).join(', ')})` : ''
+        return `${keep ? 'Not kept yet' : 'Not run yet'}: the underlay plan is applied on ${applied.join(', ')} but not yet on ${left.join(', ')}. BGP on these links comes up only once both ends are configured, so ${keep ? 'keep the changes after one check of all of them' : 'a check now finds the peers down'}. Next: call propose_config_change with from_plan: true and target "${left[0]}"${then}. To make this call now after all, send it again.`
+    }
+
+    /** The answer with a note when the run applied the plan on some planned devices and stopped. */
+    private withPlanLeftNote (answer: string): string {
+        const { applied, left } = this.planProgressThisRun()
+        const note = planLeftNote(applied, left)
+        return note ? `${answer}\n\n_${note}_` : answer
+    }
+
     /** The first planned device with no change applied yet, when configuration changes are on. */
     private nextUnappliedPlanDevice (): string | undefined {
         if (!this.agentForm.allowConfigChanges) {
@@ -6984,7 +7076,9 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
             return { note: '' }
         }
         const keptPlan = this.keptPlanSummary
-        this.keptPlanRemoval = new Map([...this.topologyPlan].map(([title, lines]) => [title, planRemovalLines(lines)] as [string, string[]]).filter(([, lines]) => lines.length))
+        for (const [title, lines] of this.topologyPlan) {
+            this.setKeptPlanRemoval(title, planRemovalLines(lines))
+        }
         this.planApplied = new Set()
         this.topologyPlan = new Map()
         this.keptPlanSummary = ''
@@ -7177,7 +7271,7 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
                 // The kept underlay isn't on it any more (removed by hand): nothing to remove there.
                 const kept = this.keptPlanRemoval.get(where)
                 if (kept && !removalLinesNotCovered(kept, deletes).length) {
-                    this.keptPlanRemoval.delete(where)
+                    this.setKeptPlanRemoval(where, [])
                 }
                 change.note = `${deletes.length === change.lines.length ? 'none of these lines matched' : 'the delete lines matched nothing in'} ${where}'s configuration, so nothing changed.`
                 return { ok: true, message: `Nothing changed on ${where}: ${deletes.length === change.lines.length ? 'none of these lines matched its configuration' : 'the delete lines matched nothing in its configuration'}.${spelling} Nothing was committed.` }

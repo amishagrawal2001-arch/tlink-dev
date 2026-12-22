@@ -111,7 +111,24 @@ export function expiredChangesNote (changes: { terminal: string, at?: string }[]
     return `The changes on ${named.slice(0, -1).join(', ')} and ${named[named.length - 1]} weren't kept in time, so the devices rolled them back by themselves: their configuration is as it was before the change.`
 }
 
+function names (items: string[]): string {
+    return items.length > 1 ? `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}` : items[0] ?? ''
+}
+
+/**
+ * Under an answer that ends with the underlay plan applied on some planned
+ * devices only. llama3.1:8b applied the first of three switches, checked it
+ * (BGP down: the other ends weren't configured yet) and answered.
+ */
+export function planLeftNote (applied: string[], left: string[]): string {
+    if (!applied.length || !left.length) {
+        return ''
+    }
+    return `The underlay plan is applied on ${names(applied)} but not yet on ${names(left)}: BGP on the links between them comes up only once both ends are configured. Ask to apply the rest of the plan to finish it.`
+}
+
 const DATA_NOTE_STARTS: RegExp[] = [
+    /^The underlay plan is applied on .+ but not yet on .+: BGP on the links between them comes up only once both ends are configured\./,
     /^Nothing was run on the devices for this answer\b/,
     /^No command succeeded on a device in this run\b/,
     /^No configuration was changed: (?:the change steps above failed|each change above came back with nothing to change)\./,
