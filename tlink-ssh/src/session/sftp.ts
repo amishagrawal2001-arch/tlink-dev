@@ -43,6 +43,9 @@ export class SFTPFileHandle {
     }
 }
 
+/** A resumed upload came out the wrong size: the partial file was deleted, so a Retry sends the whole file. */
+export class PartialUploadMismatch extends Error { }
+
 export class SFTPSession {
     get closed$ (): Observable<void> { return this.closed }
     private closed = new Subject<void>()
@@ -117,25 +120,49 @@ export class SFTPSession {
         return entries.find(entry => entry.name === posixPath.basename(path))?.mode ?? 0
     }
 
-    async upload (path: string, transfer: FileUpload): Promise<void> {
-        this.logger.info('Uploading into', path)
-        const tempPath = path + '.tlink-upload'
-        // The file being replaced, if any: its permissions carry over (a 0600 file must not become 0644)
-        const existing = await this.stat(path).catch(() => null)
+    /** An upload is written under this name and renamed when complete. */
+    static partialUploadPath (path: string): string {
+        return path + '.tlink-upload'
+    }
+
+    /**
+     * Where a Retry can go on from: the size of the partial file a stopped upload
+     * kept, when the local file is still the one it read (same size and change
+     * time). 0 means start over.
+     */
+    async uploadResumeOffset (path: string, transfer: FileUpload, earlier: { size: number, modifiedTime: number|null }): Promise<number> {
+        const modifiedTime = transfer.getModifiedTime()
+        if (modifiedTime === null || modifiedTime !== earlier.modifiedTime || transfer.getSize() !== earlier.size) {
+            return 0
+        }
+        const tempPath = SFTPSession.partialUploadPath(path)
+        // Appending follows a link, so only a plain file of ours qualifies
+        if (await this.readlink(tempPath).then(() => true, () => false)) {
+            return 0
+        }
+        const partial = await this.stat(tempPath).catch(() => null)
+        const size = Number(partial?.size ?? 0)
+        return partial && !partial.isDirectory && !partial.isSymlink && size > 0 && size < transfer.getSize() ? size : 0
+    }
+
+    /**
+     * Writes the file under its partial name, then renames it into place.
+     * resumeAt: bytes already in the partial file (see uploadResumeOffset), with
+     * the transfer started at the same byte. keepPartial: a failed upload leaves
+     * the partial file for a Retry instead of deleting it.
+     */
+    async upload (path: string, transfer: FileUpload, { resumeAt = 0, keepPartial = false }: { resumeAt?: number, keepPartial?: boolean } = {}): Promise<void> {
+        const tempPath = SFTPSession.partialUploadPath(path)
         let handle: Awaited<ReturnType<typeof this.open>> | null = null
         try {
-            // Clear a leftover temp file first (or a symlink planted under its name), then truncate
-            // anyway so no bytes of an older, longer upload survive
-            await this.unlink(tempPath).catch(() => null)
-            handle = await this.open(tempPath, russh.OPEN_WRITE | russh.OPEN_CREATE | russh.OPEN_TRUNCATE)
-            // 0 means the server didn't report permissions. russh's stat() never
-            // does (seen live: a 0600 file came back 0644), but a listing of the folder does.
-            const keptMode = existing && !existing.isDirectory ? (existing.mode || await this.listedMode(path)) & 0o7777 : 0
-            if (keptMode) {
-                // Before any data is written, so the content is never readable with the default mode
-                await this.chmod(tempPath, keptMode).catch(error => {
-                    this.logger.warn('Could not keep the permissions of', path, error)
-                })
+            if (resumeAt > 0) {
+                this.logger.info('Uploading into', path, 'from byte', resumeAt)
+                // The server adds each write at the end, whatever offset russh sends.
+                // Its permissions were set when the partial file was made.
+                handle = await this.open(tempPath, russh.OPEN_WRITE | russh.OPEN_APPEND)
+            } else {
+                this.logger.info('Uploading into', path)
+                handle = await this.startPartialUpload(path, tempPath)
             }
             while (true) {
                 const chunk = await transfer.read()
@@ -146,6 +173,14 @@ export class SFTPSession {
             }
             await handle.close()
             handle = null
+            if (resumeAt > 0) {
+                // A server that ignored "append" wrote over the start instead: the size gives it away
+                const written = Number((await this.stat(tempPath)).size)
+                if (written !== transfer.getSize()) {
+                    keepPartial = false
+                    throw new PartialUploadMismatch(`The server didn't add to the partial file (it has ${written} of ${transfer.getSize()} bytes)`)
+                }
+            }
             await this.unlink(path).catch(() => null)
             await this.rename(tempPath, path)
             transfer.close()
@@ -154,7 +189,9 @@ export class SFTPSession {
             const cancelled = transfer.isCancelled()
             transfer.cancel()
             try { await handle?.close() } catch { /* already gone */ }
-            this.unlink(tempPath).catch(() => null)
+            if (cancelled || !keepPartial) {
+                this.unlink(tempPath).catch(() => null)
+            }
             if (cancelled) {
                 this.logger.info('Upload into', path, 'cancelled')
                 return
@@ -162,6 +199,26 @@ export class SFTPSession {
             this.logger.warn('Upload into', path, 'stopped at', transfer.getCompletedBytes(), 'of', transfer.getSize(), 'bytes:', e)
             throw e
         }
+    }
+
+    /** An empty partial file for a new upload, with the permissions of the file it replaces. */
+    private async startPartialUpload (path: string, tempPath: string): Promise<SFTPFileHandle> {
+        // The file being replaced, if any: its permissions carry over (a 0600 file must not become 0644)
+        const existing = await this.stat(path).catch(() => null)
+        // Clear a leftover temp file first (or a symlink planted under its name), then truncate
+        // anyway so no bytes of an older, longer upload survive
+        await this.unlink(tempPath).catch(() => null)
+        const handle = await this.open(tempPath, russh.OPEN_WRITE | russh.OPEN_CREATE | russh.OPEN_TRUNCATE)
+        // 0 means the server didn't report permissions. russh's stat() never
+        // does (seen live: a 0600 file came back 0644), but a listing of the folder does.
+        const keptMode = existing && !existing.isDirectory ? (existing.mode || await this.listedMode(path)) & 0o7777 : 0
+        if (keptMode) {
+            // Before any data is written, so the content is never readable with the default mode
+            await this.chmod(tempPath, keptMode).catch(error => {
+                this.logger.warn('Could not keep the permissions of', path, error)
+            })
+        }
+        return handle
     }
 
     async download (path: string, transfer: FileDownload): Promise<void> {
