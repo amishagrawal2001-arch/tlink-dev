@@ -214,8 +214,21 @@ export class ElectronUpdaterService extends UpdaterService {
                 this.setDownload({ ...this.download, percent })
             }
         })
-        this.electron.ipcRenderer.on('updater:mac-install-failed', (_event, reason: string) => {
+        this.electron.ipcRenderer.on('updater:mac-size', (_event, size: number) => {
+            if (this.download?.state === 'downloading') {
+                this.setDownload({ ...this.download, size })
+            }
+        })
+        this.electron.ipcRenderer.on('updater:mac-install-failed', (_event, reason: string, options?: { retry?: boolean }) => {
             this.logger.warn('macOS update install failed', reason)
+            if (options?.retry && this.macUpdate) {
+                // Only the changed files were downloaded and they didn't make
+                // the new version: Settings says why, and Update downloads the whole one.
+                const { version } = this.macUpdate
+                this.macUpdate = null
+                this.setDownload({ version, state: 'failed', error: downloadErrorText(reason), retry: true })
+                return
+            }
             void this.platform.showMessageBox({
                 type: 'warning',
                 message: this.translate.instant('The update couldn\'t be installed automatically.'),

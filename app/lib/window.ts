@@ -12,7 +12,8 @@ import { compare as compareVersions } from 'compare-versions'
 
 import type { Application } from './app'
 import { parseArgs } from './cli'
-import { appBundleFor, downloadMacUpdate, pickMacUpdate, prepareMacInstall, ReleaseAsset } from './macUpdate'
+import { appBundleFor, downloadMacUpdate, pickMacUpdate, prepareMacInstall, ReleaseAsset, RELEASES_DOWNLOAD_PREFIX, swapPaths } from './macUpdate'
+import { downloadMacFiles, FilesUnusable, MacFilesDownload, pickMacFiles, prepareMacFilesInstall } from './macPatch'
 
 export interface WindowOptions {
     hidden?: boolean
@@ -31,7 +32,10 @@ const macOSVibrancyType: any = process.platform === 'darwin' ? compareVersions(m
 const activityIcon = nativeImage.createFromPath(`${app.getAppPath()}/assets/activity.png`)
 
 // The macOS update download, shared by every window: one download per version.
-let macDownload: { version: string, file: Promise<string> } | null = null
+// The downloaded update: the dmg, or only the files that changed (macPatch.ts).
+let macDownload: { version: string, file: Promise<{ dmg: string } | { files: MacFilesDownload }> } | null = null
+// Versions whose changed files couldn't be put together: Update downloads their dmg.
+const macWholeOnly = new Set<string>()
 
 export class Window {
     ready: Promise<void>
@@ -621,15 +625,44 @@ export class Window {
             return
         }
         if (macDownload?.version !== update.version) {
-            const file = downloadMacUpdate(update, {
-                dir: path.join(app.getPath('userData'), 'updates'),
-                fetchFn: (url, init) => net.fetch(url, init),
-                onProgress: percent => {
-                    for (const window of BrowserWindow.getAllWindows()) {
-                        window.webContents.send('updater:mac-progress', percent)
-                    }
-                },
+            const broadcast = (channel: string, value: number) => {
+                for (const window of BrowserWindow.getAllWindows()) {
+                    window.webContents.send(channel, value)
+                }
+            }
+            const dir = path.join(app.getPath('userData'), 'updates')
+            const fetchFn = (url: string, init?: { headers?: Record<string, string>, signal?: AbortSignal }) => net.fetch(url, init)
+            const onProgress = (percent: number) => broadcast('updater:mac-progress', percent)
+            const files = macWholeOnly.has(update.version) ? null : pickMacFiles(release, {
+                arch: process.arch,
+                ollama: fs.existsSync(path.join(process.resourcesPath, 'ollama')),
             })
+            const bundle = appBundleFor(process.execPath)
+            // Only when the app can replace itself; otherwise the dmg, which is then opened for a drag to Applications.
+            const canSwap = bundle !== null && !('error' in swapPaths(bundle, update.version))
+            const file = (async () => {
+                if (files && bundle && canSwap) {
+                    try {
+                        // Only the files that changed; null when they're most of the dmg anyway.
+                        const download = await downloadMacFiles(files, {
+                            dir, appBundle: bundle, fetchFn, fullSize: update.size, onProgress,
+                            onSize: bytes => broadcast('updater:mac-size', bytes),
+                        })
+                        if (download) {
+                            return { files: download }
+                        }
+                    } catch (error) {
+                        if (!(error instanceof FilesUnusable)) {
+                            // The connection: Update tries again, going on from the files already here.
+                            throw error
+                        }
+                        console.warn('macOS update: downloading the whole version instead:', error.message)
+                        fs.rmSync(path.join(dir, `${files.base}.files`), { recursive: true, force: true })
+                    }
+                }
+                broadcast('updater:mac-size', update.size)
+                return { dmg: await downloadMacUpdate(update, { dir, fetchFn, onProgress }) }
+            })()
             macDownload = { version: update.version, file }
             file.catch(() => {
                 if (macDownload?.file === file) {
@@ -648,11 +681,30 @@ export class Window {
     private async installMacUpdate (): Promise<void> {
         const download = macDownload
         const bundle = appBundleFor(process.execPath)
-        const dmg = download ? await download.file.catch(() => null) : null
-        if (!download || !dmg || !bundle) {
+        const result = download ? await download.file.catch(() => null) : null
+        if (!download || !result || !bundle) {
             this.send('updater:mac-install-failed', 'There is no downloaded update to install.')
             return
         }
+        if ('files' in result) {
+            const prepared = await prepareMacFilesInstall({
+                download: result.files, appBundle: bundle, version: download.version, pid: process.pid,
+                releaseUrl: `${RELEASES_DOWNLOAD_PREFIX.replace(/download\/$/, 'tag/')}v${download.version}`,
+            })
+            if ('error' in prepared) {
+                // Download the whole version instead: Settings says why, and Update does that.
+                console.warn('macOS update: the changed files didn\'t make the new version:', prepared.error)
+                fs.rmSync(result.files.dir, { recursive: true, force: true })
+                macWholeOnly.add(download.version)
+                macDownload = null
+                this.send('updater:mac-install-failed', prepared.error, { retry: true })
+                return
+            }
+            spawn('/bin/sh', [prepared.script, ...prepared.args], { detached: true, stdio: 'ignore' }).unref()
+            app.quit()
+            return
+        }
+        const { dmg } = result
         const prepared = await prepareMacInstall({ dmg, appBundle: bundle, version: download.version, pid: process.pid })
         if ('error' in prepared) {
             // Can't swap it in place: open the disk image so the user can drag the app over.

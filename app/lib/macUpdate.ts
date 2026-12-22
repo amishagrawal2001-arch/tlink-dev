@@ -77,34 +77,38 @@ const MAX_FRUITLESS_TRIES = 4
 const RETRY_DELAY_MS = 3000
 
 /** An HTTP answer that another try won't change (404, 403…). */
-class DownloadRefused extends Error {}
+export class DownloadRefused extends Error {}
 
 const DOWNLOAD_NAME = /^tlink-Nexterm-[\w.-]+-macos-[\w-]+\.dmg(?:\.part)?$/
 
-async function sha256File (file: string): Promise<string> {
+export async function sha256File (file: string): Promise<string> {
     const hash = crypto.createHash('sha256')
     await pipeline(fs.createReadStream(file), hash)
     return hash.digest('hex')
 }
 
 /**
- * One request for the rest of the download (all of it when `from` is 0),
- * written to `part`: appended when the server sends the range asked for,
- * from the start when it sends the whole file. Gives up when no data comes
- * for `stallMs`. Returns the size of `part` afterwards, also when it fails
- * (`error`): the next try goes on from there.
+ * One request for the rest of a download into `part`, which holds `have`
+ * bytes: of the whole file from its start, or, for a piece (`base` given: a
+ * file inside the update pack), of the `size` bytes from `base` on. The
+ * answer is appended when the server sends the range asked for; a whole file
+ * starts `part` over for a whole-file download and is refused for a piece.
+ * Gives up when no data comes for `stallMs`. Returns the size of `part`
+ * afterwards, also when it fails (`error`): the next try goes on from there.
  */
-async function fetchRest (update: MacUpdate, options: { part: string, from: number, fetchFn: FetchLike, stallMs: number, onBytes: (size: number) => void }): Promise<{ size: number, error?: Error }> {
-    const { part, from } = options
+async function fetchRest (url: string, options: { part: string, base?: number, have: number, size: number, fetchFn: FetchLike, stallMs: number, onBytes: (size: number) => void }): Promise<{ size: number, error?: Error }> {
+    const { part, base, have } = options
+    const piece = base !== undefined
+    const from = (base ?? 0) + have
+    const range = piece ? `bytes=${from}-${base + options.size - 1}` : from > 0 ? `bytes=${from}-` : null
     const controller = new AbortController()
     let timer = setTimeout(() => controller.abort(), options.stallMs)
     const awake = () => {
         clearTimeout(timer)
         timer = setTimeout(() => controller.abort(), options.stallMs)
     }
-    let start = from
     try {
-        const response = await options.fetchFn(update.url, { signal: controller.signal, ...from > 0 ? { headers: { Range: `bytes=${from}-` } } : {} })
+        const response = await options.fetchFn(url, { signal: controller.signal, ...range ? { headers: { Range: range } } : {} })
         if (response.status === 416) {
             // The range is past the end: what we have is wrong. Start again.
             fs.rmSync(part, { force: true })
@@ -115,7 +119,10 @@ async function fetchRest (update: MacUpdate, options: { part: string, from: numb
             throw retry ? new Error(`Download failed: HTTP ${response.status}`) : new DownloadRefused(`Download failed: HTTP ${response.status}`)
         }
         // 206: the range asked for, appended. 200: the whole file again.
-        start = response.status === 206 ? from : 0
+        if (response.status !== 206 && piece) {
+            throw new DownloadRefused('The server sent the whole file, not the part asked for.')
+        }
+        const start = response.status === 206 ? have : 0
         let received = start
         const meter = new Transform({
             transform (chunk: Buffer, _encoding, callback) {
@@ -137,6 +144,39 @@ async function fetchRest (update: MacUpdate, options: { part: string, from: numb
     } finally {
         clearTimeout(timer)
     }
+}
+
+/**
+ * Downloads `size` bytes of `url` from `base` on (no `base`: the whole file)
+ * into `part`, going on from what `part` already holds. A connection that
+ * stalls or breaks is dropped and the next try goes on from where it
+ * stopped. Throws when tries in a row add nothing (`part` is kept, for a
+ * later try) or when the server refuses (DownloadRefused). Returns the size
+ * of `part`: `size`, or less when the server ended the file early.
+ */
+export async function downloadPart (url: string, options: { part: string, base?: number, size: number, fetchFn: FetchLike, onBytes?: (size: number) => void, stallMs?: number, retryDelayMs?: number }): Promise<number> {
+    const { base } = options
+    let size = fs.existsSync(options.part) ? fs.statSync(options.part).size : 0
+    if (size > options.size) {
+        fs.rmSync(options.part, { force: true })
+        size = 0
+    }
+    let fruitless = 0
+    while (size < options.size) {
+        options.onBytes?.(size)
+        const before = size
+        const { size: now, error } = await fetchRest(url, { part: options.part, base, have: size, size: options.size, fetchFn: options.fetchFn, stallMs: options.stallMs ?? STALL_MS, onBytes: options.onBytes ?? (() => null) })
+        size = now
+        if (!error) {
+            break
+        }
+        fruitless = size > before ? 0 : fruitless + 1
+        if (fruitless >= MAX_FRUITLESS_TRIES) {
+            throw error
+        }
+        await new Promise(resolve => setTimeout(resolve, options.retryDelayMs ?? RETRY_DELAY_MS))
+    }
+    return size
 }
 
 /**
@@ -174,27 +214,8 @@ export async function downloadMacUpdate (update: MacUpdate, options: { dir: stri
             onProgress?.(percent)
         }
     }
-    let size = fs.existsSync(part) ? fs.statSync(part).size : 0
-    if (size > update.size) {
-        fs.rmSync(part, { force: true })
-        size = 0
-    }
-    let fruitless = 0
     try {
-        while (size < update.size) {
-            show(size)
-            const before = size
-            const { size: now, error } = await fetchRest(update, { part, from: size, fetchFn, stallMs: options.stallMs ?? STALL_MS, onBytes: show })
-            size = now
-            if (!error) {
-                break
-            }
-            fruitless = size > before ? 0 : fruitless + 1
-            if (fruitless >= MAX_FRUITLESS_TRIES) {
-                throw error
-            }
-            await new Promise(resolve => setTimeout(resolve, options.retryDelayMs ?? RETRY_DELAY_MS))
-        }
+        const size = await downloadPart(update.url, { part, size: update.size, fetchFn, onBytes: show, stallMs: options.stallMs, retryDelayMs: options.retryDelayMs })
         if (size !== update.size || await sha256File(part) !== update.sha256) {
             fs.rmSync(part, { force: true })
             throw new Error('The download doesn\'t match the release (size or SHA-256), so it wasn\'t used.')
@@ -219,13 +240,15 @@ export function appBundleFor (execPath: string): string | null {
 
 // Runs detached after the app quits: $1 the app's pid, $2 the app bundle,
 // $3 the new bundle (copied next to it), $4 where the old one is kept until
-// the new one is in place, $5 the downloaded dmg. Gives up (and removes the
-// copy) if the app is still running after 10 minutes: a quit the user
-// cancelled. If macOS refuses the swap (App Management can stop an app
-// changing an app bundle), the old version starts again and the disk image
-// opens, for the user to drag the new one over.
+// the new one is in place, $5 the download, removed once the new version is
+// in place, $6 what to open when it can't be (the dmg, or the release page
+// for an update made of changed files). Gives up (and removes the copy) if
+// the app is still running after 10 minutes: a quit the user cancelled. If
+// macOS refuses the swap (App Management can stop an app changing an app
+// bundle), the old version starts again and $6 opens, for the user to
+// install the new one by hand.
 export const SWAP_SCRIPT = `#!/bin/sh
-pid="$1" target="$2" staged="$3" backup="$4" dmg="$5"
+pid="$1" target="$2" staged="$3" backup="$4" download="$5" fallback="$6"
 waited=0
 while kill -0 "$pid" 2>/dev/null; do
     if [ "$waited" -ge 600 ]; then
@@ -238,7 +261,7 @@ done
 if mv "$target" "$backup"; then
     if mv "$staged" "$target"; then
         rm -rf "$backup"
-        rm -f "$dmg"
+        rm -rf "$download"
         open "$target"
         exit 0
     fi
@@ -246,7 +269,7 @@ if mv "$target" "$backup"; then
 fi
 rm -rf "$staged"
 open "$target"
-open "$dmg"
+open "$fallback"
 exit 1
 `
 
@@ -262,14 +285,12 @@ async function plistValue (plist: string, key: string): Promise<string> {
 }
 
 /**
- * Gets the swap ready: checks the app's folder can be written (not for an
- * app run from the dmg, a translocated copy or another user's /Applications),
- * copies the new app out of the dmg next to the old one and checks it is the
- * same app at the expected version. Returns an error message instead when it
- * can't; the caller then opens the dmg for the user to drag the app over.
+ * Where the new app is put together (next to the old one, so the swap is a
+ * rename) and where the old one is kept during the swap; an error instead
+ * when the app's folder can't be written (an app run from the dmg, a
+ * translocated copy, another user's /Applications).
  */
-export async function prepareMacInstall (options: { dmg: string, appBundle: string, version: string, pid: number, tmpDir?: string }): Promise<MacInstall | { error: string }> {
-    const { dmg, appBundle, version, pid } = options
+export function swapPaths (appBundle: string, version: string): { staged: string, backup: string } | { error: string } {
     const parent = path.dirname(appBundle)
     try {
         fs.accessSync(parent, fs.constants.W_OK)
@@ -278,8 +299,50 @@ export async function prepareMacInstall (options: { dmg: string, appBundle: stri
         return { error: `NexTerm can't replace itself in ${parent} (no write access).` }
     }
     const base = path.basename(appBundle, '.app')
-    const staged = path.join(parent, `.${base}-${version}-update.app`)
-    const backup = path.join(parent, `.${base}-previous.app`)
+    return { staged: path.join(parent, `.${base}-${version}-update.app`), backup: path.join(parent, `.${base}-previous.app`) }
+}
+
+/** Null when `staged` is the same app as `appBundle` at `version`, else what's wrong (`staged` is removed then). */
+export async function checkStagedApp (appBundle: string, staged: string, version: string): Promise<string | null> {
+    try {
+        const plist = (bundle: string) => path.join(bundle, 'Contents', 'Info.plist')
+        const [id, newId, newVersion] = await Promise.all([
+            plistValue(plist(appBundle), 'CFBundleIdentifier'),
+            plistValue(plist(staged), 'CFBundleIdentifier'),
+            plistValue(plist(staged), 'CFBundleShortVersionString'),
+        ])
+        if (id !== newId || newVersion !== version) {
+            fs.rmSync(staged, { recursive: true, force: true })
+            return `The update holds ${newId} ${newVersion}, not ${id} ${version}.`
+        }
+        return null
+    } catch (error: any) {
+        fs.rmSync(staged, { recursive: true, force: true })
+        return `Couldn't read the new version's Info.plist: ${error?.message ?? error}`
+    }
+}
+
+/** The swap script (SWAP_SCRIPT) written to a new folder under `tmpDir`; run it as `/bin/sh script ...args`. */
+export function writeSwapScript (tmpDir?: string): string {
+    const script = path.join(fs.mkdtempSync(path.join(tmpDir ?? os.tmpdir(), 'nexterm-swap-')), 'swap.sh')
+    fs.writeFileSync(script, SWAP_SCRIPT, { mode: 0o700 })
+    return script
+}
+
+/**
+ * Gets the swap ready: checks the app's folder can be written (not for an
+ * app run from the dmg, a translocated copy or another user's /Applications),
+ * copies the new app out of the dmg next to the old one and checks it is the
+ * same app at the expected version. Returns an error message instead when it
+ * can't; the caller then opens the dmg for the user to drag the app over.
+ */
+export async function prepareMacInstall (options: { dmg: string, appBundle: string, version: string, pid: number, tmpDir?: string }): Promise<MacInstall | { error: string }> {
+    const { dmg, appBundle, version, pid } = options
+    const paths = swapPaths(appBundle, version)
+    if ('error' in paths) {
+        return paths
+    }
+    const { staged, backup } = paths
     const tmpDir = options.tmpDir ?? os.tmpdir()
     const mountPoint = fs.mkdtempSync(path.join(tmpDir, 'nexterm-update-'))
     let mounted = false
@@ -302,23 +365,9 @@ export async function prepareMacInstall (options: { dmg: string, appBundle: stri
         fs.rmSync(mountPoint, { recursive: true, force: true })
     }
 
-    try {
-        const plist = (bundle: string) => path.join(bundle, 'Contents', 'Info.plist')
-        const [id, newId, newVersion] = await Promise.all([
-            plistValue(plist(appBundle), 'CFBundleIdentifier'),
-            plistValue(plist(staged), 'CFBundleIdentifier'),
-            plistValue(plist(staged), 'CFBundleShortVersionString'),
-        ])
-        if (id !== newId || newVersion !== version) {
-            fs.rmSync(staged, { recursive: true, force: true })
-            return { error: `The disk image holds ${newId} ${newVersion}, not ${id} ${version}.` }
-        }
-    } catch (error: any) {
-        fs.rmSync(staged, { recursive: true, force: true })
-        return { error: `Couldn't read the new version's Info.plist: ${error?.message ?? error}` }
+    const wrong = await checkStagedApp(appBundle, staged, version)
+    if (wrong) {
+        return { error: wrong }
     }
-
-    const script = path.join(fs.mkdtempSync(path.join(tmpDir, 'nexterm-swap-')), 'swap.sh')
-    fs.writeFileSync(script, SWAP_SCRIPT, { mode: 0o700 })
-    return { script, args: [String(pid), appBundle, staged, backup, dmg] }
+    return { script: writeSwapScript(tmpDir), args: [String(pid), appBundle, staged, backup, dmg, dmg] }
 }

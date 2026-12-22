@@ -1,0 +1,293 @@
+// node --experimental-strip-types --test app/lib/macPatch.test.mjs
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import * as crypto from 'node:crypto'
+import * as fs from 'node:fs'
+import * as os from 'node:os'
+import * as path from 'node:path'
+import { register } from 'node:module'
+import { Readable } from 'node:stream'
+
+// macPatch.ts imports './macUpdate' as the app's bundler wants it; Node needs the extension.
+register(`data:text/javascript,${encodeURIComponent(`export async function resolve (specifier, context, next) {
+    if (specifier === './macUpdate' && context.parentURL?.endsWith('/macPatch.ts')) {
+        return next('./macUpdate.ts', context)
+    }
+    return next(specifier, context)
+}`)}`)
+const { downloadMacFiles, FilesUnusable, parseFileList, pickMacFiles, planFiles, prepareMacFilesInstall } = await import('./macPatch.ts')
+const { RELEASES_DOWNLOAD_PREFIX } = await import('./macUpdate.ts')
+const { buildUpdateFiles } = await import('../../scripts/mac-update-files.mjs')
+
+const onMac = process.platform === 'darwin' ? {} : { skip: 'macOS only (plutil, cp -c, ditto)' }
+const sha = data => crypto.createHash('sha256').update(data).digest('hex')
+const random = (size, seed) => {
+    const out = Buffer.alloc(size)
+    let block = Buffer.from(seed)
+    for (let at = 0; at < size; at += 32) {
+        block = crypto.createHash('sha256').update(block).digest()
+        block.copy(out, at)
+    }
+    return out
+}
+const plist = version => `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict><key>CFBundleIdentifier</key><string>org.example.app</string><key>CFBundleShortVersionString</key><string>${version}</string></dict></plist>
+`
+
+/** Writes an app: path → data (Buffer or string), { data, mode } or { link }. */
+function makeApp (dir, tree) {
+    fs.mkdirSync(dir, { recursive: true })
+    for (const [rel, spec] of Object.entries(tree)) {
+        const full = path.join(dir, rel)
+        fs.mkdirSync(path.dirname(full), { recursive: true })
+        if (typeof spec === 'object' && typeof spec.link === 'string') {
+            fs.symlinkSync(spec.link, full)
+        } else {
+            fs.writeFileSync(full, spec?.data ?? spec)
+            fs.chmodSync(full, spec?.mode ?? 0o644)
+        }
+    }
+    return dir
+}
+
+/** Everything in an app: path → type, mode and content (or link target). */
+function snapshot (dir) {
+    const found = {}
+    const visit = rel => {
+        for (const name of fs.readdirSync(path.join(dir, rel)).sort()) {
+            const child = rel ? `${rel}/${name}` : name
+            const full = path.join(dir, child)
+            const stat = fs.lstatSync(full)
+            if (stat.isSymbolicLink()) {
+                found[child] = `link ${fs.readlinkSync(full)}`
+            } else if (stat.isDirectory()) {
+                found[child] = `dir ${(stat.mode & 0o7777).toString(8)}`
+                visit(child)
+            } else {
+                found[child] = `file ${(stat.mode & 0o7777).toString(8)} ${sha(fs.readFileSync(full))}`
+            }
+        }
+    }
+    visit('')
+    return found
+}
+
+const moved = random(100_000, 'moved')
+const OLD = {
+    'Contents/Info.plist': plist('1.0.0'),
+    'Contents/MacOS/app': { data: random(150_000, 'app 1'), mode: 0o755 },
+    'Contents/Resources/same.bin': random(200_000, 'same'),
+    'Contents/Resources/changed.txt': 'old text',
+    'Contents/Resources/mode.txt': { data: 'same text, new mode', mode: 0o644 },
+    'Contents/Resources/gone.txt': 'not in the new version',
+    'Contents/Resources/gone-dir/x.txt': 'nor this',
+    'Contents/Resources/moved-from.bin': moved,
+    'Contents/Frameworks/Lib.framework/Versions/A/Lib': random(50_000, 'lib A'),
+    'Contents/Frameworks/Lib.framework/Versions/Current': { link: 'A' },
+    'Contents/Frameworks/Lib.framework/Lib': { link: 'Versions/Current/Lib' },
+}
+const NEW = {
+    'Contents/Info.plist': plist('1.0.1'),
+    'Contents/MacOS/app': { data: random(150_000, 'app 2'), mode: 0o755 },
+    'Contents/Resources/same.bin': random(200_000, 'same'),
+    'Contents/Resources/changed.txt': 'new text',
+    'Contents/Resources/mode.txt': { data: 'same text, new mode', mode: 0o600 },
+    'Contents/Resources/sub/moved-to.bin': moved,
+    'Contents/Resources/new-1.txt': 'brand new, twice',
+    'Contents/Resources/new-2.txt': 'brand new, twice',
+    // First file of the pack (offset 0), and changed.
+    'Contents/Frameworks/Lib.framework/Versions/B/Lib': random(50_000, 'lib B'),
+    'Contents/Frameworks/Lib.framework/Versions/Current': { link: 'B' },
+    'Contents/Frameworks/Lib.framework/Lib': { link: 'Versions/Current/Lib' },
+}
+
+/** A release made from NEW, an installed app made from OLD, and a fake server for the release's files. */
+async function setup () {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'nexterm-patch-test-'))
+    const newApp = makeApp(path.join(root, 'release', 'NexTerm.app'), NEW)
+    const out = path.join(root, 'release', 'tlink-Nexterm-1.0.1-macos-arm64')
+    const list = await buildUpdateFiles(newApp, out, '1.0.1')
+    const listFile = `${out}.files.json.gz`
+    const packFile = `${out}.files.pack`
+    const installed = makeApp(path.join(root, 'Applications', 'NexTerm.app'), OLD)
+    const files = {
+        version: '1.0.1', base: 'tlink-Nexterm-1.0.1-macos-arm64',
+        listUrl: 'https://release.invalid/list', listSize: fs.statSync(listFile).size, listSha256: sha(fs.readFileSync(listFile)),
+        packUrl: 'https://release.invalid/pack', packSize: fs.statSync(packFile).size,
+    }
+    const server = { requests: [], bytes: 0, wholeForRanges: false, failAfter: Infinity, corrupt: false }
+    const fetchFn = async (url, init) => {
+        if (server.requests.length >= server.failAfter) {
+            throw new Error('connection reset')
+        }
+        const file = url === files.listUrl ? listFile : packFile
+        const range = init?.headers?.Range ?? null
+        server.requests.push({ url, range })
+        const size = fs.statSync(file).size
+        const match = /^bytes=(\d+)-(\d*)$/.exec(range ?? '')
+        const whole = !match || server.wholeForRanges
+        const start = whole ? 0 : Number(match[1])
+        const end = whole || !match[2] ? size - 1 : Number(match[2])
+        let data = fs.readFileSync(file).subarray(start, end + 1)
+        if (server.corrupt && file === packFile) {
+            data = Buffer.from(data)
+            data[0] ^= 0xff
+        }
+        server.bytes += data.length
+        return { ok: true, status: whole ? 200 : 206, body: Readable.toWeb(Readable.from([data])) }
+    }
+    const options = { dir: path.join(root, 'updates'), appBundle: installed, fetchFn, fullSize: 10_000_000, retryDelayMs: 1 }
+    return { root, newApp, installed, list, files, server, options }
+}
+
+test('picks the file list and pack for this build', () => {
+    const asset = (name, extra = {}) => ({ name, browser_download_url: `${RELEASES_DOWNLOAD_PREFIX}v2.1.32/${name}`, size: 100, digest: `sha256:${'c'.repeat(64)}`, ...extra })
+    const release = {
+        version: '2.1.32',
+        assets: [
+            asset('tlink-Nexterm-2.1.32-macos-arm64-ollama.dmg'),
+            asset('tlink-Nexterm-2.1.32-macos-arm64-ollama.files.json.gz'),
+            asset('tlink-Nexterm-2.1.32-macos-arm64-ollama.files.pack', { size: 5000 }),
+            asset('tlink-Nexterm-2.1.32-macos-x64.files.json.gz', { digest: null }),
+            asset('tlink-Nexterm-2.1.32-macos-x64.files.pack'),
+        ],
+    }
+    assert.deepEqual(pickMacFiles(release, { arch: 'arm64', ollama: true }), {
+        version: '2.1.32',
+        base: 'tlink-Nexterm-2.1.32-macos-arm64-ollama',
+        listUrl: `${RELEASES_DOWNLOAD_PREFIX}v2.1.32/tlink-Nexterm-2.1.32-macos-arm64-ollama.files.json.gz`,
+        listSize: 100,
+        listSha256: 'c'.repeat(64),
+        packUrl: `${RELEASES_DOWNLOAD_PREFIX}v2.1.32/tlink-Nexterm-2.1.32-macos-arm64-ollama.files.pack`,
+        packSize: 5000,
+    })
+    // None for this build, no SHA-256 for the list, or from somewhere else: the dmg then.
+    assert.equal(pickMacFiles(release, { arch: 'arm64', ollama: false }), null)
+    assert.equal(pickMacFiles(release, { arch: 'x64', ollama: false }), null)
+    const elsewhere = { ...release, assets: release.assets.map(a => ({ ...a, browser_download_url: a.browser_download_url.replace('github.com', 'example.com') })) }
+    assert.equal(pickMacFiles(elsewhere, { arch: 'arm64', ollama: true }), null)
+})
+
+test('refuses file lists that reach outside the app or the pack', () => {
+    const file = { type: 'file', mode: 0o644, size: 1, sha256: 'a'.repeat(64), offset: 0, csize: 3 }
+    const list = entries => JSON.stringify({ format: 1, version: '1.0.1', packSize: 10, entries })
+    const ok = [{ path: 'Contents', type: 'dir', mode: 0o755 }, { path: 'Contents/a', ...file }, { path: 'Contents/l', type: 'link', target: 'a' }]
+    assert.equal(parseFileList(list(ok), 10).entries.length, 3)
+    for (const [why, entries, packSize = 10] of [
+        ['parent folder', [{ path: '..', type: 'dir', mode: 0o755 }]],
+        ['absolute', [{ path: '/etc', type: 'dir', mode: 0o755 }]],
+        ['not normalized', [{ path: 'Contents', type: 'dir', mode: 0o755 }, { path: 'Contents/./a', ...file }]],
+        ['folder not listed first', [{ path: 'Contents/a', ...file }]],
+        ['listed twice', [...ok, { path: 'Contents/a', ...file }]],
+        ['past the pack', [{ path: 'a', ...file, offset: 8 }]],
+        ['link out of the app', [{ path: 'Contents', type: 'dir', mode: 0o755 }, { path: 'Contents/l', type: 'link', target: '../../x' }]],
+        ['absolute link', [{ path: 'l', type: 'link', target: '/etc/passwd' }]],
+        ['bad hash', [{ path: 'a', ...file, sha256: 'xyz' }]],
+        ['other pack size', ok, 11],
+    ]) {
+        assert.throws(() => parseFileList(list(entries), packSize), FilesUnusable, why)
+    }
+    assert.throws(() => parseFileList('{', 10), FilesUnusable)
+    assert.throws(() => parseFileList(JSON.stringify({ format: 2, version: '1', packSize: 10, entries: [] }), 10), FilesUnusable)
+})
+
+test('downloads only what changed, each piece by its own range', async () => {
+    const { root, list, files, server, options } = await setup()
+    try {
+        let size = null
+        const percents = []
+        const download = await downloadMacFiles(files, { ...options, onSize: bytes => { size = bytes }, onProgress: p => percents.push(p) })
+        assert.equal(download.version, '1.0.1')
+        const byPath = Object.fromEntries(list.entries.map(e => [e.path, e]))
+        const want = ['Contents/MacOS/app', 'Contents/Resources/changed.txt', 'Contents/Resources/new-1.txt', 'Contents/Frameworks/Lib.framework/Versions/B/Lib', 'Contents/Info.plist']
+        assert.equal(size, want.reduce((sum, p) => sum + byPath[p].csize, 0))
+        const pieces = server.requests.filter(r => r.url === files.packUrl)
+        // new-1 and new-2 are one piece; same, moved and the mode change come from the installed app.
+        assert.equal(pieces.length, want.length)
+        assert.ok(pieces.every(r => /^bytes=\d+-\d+$/.test(r.range)), JSON.stringify(pieces))
+        assert.ok(pieces.some(r => r.range.startsWith('bytes=0-')), 'the pack\'s first file is asked for as a range too')
+        assert.equal(server.bytes, files.listSize + size)
+        assert.equal(percents.at(-1), 100)
+        assert.deepEqual(percents, [...percents].sort((a, b) => a - b))
+        const plan = await planFiles(list, options.appBundle)
+        assert.ok(plan.have[byPath['Contents/Resources/sub/moved-to.bin'].sha256].endsWith('moved-from.bin'))
+    } finally {
+        fs.rmSync(root, { recursive: true, force: true })
+    }
+})
+
+test('goes on from the files already downloaded after a connection failure', async () => {
+    const { root, files, server, options } = await setup()
+    try {
+        server.failAfter = 3
+        await assert.rejects(downloadMacFiles(files, { ...options, stallMs: 1000 }), error => !(error instanceof FilesUnusable))
+        const before = server.requests.length
+        server.failAfter = Infinity
+        assert.ok(await downloadMacFiles(files, options))
+        // The list and the two pieces that came aren't asked for again.
+        assert.equal(server.requests.slice(before).filter(r => r.url === files.listUrl).length, 0)
+        assert.equal(server.requests.slice(before).length, 5 - 2)
+    } finally {
+        fs.rmSync(root, { recursive: true, force: true })
+    }
+})
+
+test('falls back to the dmg when the pieces are no good or too big', async () => {
+    for (const [why, change, expect] of [
+        ['server ignores ranges', s => { s.server.wholeForRanges = true }, FilesUnusable],
+        ['damaged pack', s => { s.server.corrupt = true }, FilesUnusable],
+        ['list not the release\'s', s => { s.files.listSha256 = 'd'.repeat(64) }, FilesUnusable],
+        ['list for another version', s => { s.files.version = '1.0.2' }, FilesUnusable],
+    ]) {
+        const s = await setup()
+        try {
+            change(s)
+            await assert.rejects(downloadMacFiles(s.files, s.options), expect, why)
+        } finally {
+            fs.rmSync(s.root, { recursive: true, force: true })
+        }
+    }
+    const s = await setup()
+    try {
+        // The changed files are more than 60% of the dmg: download the dmg instead.
+        assert.equal(await downloadMacFiles(s.files, { ...s.options, fullSize: 1000 }), null)
+        assert.equal(s.server.requests.filter(r => r.url === s.files.packUrl).length, 0)
+    } finally {
+        fs.rmSync(s.root, { recursive: true, force: true })
+    }
+})
+
+test('puts the new version together next to the installed one', onMac, async () => {
+    const { root, newApp, installed, files, options } = await setup()
+    try {
+        const before = snapshot(installed)
+        const download = await downloadMacFiles(files, options)
+        const prepared = await prepareMacFilesInstall({ download, appBundle: installed, version: '1.0.1', pid: 4242, releaseUrl: 'https://release.invalid/page', tmpDir: root })
+        assert.ok(!('error' in prepared), prepared.error)
+        const [pid, target, staged, backup, remove, fallback] = prepared.args
+        assert.deepEqual([pid, target, remove, fallback], ['4242', installed, download.dir, 'https://release.invalid/page'])
+        assert.equal(staged, path.join(root, 'Applications', '.NexTerm-1.0.1-update.app'))
+        assert.equal(backup, path.join(root, 'Applications', '.NexTerm-previous.app'))
+        assert.deepEqual(snapshot(staged), snapshot(newApp))
+        assert.deepEqual(snapshot(installed), before, 'the installed app is left alone')
+        assert.ok(fs.readFileSync(prepared.script, 'utf8').startsWith('#!/bin/sh'))
+    } finally {
+        fs.rmSync(root, { recursive: true, force: true })
+    }
+})
+
+test('says so when the new version can\'t be put together', onMac, async () => {
+    const { root, installed, files, options } = await setup()
+    try {
+        const download = await downloadMacFiles(files, options)
+        // A downloaded file went missing since.
+        const object = fs.readdirSync(path.join(download.dir, 'objects'))[0]
+        fs.rmSync(path.join(download.dir, 'objects', object))
+        const prepared = await prepareMacFilesInstall({ download, appBundle: installed, version: '1.0.1', pid: 1, releaseUrl: 'https://release.invalid/page', tmpDir: root })
+        assert.match(prepared.error, /^Couldn't put the new version together: The update is missing /)
+        assert.ok(!fs.existsSync(path.join(root, 'Applications', '.NexTerm-1.0.1-update.app')), 'nothing left behind')
+    } finally {
+        fs.rmSync(root, { recursive: true, force: true })
+    }
+})

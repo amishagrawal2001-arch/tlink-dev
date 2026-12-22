@@ -311,6 +311,12 @@ export class SettingsTabComponent extends BaseTabComponent {
         return Math.floor(percent ?? 0)
     }
 
+    /** A download size as Settings shows it: "31 MB", "4.2 MB", "0.3 MB". */
+    megabytes (bytes: number): string {
+        const mb = bytes / 1e6
+        return `${mb >= 10 ? Math.round(mb) : Math.max(0.1, Math.round(mb * 10) / 10)} MB`
+    }
+
     async checkForUpdates () {
         this.checkingForUpdate = true
         this.updateAvailable = await this.updater.check()
