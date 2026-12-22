@@ -9,6 +9,7 @@ import { SFTPContextMenuItemProvider } from '../api'
 import { NgbModal } from '@ng-bootstrap/ng-bootstrap'
 import { SFTPCreateDirectoryModalComponent } from './sftpCreateDirectoryModal.component'
 import { replacePromptText } from '../session/sftpReplacePrompt'
+import { downloadStoppedMessage, uploadStoppedMessage } from '../sftpTransfer'
 
 interface PathSegment {
     name: string
@@ -660,7 +661,11 @@ export class SFTPPanelComponent implements OnDestroy, AfterViewChecked {
             this.cancelUploads(items)
             return
         }
-        await this.uploadTree(dir, items)
+        try {
+            await this.uploadTree(dir, items)
+        } catch (error) {
+            this.notifications.error(uploadStoppedMessage(transfer.getName(), { done: 0, total: 0 }, error))
+        }
         if (this.path === dir) {
             await this.navigate(this.path)
         }
@@ -671,6 +676,8 @@ export class SFTPPanelComponent implements OnDestroy, AfterViewChecked {
         this.trackTransfer(transfer)
         try {
             await this.sftp.upload(path.join(dir, transfer.getName()), transfer)
+        } catch (error) {
+            this.notifications.error(uploadStoppedMessage(transfer.getName(), { done: transfer.getCompletedBytes(), total: transfer.getSize() }, error))
         } finally {
             this.untrackTransfer(transfer)
         }
@@ -766,6 +773,10 @@ export class SFTPPanelComponent implements OnDestroy, AfterViewChecked {
         this.trackTransfer(transfer)
         try {
             await this.sftp.download(itemPath, transfer)
+        } catch (error) {
+            // A user cancel ends the download without an error; this is a
+            // failure (connection, server, disk) and the bar just vanishes.
+            this.notifications.error(downloadStoppedMessage(transfer.getName(), { done: transfer.getCompletedBytes(), total: size }, error))
         } finally {
             this.untrackTransfer(transfer)
         }
