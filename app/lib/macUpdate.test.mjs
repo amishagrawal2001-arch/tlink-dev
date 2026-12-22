@@ -114,6 +114,152 @@ test('throws and leaves nothing when the download does not match', async () => {
     }
 })
 
+// A server that answers request n with handler(req, res, n); close() also drops hung connections.
+function serveWith (handler) {
+    const ranges = []
+    const sockets = new Set()
+    const server = http.createServer((req, res) => {
+        ranges.push(req.headers.range ?? null)
+        handler(req, res, ranges.length)
+    })
+    server.on('connection', socket => {
+        sockets.add(socket)
+        socket.on('close', () => sockets.delete(socket))
+    })
+    return new Promise(resolve => server.listen(0, '127.0.0.1', () => {
+        const url = `http://127.0.0.1:${server.address().port}/`
+        resolve({
+            ranges: () => ranges,
+            fetchFn: (_url, init) => fetch(url, init),
+            close: () => {
+                for (const socket of sockets) {
+                    socket.destroy()
+                }
+                server.close()
+            },
+        })
+    }))
+}
+
+const fast = { stallMs: 300, retryDelayMs: 10 }
+const rangeStart = req => Number(/^bytes=(\d+)-$/.exec(req.headers.range ?? '')?.[1] ?? 0)
+// The rest of the file from where the request's range starts, as a 206.
+function sendRest (req, res, body) {
+    const start = rangeStart(req)
+    res.writeHead(206, { 'content-length': body.length - start, 'content-range': `bytes ${start}-${body.length - 1}/${body.length}` })
+    res.end(body.subarray(start))
+}
+
+async function withDownloadDir (run) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mac-update-test-'))
+    try {
+        await run(dir)
+    } finally {
+        fs.rmSync(dir, { recursive: true, force: true })
+    }
+}
+
+test('goes on from where a stalled connection stopped', async () => {
+    const body = crypto.randomBytes(200_000)
+    const { ranges, fetchFn, close } = await serveWith((req, res, n) => {
+        if (n === 1) {
+            // Part of the file, then nothing: the connection hangs without an error.
+            res.writeHead(200, { 'content-length': body.length })
+            res.write(body.subarray(0, 80_000))
+            return
+        }
+        sendRest(req, res, body)
+    })
+    try {
+        await withDownloadDir(async dir => {
+            const update = { version: '2.1.30', name: 'tlink-Nexterm-2.1.30-macos-arm64.dmg', url: 'x', size: body.length, sha256: sha(body) }
+            const progress = []
+            const file = await downloadMacUpdate(update, { dir, fetchFn, onProgress: percent => progress.push(percent), ...fast })
+            assert.deepEqual(fs.readFileSync(file), body)
+            assert.equal(ranges().length, 2)
+            assert.equal(ranges()[0], null)
+            assert.match(ranges()[1], /^bytes=[1-9]\d*-$/, 'the second request asks for the rest only')
+            assert.ok(progress.every((value, i) => i === 0 || value > progress[i - 1]), 'progress never goes back')
+            assert.equal(progress.at(-1), 100)
+            assert.deepEqual(fs.readdirSync(dir), [update.name])
+        })
+    } finally {
+        close()
+    }
+})
+
+test('starts again when the server sends the whole file instead of the rest', async () => {
+    const body = crypto.randomBytes(150_000)
+    const { ranges, fetchFn, close } = await serveWith((_req, res, n) => {
+        res.writeHead(200, { 'content-length': body.length })
+        if (n === 1) {
+            res.write(body.subarray(0, 50_000))
+            return
+        }
+        res.end(body)
+    })
+    try {
+        await withDownloadDir(async dir => {
+            const update = { version: '2.1.30', name: 'tlink-Nexterm-2.1.30-macos-arm64.dmg', url: 'x', size: body.length, sha256: sha(body) }
+            const file = await downloadMacUpdate(update, { dir, fetchFn, ...fast })
+            assert.deepEqual(fs.readFileSync(file), body)
+            assert.equal(ranges().length, 2)
+        })
+    } finally {
+        close()
+    }
+})
+
+test('goes on from the part an earlier run left', async () => {
+    const body = crypto.randomBytes(200_000)
+    const { ranges, fetchFn, close } = await serveWith((req, res) => sendRest(req, res, body))
+    try {
+        await withDownloadDir(async dir => {
+            const update = { version: '2.1.30', name: 'tlink-Nexterm-2.1.30-macos-arm64.dmg', url: 'x', size: body.length, sha256: sha(body) }
+            fs.writeFileSync(path.join(dir, `${update.name}.part`), body.subarray(0, 120_000))
+            fs.writeFileSync(path.join(dir, 'tlink-Nexterm-2.1.29-macos-arm64.dmg.part'), 'older')
+            const file = await downloadMacUpdate(update, { dir, fetchFn, ...fast })
+            assert.deepEqual(fs.readFileSync(file), body)
+            assert.deepEqual(ranges(), ['bytes=120000-'])
+            assert.deepEqual(fs.readdirSync(dir), [update.name], 'an older version\'s part is removed')
+        })
+    } finally {
+        close()
+    }
+})
+
+test('gives up after tries that bring nothing, keeping what came for the next time', async () => {
+    const body = crypto.randomBytes(100_000)
+    const { ranges, fetchFn, close } = await serveWith((_req, res, n) => {
+        if (n === 1) {
+            res.writeHead(200, { 'content-length': body.length })
+            res.write(body.subarray(0, 30_000))
+        }
+        // Later requests get no answer at all.
+    })
+    try {
+        await withDownloadDir(async dir => {
+            const update = { version: '2.1.30', name: 'tlink-Nexterm-2.1.30-macos-arm64.dmg', url: 'x', size: body.length, sha256: sha(body) }
+            await assert.rejects(downloadMacUpdate(update, { dir, fetchFn, ...fast }), /stalled/)
+            assert.equal(ranges().length, 5, 'one try that brought data, then four that brought nothing')
+            const part = path.join(dir, `${update.name}.part`)
+            assert.ok(fs.existsSync(part) && fs.statSync(part).size > 0, 'the part stays for the next try')
+        })
+    } finally {
+        close()
+    }
+})
+
+test('fails at once when the server refuses the file', async () => {
+    let calls = 0
+    await withDownloadDir(async dir => {
+        const update = { version: '2.1.30', name: 'tlink-Nexterm-2.1.30-macos-arm64.dmg', url: 'x', size: 10, sha256: 'c'.repeat(64) }
+        await assert.rejects(downloadMacUpdate(update, { dir, fetchFn: async () => { calls++; return { ok: false, status: 403, body: null } }, ...fast }), /HTTP 403/)
+        assert.equal(calls, 1)
+        assert.deepEqual(fs.readdirSync(dir), [])
+    })
+})
+
 // A fake app bundle: Info.plist with an id and a version, and a marker file.
 function makeApp (dir, id, version) {
     fs.mkdirSync(path.join(dir, 'Contents', 'MacOS'), { recursive: true })
