@@ -27,3 +27,16 @@ sftp-panel {
         box-shadow: none;
     }
 }
+
+// The SFTP button's icon (icons/sftp.svg, in the text colour like the glyphs
+// beside it): a little larger than them, so "SFTP" on the folder stays readable.
+.toolbar-svg-icon {
+    display: inline-flex;
+    vertical-align: middle;
+
+    svg {
+        width: 18px;
+        height: 18px;
+        display: block;
+    }
+}

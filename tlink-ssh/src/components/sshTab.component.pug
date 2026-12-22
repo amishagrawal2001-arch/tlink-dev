@@ -41,11 +41,10 @@ terminal-toolbar([tab]='this')
         [ngbTooltip]='"SFTP"|translate',
         container='body'
     )
-        //- Distinct from the .far.fa-folder-open used for the local session-log
-        //- directory above. SFTP opens a remote file tree, so the tree icon
-        //- communicates that better and the two buttons are now visually
-        //- separable side-by-side in the toolbar.
-        i.fas.fa-folder-tree
+        //- A folder marked SFTP on a network line (icons/sftp.svg, also the
+        //- left dock's SFTP icon): not to be mixed up with the plain
+        //- .far.fa-folder-open of the local session-log directory above.
+        span.toolbar-svg-icon !{require('../icons/sftp.svg')}
 
     button.btn.btn-sm.btn-link(
         *ngIf='session && session.open && hostApp.platform !== Platform.Web',
