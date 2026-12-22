@@ -11,7 +11,6 @@ export interface ChunkWriter {
     write: (chunk: Uint8Array) => Promise<void>
     isCancelled: () => boolean
     getSize: () => number
-    getCompletedBytes: () => number
 }
 
 /** How far a transfer got: bytes done of `total` (0: size unknown). */
@@ -26,15 +25,19 @@ export interface TransferProgress {
  * server stopped sending it), so a short file isn't kept as the whole one.
  */
 export async function copyToDownload (reader: ChunkReader, transfer: ChunkWriter): Promise<void> {
+    // Counted here, not with the transfer's own count: a folder's file kept
+    // that at 0, so every folder download stopped after its first file (2.1.32)
+    let written = 0
     while (!transfer.isCancelled()) {
         const chunk = await reader.read()
         if (!chunk.length) {
-            if (!transfer.isCancelled() && transfer.getCompletedBytes() < transfer.getSize()) {
+            if (!transfer.isCancelled() && written < transfer.getSize()) {
                 throw new Error('the server ended the file early')
             }
             return
         }
         await transfer.write(chunk)
+        written += chunk.length
     }
 }
 

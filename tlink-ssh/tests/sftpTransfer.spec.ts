@@ -35,6 +35,13 @@ describe('copyToDownload', () => {
         expect(transfer.getCompletedBytes()).toBe(600)
     })
 
+    it('counts the bytes itself: a folder\'s file keeps no count of its own', async () => {
+        const transfer = { ...download(600), getCompletedBytes: () => 0 }
+        await copyToDownload(reader([256, 256, 88]), transfer)
+        const short = { ...download(1000), getCompletedBytes: () => 0 }
+        await expect(copyToDownload(reader([256, 256]), short)).rejects.toThrow('the server ended the file early')
+    })
+
     it('throws when the file ends before its size', async () => {
         const transfer = download(1000)
         await expect(copyToDownload(reader([256, 256]), transfer)).rejects.toThrow('the server ended the file early')
