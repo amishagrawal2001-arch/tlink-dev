@@ -623,7 +623,7 @@ export class Window {
         if (macDownload?.version !== update.version) {
             const file = downloadMacUpdate(update, {
                 dir: path.join(app.getPath('userData'), 'updates'),
-                fetchFn: url => net.fetch(url),
+                fetchFn: (url, init) => net.fetch(url, init),
                 onProgress: percent => {
                     for (const window of BrowserWindow.getAllWindows()) {
                         window.webContents.send('updater:mac-progress', percent)

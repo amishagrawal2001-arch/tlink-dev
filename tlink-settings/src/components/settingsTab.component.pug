@@ -64,7 +64,18 @@
                                         translate='Version {version} is downloaded: Update installs it.',
                                         [translateParams]='{ version: download.version }'
                                     )
-                                    .small.text-warning.update-status(*ngSwitchCase='"failed"', translate) The download failed: Update opens the release page.
+                                    //- Why it failed; on macOS Update downloads it again, elsewhere it opens the release page.
+                                    ng-container(*ngSwitchCase='"failed"')
+                                        .small.text-warning.update-status(
+                                            *ngIf='download.retry',
+                                            translate='Downloading version {version} failed: {error}. Update tries again.',
+                                            [translateParams]='{ version: download.version, error: download.error || "no reason given" }'
+                                        )
+                                        .small.text-warning.update-status(
+                                            *ngIf='!download.retry',
+                                            translate='Downloading version {version} failed: {error}. Update opens the release page.',
+                                            [translateParams]='{ version: download.version, error: download.error || "no reason given" }'
+                                        )
 
                                 //- Result of the last check (the app also checks at launch).
                                 ng-container(*ngIf='!checkingForUpdate && !updateAvailable', [ngSwitch]='updater.lastCheckResult')

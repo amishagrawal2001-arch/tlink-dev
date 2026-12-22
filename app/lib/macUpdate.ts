@@ -66,7 +66,18 @@ export function pickMacUpdate (release: { version: string, assets: ReleaseAsset[
 }
 
 /** What downloadMacUpdate needs from fetch (Electron's net.fetch in the app). */
-export type FetchLike = (url: string) => Promise<{ ok: boolean, status: number, body: unknown }>
+export type FetchLike = (url: string, init?: { headers?: Record<string, string>, signal?: AbortSignal }) => Promise<{ ok: boolean, status: number, body: unknown }>
+
+// No data for this long: the connection is dropped and the download goes on
+// from where it stopped. A 2.1.28 download hung at 47% for good: the
+// connection stalled without an error and nothing timed it out.
+const STALL_MS = 60_000
+// Tries in a row that add nothing before the download fails.
+const MAX_FRUITLESS_TRIES = 4
+const RETRY_DELAY_MS = 3000
+
+/** An HTTP answer that another try won't change (404, 403…). */
+class DownloadRefused extends Error {}
 
 const DOWNLOAD_NAME = /^tlink-Nexterm-[\w.-]+-macos-[\w-]+\.dmg(?:\.part)?$/
 
@@ -77,17 +88,72 @@ async function sha256File (file: string): Promise<string> {
 }
 
 /**
- * Downloads the dmg into `dir` (kept there, so a second check doesn't fetch
- * it again) and returns its path. Throws when the download fails or doesn't
- * match the release's size and SHA-256; nothing is left behind then. Older
- * downloads in `dir` are removed.
+ * One request for the rest of the download (all of it when `from` is 0),
+ * written to `part`: appended when the server sends the range asked for,
+ * from the start when it sends the whole file. Gives up when no data comes
+ * for `stallMs`. Returns the size of `part` afterwards, also when it fails
+ * (`error`): the next try goes on from there.
  */
-export async function downloadMacUpdate (update: MacUpdate, options: { dir: string, fetchFn: FetchLike, onProgress?: (percent: number) => void }): Promise<string> {
+async function fetchRest (update: MacUpdate, options: { part: string, from: number, fetchFn: FetchLike, stallMs: number, onBytes: (size: number) => void }): Promise<{ size: number, error?: Error }> {
+    const { part, from } = options
+    const controller = new AbortController()
+    let timer = setTimeout(() => controller.abort(), options.stallMs)
+    const awake = () => {
+        clearTimeout(timer)
+        timer = setTimeout(() => controller.abort(), options.stallMs)
+    }
+    let start = from
+    try {
+        const response = await options.fetchFn(update.url, { signal: controller.signal, ...from > 0 ? { headers: { Range: `bytes=${from}-` } } : {} })
+        if (response.status === 416) {
+            // The range is past the end: what we have is wrong. Start again.
+            fs.rmSync(part, { force: true })
+            return { size: 0, error: new Error('Download failed: HTTP 416') }
+        }
+        if (!response.ok || !response.body) {
+            const retry = response.status === 408 || response.status === 429 || response.status >= 500
+            throw retry ? new Error(`Download failed: HTTP ${response.status}`) : new DownloadRefused(`Download failed: HTTP ${response.status}`)
+        }
+        // 206: the range asked for, appended. 200: the whole file again.
+        start = response.status === 206 ? from : 0
+        let received = start
+        const meter = new Transform({
+            transform (chunk: Buffer, _encoding, callback) {
+                awake()
+                received += chunk.length
+                options.onBytes(received)
+                callback(null, chunk)
+            },
+        })
+        await pipeline(Readable.fromWeb(response.body as WebReadableStream), meter, fs.createWriteStream(part, { flags: start > 0 ? 'a' : 'w' }))
+        return { size: fs.statSync(part).size }
+    } catch (error) {
+        if (error instanceof DownloadRefused) {
+            throw error
+        }
+        const size = fs.existsSync(part) ? fs.statSync(part).size : 0
+        const failure = error instanceof Error ? error : new Error(String(error))
+        return { size, error: controller.signal.aborted ? new Error(`The download stalled (no data for ${Math.round(options.stallMs / 1000)} s).`) : failure }
+    } finally {
+        clearTimeout(timer)
+    }
+}
+
+/**
+ * Downloads the dmg into `dir` (kept there, so a second check doesn't fetch
+ * it again) and returns its path. A connection that stalls or breaks is
+ * dropped and the download goes on from where it stopped, also from a
+ * `.part` an earlier run left. Throws when tries in a row add nothing, or
+ * when the file doesn't match the release's size and SHA-256 (nothing is left
+ * behind then). Older downloads in `dir` are removed.
+ */
+export async function downloadMacUpdate (update: MacUpdate, options: { dir: string, fetchFn: FetchLike, onProgress?: (percent: number) => void, stallMs?: number, retryDelayMs?: number }): Promise<string> {
     const { dir, fetchFn, onProgress } = options
     fs.mkdirSync(dir, { recursive: true })
     const file = path.join(dir, update.name)
+    const part = `${file}.part`
     for (const entry of fs.readdirSync(dir)) {
-        if (entry !== update.name && DOWNLOAD_NAME.test(entry)) {
+        if (entry !== update.name && entry !== path.basename(part) && DOWNLOAD_NAME.test(entry)) {
             fs.rmSync(path.join(dir, entry), { force: true })
         }
     }
@@ -99,33 +165,45 @@ export async function downloadMacUpdate (update: MacUpdate, options: { dir: stri
         fs.rmSync(file, { force: true })
     }
 
-    const response = await fetchFn(update.url)
-    if (!response.ok || !response.body) {
-        throw new Error(`Download failed: HTTP ${response.status}`)
-    }
-    const part = `${file}.part`
-    const hash = crypto.createHash('sha256')
-    let received = 0
     let shown = -1
-    const meter = new Transform({
-        transform (chunk: Buffer, _encoding, callback) {
-            hash.update(chunk)
-            received += chunk.length
-            const percent = Math.min(99, Math.floor(received * 100 / update.size))
-            if (percent !== shown) {
-                shown = percent
-                onProgress?.(percent)
-            }
-            callback(null, chunk)
-        },
-    })
+    const show = (size: number) => {
+        // Never backwards: a try that starts over catches up before it shows more.
+        const percent = Math.min(99, Math.floor(size * 100 / update.size))
+        if (percent > shown) {
+            shown = percent
+            onProgress?.(percent)
+        }
+    }
+    let size = fs.existsSync(part) ? fs.statSync(part).size : 0
+    if (size > update.size) {
+        fs.rmSync(part, { force: true })
+        size = 0
+    }
+    let fruitless = 0
     try {
-        await pipeline(Readable.fromWeb(response.body as WebReadableStream), meter, fs.createWriteStream(part))
-        if (received !== update.size || hash.digest('hex') !== update.sha256) {
+        while (size < update.size) {
+            show(size)
+            const before = size
+            const { size: now, error } = await fetchRest(update, { part, from: size, fetchFn, stallMs: options.stallMs ?? STALL_MS, onBytes: show })
+            size = now
+            if (!error) {
+                break
+            }
+            fruitless = size > before ? 0 : fruitless + 1
+            if (fruitless >= MAX_FRUITLESS_TRIES) {
+                throw error
+            }
+            await new Promise(resolve => setTimeout(resolve, options.retryDelayMs ?? RETRY_DELAY_MS))
+        }
+        if (size !== update.size || await sha256File(part) !== update.sha256) {
+            fs.rmSync(part, { force: true })
             throw new Error('The download doesn\'t match the release (size or SHA-256), so it wasn\'t used.')
         }
     } catch (error) {
-        fs.rmSync(part, { force: true })
+        // A connection that kept failing leaves what came, for the next try to go on from.
+        if (error instanceof DownloadRefused) {
+            fs.rmSync(part, { force: true })
+        }
         throw error
     }
     fs.renameSync(part, file)

@@ -2,7 +2,7 @@ import { Injectable, NgZone } from '@angular/core'
 import axios from 'axios'
 import { BehaviorSubject } from 'rxjs'
 
-import { Logger, LogService, ConfigService, UpdaterService, UpdateDownload, PlatformService, TranslateService } from 'tlink-core'
+import { Logger, LogService, ConfigService, UpdaterService, UpdateDownload, PlatformService, TranslateService, downloadErrorText } from 'tlink-core'
 import { ElectronService } from '../services/electron.service'
 
 // Releases are published on this repo's GitHub Releases. Windows and Linux
@@ -59,6 +59,8 @@ export class ElectronUpdaterService extends UpdaterService {
     private updateURL: string|null = null
     /** macOS: the version being downloaded, and whether it downloaded. */
     private macUpdate: { version: string, downloaded: Promise<boolean> } | null = null
+    /** macOS: the release the last check found, for Update to download again after a failure. */
+    private macRelease: { version: string, assets: unknown[] } | null = null
 
     // Enhanced update notification state
     readonly updateAvailable$ = new BehaviorSubject<boolean>(false)
@@ -146,6 +148,9 @@ export class ElectronUpdaterService extends UpdaterService {
     async update (): Promise<void> {
         if (this.macUpdate) {
             await this.installMacUpdate(this.macUpdate.downloaded)
+        } else if (this.download?.state === 'failed' && this.download.retry && this.macRelease) {
+            // The download failed: try it again (it goes on from the part already downloaded).
+            void this.downloadMacUpdate(this.macRelease.version, this.macRelease.assets)
         } else if (!this.electronUpdaterAvailable) {
             await this.electron.shell.openExternal(this.updateURL ?? RELEASES_PAGE_URL)
         } else {
@@ -176,8 +181,7 @@ export class ElectronUpdaterService extends UpdaterService {
     /** Asks before closing the app, then has the main process swap in the downloaded version. */
     private async installMacUpdate (downloaded: Promise<boolean>): Promise<void> {
         if (!await downloaded) {
-            // The download failed: the release page, as before.
-            await this.electron.shell.openExternal(this.updateURL ?? RELEASES_PAGE_URL)
+            // The download failed: Settings says why, and Update tries again.
             return
         }
         if ((await this.platform.showMessageBox(
@@ -249,7 +253,7 @@ export class ElectronUpdaterService extends UpdaterService {
             }
             handlers['updater:mac-failed'] = (_event, reason: string) => {
                 this.logger.warn('macOS update download failed', reason)
-                this.setDownload({ version, state: 'failed' })
+                this.setDownload({ version, state: 'failed', error: downloadErrorText(reason), retry: true })
                 done(false)
             }
             for (const [channel, handler] of Object.entries(handlers)) {
@@ -306,8 +310,8 @@ export class ElectronUpdaterService extends UpdaterService {
             this.logger.warn('Electron updater failed, using GitHub releases', err)
             this.electronUpdaterAvailable = false
             if (this.download?.state === 'downloading') {
-                // Update then opens the release page (checkLatestRelease).
-                this.setDownload(null)
+                // Update then opens the release page (checkLatestRelease); say why first.
+                this.setDownload({ version: this.download.version, state: 'failed', error: downloadErrorText(err) })
             }
         })
 
@@ -347,6 +351,7 @@ export class ElectronUpdaterService extends UpdaterService {
                 // Download it, as on Windows; Update then installs it. Not
                 // awaited: the ~350 MB dmg took minutes behind a spinning
                 // "Check for updates"; Settings shows its progress instead.
+                this.macRelease = { version: latest, assets: data.assets }
                 void this.downloadMacUpdate(latest, data.assets)
             }
             return true
