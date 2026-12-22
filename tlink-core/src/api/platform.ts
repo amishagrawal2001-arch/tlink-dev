@@ -98,6 +98,30 @@ export abstract class FileTransfer {
 export abstract class FileDownload extends FileTransfer {
     abstract write (buffer: Uint8Array): Promise<void>
 
+    /** Whether writeAt() works: parts of one download written side by side. */
+    canWriteAt (): boolean {
+        return false
+    }
+
+    /** Writes at a byte of the file (see canWriteAt). */
+    async writeAt (_buffer: Uint8Array, _position: number): Promise<void> {
+        throw new Error('This download can only be written in order')
+    }
+
+    /**
+     * Stops after a failure and keeps the first `goodBytes` bytes written, so a
+     * Retry can go on from there (PlatformService.resumeDownload). Without a
+     * part file to keep, the same as cancel().
+     */
+    keepPart (_goodBytes: number): void {
+        this.cancel()
+    }
+
+    /** Deletes the part keepPart() kept, when there won't be a Retry. */
+    async discardPart (): Promise<void> {
+        // Nothing kept
+    }
+
     /**
      * After close(): resolves once the file is in place under its name (a
      * download can be written under a temporary name first), rejects when it
@@ -214,6 +238,15 @@ export abstract class PlatformService {
     /** `filePath`: save there instead of asking where (where supported). */
     abstract startDownload (name: string, mode: number, size: number, silent?: boolean, filePath?: string): Promise<FileDownload|null>
     abstract startDownloadDirectory (name: string, estimatedSize?: number, silent?: boolean): Promise<DirectoryDownload|null>
+
+    /**
+     * Goes on with a download that stopped and kept its part (FileDownload.keepPart):
+     * writes after the bytes already there, which count as done. Null when there's
+     * no part to go on from.
+     */
+    async resumeDownload (_options: { filePath: string, mode: number, size: number, silent?: boolean }): Promise<FileDownload|null> {
+        return null
+    }
     /** `paths`: upload these instead of asking which (where supported). */
     abstract startUpload (options?: FileUploadOptions, paths?: string[]): Promise<FileUpload[]>
     abstract startUploadDirectory (paths?: string[], silent?: boolean): Promise<DirectoryUpload>
