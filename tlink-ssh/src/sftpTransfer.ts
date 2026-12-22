@@ -21,17 +21,18 @@ export interface TransferProgress {
 
 /**
  * Copies a remote file into a download until the file ends or the user
- * cancels. Throws when the file ends before the size the listing gave (the
- * server stopped sending it), so a short file isn't kept as the whole one.
+ * cancels. Throws when the file ends before `expected` bytes (the server
+ * stopped sending it), so a short file isn't kept as the whole one. A resumed
+ * download expects only the rest.
  */
-export async function copyToDownload (reader: ChunkReader, transfer: ChunkWriter): Promise<void> {
+export async function copyToDownload (reader: ChunkReader, transfer: ChunkWriter, expected = transfer.getSize()): Promise<void> {
     // Counted here, not with the transfer's own count: a folder's file kept
     // that at 0, so every folder download stopped after its first file (2.1.32)
     let written = 0
     while (!transfer.isCancelled()) {
         const chunk = await reader.read()
         if (!chunk.length) {
-            if (!transfer.isCancelled() && written < transfer.getSize()) {
+            if (!transfer.isCancelled() && written < expected) {
                 throw new Error('the server ended the file early')
             }
             return
@@ -87,8 +88,87 @@ function where ({ done, total }: TransferProgress): string {
 }
 
 /** What the user sees when a download stops (its partial file is removed). */
-export function downloadStoppedMessage (name: string, progress: TransferProgress, error: unknown): string {
-    return `Downloading ${name} stopped${where(progress)}: ${transferErrorText(error)}. The partial file was removed; download it again to try again.`
+/** progress.next: the sentence that ends it, on what was done with the part and what to do now. */
+export function downloadStoppedMessage (name: string, progress: TransferProgress & { next?: string }, error: unknown): string {
+    return `Downloading ${name} stopped${where(progress)}: ${transferErrorText(error)}. ${progress.next ?? 'The partial file was removed; download it again to try again.'}`
+}
+
+/** A byte range [start, end) of a file. */
+export interface ByteRange {
+    start: number
+    end: number
+}
+
+/** [start, end) in up to `max` ranges of at least `minPart` bytes each (one range when it's smaller). */
+export function splitRange (start: number, end: number, { max, minPart }: { max: number, minPart: number }): ByteRange[] {
+    const count = Math.max(1, Math.min(max, Math.floor((end - start) / minPart)))
+    const step = Math.ceil((end - start) / count)
+    const ranges: ByteRange[] = []
+    for (let at = start; at < end; at += step) {
+        ranges.push({ start: at, end: Math.min(end, at + step) })
+    }
+    return ranges.length ? ranges : [{ start, end }]
+}
+
+/** A remote file handle that can start reading at a byte. */
+export interface RangeReader {
+    read: (max: number) => Promise<Uint8Array>
+    seek: (position: number) => Promise<boolean>
+}
+
+/** A download written at positions. */
+export interface RangeWriter {
+    writeAt: (chunk: Uint8Array, position: number) => Promise<void>
+    isCancelled: () => boolean
+}
+
+/** Bytes read in one go: as russh reads (it sends one request per read, up to 255 kB). */
+export const READ_CHUNK = 256 * 1024
+
+/**
+ * Reads the ranges of a remote file side by side, one handle each, writing
+ * every chunk where it belongs. `done[i]` counts the bytes written from the
+ * start of range i (see goodPrefix). The first failure stops the others; once
+ * none is writing any more, it's thrown. A range that ends early is a failure too.
+ */
+export async function copyRangesToDownload (open: () => Promise<RangeReader>, transfer: RangeWriter, { ranges, done }: { ranges: ByteRange[], done: number[] }): Promise<void> {
+    // The first failure in time: the others usually follow from it.
+    // (In an object: the type check can't see the ranges set it.)
+    const stop: { failure: { error: unknown }|null } = { failure: null }
+    await Promise.allSettled(ranges.map(async (range, i) => {
+        done[i] = 0
+        try {
+            const reader = await open()
+            if (!await reader.seek(range.start)) {
+                throw new Error('this version of the SSH library can\'t read part of a file')
+            }
+            while (!stop.failure && !transfer.isCancelled() && range.start + done[i] < range.end) {
+                const chunk = await reader.read(Math.min(READ_CHUNK, range.end - range.start - done[i]))
+                if (!chunk.length) {
+                    throw new Error('the server ended the file early')
+                }
+                await transfer.writeAt(chunk, range.start + done[i])
+                done[i] += chunk.length
+            }
+        } catch (error) {
+            stop.failure ??= { error }
+        }
+    }))
+    if (stop.failure) {
+        throw stop.failure.error
+    }
+}
+
+/** Where the bytes written by copyRangesToDownload stop being whole from the first range's start. */
+export function goodPrefix (ranges: ByteRange[], done: number[]): number {
+    let end = ranges[0]?.start ?? 0
+    for (const [i, range] of ranges.entries()) {
+        end = range.start + (done[i] ?? 0)
+        if (end < range.end) {
+            break
+        }
+    }
+    return end
 }
 
 /** What the user sees when an upload stops. */

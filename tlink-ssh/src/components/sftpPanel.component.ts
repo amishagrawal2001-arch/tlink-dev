@@ -1,6 +1,6 @@
 import { posix as path } from 'path'
 import { Component, Input, Output, EventEmitter, Inject, Optional, ElementRef, OnChanges, OnDestroy, SimpleChanges, ViewChild, AfterViewChecked } from '@angular/core'
-import { FileUpload, DirectoryUpload, DirectoryDownload, FileTransfer, MenuItemOptions, NotificationsService, PlatformService, ConfigService } from 'tlink-core'
+import { FileUpload, DirectoryUpload, DirectoryDownload, FileDownload, FileTransfer, MenuItemOptions, NotificationsService, PlatformService, ConfigService } from 'tlink-core'
 import { PartialUploadMismatch, SFTPSession, SFTPFile } from '../session/sftp'
 import { remotePathSegments, resolveRemotePath, safeLocalName } from '../session/sftpPaths'
 import { SSHSession } from '../session/ssh'
@@ -20,6 +20,12 @@ interface PathSegment {
 interface UploadedFrom {
     size: number
     modifiedTime: number|null
+}
+
+/** The remote file a download read, as it was then: a Retry goes on only from the same file. */
+interface DownloadedFrom {
+    size: number
+    modified: number
 }
 
 /** Files a folder upload or download moves at once (each one waits a round trip per chunk). */
@@ -892,33 +898,52 @@ export class SFTPPanelComponent implements OnChanges, OnDestroy, AfterViewChecke
      * `filePath` (Retry) saves to the same place again instead of asking.
      * While it starts or runs, another click on the file (a double-click) does nothing.
      */
-    private async downloadFile ({ itemPath, mode, size, filePath }: { itemPath: string, mode: number, size: number, filePath?: string }): Promise<void> {
+    private async downloadFile ({ itemPath, mode, size, filePath, earlier }: { itemPath: string, mode: number, size: number, filePath?: string, earlier?: DownloadedFrom }): Promise<void> {
         if (this.downloadsRunning.has(itemPath)) {
             return
         }
         this.downloadsRunning.add(itemPath)
         try {
-            // silent: the panel shows the transfer itself (the global list gets it if the panel closes)
-            const transfer = await this.platform.startDownload(safeLocalName(path.basename(itemPath)) ?? 'download', mode, size, true, filePath)
-            if (!transfer) {
+            // The file as it is now: a Retry goes on only if it hasn't changed since.
+            // (A modified time of 0 is one the server didn't report: then it starts over.)
+            const remote: DownloadedFrom|null = await this.sftp.stat(itemPath).then(file => ({ size: file.size, modified: file.modified.getTime() }), () => null)
+            const unchanged = !!earlier && !!remote?.modified && remote.size === earlier.size && remote.modified === earlier.modified
+            const download = await this.openDownload({ itemPath, mode, size: remote?.size ?? size, filePath, resume: unchanged })
+            if (!download) {
                 return
             }
-            const row = this.addTransferRow(transfer, true)
+            const row = this.addTransferRow(download, true)
             try {
                 // A cancel ends it without an error
-                await this.sftp.download(itemPath, transfer)
+                await this.sftp.download(itemPath, download, { keepPart: true })
                 this.removeTransferRow(row)
-                if (!transfer.isCancelled()) {
-                    this.notifications.notice(`Downloaded ${transfer.getName()} (${transferSize(transfer.getCompletedBytes())})`)
+                if (!download.isCancelled()) {
+                    this.notifications.notice(`Downloaded ${download.getName()} (${transferSize(download.getCompletedBytes())})`)
                 }
             } catch (error) {
-                this.notifications.error(downloadStoppedMessage(transfer.getName(), { done: transfer.getCompletedBytes(), total: size }, error))
-                const savedTo = transfer.getLocalPath() ?? undefined
-                this.failTransferRow(row, error, { retry: () => this.downloadFile({ itemPath, mode, size, filePath: savedTo }) })
+                const next = SFTPSession.canSeek ? 'Retry goes on from where it stopped.' : undefined
+                this.notifications.error(downloadStoppedMessage(download.getName(), { done: download.getCompletedBytes(), total: download.getSize(), next }, error))
+                const savedTo = download.getLocalPath() ?? undefined
+                this.failTransferRow(row, error, {
+                    retry: () => this.downloadFile({ itemPath, mode, size, filePath: savedTo, earlier: remote ?? undefined }),
+                    discard: () => download.discardPart(),
+                })
             }
         } finally {
             this.downloadsRunning.delete(itemPath)
         }
+    }
+
+    /** A Retry of an unchanged file goes on from the part kept; otherwise a new download. */
+    private async openDownload ({ itemPath, mode, size, filePath, resume }: { itemPath: string, mode: number, size: number, filePath?: string, resume: boolean }): Promise<FileDownload|null> {
+        // silent: the panel shows the transfer itself (the global list gets it if the panel closes)
+        if (resume && filePath && SFTPSession.canSeek) {
+            const resumed = await this.platform.resumeDownload({ filePath, mode, size, silent: true })
+            if (resumed) {
+                return resumed
+            }
+        }
+        return this.platform.startDownload(safeLocalName(path.basename(itemPath)) ?? 'download', mode, size, true, filePath)
     }
 
     cancelTransfer (row: TransferRow): void {

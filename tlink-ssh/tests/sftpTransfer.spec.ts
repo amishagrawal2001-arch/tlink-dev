@@ -1,4 +1,4 @@
-import { JobLimit, copyToDownload, downloadStoppedMessage, modeString, timeLeft, transferDetail, transferErrorText, transferSize, uploadStoppedMessage } from '../src/sftpTransfer'
+import { JobLimit, copyRangesToDownload, copyToDownload, goodPrefix, splitRange, downloadStoppedMessage, modeString, timeLeft, transferDetail, transferErrorText, transferSize, uploadStoppedMessage } from '../src/sftpTransfer'
 
 /** A remote file read in chunks; `fail` makes the read after `failAfter` chunks reject. */
 function reader (chunks: number[], options: { fail?: Error, failAfter?: number } = {}) {
@@ -77,6 +77,9 @@ describe('messages', () => {
     it('says where a download stopped, why, and what was done with the part', () => {
         expect(downloadStoppedMessage('sdk-all-6.5.34.tar.gz', { done: 69_457_920, total: 309_520_000 }, new Error('Timeout'))).toBe(
             'Downloading sdk-all-6.5.34.tar.gz stopped at 69.5 MB of 309.5 MB: the server stopped answering (timed out). The partial file was removed; download it again to try again.',
+        )
+        expect(downloadStoppedMessage('sdk-all-6.5.34.tar.gz', { done: 69_457_920, total: 309_520_000, next: 'Retry goes on from where it stopped.' }, new Error('Timeout'))).toBe(
+            'Downloading sdk-all-6.5.34.tar.gz stopped at 69.5 MB of 309.5 MB: the server stopped answering (timed out). Retry goes on from where it stopped.',
         )
         expect(uploadStoppedMessage('config.txt', { done: 1200, total: 4000 }, new Error('Channel closed.'))).toBe(
             'Uploading config.txt stopped at 1.2 kB of 4.0 kB: the connection was lost. Upload it again to try again.',
@@ -193,5 +196,114 @@ describe('upload stopped message', () => {
     it('ends with what Retry does', () => {
         expect(uploadStoppedMessage('image.bin', { done: 4000, total: 10000, next: 'Retry goes on from there.' }, new Error('custom { kind: Other, error: "Timeout" }')))
             .toBe('Uploading image.bin stopped at 4.0 kB of 10.0 kB: the server stopped answering (timed out). Retry goes on from there.')
+    })
+})
+
+describe('reading a download in parts', () => {
+    const MB = 1024 * 1024
+
+    it('splits into up to max parts of at least minPart bytes', () => {
+        expect(splitRange(0, 10 * MB, { max: 4, minPart: 2 * MB })).toEqual([
+            { start: 0, end: 2.5 * MB }, { start: 2.5 * MB, end: 5 * MB }, { start: 5 * MB, end: 7.5 * MB }, { start: 7.5 * MB, end: 10 * MB },
+        ])
+        expect(splitRange(0, 5 * MB, { max: 4, minPart: 2 * MB })).toEqual([{ start: 0, end: 2.5 * MB }, { start: 2.5 * MB, end: 5 * MB }])
+        expect(splitRange(1000, 3 * MB, { max: 4, minPart: 2 * MB })).toEqual([{ start: 1000, end: 3 * MB }])
+        expect(splitRange(7, 7, { max: 4, minPart: 2 * MB })).toEqual([{ start: 7, end: 7 }])
+        const odd = splitRange(3, 9 * MB + 5, { max: 4, minPart: 2 * MB })
+        expect(odd[0].start).toBe(3)
+        expect(odd.at(-1)!.end).toBe(9 * MB + 5)
+        odd.slice(1).forEach((r, i) => expect(r.start).toBe(odd[i].end))
+    })
+
+    it('knows where the bytes stop being whole', () => {
+        const ranges = [{ start: 100, end: 200 }, { start: 200, end: 300 }, { start: 300, end: 400 }]
+        expect(goodPrefix(ranges, [100, 100, 100])).toBe(400)
+        expect(goodPrefix(ranges, [100, 40, 100])).toBe(240)
+        expect(goodPrefix(ranges, [0, 100, 100])).toBe(100)
+        expect(goodPrefix(ranges, [])).toBe(100)
+    })
+
+    /** A remote file of `size` bytes (each byte its position mod 251), read by handles that can seek. */
+    function remote (size: number, { failAfter = Infinity, shortBy = 0 } = {}) {
+        let served = 0
+        let opened = 0
+        return {
+            opened: () => opened,
+            open: async () => {
+                opened++
+                let position = 0
+                return {
+                    seek: async (p: number) => { position = p; return true },
+                    read: async (max: number) => {
+                        if (served >= failAfter) {
+                            throw new Error('custom { kind: Other, error: "Timeout" }')
+                        }
+                        const n = Math.max(0, Math.min(max, size - shortBy - position))
+                        const chunk = Uint8Array.from({ length: n }, (_, i) => (position + i) % 251)
+                        position += n
+                        served += n
+                        return chunk
+                    },
+                }
+            },
+        }
+    }
+
+    function target (size: number) {
+        const data = new Uint8Array(size)
+        let cancelled = false
+        return {
+            data,
+            cancel: () => { cancelled = true },
+            isCancelled: () => cancelled,
+            writeAt: async (chunk: Uint8Array, position: number) => { data.set(chunk, position) },
+        }
+    }
+
+    const expected = (size: number) => Uint8Array.from({ length: size }, (_, i) => i % 251)
+
+    it('puts every part where it belongs', async () => {
+        const size = 9 * MB + 12345
+        const source = remote(size)
+        const out = target(size)
+        const ranges = splitRange(0, size, { max: 4, minPart: 2 * MB })
+        const done: number[] = []
+        await copyRangesToDownload(source.open, out, { ranges, done })
+        expect(source.opened()).toBe(4)
+        expect(out.data).toEqual(expected(size))
+        expect(goodPrefix(ranges, done)).toBe(size)
+    })
+
+    it('stops every part on the first failure and throws it', async () => {
+        const size = 8 * MB
+        const out = target(size)
+        const ranges = splitRange(0, size, { max: 4, minPart: 2 * MB })
+        const done: number[] = []
+        await expect(copyRangesToDownload(remote(size, { failAfter: 3 * MB }).open, out, { ranges, done })).rejects.toThrow('Timeout')
+        expect(done.reduce((a, b) => a + b, 0)).toBeLessThanOrEqual(3 * MB + 4 * 256 * 1024)
+        const good = goodPrefix(ranges, done)
+        expect(out.data.slice(0, good)).toEqual(expected(size).slice(0, good))
+    })
+
+    it('fails when the server ends the file early', async () => {
+        const size = 8 * MB
+        await expect(copyRangesToDownload(remote(size, { shortBy: 1000 }).open, target(size), { ranges: splitRange(0, size, { max: 4, minPart: 2 * MB }), done: [] }))
+            .rejects.toThrow('the server ended the file early')
+    })
+
+    it('stops without an error on a cancel', async () => {
+        const size = 8 * MB
+        const out = target(size)
+        const write = out.writeAt
+        out.writeAt = async (chunk, position) => { await write(chunk, position); out.cancel() }
+        const done: number[] = []
+        await copyRangesToDownload(remote(size).open, out, { ranges: splitRange(0, size, { max: 4, minPart: 2 * MB }), done })
+        expect(done.reduce((a, b) => a + b, 0)).toBeLessThanOrEqual(4 * 256 * 1024)
+    })
+
+    it('expects only the rest of a resumed download', async () => {
+        const transfer = download(1000)
+        await copyToDownload(reader([256, 144]), transfer, 400)
+        await expect(copyToDownload(reader([256]), download(1000), 400)).rejects.toThrow('the server ended the file early')
     })
 })

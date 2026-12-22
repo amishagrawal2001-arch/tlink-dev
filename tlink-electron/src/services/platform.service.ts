@@ -312,6 +312,17 @@ export class ElectronPlatformService extends PlatformService {
         return root
     }
 
+    async resumeDownload ({ filePath, mode, size, silent = false }: { filePath: string, mode: number, size: number, silent?: boolean }): Promise<FileDownload|null> {
+        const transfer = new ElectronFileDownload(filePath, mode, size, this.electron)
+        if (!await wrapPromise(this.zone, transfer.openToResume())) {
+            return null
+        }
+        if (!silent) {
+            this.fileTransferStarted.next(transfer)
+        }
+        return transfer
+    }
+
     // eslint-disable-next-line @typescript-eslint/max-params -- PlatformService API
     async startDownload (name: string, mode: number, size: number, silent = false, filePath?: string): Promise<FileDownload|null> {
         // silent comes before filePath so the positional aligns with
@@ -471,7 +482,11 @@ class ElectronFileUpload extends FileUpload {
 
 class ElectronFileDownload extends FileDownload {
     private file: fs.FileHandle
-    private powerSaveBlocker = 0
+    private powerSaveBlocker: number|null = null
+    /** Where write() puts the next chunk; null writes on from the last one. */
+    private position: number|null = null
+    /** Set by keepPart(): the part is cut to this many bytes instead of deleted. */
+    private keptBytes: number|null = null
 
     // eslint-disable-next-line @typescript-eslint/max-params -- existing constructor signature
     constructor (
@@ -481,7 +496,6 @@ class ElectronFileDownload extends FileDownload {
         private electron: ElectronService,
     ) {
         super()
-        this.powerSaveBlocker = electron.powerSaveBlocker.start('prevent-app-suspension')
         this.setTotalSize(size)
     }
 
@@ -490,7 +504,26 @@ class ElectronFileDownload extends FileDownload {
      * name stays as it was until then, and a part never passes for the whole.
      */
     async open (): Promise<void> {
-        this.file = await fs.open(this.partPath, 'w', this.mode)
+        // No permission bits: the server didn't report them (russh's stat() never
+        // does, so a link's target came back 0). A file the user can't read is no use.
+        this.file = await fs.open(this.partPath, 'w', this.mode & 0o777 ? this.mode : 0o644)
+        this.powerSaveBlocker = this.electron.powerSaveBlocker.start('prevent-app-suspension')
+    }
+
+    /**
+     * Opens the part a stopped download kept, to write after it. Returns its
+     * size; 0 when there's nothing to go on from (and nothing was opened).
+     */
+    async openToResume (): Promise<number> {
+        const part = await fs.lstat(this.partPath).catch(() => null)
+        if (!part?.isFile() || !part.size || part.size >= this.size) {
+            return 0
+        }
+        this.file = await fs.open(this.partPath, 'r+')
+        this.powerSaveBlocker = this.electron.powerSaveBlocker.start('prevent-app-suspension')
+        this.position = part.size
+        this.addEarlierBytes(part.size)
+        return part.size
     }
 
     getName (): string {
@@ -522,9 +555,12 @@ class ElectronFileDownload extends FileDownload {
         let pos = 0
         while (pos < buffer.length) {
             try {
-                const result = await this.file.write(buffer, pos, buffer.length - pos, null)
+                const result = await this.file.write(buffer, pos, buffer.length - pos, this.position)
                 this.increaseProgress(result.bytesWritten)
                 pos += result.bytesWritten
+                if (this.position !== null) {
+                    this.position += result.bytesWritten
+                }
             } catch (e: any) {
                 // Race: cancel() landed between the loop entry and the
                 // actual write. Same idempotent drop as the pre-loop guard.
@@ -540,10 +576,51 @@ class ElectronFileDownload extends FileDownload {
         }
     }
 
+    canWriteAt (): boolean {
+        return true
+    }
+
+    async writeAt (buffer: Uint8Array, position: number): Promise<void> {
+        let pos = 0
+        while (pos < buffer.length) {
+            if (this.isCancelled() || this.closed) {
+                // Same as write(): a chunk that arrives after a cancel is dropped
+                return
+            }
+            try {
+                const result = await this.file.write(buffer, pos, buffer.length - pos, position + pos)
+                this.increaseProgress(result.bytesWritten)
+                pos += result.bytesWritten
+            } catch (e: any) {
+                // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- close() can run while the write above is pending
+                if (this.isCancelled() || this.closed || /file closed|EBADF/i.test(e?.message ?? '')) {
+                    return
+                }
+                throw e
+            }
+        }
+        if (this.getCompletedBytes() >= this.getSize()) {
+            this.setCompleted(true)
+        }
+    }
+
+    keepPart (goodBytes: number): void {
+        this.keptBytes = Math.max(0, Math.floor(goodBytes))
+        this.cancel()
+    }
+
+    async discardPart (): Promise<void> {
+        await this.fileClosed
+        await this.partKept
+        await fs.unlink(this.partPath).catch(() => null)
+    }
+
     close (): void {
         if (this.closed) {return}
         this.closed = true
-        this.electron.powerSaveBlocker.stop(this.powerSaveBlocker)
+        if (this.powerSaveBlocker !== null) {
+            this.electron.powerSaveBlocker.stop(this.powerSaveBlocker)
+        }
         try {
             this.fileClosed = this.file.close().catch(() => null)
         } catch {
@@ -557,12 +634,16 @@ class ElectronFileDownload extends FileDownload {
         }
     }
 
-    /** A cancelled or failed download removes its part; a finished one stays. */
+    /**
+     * A cancelled or failed download removes its part (keepPart() cuts it to
+     * the good bytes instead); a finished one stays.
+     */
     cancel (): void {
         const finished = this.closed && !this.isCancelled()
         super.cancel()
         if (!finished) {
-            void this.fileClosed.then(() => fs.unlink(this.partPath)).catch(() => null)
+            const kept = this.keptBytes
+            this.partKept = this.fileClosed.then(() => kept ? fs.truncate(this.partPath, kept) : fs.unlink(this.partPath)).catch(() => null)
         }
     }
 
@@ -571,6 +652,7 @@ class ElectronFileDownload extends FileDownload {
      *  producer noticing. */
     private closed = false
     private fileClosed: Promise<unknown> = Promise.resolve()
+    private partKept: Promise<unknown> = Promise.resolve()
     private renamed: Promise<void> = Promise.resolve()
 
     private get partPath (): string {
