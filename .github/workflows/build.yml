@@ -86,7 +86,7 @@ jobs:
     # changed files to take and checking the download. Its install tests
     # need hdiutil, plutil and ditto, so they skip here.
     - name: macOS updater check
-      run: node --experimental-strip-types --test app/lib/macUpdate.test.mjs app/lib/macPatch.test.mjs
+      run: node --experimental-strip-types --test app/lib/macUpdate.test.mjs app/lib/macPatch.test.mjs app/lib/logFile.test.mjs
 
     # Same for the other plugins with unit tests: AI Chat (agent loop,
     # providers, conversations), core (left-dock groups) and SSH (port

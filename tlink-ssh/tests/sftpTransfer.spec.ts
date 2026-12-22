@@ -1,4 +1,4 @@
-import { copyToDownload, downloadStoppedMessage, transferErrorText, transferSize, uploadStoppedMessage } from '../src/sftpTransfer'
+import { copyToDownload, downloadStoppedMessage, modeString, timeLeft, transferDetail, transferErrorText, transferSize, uploadStoppedMessage } from '../src/sftpTransfer'
 
 /** A remote file read in chunks; `fail` makes the read after `failAfter` chunks reject. */
 function reader (chunks: number[], options: { fail?: Error, failAfter?: number } = {}) {
@@ -69,10 +69,10 @@ describe('copyToDownload', () => {
 describe('messages', () => {
     it('says where a download stopped, why, and what was done with the part', () => {
         expect(downloadStoppedMessage('sdk-all-6.5.34.tar.gz', { done: 69_457_920, total: 309_520_000 }, new Error('Timeout'))).toBe(
-            'Downloading sdk-all-6.5.34.tar.gz stopped at 69.5 MB of 309.5 MB: timeout. The partial file was removed; download it again to try again.',
+            'Downloading sdk-all-6.5.34.tar.gz stopped at 69.5 MB of 309.5 MB: the server stopped answering (timed out). The partial file was removed; download it again to try again.',
         )
         expect(uploadStoppedMessage('config.txt', { done: 1200, total: 4000 }, new Error('Channel closed.'))).toBe(
-            'Uploading config.txt stopped at 1.2 kB of 4.0 kB: channel closed. Upload it again to try again.',
+            'Uploading config.txt stopped at 1.2 kB of 4.0 kB: the connection was lost. Upload it again to try again.',
         )
         expect(uploadStoppedMessage('folder', { done: 0, total: 0 }, 'Permission denied')).toBe('Uploading folder stopped: permission denied. Upload it again to try again.')
     })
@@ -83,10 +83,50 @@ describe('messages', () => {
         expect(transferErrorText(undefined)).toBe('no reason given')
     })
 
+    it('says what a dropped connection means', () => {
+        // As the SSH library reported it when the link dropped mid-download
+        expect(transferErrorText(new Error('custom { kind: Other, error: "Timeout" }'))).toBe('the server stopped answering (timed out)')
+        expect(transferErrorText(new Error('Kind(ConnectionReset)'))).toBe('kind(ConnectionReset)')
+        expect(transferErrorText(new Error('Custom { kind: ConnectionReset }'))).toBe('the connection was lost')
+        expect(transferErrorText(new Error('Disconnected'))).toBe('the connection was lost')
+        expect(transferErrorText(new Error('Channel closed'))).toBe('the connection was lost')
+        // A listing on a session that had dropped
+        expect(transferErrorText(new Error('UnexpectedBehavior("session closed")'))).toBe('the connection was lost')
+        expect(transferErrorText(new Error('custom { kind: Other, error: "Permission denied" }'))).toBe('permission denied')
+    })
+
     it('writes sizes as the panel lists them', () => {
         expect(transferSize(512)).toBe('512 B')
         expect(transferSize(246_100)).toBe('246.1 kB')
         expect(transferSize(309_520_000)).toBe('309.5 MB')
         expect(transferSize(2_500_000_000)).toBe('2.50 GB')
+    })
+})
+
+describe('progress line', () => {
+    it('says how far, how fast and how long', () => {
+        expect(transferDetail({ done: 69_457_920, total: 309_520_000 }, 300_000)).toBe('69.5 MB of 309.5 MB · 300.0 kB/s · 13 min left')
+        expect(transferDetail({ done: 1_000_000, total: 2_000_000 }, 0)).toBe('1.0 MB of 2.0 MB')
+        expect(transferDetail({ done: 4096, total: 0 }, 2048)).toBe('4.1 kB · 2.0 kB/s')
+    })
+
+    it('rounds the time left', () => {
+        expect(timeLeft(1000, 100)).toBe('10 s left')
+        expect(timeLeft(90_000, 1000)).toBe('2 min left')
+        expect(timeLeft(7_500_000, 1000)).toBe('2 h 5 min left')
+        expect(timeLeft(100, 0)).toBeNull()
+        expect(timeLeft(0, 100)).toBeNull()
+    })
+})
+
+describe('modeString', () => {
+    it('writes permissions as ls -l does', () => {
+        expect(modeString(0o755, 'directory')).toBe('drwxr-xr-x')
+        expect(modeString(0o644, 'file')).toBe('-rw-r--r--')
+        expect(modeString(0o777, 'symlink')).toBe('lrwxrwxrwx')
+        expect(modeString(0o4750, 'file')).toBe('-rwsr-x---')
+        expect(modeString(0o2640, 'file')).toBe('-rw-r-S---')
+        expect(modeString(0o1777, 'directory')).toBe('drwxrwxrwt')
+        expect(modeString(0o1776, 'directory')).toBe('drwxrwxrwT')
     })
 })

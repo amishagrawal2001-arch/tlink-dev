@@ -25,6 +25,11 @@ export abstract class FileTransfer {
     abstract getSize (): number
     abstract close (): void
 
+    /** The local file read or written, when there is one (Retry uses it again). */
+    getLocalPath (): string|null {
+        return null
+    }
+
     getSpeed (): number {
         return this.lastChunkSpeed
     }
@@ -86,6 +91,15 @@ export abstract class FileTransfer {
 
 export abstract class FileDownload extends FileTransfer {
     abstract write (buffer: Uint8Array): Promise<void>
+
+    /**
+     * After close(): resolves once the file is in place under its name (a
+     * download can be written under a temporary name first), rejects when it
+     * couldn't be put there.
+     */
+    async saved (): Promise<void> {
+        // Written in place: nothing to wait for.
+    }
 }
 
 export abstract class DirectoryDownload extends FileTransfer {
@@ -155,6 +169,12 @@ export abstract class PlatformService {
 
     protected fileTransferStarted = new Subject<FileTransfer>()
     protected displayMetricsChanged = new Subject<void>()
+
+    /** Shows a transfer started silently in the global transfers list (e.g. when its panel closes). */
+    showTransfer (transfer: FileTransfer): void {
+        this.fileTransferStarted.next(transfer)
+    }
+
     protected themeChanged = new Subject<PlatformTheme>()
 
     abstract readClipboard (): string
@@ -172,9 +192,11 @@ export abstract class PlatformService {
      * For startUpload, silent lives inside FileUploadOptions because
      * the Electron impl already uses positional `paths` after options.
      */
-    abstract startDownload (name: string, mode: number, size: number, silent?: boolean): Promise<FileDownload|null>
+    /** `filePath`: save there instead of asking where (where supported). */
+    abstract startDownload (name: string, mode: number, size: number, silent?: boolean, filePath?: string): Promise<FileDownload|null>
     abstract startDownloadDirectory (name: string, estimatedSize?: number, silent?: boolean): Promise<DirectoryDownload|null>
-    abstract startUpload (options?: FileUploadOptions): Promise<FileUpload[]>
+    /** `paths`: upload these instead of asking which (where supported). */
+    abstract startUpload (options?: FileUploadOptions, paths?: string[]): Promise<FileUpload[]>
     abstract startUploadDirectory (paths?: string[], silent?: boolean): Promise<DirectoryUpload>
 
     async startUploadFromDragEvent (event: DragEvent, multiple = false): Promise<DirectoryUpload> {
@@ -244,6 +266,11 @@ export abstract class PlatformService {
     }
 
     getConfigPath (): string|null {
+        return null
+    }
+
+    /** The app's log file, where there is one. */
+    getLogPath (): string|null {
         return null
     }
 

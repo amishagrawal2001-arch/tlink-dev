@@ -633,6 +633,12 @@
                         )
                             i.fas.fa-external-link-square-alt.me-2
                             span(translate) Show config file
+                        button.btn.btn-secondary.ms-3(
+                            *ngIf='logPath',
+                            (click)='showLogFile()'
+                        )
+                            i.fas.fa-file-alt.me-2
+                            span(translate) Show log file
 
     div([ngbNavOutlet]='nav')
 

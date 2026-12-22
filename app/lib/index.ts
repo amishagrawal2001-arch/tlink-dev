@@ -6,6 +6,7 @@ import * as nodeModule from 'module'
 
 // set userData Path on portable version
 import './portable'
+import { startAppLog } from './logFile'
 
 const packagedNodeModules = app.isPackaged ? path.join(process.resourcesPath, 'node_modules') : null
 if (packagedNodeModules && fs.existsSync(packagedNodeModules)) {
@@ -308,6 +309,9 @@ if (!hasSingleInstanceLock) {
     app.quit()
     app.exit(0)
 }
+
+// The first instance only: a second one hands its arguments over and quits
+startAppLog()
 
 app.on('ready', async () => {
     registerOllamaIpc()

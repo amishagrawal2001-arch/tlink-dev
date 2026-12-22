@@ -324,7 +324,7 @@ mark.current { background: #facc15; color: #1a1a2e; }
 </ul>
 <table>
 <tr><th>Action</th><th>How</th></tr>
-<tr><td>Download a file</td><td>Click it, then choose where to save it.</td></tr>
+<tr><td>Download a file</td><td>Click it, then choose where to save it. It's saved as <code><i>name</i>.part</code> until it's complete, so a file of the same name stays as it was if the download stops.</td></tr>
 <tr><td>Upload</td><td><b>Upload files</b>, <b>Upload folder</b>, or drag files onto the panel. If a file already exists, you're asked whether to replace it.</td></tr>
 <tr><td>Edit a file</td><td>Right-click &rarr; <b>Edit locally</b> opens it in your computer's text editor; each save uploads it again.</td></tr>
 <tr><td>Create a directory</td><td><b>Create directory</b> (<kbd>+</kbd>), or from the right-click menu.</td></tr>
@@ -333,7 +333,24 @@ mark.current { background: #facc15; color: #1a1a2e; }
 <tr><td>Bookmarks</td><td>The star bookmarks the current directory; <b>Bookmarks</b> lists them. Each SSH profile has its own.</td></tr>
 <tr><td>Filter</td><td><b>Filter</b>, then type; <kbd>Esc</kbd> clears it.</td></tr>
 </table>
-<p>Each transfer shows its progress and speed, with &times; to cancel it.</p>
+<h3>Transfers</h3>
+<p>Each transfer shows under the file list: the file, how much is done, the speed and the time left, with &times; to cancel it. When a file is done you get a short notice.</p>
+<ul>
+<li>If a transfer stops (the connection drops, the server or the disk refuses), a message says how far it got and why, the partial file is removed, and the transfer stays in the list with <b>Retry</b>, which starts it again to the same place. &times; removes it from the list.</li>
+<li>An upload goes to a temporary <code><i>name</i>.tlink-upload</code> file on the server and replaces the file only when it's complete. If the connection drops, that temporary file can stay behind; <b>Retry</b> or uploading the file again removes it.</li>
+<li>Closing the panel doesn't stop transfers: they move to the <b>File transfers</b> list in the tab bar and carry on there. Closing the tab or disconnecting stops them.</li>
+<li>A downloaded folder keeps the files done so far if it stops.</li>
+</ul>
+
+<h3>Working directory detection</h3>
+<p>The panel can follow the folder you're in at the terminal. For that, the server's shell has to report its folder after each command. Add one line to the shell's startup file on the server, then log in again:</p>
+<table>
+<tr><th>Shell</th><th>File</th><th>Line</th></tr>
+<tr><td>bash</td><td><code>~/.bashrc</code></td><td><code>PROMPT_COMMAND='printf "\033]1337;CurrentDir=%s\007" "$PWD"; '"$PROMPT_COMMAND"</code></td></tr>
+<tr><td>zsh</td><td><code>~/.zshrc</code></td><td><code>__report_cwd() { printf "\e]1337;CurrentDir=%s\a" "$PWD" }; precmd_functions+=(__report_cwd)</code></td></tr>
+<tr><td>fish</td><td><code>~/.config/fish/config.fish</code></td><td><code>function __report_cwd --on-event fish_prompt; printf "\e]1337;CurrentDir=%s\a" $PWD; end</code></td></tr>
+</table>
+<p>Switches and routers (Junos, EOS, IOS) don't report their folder; type the path at the top of the panel instead. To hide the tip, click &times; on it.</p>
 </div>
 <a href="#" class="back-top">&uarr; Back to top</a>
 
