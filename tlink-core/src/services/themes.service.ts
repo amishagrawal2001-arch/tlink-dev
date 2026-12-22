@@ -162,6 +162,11 @@ export class ThemesService {
                 contrastPairs.push([`--theme-${key}-active-bg`, `--theme-${key}-active-fg`])
             }
 
+            // Link-style buttons (terminal toolbars, the SFTP panel) use
+            // --bs-link-color, made from the scheme's bright black: close to
+            // the background in many dark schemes (#313131 on #171717).
+            contrastPairs.push(['--bs-body-bg', '--bs-link-color'])
+
             const switchBackground = less(theme.colors[accentIndex], 0.25).string()
             vars['--bs-form-switch-bg'] = `url("data:image/svg+xml,%3csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%27-4 -4 8 8%27%3e%3ccircle r=%273%27 fill=%27${switchBackground}%27/%3e%3c/svg%3e")`
         }
