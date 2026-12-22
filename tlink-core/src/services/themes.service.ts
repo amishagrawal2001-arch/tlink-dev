@@ -15,6 +15,7 @@ export class ThemesService {
     private rootElementStyleBackup = ''
 
     /** @hidden */
+    // eslint-disable-next-line @typescript-eslint/max-params -- Angular dependency injection
     private constructor (
         private config: ConfigService,
         private standardTheme: NewTheme,
@@ -80,15 +81,18 @@ export class ThemesService {
         if (this.findCurrentTheme().followsColorScheme) {
             vars['--bs-body-bg'] = theme.background
             vars['--bs-body-color'] = theme.foreground
-            vars['--bs-black'] = theme.colors[0]
-            vars['--bs-red'] = theme.colors[1]
-            vars['--bs-green'] = theme.colors[2]
-            vars['--bs-yellow'] = theme.colors[3]
-            vars['--bs-blue'] = theme.colors[4]
-            vars['--bs-purple'] = theme.colors[5]
-            vars['--bs-cyan'] = theme.colors[6]
-            vars['--bs-gray'] = theme.colors[7]
-            vars['--bs-gray-dark'] = theme.colors[8]
+            const [black, red, green, yellow, blue, purple, cyan, gray, grayDark] = theme.colors
+            Object.assign(vars, {
+                '--bs-black': black,
+                '--bs-red': red,
+                '--bs-green': green,
+                '--bs-yellow': yellow,
+                '--bs-blue': blue,
+                '--bs-purple': purple,
+                '--bs-cyan': cyan,
+                '--bs-gray': gray,
+                '--bs-gray-dark': grayDark,
+            })
             // vars['--bs-red'] = theme.colors[9]
             // vars['--bs-green'] = theme.colors[10]
             // vars['--bs-yellow'] = theme.colors[11]
@@ -103,6 +107,14 @@ export class ThemesService {
             vars['--theme-fg'] = theme.foreground
             vars['--theme-fg-less'] = less(theme.foreground, 0.25).string()
             vars['--theme-fg-less-2'] = less(theme.foreground, 0.5).string()
+            if (isDark) {
+                // Settings menu text and dock icons. The dimmer shades are
+                // the text colour darkened, which turns a tinted one
+                // (AdventureTime's cream) orange: use the text colour itself.
+                // Unset in light schemes, where the rules keep their colours.
+                vars['--theme-fg-nav'] = theme.foreground
+                vars['--theme-fg-nav-hover'] = vars['--theme-fg-less']
+            }
 
             vars['--theme-bg-less-2'] = less(theme.background, 0.5).string()
             vars['--theme-bg-less'] = less(theme.background, 0.25).string()
@@ -154,7 +166,7 @@ export class ThemesService {
             vars['--bs-form-switch-bg'] = `url("data:image/svg+xml,%3csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%27-4 -4 8 8%27%3e%3ccircle r=%273%27 fill=%27${switchBackground}%27/%3e%3c/svg%3e")`
         }
 
-        const appearance = this.getConfigStoreOrDefaults().appearance
+        const { appearance } = this.getConfigStoreOrDefaults()
         vars['--spaciness'] = appearance.spaciness
 
         const sideTabInactiveDefault = less(background.string(), 0.1).string()
@@ -205,6 +217,12 @@ export class ThemesService {
 
         for (const [key, value] of Object.entries(vars)) {
             document.documentElement.style.setProperty(key, value)
+        }
+        // Set in dark schemes only: clear them after a switch to a light one.
+        for (const key of ['--theme-fg-nav', '--theme-fg-nav-hover']) {
+            if (!(key in vars)) {
+                document.documentElement.style.removeProperty(key)
+            }
         }
 
         document.body.classList.toggle('no-animations', !this.getConfigStoreOrDefaults().accessibility.animations)

@@ -69,6 +69,8 @@
         // 200px with 12px/8px padding, freeing up ~30px of horizontal
         // real estate for the actual settings content.
         > .nav {
+            // Same colour as the page text in dark schemes (themes.service).
+            --bs-nav-link-color: var(--theme-fg-nav, var(--theme-fg-more));
             grid-area: nav;
             padding: 12px 8px;
             width: 200px;

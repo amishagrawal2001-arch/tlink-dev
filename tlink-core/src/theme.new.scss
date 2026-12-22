@@ -30,6 +30,7 @@ app-root {
                     border-left: 1px solid transparent;
                     border-right: 1px solid transparent;
                     transition: 0.125s ease-out width;
+                    // Inactive tabs keep their own (dimmer) colour, so they stand out from the active one.
                     color: var(--theme-fg-more-2);
 
                     .index {
@@ -56,7 +57,7 @@ app-root {
                     }
 
                     .current-tab-indicator {
-                        background:var(--bs-light);
+                        background: var(--theme-fg-nav, var(--bs-light));
                     }
 
                     &.has-activity:not(.active) {
