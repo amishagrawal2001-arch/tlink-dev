@@ -337,6 +337,7 @@ mark.current { background: #facc15; color: #1a1a2e; }
 <p>Each transfer shows under the file list: the file, how much is done, the speed and the time left, with &times; to cancel it. When a file is done you get a short notice.</p>
 <ul>
 <li>If a transfer stops (the connection drops, the server or the disk refuses), a message says how far it got and why, the partial file is removed, and the transfer stays in the list with <b>Retry</b>, which starts it again to the same place. &times; removes it from the list.</li>
+<li>An upload goes to a temporary <code><i>name</i>.tlink-upload</code> file on the server and replaces the file only when it's complete. If the connection drops, that temporary file can stay behind; <b>Retry</b> or uploading the file again removes it.</li>
 <li>Closing the panel doesn't stop transfers: they move to the <b>File transfers</b> list in the tab bar and carry on there. Closing the tab or disconnecting stops them.</li>
 <li>A downloaded folder keeps the files done so far if it stops.</li>
 </ul>

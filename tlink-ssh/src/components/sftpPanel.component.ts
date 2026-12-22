@@ -1,5 +1,5 @@
 import { posix as path } from 'path'
-import { Component, Input, Output, EventEmitter, Inject, Optional, ElementRef, OnDestroy, ViewChild, AfterViewChecked } from '@angular/core'
+import { Component, Input, Output, EventEmitter, Inject, Optional, ElementRef, OnChanges, OnDestroy, SimpleChanges, ViewChild, AfterViewChecked } from '@angular/core'
 import { FileUpload, DirectoryUpload, DirectoryDownload, FileTransfer, MenuItemOptions, NotificationsService, PlatformService, ConfigService } from 'tlink-core'
 import { SFTPSession, SFTPFile } from '../session/sftp'
 import { remotePathSegments, resolveRemotePath, safeLocalName } from '../session/sftpPaths'
@@ -33,7 +33,7 @@ export interface TransferRow {
     templateUrl: './sftpPanel.component.pug',
     styleUrls: ['./sftpPanel.component.scss'],
 })
-export class SFTPPanelComponent implements OnDestroy, AfterViewChecked {
+export class SFTPPanelComponent implements OnChanges, OnDestroy, AfterViewChecked {
     @ViewChild('pathInput') pathInput?: ElementRef<HTMLInputElement>
     @Input() session: SSHSession
     @Output() closed = new EventEmitter<void>()
@@ -125,18 +125,7 @@ export class SFTPPanelComponent implements OnDestroy, AfterViewChecked {
             // openSFTP has its own timeout (the profile's ready timeout, else 15 s) and
             // says why it fails; a shorter one here only replaced that with "Please retry".
             this.sftp = await this.session.openSFTP()
-
-            // Subscribe to SFTP session closure to prevent hanging operations
-            this.sftpClosedSubscription = this.sftp.closed$.subscribe(() => {
-                if (this.isNavigating) {
-                    this.isNavigating = false
-                    if (this.navigationAbortController) {
-                        this.navigationAbortController.abort()
-                        this.navigationAbortController = null
-                    }
-                    this.notifications.error('SFTP session was closed')
-                }
-            })
+            this.watchSFTPClosed()
         } catch (error) {
             const message = error?.message ?? 'Failed to open SFTP session.'
             console.warn('Failed to open SFTP session:', error)
@@ -159,6 +148,42 @@ export class SFTPPanelComponent implements OnDestroy, AfterViewChecked {
             this.notifications.error(error.message)
             await this.navigate('/')
         }
+    }
+
+    /** A reconnect brings a new SSH session: browse, and Retry, through it (the old SFTP session is gone). */
+    ngOnChanges (changes: SimpleChanges): void {
+        // Before ngOnInit has opened one, there's nothing to replace
+        // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- unset until ngOnInit's open finishes
+        if (changes.session && !changes.session.firstChange && this.sftp) {
+            void this.reopenSFTP()
+        }
+    }
+
+    private async reopenSFTP (): Promise<void> {
+        this.sftpClosedSubscription?.unsubscribe()
+        this.sftpClosedSubscription = null
+        try {
+            this.sftp = await this.session.openSFTP()
+        } catch (error) {
+            this.notifications.error(`Can't open SFTP on the new connection: ${transferErrorText(error)}`)
+            return
+        }
+        this.watchSFTPClosed()
+        await this.navigate(this.path)
+    }
+
+    /** Stops a listing that would hang on a closed session. */
+    private watchSFTPClosed (): void {
+        this.sftpClosedSubscription = this.sftp.closed$.subscribe(() => {
+            if (this.isNavigating) {
+                this.isNavigating = false
+                if (this.navigationAbortController) {
+                    this.navigationAbortController.abort()
+                    this.navigationAbortController = null
+                }
+                this.notifications.error('SFTP session was closed')
+            }
+        })
     }
 
     ngOnDestroy (): void {
@@ -411,8 +436,8 @@ export class SFTPPanelComponent implements OnDestroy, AfterViewChecked {
             // Force UI update to show error state
             await new Promise(resolve => setTimeout(resolve, 0))
 
-            const errorMessage = error?.message ?? 'Failed to read directory'
-            this.notifications.error(errorMessage)
+            // In words, with the folder it was for (a closed session said `UnexpectedBehavior("session closed")`)
+            this.notifications.error(`Can't list ${normalizedPath}: ${transferErrorText(error)}`)
             // Ensure UI exits loading state on failure
             this.fileList = []
             this.filteredFileList = []
@@ -702,8 +727,10 @@ export class SFTPPanelComponent implements OnDestroy, AfterViewChecked {
             this.notifications.error(uploadStoppedMessage(transfer.getName(), { done: transfer.getCompletedBytes(), total: transfer.getSize() }, error))
             const localPath = transfer.getLocalPath()
             this.failTransferRow(row, error, localPath ? () => this.uploadAgain(localPath, dir) : null)
+            // Nothing new in the folder (and after a dropped link the listing would fail too)
+            return
         }
-        if (this.path === savedPath) {
+        if (!transfer.isCancelled() && this.path === savedPath) {
             await this.navigate(this.path)
         }
     }

@@ -90,6 +90,8 @@ describe('messages', () => {
         expect(transferErrorText(new Error('Custom { kind: ConnectionReset }'))).toBe('the connection was lost')
         expect(transferErrorText(new Error('Disconnected'))).toBe('the connection was lost')
         expect(transferErrorText(new Error('Channel closed'))).toBe('the connection was lost')
+        // A listing on a session that had dropped
+        expect(transferErrorText(new Error('UnexpectedBehavior("session closed")'))).toBe('the connection was lost')
         expect(transferErrorText(new Error('custom { kind: Other, error: "Permission denied" }'))).toBe('permission denied')
     })
 

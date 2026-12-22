@@ -61,7 +61,7 @@ function plainRustError (text: string): string {
 /** What a dropped link looks like from here (a pulled cable, a VPN that went away, a server restart). */
 const KNOWN_ERRORS: [RegExp, string][] = [
     [/^(timeout|timedout)$|timed out/i, 'the server stopped answering (timed out)'],
-    [/^(connectionreset|connectionaborted|brokenpipe|unexpectedeof|notconnected)$|disconnected|connection (was )?(reset|lost|closed)|channel closed/i, 'the connection was lost'],
+    [/^(connectionreset|connectionaborted|brokenpipe|unexpectedeof|notconnected)$|disconnected|connection (was )?(reset|lost|closed)|(channel|session) closed/i, 'the connection was lost'],
 ]
 
 /** An error as the message shows it: one line, no "Error: " or trailing full stop, a dropped link in plain words, a leading capital lowered ("No such file" → "no such file"; "SFTP …" stays). */
