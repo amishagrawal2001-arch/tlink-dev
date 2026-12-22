@@ -109,7 +109,7 @@ $tab-border-radius: 4px;
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    color: var(--theme-fg-more);
+    color: var(--theme-fg-nav, var(--theme-fg-more));
     background: transparent;
     border: 1px solid transparent;
     padding: 0;
@@ -119,7 +119,7 @@ $tab-border-radius: 4px;
     &:hover:not(.disabled) {
         background: var(--theme-bg-more);
         border-color: var(--theme-bg-less);
-        color: var(--theme-fg-more-2);
+        color: var(--theme-fg-nav-hover, var(--theme-fg-more-2));
     }
 
     &:disabled,
@@ -131,14 +131,14 @@ $tab-border-radius: 4px;
     &.group-drop-target {
         border-color: rgba(var(--bs-primary-rgb), 0.95);
         background: rgba(var(--bs-primary-rgb), 0.18);
-        color: var(--theme-fg-more-2);
+        color: var(--theme-fg-nav, var(--theme-fg-more-2));
         box-shadow: 0 0 0 2px rgba(var(--bs-primary-rgb), 0.25);
     }
 
     &.active {
         background: var(--theme-bg-more);
         border-color: var(--theme-bg-less);
-        color: var(--theme-accent, var(--theme-fg-more-2));
+        color: var(--theme-accent, var(--theme-fg-nav, var(--theme-fg-more-2)));
         
         &:hover {
             background: var(--theme-bg-more-2);
@@ -148,7 +148,7 @@ $tab-border-radius: 4px;
     &.grouped {
         background: transparent;
         border-color: transparent;
-        color: var(--theme-fg-more-2);
+        color: var(--theme-fg-nav, var(--theme-fg-more-2));
         border-radius: 999px;
 
         &:hover:not(.disabled) {
