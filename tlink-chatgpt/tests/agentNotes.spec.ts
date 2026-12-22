@@ -1,5 +1,6 @@
 import {
     NO_FINAL_ANSWER_NOTE,
+    planLeftNote,
     incompleteCallNote,
     isAgentNote,
     pendingChangeNote,
@@ -188,5 +189,19 @@ describe('changes the devices rolled back by themselves', () => {
     it('drops a copy of the note from the model\'s reply', () => {
         const copied = `BGP is down on lab-spine-1.\n\n_${expiredChangesNote([{ terminal: 'lab-leaf-1', at: '01:10' }])}_`
         expect(withoutCopiedAppNotes(copied).trim()).toBe('BGP is down on lab-spine-1.')
+    })
+})
+
+describe('an underlay plan applied on some devices only', () => {
+    it('names the devices done and those left', () => {
+        expect(planLeftNote(['lab-spine-1'], ['lab-leaf-1', 'lab-leaf-2']))
+            .toBe('The underlay plan is applied on lab-spine-1 but not yet on lab-leaf-1 and lab-leaf-2: BGP on the links between them comes up only once both ends are configured. Ask to apply the rest of the plan to finish it.')
+        expect(planLeftNote([], ['lab-leaf-1'])).toBe('')
+        expect(planLeftNote(['lab-spine-1'], [])).toBe('')
+    })
+
+    it('drops a copy of the note from the model\'s reply', () => {
+        const copied = `The changes on lab-spine-1 are as expected.\n\n_${planLeftNote(['lab-spine-1', 'lab-leaf-1'], ['lab-leaf-2'])}_`
+        expect(withoutCopiedAppNotes(copied).trim()).toBe('The changes on lab-spine-1 are as expected.')
     })
 })

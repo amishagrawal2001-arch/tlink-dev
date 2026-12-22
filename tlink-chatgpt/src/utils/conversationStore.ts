@@ -169,6 +169,7 @@ export class ConversationStore {
     private readonly lockPath: string
     private readonly lockWaitMs: number
     private readonly configChangesPath: string
+    private readonly keptPlansPath: string
 
     constructor (private readonly rootDir: string, private readonly fs: SyncFs = nodeFs as unknown as SyncFs, options: { lockWaitMs?: number } = {}) {
         this.conversationsDir = nodePath.join(rootDir, 'conversations')
@@ -176,6 +177,7 @@ export class ConversationStore {
         this.lockPath = nodePath.join(rootDir, 'index.lock')
         this.lockWaitMs = options.lockWaitMs ?? DEFAULT_LOCK_WAIT_MS
         this.configChangesPath = nodePath.join(rootDir, 'config-changes.json')
+        this.keptPlansPath = nodePath.join(rootDir, 'kept-underlay.json')
     }
 
     /** The saved configuration-change cards, as written (parse them with configChangeStore). */
@@ -187,6 +189,18 @@ export class ConversationStore {
     updateConfigChanges (update: (saved: unknown[]) => unknown[]): void {
         this.locked(() => {
             this.writeAtomic(this.configChangesPath, JSON.stringify(update(this.readJsonArray(this.configChangesPath)), null, 1))
+        })
+    }
+
+    /** The kept underlay by device, as written (parse it with keptPlanStore). */
+    readKeptPlans (): unknown[] {
+        return this.locked(() => this.readJsonArray(this.keptPlansPath))
+    }
+
+    /** Rewrite the kept underlay from what the file holds now, under the lock. */
+    updateKeptPlans (update: (saved: unknown[]) => unknown[]): void {
+        this.locked(() => {
+            this.writeAtomic(this.keptPlansPath, JSON.stringify(update(this.readJsonArray(this.keptPlansPath)), null, 1))
         })
     }
 
