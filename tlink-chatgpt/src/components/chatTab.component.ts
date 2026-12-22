@@ -32,6 +32,7 @@ import { checkCliConfigLines, cliErrors, cliPromptKind, cliWarnings, CONFIG_PLAT
 import { checkConfigLines, clampConfirmMinutes, cliCommand, COMMIT_CONFIRM_DEFAULT_MINUTES, COMMIT_CONFIRM_MAX_MINUTES, commitCheckResult, commitComment, commitConfirmedResult, commitResult, CONFIG_COMPARE_COMMAND, CONFIG_MAX_LINES, CONFIG_TOOL_NAMES, configStepCommands, ConfigStep, diffStats, extractCompare, junosPromptKind, loadErrors, loadSection, sessionError, stageCommands, stagePath } from '../utils/junosConfig'
 import { onlyWrittenToolCalls, parseWholeReplyToolCalls, startsWithToolCall, trailingTextToolCall, withoutToolNames, writtenToolCallNames } from '../utils/inlineToolCall'
 import { NO_FINAL_ANSWER_NOTE, expiredChangesNote, incompleteCallNote, pendingChangeNote, planLeftNote, repeatedCallNote, replayedAssistantContent, roundLimitNote, withoutAgentNotes, withoutCopiedAppNotes, withoutRetriedQuestions, writtenCallNote } from '../utils/agentNotes'
+import { joinTitles, partlyCommittedStep, sortTogether, togetherTitles } from '../utils/configTogether'
 import { interpretRawCompletion } from '../utils/rawCompletion'
 import { adaptCommandWithFilters, currentPromptLine, FULL_SCREEN_NOT_SENT, isShellPrompt, showsFullScreenProgram } from '../utils/terminalMode'
 import { describeTerminal, listOpenTerminals, matchTerminalTarget, meansEveryDevice, OpenTerminal, skippableTargets, userNamedTarget } from '../utils/terminalTargetMatch'
@@ -354,6 +355,8 @@ interface AgentSettings {
     allowConfigChanges: boolean
     /** Minutes Junos waits for the confirmation before it rolls the change back by itself. */
     commitConfirmMinutes: number
+    /** Commit each change once it checks out, without the card's Approve; the device still undoes it unless confirmed. */
+    autoApproveConfigChanges: boolean
 }
 
 /** One agent round's reply, read from whichever API answered. */
@@ -461,6 +464,16 @@ interface ConfigChange {
     settledAt?: number
     settledBy?: ConfigChangeSettledBy
     approve?: (approved: boolean) => void
+    /**
+     * One plan's changes on several devices, shown together: each is checked
+     * first, then they commit together once every card is answered (Approve
+     * all, or each card's own Approve / Cancel).
+     */
+    group?: string
+    /** In a group: this card's answer, while it waits for the other cards. */
+    groupAnswer?: 'approved' | 'cancelled'
+    /** Committed without the card's Approve (AI Chat settings). */
+    autoApproved?: boolean
     timer?: ReturnType<typeof setInterval>
 }
 
@@ -669,6 +682,7 @@ const AGENT_DEFAULTS: AgentSettings = {
     autoDisabled: false,
     allowConfigChanges: false,
     commitConfirmMinutes: COMMIT_CONFIRM_DEFAULT_MINUTES,
+    autoApproveConfigChanges: false,
 }
 
 const NETWORK_OUTPUT_MAX_CHARS = 6000
@@ -1680,6 +1694,10 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
     private selectedRunRefused = new Set<string>()
     /** A check or keep refused once in this run because planned devices were still left to apply. */
     private midPlanRefused = false
+    /** Planned devices whose change the user cancelled in this run: not asked for again. */
+    private planDeclined = new Set<string>()
+    /** Groups of changes that are all checked and shown: Approve all is offered for them. */
+    private readyConfigGroups = new Set<string>()
     /** When the current agent run started. */
     private agentRunStartedAt = 0
     /** Changes that timed out and rolled back, already told to the user (by id). Only ones settled after the tab opened. */
@@ -5062,6 +5080,7 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
         this.removalCommitted = new Set()
         this.selectedRunRefused = new Set()
         this.midPlanRefused = false
+        this.planDeclined = new Set()
         const answer = await this.runAgentRounds(settings, progress, onStreamChunk).finally(() => {
             this.removalAsked = false
         })
@@ -5791,6 +5810,11 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
                     const planned = this.withPlannedLines(args)
                     if ('error' in planned) {
                         return { ok: false, message: planned.error }
+                    }
+                    // The plan (or the kept underlay's removal) on several devices: shown and committed together.
+                    const together = this.changeTogetherTitles(planned)
+                    if (together.length > 1) {
+                        return await this.proposeTogether(planned.args, together, args, planned.removal ? 'removal' : 'plan')
                     }
                     const result = await this.agentToolProposeConfig(planned.args)
                     if (planned.removal && result.ok && result.message.includes(CHECK_THEN_CONFIRM)) {
@@ -6716,7 +6740,7 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
                 type: 'function',
                 'function': {
                     name: 'propose_config_change',
-                    description: `Change a device's configuration (Junos, Arista EOS, Cisco IOS / IOS XE, NX-OS 10.1 or later, IOS XR). Give the lines in the device's own syntax: Junos set/delete statements; for the others the configuration-mode lines in the order they're typed (interface Ethernet1, description …, exit), without configure terminal, end, commit or write memory. The app shows the user the change to approve, then applies it so the device rolls it back by itself after ${clampConfirmMinutes(this.agentForm.commitConfirmMinutes)} minutes (IOS XR: at most ${IOSXR_MAX_CONFIRM_MINUTES}) unless confirmed (Junos, NX-OS and IOS XR commit confirmed, EOS commit timer, IOS revert timer). Then check the result with read-only commands and call confirm_config_change, or rollback_config_change.`,
+                    description: `Change a device's configuration (Junos, Arista EOS, Cisco IOS / IOS XE, NX-OS 10.1 or later, IOS XR). Give the lines in the device's own syntax: Junos set/delete statements; for the others the configuration-mode lines in the order they're typed (interface Ethernet1, description …, exit), without configure terminal, end, commit or write memory. ${this.agentForm.autoApproveConfigChanges ? 'The app applies it once the device accepts it (the user turned off approving each change)' : 'The app shows the user the change to approve, then applies it'} so the device rolls it back by itself after ${clampConfirmMinutes(this.agentForm.commitConfirmMinutes)} minutes (IOS XR: at most ${IOSXR_MAX_CONFIRM_MINUTES}) unless confirmed (Junos, NX-OS and IOS XR commit confirmed, EOS commit timer, IOS revert timer). Then check the result with read-only commands and call confirm_config_change, or rollback_config_change.`,
                     parameters: {
                         type: 'object',
                         properties: {
@@ -6727,7 +6751,7 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
                                 minItems: 1,
                                 maxItems: CONFIG_MAX_LINES,
                             },
-                            from_plan: { type: 'boolean', description: 'true to apply the lines discover_topology planned for this target, instead of lines. Not for removing configuration: pass delete lines in lines.' },
+                            from_plan: { type: 'boolean', description: 'true to apply the lines discover_topology planned for this target, instead of lines. The app also loads the plan on its other devices and commits them all together, so one call applies the whole plan. Not for removing configuration: pass delete lines in lines.' },
                             summary: { type: 'string', description: 'One line for the user (and the Junos commit comment), e.g. "IPv4 on et-0/0/1, drop VLAN v100".' },
                             target,
                         },
@@ -6842,6 +6866,17 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
         if (keptRemoval.length) {
             const summary = typeof args.summary === 'string' && args.summary.trim() ? args.summary : 'Remove the underlay (kept plan)'
             return { args: { ...args, target: target.title, targets: undefined, from_plan: undefined, lines: keptRemoval, summary }, removal: target.title }
+        }
+        // Committed already (with the plan's other devices) and waiting for the check: not sent twice.
+        const open = this.planApplied.has(target.title) ? this.openConfigChange(target.tab) : undefined
+        if (open?.status === 'pending-confirm') {
+            const applied = [...this.planApplied]
+            const left = [...this.topologyPlan.keys()].filter(title => !this.planApplied.has(title) && !this.planDeclined.has(title))
+            return {
+                error: `The underlay plan is already committed on ${target.title} and waits for the check; it isn't sent twice. ${left.length
+                    ? `Still to apply: propose_config_change with from_plan: true and target "${left[0]}".`
+                    : `Now run check_network_health with checks ["bgp", "links"] and targets ${JSON.stringify(applied)}, then call confirm_config_change with those targets, or rollback_config_change.`}`,
+            }
         }
         const lines = this.topologyPlan.get(target.title)
         if (!lines) {
@@ -7027,7 +7062,7 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
         const planned = [...this.topologyPlan.keys()]
         const named = planned.filter(title => userNamedTarget(title, text))
         const scope = named.length ? named : planned
-        return { applied: planned.filter(title => this.planApplied.has(title)), left: scope.filter(title => !this.planApplied.has(title)) }
+        return { applied: planned.filter(title => this.planApplied.has(title)), left: scope.filter(title => !this.planApplied.has(title) && !this.planDeclined.has(title)) }
     }
 
     /**
@@ -7062,7 +7097,7 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
         if (!this.agentForm.allowConfigChanges) {
             return undefined
         }
-        return [...this.topologyPlan.keys()].find(title => !this.planApplied.has(title))
+        return [...this.topologyPlan.keys()].find(title => !this.planApplied.has(title) && !this.planDeclined.has(title))
     }
 
     /** Once every planned change is kept: what the answer should say, and the plan for under it (once). */
@@ -7095,7 +7130,7 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
      */
     private planNextStep (title: string): string {
         this.planApplied.add(title)
-        const remaining = [...this.topologyPlan.keys()].filter(item => !this.planApplied.has(item))
+        const remaining = [...this.topologyPlan.keys()].filter(item => !this.planApplied.has(item) && !this.planDeclined.has(item))
         if (remaining.length) {
             return `Underlay plan: BGP on these links comes up only once both ends are configured, so don't check BGP or confirm yet. Next: propose_config_change with from_plan: true and target "${remaining[0]}"${remaining.length > 1 ? ` (then ${remaining.slice(1).map(item => `"${item}"`).join(', ')})` : ''}.`
         }
@@ -7106,6 +7141,119 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
         return `Underlay plan: all planned devices are configured (${applied.join(', ')}). Now run check_network_health with checks ["bgp", "links"] and targets ${JSON.stringify(applied)}. If the peers are Established, call confirm_config_change with targets ${JSON.stringify(applied)}, else rollback_config_change for the device at fault.${pending.length ? ` They roll back by themselves: ${pending.join(', ')}.` : ''}`
     }
 
+    /**
+     * The devices one propose_config_change from_plan call changes together:
+     * the called one first, then the planned devices (or those to remove the
+     * kept underlay from) still left in the user's scope. One device: [].
+     */
+    private changeTogetherTitles (planned: { planned?: string, removal?: string }): string[] {
+        const first = planned.planned ?? planned.removal
+        if (!first || !this.agentForm.allowConfigChanges) {
+            return []
+        }
+        let left: string[]
+        if (planned.removal) {
+            left = this.removalScope().filter(title => !this.removalCommitted.has(title))
+        } else {
+            const all = [...this.topologyPlan.keys()]
+            const text = this.latestUserText()
+            const named = all.filter(title => userNamedTarget(title, text))
+            left = (named.length ? named : all).filter(title => !this.planApplied.has(title) && !this.planDeclined.has(title))
+        }
+        // Open terminals only, and none with a change still open there (it would be refused).
+        return togetherTitles(first, left, title => {
+            const target = this.terminalTargets.find(item => item.title === title)
+            return !!target && !this.openConfigChange(target.tab)
+        })
+    }
+
+    /**
+     * One plan's changes on several devices: each loaded and checked in turn,
+     * the cards shown together, then committed together once every card is
+     * answered, so the devices' undo timers start at the same time.
+     * `first` is the called device's resolved arguments.
+     */
+    private async proposeTogether (first: Record<string, any>, titles: string[], args: Record<string, any>, kind: 'plan' | 'removal'): Promise<AgentToolExecutionResult> {
+        const group = generateId().replace(/[^a-z0-9]/gi, '').slice(0, 12)
+        const ended = new Map<string, AgentToolExecutionResult>()
+        const changes: AttachedConfigChange[] = []
+        const waiting: AttachedConfigChange[] = []
+        const stopped = (thrown: unknown): string => `Stopped: ${thrown instanceof Error ? thrown.message : String(thrown)}`
+        try {
+            for (const [index, title] of titles.entries()) {
+                if (this.isAgentRunCancelled()) {
+                    break
+                }
+                const resolved = index === 0 ? { args: first } : this.withPlannedLines({ ...args, target: title, targets: undefined, lines: undefined, from_plan: true })
+                if ('error' in resolved) {
+                    ended.set(title, { ok: false, message: resolved.error })
+                    continue
+                }
+                const change = await this.prepareConfigChange(resolved.args, group)
+                if ('ok' in change) {
+                    ended.set(title, change)
+                    continue
+                }
+                changes.push(change)
+                try {
+                    const result = await this.previewForApproval(change)
+                    if (result) {
+                        ended.set(title, result)
+                    } else {
+                        waiting.push(change)
+                    }
+                } catch (thrown) {
+                    ended.set(title, this.failConfigChange(change, stopped(thrown)))
+                }
+            }
+            this.readyConfigGroups.add(group)
+            if (waiting.length && !this.agentForm.autoApproveConfigChanges) {
+                this.notifications.notice(waiting.length > 1
+                    ? `Review the ${waiting.length} configuration changes in AI Chat: Approve all commits them together.`
+                    : `Review the configuration change for ${waiting[0].terminal} in AI Chat.`)
+            }
+            const answers = await Promise.all(waiting.map(change => this.awaitConfigApproval(change)))
+            const results = await Promise.all(waiting.map((change, index) => this.commitApproved(change, answers[index]).catch(thrown => this.failConfigChange(change, stopped(thrown)))))
+            waiting.forEach((change, index) => ended.set(change.terminal, results[index]))
+        } finally {
+            this.readyConfigGroups.delete(group)
+            await Promise.all(changes.map(change => this.cleanUpConfigChange(change)))
+        }
+        return this.togetherResult(titles, ended, kind)
+    }
+
+    /** proposeTogether's answer: each device's outcome, then one next step for all of them. */
+    private togetherResult (titles: string[], ended: Map<string, AgentToolExecutionResult>, kind: 'plan' | 'removal'): AgentToolExecutionResult {
+        const sorted = sortTogether(titles, ended, CHECK_THEN_CONFIRM)
+        const { committed, unchanged, declined, failed } = sorted
+        const outcomes = titles.map(title => {
+            const result = ended.get(title)
+            return result ? result.message.replace(CHECK_THEN_CONFIRM, '').trim() : `${title}: not tried (stopped).`
+        })
+        if (kind === 'plan') {
+            for (const title of declined) {
+                this.planDeclined.add(title)
+            }
+        }
+        // Each committed device counts as done (in order); the last one's step names what comes next.
+        let next = ''
+        for (const title of committed) {
+            next = kind === 'plan' ? this.planNextStep(title) : this.removalNextStep(title)
+        }
+        next = partlyCommittedStep(sorted, kind) || next
+        const lead = `The ${kind === 'plan' ? 'underlay plan' : 'underlay removal'} on ${joinTitles(titles)}, ${this.agentForm.autoApproveConfigChanges ? 'committed together without asking (AI Chat settings)' : 'shown together for one approval'}:`
+        return {
+            ok: committed.length > 0 || unchanged.length === titles.length,
+            message: [lead, ...outcomes, next].filter(Boolean).join(' '),
+            data: {
+                committed,
+                ...declined.length ? { declined } : {},
+                ...failed.length ? { failed } : {},
+                ...!committed.length && declined.length === titles.length ? { mode: 'declined' } : {},
+            },
+        }
+    }
+
     /** The change on `tab` that is still being made or waits for confirmation. */
     private openConfigChange (tab: BaseTerminalTabComponent<any>): ConfigChange | undefined {
         return this.configChanges.find(change => this.configChangeOnTab(change, tab) && CONFIG_OPEN_STATUSES.includes(change.status))
@@ -7113,6 +7261,24 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
 
     /** propose_config_change: preview, the user's approval, then a commit the device undoes by itself unless confirmed. */
     private async agentToolProposeConfig (args: Record<string, any>): Promise<AgentToolExecutionResult> {
+        const change = await this.prepareConfigChange(args)
+        if ('ok' in change) {
+            return change
+        }
+        try {
+            return await this.proposeConfigChange(change)
+        } catch (thrown) {
+            return this.failConfigChange(change, `Stopped: ${thrown instanceof Error ? thrown.message : String(thrown)}`)
+        } finally {
+            await this.cleanUpConfigChange(change)
+        }
+    }
+
+    /**
+     * propose_config_change's checks (settings, target, lines, prompt), then
+     * its card, about to be checked on the device; or why not.
+     */
+    private async prepareConfigChange (args: Record<string, any>, group?: string): Promise<AttachedConfigChange | AgentToolExecutionResult> {
         if (!this.agentForm.allowConfigChanges) {
             return { ok: false, message: 'Configuration changes are off. Give the user the lines in a text code block; they can turn on "Allow configuration changes" in AI Chat settings (Agent mode).', data: { unappliedConfig: configLines(args.lines) } }
         }
@@ -7184,23 +7350,24 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
             status: 'checking',
             minutes: platformConfirmMinutes(platform, this.agentForm.commitConfirmMinutes),
             createdAt: Date.now(),
+            ...group ? { group } : {},
         }
-        this.configChanges = [...this.configChanges.filter(item => CONFIG_OPEN_STATUSES.includes(item.status) || this.configChanges.indexOf(item) >= this.configChanges.length - 3), change]
+        // A group keeps all its cards (older finished ones still go).
+        this.configChanges = [...this.configChanges.filter(item => CONFIG_OPEN_STATUSES.includes(item.status) || (group && item.group === group) || this.configChanges.indexOf(item) >= this.configChanges.length - 3), change]
         this.addActivity('info', `Configuration change on ${change.terminal}: checking`, change.lines.join('\n'))
         this.scheduleConfigChangesSave()
-        try {
-            return await this.proposeConfigChange(change)
-        } catch (thrown) {
-            return this.failConfigChange(change, `Stopped: ${thrown instanceof Error ? thrown.message : String(thrown)}`)
-        } finally {
-            change.approve = undefined
-            await this.releaseHeldSession(change)
-            if (change.platform === 'junos') {
-                await this.leaveJunosSession(change)
-            }
-            if (change.path) {
-                await this.removeStagedConfig(change)
-            }
+        return change
+    }
+
+    /** After a change's steps: close what its preview left open on the device. */
+    private async cleanUpConfigChange (change: AttachedConfigChange): Promise<void> {
+        change.approve = undefined
+        await this.releaseHeldSession(change)
+        if (change.platform === 'junos') {
+            await this.leaveJunosSession(change)
+        }
+        if (change.path) {
+            await this.removeStagedConfig(change)
         }
     }
 
@@ -7253,6 +7420,21 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
     }
 
     private async proposeConfigChange (change: AttachedConfigChange): Promise<AgentToolExecutionResult> {
+        const ended = await this.previewForApproval(change)
+        if (ended) {
+            return ended
+        }
+        if (!this.agentForm.autoApproveConfigChanges) {
+            this.notifications.notice(`Review the configuration change for ${change.terminal} in AI Chat.`)
+        }
+        return this.commitApproved(change, await this.awaitConfigApproval(change))
+    }
+
+    /**
+     * The change loaded and checked on the device, its card waiting for the
+     * approval (null); or what ended it there (no difference, a failed check).
+     */
+    private async previewForApproval (change: AttachedConfigChange): Promise<AgentToolExecutionResult | null> {
         const where = change.terminal
         const preview = await this.previewChange(change)
         if (!preview.ok) {
@@ -7290,8 +7472,13 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
         }
         this.setConfigStatus(change, 'awaiting-approval')
         this.configPanelFolded = false
-        this.notifications.notice(`Review the configuration change for ${where} in AI Chat.`)
-        if (!await this.awaitConfigApproval(change)) {
+        return null
+    }
+
+    /** After the card's answer: commit it so the device undoes it unless confirmed, or drop it. */
+    private async commitApproved (change: AttachedConfigChange, approved: boolean): Promise<AgentToolExecutionResult> {
+        const where = change.terminal
+        if (!approved) {
             await this.releaseHeldSession(change)
             this.setConfigStatus(change, 'cancelled')
             change.note = `You cancelled it; nothing was ${change.platform === 'ios' ? 'changed' : 'committed'}.`
@@ -7933,13 +8120,27 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
         await this.captureCommandOutput(change.tab, `rm -f ${staged}`, { wait: CONFIG_STEP_WAIT, cancelled: () => this.tabClosed })
     }
 
-    /** Wait for Approve or Cancel on the change's card; Stop counts as Cancel. */
+    /**
+     * Wait for Approve or Cancel on the change's card; Stop counts as Cancel.
+     * With "Commit changes without asking" on, approved at once.
+     */
     private awaitConfigApproval (change: ConfigChange): Promise<boolean> {
+        if (this.agentForm.autoApproveConfigChanges) {
+            const approved = !this.isAgentRunCancelled()
+            if (approved) {
+                change.autoApproved = true
+                change.note = 'Committed without asking ("Commit changes without asking" is on in AI Chat settings).'
+            }
+            return Promise.resolve(approved)
+        }
         return new Promise<boolean>(resolve => {
             const poll: { timer?: ReturnType<typeof setInterval> } = {}
             const finish = (approved: boolean): void => {
                 clearInterval(poll.timer)
                 change.approve = undefined
+                if (change.group) {
+                    change.groupAnswer = approved ? 'approved' : 'cancelled'
+                }
                 resolve(approved)
             }
             change.approve = finish
@@ -7954,6 +8155,43 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
     /** The card's Approve / Cancel. After Stop, Approve counts as Cancel. */
     answerConfigChange (change: ConfigChange, approved: boolean): void {
         change.approve?.(approved && !this.isAgentRunCancelled())
+    }
+
+    /** The group whose cards are all checked and shown, with some still to answer: the bar offers Approve all. */
+    get approvableConfigGroup (): { group: string, total: number, waiting: number } | undefined {
+        for (const group of this.readyConfigGroups) {
+            const cards = this.configChanges.filter(change => change.group === group)
+            const waiting = cards.filter(change => change.status === 'awaiting-approval' && !change.groupAnswer && change.approve).length
+            if (cards.length > 1 && waiting) {
+                return { group, total: cards.length, waiting }
+            }
+        }
+        return undefined
+    }
+
+    /** Approve all: every card of the group still waiting for an answer. */
+    approveAllConfigChanges (group: string): void {
+        for (const change of this.configChanges) {
+            if (change.group === group && change.status === 'awaiting-approval' && !change.groupAnswer) {
+                this.answerConfigChange(change, true)
+            }
+        }
+    }
+
+    /** The other devices of a change's group that may still commit with it, by title. */
+    private groupPeers (change: ConfigChange): string[] {
+        return change.group
+            ? this.configChanges.filter(item => item.group === change.group && item !== change && item.groupAnswer !== 'cancelled' && !this.configChangeFinished(item)).map(item => item.terminal)
+            : []
+    }
+
+    /** A group card answered while others still wait: what happens next. */
+    configGroupWaitHint (change: ConfigChange): string {
+        const waiting = this.configChanges.filter(item => item.group === change.group && item.status === 'awaiting-approval' && !item.groupAnswer).map(item => item.terminal)
+        const others = waiting.length ? `once ${joinTitles(waiting)} ${waiting.length === 1 ? 'is' : 'are'} answered` : 'now'
+        return change.groupAnswer === 'approved'
+            ? `Approved: commits together with the others ${others}.`
+            : `Cancelled: nothing is committed here. The other approved changes commit ${others}.`
     }
 
     private startConfigCountdown (change: ConfigChange): void {
@@ -8241,11 +8479,20 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
     }
 
     configStatusLabel (change: ConfigChange): string {
+        if (change.status === 'awaiting-approval' && change.groupAnswer) {
+            return change.groupAnswer === 'approved' ? 'Approved, waiting for the others' : 'Cancelled'
+        }
         return CONFIG_STATUS_LABELS[change.status]
     }
 
     /** The line next to Approve: how the change was checked, and that it undoes itself. */
     configApprovalHint (change: ConfigChange): string {
+        const peers = this.groupPeers(change)
+        const together = peers.length ? `Commits together with ${joinTitles(peers)} once every card is answered (Approve all above answers them all). ` : ''
+        return together + this.configCheckHint(change)
+    }
+
+    private configCheckHint (change: ConfigChange): string {
         const undo = `Once committed, it rolls back by itself unless confirmed within ${change.minutes} min.`
         switch (change.platform) {
             case 'eos':
@@ -9866,6 +10113,7 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
             autoDisabled: !settings.enabled && !!settings.autoDisabled,
             allowConfigChanges: settings.allowConfigChanges === true,
             commitConfirmMinutes: clampConfirmMinutes(settings.commitConfirmMinutes),
+            autoApproveConfigChanges: settings.autoApproveConfigChanges === true,
         }
     }
 

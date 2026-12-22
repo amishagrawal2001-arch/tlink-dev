@@ -2547,6 +2547,25 @@
         text-decoration: none;
     }
 
+    // One plan on several devices: one button answers every card.
+    .config-changes-together {
+        min-width: 0;
+        margin-left: auto;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    .config-changes-approve-all {
+        flex-shrink: 0;
+        padding: 1px 10px;
+        font-size: 12px;
+    }
+
+    .config-changes-approve-all + .config-changes-clear {
+        margin-left: 0;
+    }
+
     .config-chevron {
         display: inline-block;
         width: 10px;

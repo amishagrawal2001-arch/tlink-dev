@@ -626,7 +626,16 @@
                                     (change)='onAgentSettingsChange()'
                                 )
                                 span.form-check-label Allow configuration changes (Junos, EOS, Cisco)
-                            .form-text The agent can change the configuration of Junos, Arista EOS and Cisco IOS / IOS XE devices. You approve each change; it's applied so that the device undoes it by itself unless the agent or you confirm it.
+                            .form-text The agent can change the configuration of Junos, Arista EOS and Cisco IOS / IOS XE devices. You approve each change (unless the option below is on); it's applied so that the device undoes it by itself unless the agent or you confirm it. A plan for several devices shows all its changes together, and Approve all commits them at the same time.
+                        .option(*ngIf='agentForm.allowConfigChanges')
+                            label.form-check
+                                input.form-check-input(
+                                    type='checkbox',
+                                    [(ngModel)]='agentForm.autoApproveConfigChanges',
+                                    (change)='onAgentSettingsChange()'
+                                )
+                                span.form-check-label Commit changes without asking
+                            .form-text Each change is committed as soon as the device accepts it, with no Approve click. The device still undoes it by itself unless the agent's checks confirm it within the time below, and you can still roll it back from its card.
                     .field(*ngIf='agentForm.allowConfigChanges')
                         label.form-label Undo unless confirmed within (minutes)
                         input.form-control(
@@ -1145,6 +1154,12 @@
             span.config-chevron {{ configPanelFolded ? '▸' : '▾' }}
             span Configuration changes ({{ visibleConfigChanges.length }})
         span.config-changes-tally(*ngIf='configPanelFolded') {{ configPanelTally }}
+        ng-container(*ngIf='approvableConfigGroup as ready')
+            span.config-changes-together {{ ready.total }} changes commit together
+            button.btn.btn-primary.btn-sm.config-changes-approve-all(
+                type='button',
+                (click)='approveAllConfigChanges(ready.group)'
+            ) Approve all ({{ ready.waiting }})
         button.btn.btn-link.btn-sm.config-changes-clear(
             *ngIf='finishedConfigChangeCount',
             type='button',
@@ -1180,10 +1195,12 @@
                         div(*ngFor='let line of configLinesShown(change)') {{ line }}
                 .config-check(*ngIf='change.checkMessages') {{ change.checkMessages }}
                 .config-change-note(*ngIf='change.note') {{ change.note }}
-            .config-change-actions(*ngIf='change.status === "awaiting-approval"')
+            .config-change-actions(*ngIf='change.status === "awaiting-approval" && !change.groupAnswer')
                 span.config-change-hint {{ configApprovalHint(change) }}
                 button.btn.btn-outline-secondary.btn-sm(type='button', (click)='answerConfigChange(change, false)') Cancel
-                button.btn.btn-primary.btn-sm(type='button', (click)='answerConfigChange(change, true)') Approve and commit
+                button.btn.btn-primary.btn-sm(type='button', (click)='answerConfigChange(change, true)') {{ change.group ? 'Approve' : 'Approve and commit' }}
+            .config-change-actions(*ngIf='change.status === "awaiting-approval" && change.groupAnswer')
+                span.config-change-hint {{ configGroupWaitHint(change) }}
             .config-change-actions(*ngIf='change.status === "pending-confirm"')
                 span.config-change-hint {{ configPendingHint(change) }}
                 button.btn.btn-outline-danger.btn-sm(*ngIf='change.platform !== "iosxr"', type='button', (click)='rollbackConfigChangeNow(change)') Roll back now
