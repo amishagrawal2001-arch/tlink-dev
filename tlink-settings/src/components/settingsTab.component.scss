@@ -702,8 +702,16 @@ textarea {
     }
 }
 
-// Result of the last update check, under "Check for updates".
+// Result of the last update check and the download, under "Check for updates".
+// The page's text colour: grey (text-muted) was hard to read on the light theme.
 .update-status {
     margin-bottom: 1rem;
     max-width: 320px;
+    color: var(--bs-body-color);
+
+    // Bootstrap's warning yellow is unreadable on white: mixed with the text
+    // colour it reads as dark amber on light themes and light yellow on dark.
+    &.text-warning {
+        color: color-mix(in srgb, var(--bs-warning) 55%, var(--bs-body-color)) !important;
+    }
 }
