@@ -501,10 +501,23 @@ class ElectronFileDownload extends FileDownload {
         this.closed = true
         this.electron.powerSaveBlocker.stop(this.powerSaveBlocker)
         try {
-            this.file.close()
+            this.fileClosed = this.file.close().catch(() => null)
         } catch {
             // Already closed under us (race with a parallel cancel /
             // double close). Idempotent close — swallow.
+        }
+    }
+
+    /**
+     * A cancelled or failed download leaves no partial file under the full
+     * name (it would look like the whole file); a finished one stays.
+     */
+    cancel (): void {
+        const finished = this.closed && !this.isCancelled()
+        super.cancel()
+        if (!finished) {
+            // After the close: Windows can't remove a file that is still open.
+            void this.fileClosed.then(() => fs.unlink(this.filePath)).catch(() => null)
         }
     }
 
@@ -512,6 +525,7 @@ class ElectronFileDownload extends FileDownload {
      *  short-circuit if a chunk arrives between cancel() and the
      *  producer noticing. */
     private closed = false
+    private fileClosed: Promise<unknown> = Promise.resolve()
 }
 
 class ElectronDirectoryDownload extends DirectoryDownload {

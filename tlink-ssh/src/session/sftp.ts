@@ -4,6 +4,7 @@ import { posix as posixPath } from 'path'
 import { Injector } from '@angular/core'
 import { FileDownload, FileUpload, Logger, LogService } from 'tlink-core'
 import * as russh from 'russh'
+import { copyToDownload } from '../sftpTransfer'
 
 export interface SFTPFile {
     name: string
@@ -147,6 +148,7 @@ export class SFTPSession {
             await this.rename(tempPath, path)
             transfer.close()
         } catch (e) {
+            this.logger.warn('Upload into', path, 'stopped at', transfer.getCompletedBytes(), 'of', transfer.getSize(), 'bytes:', e)
             transfer.cancel()
             this.unlink(tempPath).catch(() => null)
             throw e
@@ -161,26 +163,15 @@ export class SFTPSession {
         let handle: Awaited<ReturnType<typeof this.open>> | undefined = undefined
         try {
             handle = await this.open(path, russh.OPEN_READ)
-            while (true) {
-                // Honour user-initiated cancel between chunks. Without
-                // this, closing the SFTP panel mid-transfer kept the
-                // read loop running until natural EOF — and the
-                // already-closed FileDownload.write() threw "file
-                // closed" as an uncaught promise rejection.
-                if (transfer.isCancelled()) {
-                    break
-                }
-                const chunk = await handle.read()
-                if (!chunk.length) {
-                    break
-                }
-                await transfer.write(chunk)
-            }
+            // Stops between chunks on a user cancel (closing the panel
+            // too), and throws when the file ends short of its size.
+            await copyToDownload(handle, transfer)
             if (!transfer.isCancelled()) {
                 transfer.close()
             }
             handle.close()
         } catch (e) {
+            this.logger.warn('Download of', path, 'stopped at', transfer.getCompletedBytes(), 'of', transfer.getSize(), 'bytes:', e)
             // The "file closed" race is now neutered inside
             // FileDownload.write itself, but we still defensively
             // close the SFTP handle so the remote channel doesn't leak.
