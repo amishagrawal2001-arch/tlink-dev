@@ -71,6 +71,12 @@ export abstract class FileTransfer {
         this.completed = completed
     }
 
+    /** Bytes that were done before this transfer started (a resumed upload): progress, but not speed. */
+    protected addEarlierBytes (bytes: number): void {
+        this.completedBytes += bytes
+        this.lastChunkStartTime = Date.now()
+    }
+
     protected increaseProgress (bytes: number): void {
         if (!bytes) {
             return
@@ -111,6 +117,19 @@ export abstract class FileUpload extends FileTransfer {
     abstract getMode (): number
 
     abstract read (): Promise<Uint8Array>
+
+    /** When the local file last changed (ms since the epoch), if known: a resume needs the same file. */
+    getModifiedTime (): number|null {
+        return null
+    }
+
+    /**
+     * Before the first read: makes reads start at this byte and counts the bytes
+     * before it as done. False when this upload can't start in the middle.
+     */
+    async startAt (_offset: number): Promise<boolean> {
+        return false
+    }
 
     async readAll (): Promise<Uint8Array> {
         const result = new Uint8Array(this.getSize())

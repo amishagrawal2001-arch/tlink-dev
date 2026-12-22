@@ -1,4 +1,4 @@
-import { copyToDownload, downloadStoppedMessage, modeString, timeLeft, transferDetail, transferErrorText, transferSize, uploadStoppedMessage } from '../src/sftpTransfer'
+import { JobLimit, copyToDownload, downloadStoppedMessage, modeString, timeLeft, transferDetail, transferErrorText, transferSize, uploadStoppedMessage } from '../src/sftpTransfer'
 
 /** A remote file read in chunks; `fail` makes the read after `failAfter` chunks reject. */
 function reader (chunks: number[], options: { fail?: Error, failAfter?: number } = {}) {
@@ -135,5 +135,63 @@ describe('modeString', () => {
         expect(modeString(0o2640, 'file')).toBe('-rw-r-S---')
         expect(modeString(0o1777, 'directory')).toBe('drwxrwxrwt')
         expect(modeString(0o1776, 'directory')).toBe('drwxrwxrwT')
+    })
+})
+
+describe('JobLimit', () => {
+    const tick = () => new Promise(resolve => setImmediate(resolve))
+
+    function gate () {
+        let open!: () => void
+        let fail!: (error: Error) => void
+        const promise = new Promise<void>((resolve, reject) => { open = resolve; fail = reject })
+        return { promise, open, fail }
+    }
+
+    it('runs at most the limit at once, in order', async () => {
+        const limit = new JobLimit(2)
+        const gates = [gate(), gate(), gate(), gate()]
+        const started: number[] = []
+        const jobs = gates.map((g, i) => limit.run(async () => {
+            started.push(i)
+            await g.promise
+            return i
+        }))
+        await tick()
+        expect(started).toEqual([0, 1])
+        gates[1].open()
+        await tick()
+        expect(started).toEqual([0, 1, 2])
+        gates[0].open()
+        gates[2].open()
+        gates[3].open()
+        expect(await Promise.all(jobs)).toEqual([0, 1, 2, 3])
+    })
+
+    it('after a failure, fails the waiting jobs without running them and lets running ones finish', async () => {
+        const limit = new JobLimit(2)
+        const [first, second] = [gate(), gate()]
+        const ran: string[] = []
+        const a = limit.run(async () => { await first.promise; ran.push('a') })
+        const b = limit.run(async () => { await second.promise; ran.push('b') })
+        const c = limit.run(async () => { ran.push('c') })
+        const d = limit.run(async () => { ran.push('d') })
+        await tick()
+        first.fail(new Error('the connection was lost'))
+        await expect(a).rejects.toThrow('the connection was lost')
+        await expect(c).rejects.toThrow('the connection was lost')
+        await expect(d).rejects.toThrow('the connection was lost')
+        expect(limit.failed).toBe(true)
+        second.open()
+        await b
+        expect(ran).toEqual(['b'])
+        await expect(limit.run(async () => 'late')).rejects.toThrow('the connection was lost')
+    })
+})
+
+describe('upload stopped message', () => {
+    it('ends with what Retry does', () => {
+        expect(uploadStoppedMessage('image.bin', { done: 4000, total: 10000, next: 'Retry goes on from there.' }, new Error('custom { kind: Other, error: "Timeout" }')))
+            .toBe('Uploading image.bin stopped at 4.0 kB of 10.0 kB: the server stopped answering (timed out). Retry goes on from there.')
     })
 })

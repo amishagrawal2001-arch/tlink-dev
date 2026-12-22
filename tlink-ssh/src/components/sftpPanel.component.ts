@@ -1,14 +1,14 @@
 import { posix as path } from 'path'
 import { Component, Input, Output, EventEmitter, Inject, Optional, ElementRef, OnChanges, OnDestroy, SimpleChanges, ViewChild, AfterViewChecked } from '@angular/core'
 import { FileUpload, DirectoryUpload, DirectoryDownload, FileTransfer, MenuItemOptions, NotificationsService, PlatformService, ConfigService } from 'tlink-core'
-import { SFTPSession, SFTPFile } from '../session/sftp'
+import { PartialUploadMismatch, SFTPSession, SFTPFile } from '../session/sftp'
 import { remotePathSegments, resolveRemotePath, safeLocalName } from '../session/sftpPaths'
 import { SSHSession } from '../session/ssh'
 import { SFTPContextMenuItemProvider } from '../api'
 import { NgbModal } from '@ng-bootstrap/ng-bootstrap'
 import { SFTPCreateDirectoryModalComponent } from './sftpCreateDirectoryModal.component'
 import { replacePromptText } from '../session/sftpReplacePrompt'
-import { downloadStoppedMessage, modeString, transferDetail, transferErrorText, transferSize, uploadStoppedMessage } from '../sftpTransfer'
+import { JobLimit, downloadStoppedMessage, modeString, transferDetail, transferErrorText, transferSize, uploadStoppedMessage } from '../sftpTransfer'
 
 interface PathSegment {
     name: string
@@ -16,6 +16,15 @@ interface PathSegment {
 }
 
 /** A transfer under the file list: running, or failed (kept with Retry until dismissed). */
+/** The size and change time of the local file a stopped upload read: a Retry goes on only from the same file. */
+interface UploadedFrom {
+    size: number
+    modifiedTime: number|null
+}
+
+/** Files a folder upload or download moves at once (each one waits a round trip per chunk). */
+const FOLDER_PARALLEL_FILES = 3
+
 export interface TransferRow {
     transfer: FileTransfer
     download: boolean
@@ -24,6 +33,8 @@ export interface TransferRow {
     /** Why it stopped. */
     failed: string|null
     retry: (() => Promise<void>)|null
+    /** Deletes what a stopped transfer left for its Retry (an upload's partial file). */
+    discard: (() => Promise<void>)|null
     /** Bytes done over the last seconds, for a steady speed. */
     samples: { at: number, bytes: number }[]
 }
@@ -219,6 +230,10 @@ export class SFTPPanelComponent implements OnChanges, OnDestroy, AfterViewChecke
         for (const row of this.transferRows) {
             if (!row.failed && !row.transfer.isComplete() && !row.transfer.isCancelled()) {
                 this.platform.showTransfer(row.transfer)
+            }
+            // A stopped upload's Retry goes with the panel, so its partial file goes too
+            if (row.failed) {
+                row.discard?.().catch(() => null)
             }
         }
     }
@@ -716,17 +731,31 @@ export class SFTPPanelComponent implements OnChanges, OnDestroy, AfterViewChecke
         }
     }
 
-    async uploadOne (transfer: FileUpload, dir = this.path): Promise<void> {
+    async uploadOne (transfer: FileUpload, dir = this.path, earlier: UploadedFrom|null = null): Promise<void> {
         const savedPath = this.path
+        const remotePath = path.join(dir, transfer.getName())
+        // A Retry goes on from the bytes already sent, when the local file hasn't changed
+        let resumeAt = earlier ? await this.sftp.uploadResumeOffset(remotePath, transfer, earlier).catch(() => 0) : 0
+        if (resumeAt && !await transfer.startAt(resumeAt)) {
+            resumeAt = 0
+        }
+        // After startAt: the bytes sent before don't count as speed
         const row = this.addTransferRow(transfer, false)
         try {
             // A cancel ends it without an error
-            await this.sftp.upload(path.join(dir, transfer.getName()), transfer)
+            await this.sftp.upload(remotePath, transfer, { resumeAt, keepPartial: true })
             this.removeTransferRow(row)
         } catch (error) {
-            this.notifications.error(uploadStoppedMessage(transfer.getName(), { done: transfer.getCompletedBytes(), total: transfer.getSize() }, error))
+            const done = transfer.getCompletedBytes()
+            const next = done > 0 && !(error instanceof PartialUploadMismatch) ? 'Retry goes on from there.' : 'Use Retry to send it again.'
+            this.notifications.error(uploadStoppedMessage(transfer.getName(), { done, total: transfer.getSize(), next }, error))
             const localPath = transfer.getLocalPath()
-            this.failTransferRow(row, error, localPath ? () => this.uploadAgain(localPath, dir) : null)
+            const from: UploadedFrom = { size: transfer.getSize(), modifiedTime: transfer.getModifiedTime() }
+            this.failTransferRow(row, error, {
+                retry: localPath ? () => this.uploadAgain(localPath, dir, from) : null,
+                // Read at call time: after a reconnect the panel has a new SFTP session
+                discard: () => this.sftp.unlink(SFTPSession.partialUploadPath(remotePath)),
+            })
             // Nothing new in the folder (and after a dropped link the listing would fail too)
             return
         }
@@ -736,35 +765,60 @@ export class SFTPPanelComponent implements OnChanges, OnDestroy, AfterViewChecke
     }
 
     /** Retry: the same local file into the same folder (no replace question: it was asked the first time). */
-    private async uploadAgain (localPath: string, dir: string): Promise<void> {
+    private async uploadAgain (localPath: string, dir: string, earlier: UploadedFrom): Promise<void> {
         const transfers = await this.platform.startUpload({ multiple: false, silent: true }, [localPath]).catch((error: unknown) => {
             this.notifications.error(`Can't upload ${path.basename(localPath)} again: ${transferErrorText(error)}`)
             return []
         })
-        await Promise.all(transfers.map(t => this.uploadOne(t, dir)))
+        await Promise.all(transfers.map(t => this.uploadOne(t, dir, earlier)))
     }
 
+    /** Folders first, then a few files at a time. The first failure stops it (files running finish). */
     private async uploadTree (remoteDir: string, items: (FileUpload|DirectoryUpload)[]): Promise<void> {
+        const queue = { limit: new JobLimit(FOLDER_PARALLEL_FILES), jobs: [] as Promise<void>[] }
+        await this.queueTreeUploads(remoteDir, items, queue)
+        await Promise.all(queue.jobs)
+    }
+
+    private async queueTreeUploads (remoteDir: string, items: (FileUpload|DirectoryUpload)[], queue: { limit: JobLimit, jobs: Promise<void>[] }): Promise<void> {
+        const { limit, jobs } = queue
         for (const t of items) {
             const remotePath = path.join(remoteDir, t.getName())
             if (t instanceof DirectoryUpload) {
-                try {
-                    await this.sftp.mkdir(remotePath)
-                } catch {
-                    // Intentionally ignoring errors from making duplicate dirs.
+                if (!limit.failed) {
+                    try {
+                        await this.sftp.mkdir(remotePath)
+                    } catch {
+                        // Intentionally ignoring errors from making duplicate dirs.
+                    }
                 }
-                await this.uploadTree(remotePath, t.getChildrens())
+                await this.queueTreeUploads(remotePath, t.getChildrens(), queue)
             } else {
-                const row = this.addTransferRow(t, false)
-                try {
-                    await this.sftp.upload(remotePath, t)
-                    this.removeTransferRow(row)
-                } catch (error) {
-                    // The folder stops here; uploading it again picks up from the start
-                    this.failTransferRow(row, error, null)
-                    throw error
-                }
+                let started = false
+                const job = limit.run(async () => {
+                    started = true
+                    await this.uploadTreeFile(remotePath, t)
+                })
+                // Never started (an earlier file failed): close the local file. Errors reach uploadTree.
+                job.catch(() => {
+                    if (!started) {
+                        t.cancel()
+                    }
+                })
+                jobs.push(job)
             }
+        }
+    }
+
+    private async uploadTreeFile (remotePath: string, t: FileUpload): Promise<void> {
+        const row = this.addTransferRow(t, false)
+        try {
+            await this.sftp.upload(remotePath, t)
+            this.removeTransferRow(row)
+        } catch (error) {
+            // The folder stops here; uploading it again picks up from the start
+            this.failTransferRow(row, error, {})
+            throw error
         }
     }
 
@@ -860,7 +914,7 @@ export class SFTPPanelComponent implements OnChanges, OnDestroy, AfterViewChecke
             } catch (error) {
                 this.notifications.error(downloadStoppedMessage(transfer.getName(), { done: transfer.getCompletedBytes(), total: size }, error))
                 const savedTo = transfer.getLocalPath() ?? undefined
-                this.failTransferRow(row, error, () => this.downloadFile({ itemPath, mode, size, filePath: savedTo }))
+                this.failTransferRow(row, error, { retry: () => this.downloadFile({ itemPath, mode, size, filePath: savedTo }) })
             }
         } finally {
             this.downloadsRunning.delete(itemPath)
@@ -879,6 +933,7 @@ export class SFTPPanelComponent implements OnChanges, OnDestroy, AfterViewChecke
 
     dismissTransfer (row: TransferRow): void {
         this.removeTransferRow(row)
+        row.discard?.().catch(() => null)
     }
 
     transferPercent (row: TransferRow): number {
@@ -887,7 +942,7 @@ export class SFTPPanelComponent implements OnChanges, OnDestroy, AfterViewChecke
     }
 
     private addTransferRow (transfer: FileTransfer, download: boolean): TransferRow {
-        const row: TransferRow = { transfer, download, detail: '', failed: null, retry: null, samples: [] }
+        const row: TransferRow = { transfer, download, detail: '', failed: null, retry: null, discard: null, samples: [] }
         this.transferRows = [...this.transferRows, row]
         this.refreshTransferRows()
         this.transferPollTimer ??= setInterval(() => this.refreshTransferRows(), 500)
@@ -899,13 +954,15 @@ export class SFTPPanelComponent implements OnChanges, OnDestroy, AfterViewChecke
         this.stopTransferPollIfIdle()
     }
 
-    private failTransferRow (row: TransferRow, error: unknown, retry: (() => Promise<void>)|null): void {
+    private failTransferRow (row: TransferRow, error: unknown, { retry = null, discard = null }: Pick<Partial<TransferRow>, 'retry'|'discard'>): void {
         if (!this.transferRows.includes(row)) {
             // Cancelled meanwhile
+            discard?.().catch(() => null)
             return
         }
         row.failed = transferErrorText(error)
         row.retry = retry
+        row.discard = discard
         this.transferRows = [...this.transferRows]
         this.stopTransferPollIfIdle()
     }
@@ -947,7 +1004,11 @@ export class SFTPPanelComponent implements OnChanges, OnDestroy, AfterViewChecke
             // Start background size calculation and download simultaneously
             const sizeCalculationPromise = this.calculateFolderSizeAndUpdate(folder, transfer)
             const skipped: string[] = []
-            const downloadPromise = this.downloadFolderRecursive(folder, transfer, { relativePath: '', skipped })
+            // Folders as they're listed, files a few at a time; the first failure stops it
+            const limit = new JobLimit(FOLDER_PARALLEL_FILES)
+            const jobs: Promise<void>[] = []
+            const downloadPromise = this.downloadFolderRecursive(folder, transfer, { relativePath: '', skipped, limit, jobs })
+                .then(async () => { await Promise.all(jobs) })
             const row = this.addTransferRow(transfer, true)
 
             try {
@@ -966,7 +1027,7 @@ export class SFTPPanelComponent implements OnChanges, OnDestroy, AfterViewChecke
                     // Stopped with ×: the files done so far stay
                     return
                 }
-                this.failTransferRow(row, error, () => this.downloadFolder(folder))
+                this.failTransferRow(row, error, { retry: () => this.downloadFolder(folder) })
                 throw error
             } finally {
                 transfer.close()
@@ -990,12 +1051,17 @@ export class SFTPPanelComponent implements OnChanges, OnDestroy, AfterViewChecke
         return totalSize
     }
 
-    private async downloadFolderRecursive (folder: SFTPFile, transfer: DirectoryDownload, { relativePath, skipped }: { relativePath: string, skipped: string[] }): Promise<void> {
+    private async downloadFolderRecursive (folder: SFTPFile, transfer: DirectoryDownload, walk: { relativePath: string, skipped: string[], limit: JobLimit, jobs: Promise<void>[] }): Promise<void> {
+        const { relativePath, skipped, limit, jobs } = walk
         const items = await this.sftp.readdir(folder.fullPath)
 
         for (const item of items) {
             if (transfer.isCancelled()) {
                 throw new Error('Download cancelled')
+            }
+            if (limit.failed) {
+                // A file failed: its error ends the download (see downloadFolder)
+                return
             }
 
             // Names come from the server; one with `\` or `..` could land outside
@@ -1007,13 +1073,21 @@ export class SFTPPanelComponent implements OnChanges, OnDestroy, AfterViewChecke
             }
             const itemRelativePath = relativePath ? `${relativePath}/${name}` : name
 
-            transfer.setStatus(itemRelativePath)
             if (item.isDirectory) {
                 await transfer.createDirectory(itemRelativePath)
-                await this.downloadFolderRecursive(item, transfer, { relativePath: itemRelativePath, skipped })
+                await this.downloadFolderRecursive(item, transfer, { ...walk, relativePath: itemRelativePath })
             } else {
-                const fileDownload = await transfer.createFile(itemRelativePath, item.mode, item.size)
-                await this.sftp.download(item.fullPath, fileDownload)
+                const job = limit.run(async () => {
+                    if (transfer.isCancelled()) {
+                        throw new Error('Download cancelled')
+                    }
+                    transfer.setStatus(itemRelativePath)
+                    const fileDownload = await transfer.createFile(itemRelativePath, item.mode, item.size)
+                    await this.sftp.download(item.fullPath, fileDownload)
+                })
+                // Its error reaches downloadFolder through the jobs list
+                job.catch(() => null)
+                jobs.push(job)
             }
         }
     }

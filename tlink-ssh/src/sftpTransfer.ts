@@ -92,8 +92,50 @@ export function downloadStoppedMessage (name: string, progress: TransferProgress
 }
 
 /** What the user sees when an upload stops. */
-export function uploadStoppedMessage (name: string, progress: TransferProgress, error: unknown): string {
-    return `Uploading ${name} stopped${where(progress)}: ${transferErrorText(error)}. Upload it again to try again.`
+/** progress.next: the sentence that ends it, on what to do now. */
+export function uploadStoppedMessage (name: string, progress: TransferProgress & { next?: string }, error: unknown): string {
+    return `Uploading ${name} stopped${where(progress)}: ${transferErrorText(error)}. ${progress.next ?? 'Upload it again to try again.'}`
+}
+
+/**
+ * Runs at most `max` jobs at once, in the order given. After a job fails, the
+ * jobs not started yet fail with the same error without running (the ones
+ * running finish).
+ */
+export class JobLimit {
+    private running = 0
+    private waiting: (() => void)[] = []
+    private failure: { error: unknown }|null = null
+
+    constructor (private max: number) { }
+
+    get failed (): boolean {
+        return this.failure !== null
+    }
+
+    async run<T> (job: () => Promise<T>): Promise<T> {
+        while (!this.failure && this.running >= this.max) {
+            await new Promise<void>(resolve => this.waiting.push(resolve))
+        }
+        if (this.failure) {
+            throw this.failure.error
+        }
+        this.running++
+        try {
+            return await job()
+        } catch (error) {
+            // (failed, not failure: the type check can't see other jobs set it during the await)
+            if (!this.failed) {
+                this.failure = { error }
+                // The waiting jobs end now, with this error
+                this.waiting.splice(0).forEach(wake => wake())
+            }
+            throw error
+        } finally {
+            this.running--
+            this.waiting.shift()?.()
+        }
+    }
 }
 
 /** Time left at a speed, rounded for a progress line: "40 s left", "13 min left", "2 h 5 min left". */

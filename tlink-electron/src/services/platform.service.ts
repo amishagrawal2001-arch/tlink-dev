@@ -400,6 +400,9 @@ export class ElectronPlatformService extends PlatformService {
 class ElectronFileUpload extends FileUpload {
     private size: number
     private mode: number
+    private modifiedTime: number
+    /** Where the next read starts; null reads on from the last one. */
+    private position: number|null = null
     private file: fs.FileHandle
     private buffer: Uint8Array
     private powerSaveBlocker = 0
@@ -418,8 +421,22 @@ class ElectronFileUpload extends FileUpload {
         const stat = await fs.stat(this.filePath)
         this.size = stat.size
         this.mode = stat.mode
+        this.modifiedTime = stat.mtimeMs
         this.setTotalSize(this.size)
         this.file = await fs.open(this.filePath, 'r')
+    }
+
+    getModifiedTime (): number {
+        return this.modifiedTime
+    }
+
+    async startAt (offset: number): Promise<boolean> {
+        if (this.position !== null || this.getCompletedBytes() || !Number.isInteger(offset) || offset < 0 || offset > this.size) {
+            return false
+        }
+        this.position = offset
+        this.addEarlierBytes(offset)
+        return true
     }
 
     getName (): string {
@@ -435,7 +452,10 @@ class ElectronFileUpload extends FileUpload {
     }
 
     async read (): Promise<Uint8Array> {
-        const result = await this.file.read(this.buffer, 0, this.buffer.length, null)
+        const result = await this.file.read(this.buffer, 0, this.buffer.length, this.position)
+        if (this.position !== null) {
+            this.position += result.bytesRead
+        }
         this.increaseProgress(result.bytesRead)
         if (this.getCompletedBytes() >= this.getSize()) {
             this.setCompleted(true)
