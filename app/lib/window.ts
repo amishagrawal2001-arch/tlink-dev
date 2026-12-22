@@ -12,7 +12,7 @@ import { compare as compareVersions } from 'compare-versions'
 
 import type { Application } from './app'
 import { parseArgs } from './cli'
-import { appBundleFor, downloadMacUpdate, pickMacUpdate, prepareMacInstall, ReleaseAsset, RELEASES_DOWNLOAD_PREFIX } from './macUpdate'
+import { appBundleFor, downloadMacUpdate, pickMacUpdate, prepareMacInstall, ReleaseAsset, RELEASES_DOWNLOAD_PREFIX, swapPaths } from './macUpdate'
 import { downloadMacFiles, FilesUnusable, MacFilesDownload, pickMacFiles, prepareMacFilesInstall } from './macPatch'
 
 export interface WindowOptions {
@@ -638,8 +638,10 @@ export class Window {
                 ollama: fs.existsSync(path.join(process.resourcesPath, 'ollama')),
             })
             const bundle = appBundleFor(process.execPath)
+            // Only when the app can replace itself; otherwise the dmg, which is then opened for a drag to Applications.
+            const canSwap = bundle !== null && !('error' in swapPaths(bundle, update.version))
             const file = (async () => {
-                if (files && bundle) {
+                if (files && bundle && canSwap) {
                     try {
                         // Only the files that changed; null when they're most of the dmg anyway.
                         const download = await downloadMacFiles(files, {
@@ -655,6 +657,7 @@ export class Window {
                             throw error
                         }
                         console.warn('macOS update: downloading the whole version instead:', error.message)
+                        fs.rmSync(path.join(dir, `${files.base}.files`), { recursive: true, force: true })
                     }
                 }
                 broadcast('updater:mac-size', update.size)
@@ -691,6 +694,7 @@ export class Window {
             if ('error' in prepared) {
                 // Download the whole version instead: Settings says why, and Update does that.
                 console.warn('macOS update: the changed files didn\'t make the new version:', prepared.error)
+                fs.rmSync(result.files.dir, { recursive: true, force: true })
                 macWholeOnly.add(download.version)
                 macDownload = null
                 this.send('updater:mac-install-failed', prepared.error, { retry: true })
