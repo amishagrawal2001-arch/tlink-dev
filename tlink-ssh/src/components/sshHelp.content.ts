@@ -47,7 +47,7 @@ export const SSH_HELP_CONTENT: HelpContent = {
             title: 'SFTP browser',
             icon: 'folder-tree',
             items: [
-                { label: 'Open the SFTP panel', howto: 'Toolbar 📁 icon (folder-tree)', keywords: 'sftp file browser' },
+                { label: 'Open the SFTP panel', howto: 'Toolbar SFTP icon (folder marked SFTP)', keywords: 'sftp file browser' },
                 { label: 'Upload from local', howto: 'Drag-drop a file or folder into the panel', keywords: 'sftp upload drag drop' },
                 { label: 'Rename / delete / new dir', howto: 'Right-click any entry', keywords: 'sftp rename delete create' },
                 { label: 'Jump to a path', howto: 'Edit the path bar at the top of the panel', keywords: 'sftp cd path navigate' },

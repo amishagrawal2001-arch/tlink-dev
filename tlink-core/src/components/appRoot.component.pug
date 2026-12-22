@@ -26,8 +26,7 @@ title-bar(
             ng-template(#leftDockIcon let-item='item')
                 ng-container([ngSwitch]='item')
                     ng-container(*ngSwitchCase='"profiles"') !{require('../icons/profiles.svg')}
-                    ng-container(*ngSwitchCase='"sftp"')
-                        i.far.fa-folder-open
+                    ng-container(*ngSwitchCase='"sftp"') !{require('../icons/sftp.svg')}
                     ng-container(*ngSwitchCase='"session-manager"')
                         i.fas.fa-list
                     ng-container(*ngSwitchCase='"remote-desktop"')
