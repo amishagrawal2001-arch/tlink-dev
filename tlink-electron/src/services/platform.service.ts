@@ -629,6 +629,11 @@ class DirectoryFileDownload extends FileDownload {
         return this.inner.getSize()
     }
 
+    getCompletedBytes (): number {
+        // The inner file counts what's written
+        return this.inner.getCompletedBytes()
+    }
+
     async write (buffer: Uint8Array): Promise<void> {
         await this.inner.write(buffer)
         this.parent.recordProgress(buffer.length)
