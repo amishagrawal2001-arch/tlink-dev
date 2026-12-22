@@ -173,6 +173,14 @@ export class ElectronPlatformService extends PlatformService {
         return this.configPath
     }
 
+    getLogPath (): string|null {
+        try {
+            return this.electron.ipcRenderer.sendSync('app:log-path') ?? null
+        } catch {
+            return null
+        }
+    }
+
     showItemInFolder (p: string): void {
         this.electron.shell.showItemInFolder(p)
     }
@@ -402,6 +410,10 @@ class ElectronFileUpload extends FileUpload {
         this.powerSaveBlocker = electron.powerSaveBlocker.start('prevent-app-suspension')
     }
 
+    getLocalPath (): string {
+        return this.filePath
+    }
+
     async open (): Promise<void> {
         const stat = await fs.stat(this.filePath)
         this.size = stat.size
@@ -453,8 +465,12 @@ class ElectronFileDownload extends FileDownload {
         this.setTotalSize(size)
     }
 
+    /**
+     * Written as "<name>.part" and renamed once complete: a file of the same
+     * name stays as it was until then, and a part never passes for the whole.
+     */
     async open (): Promise<void> {
-        this.file = await fs.open(this.filePath, 'w', this.mode)
+        this.file = await fs.open(this.partPath, 'w', this.mode)
     }
 
     getName (): string {
@@ -463,6 +479,14 @@ class ElectronFileDownload extends FileDownload {
 
     getSize (): number {
         return this.size
+    }
+
+    async saved (): Promise<void> {
+        await this.renamed
+    }
+
+    getLocalPath (): string {
+        return this.filePath
     }
 
     async write (buffer: Uint8Array): Promise<void> {
@@ -506,18 +530,19 @@ class ElectronFileDownload extends FileDownload {
             // Already closed under us (race with a parallel cancel /
             // double close). Idempotent close — swallow.
         }
+        if (!this.isCancelled()) {
+            // Complete: in place under its name, after the close (Windows can't rename an open file).
+            this.renamed = this.fileClosed.then(() => fs.rename(this.partPath, this.filePath))
+            this.renamed.catch(() => null)
+        }
     }
 
-    /**
-     * A cancelled or failed download leaves no partial file under the full
-     * name (it would look like the whole file); a finished one stays.
-     */
+    /** A cancelled or failed download removes its part; a finished one stays. */
     cancel (): void {
         const finished = this.closed && !this.isCancelled()
         super.cancel()
         if (!finished) {
-            // After the close: Windows can't remove a file that is still open.
-            void this.fileClosed.then(() => fs.unlink(this.filePath)).catch(() => null)
+            void this.fileClosed.then(() => fs.unlink(this.partPath)).catch(() => null)
         }
     }
 
@@ -526,6 +551,11 @@ class ElectronFileDownload extends FileDownload {
      *  producer noticing. */
     private closed = false
     private fileClosed: Promise<unknown> = Promise.resolve()
+    private renamed: Promise<void> = Promise.resolve()
+
+    private get partPath (): string {
+        return `${this.filePath}.part`
+    }
 }
 
 class ElectronDirectoryDownload extends DirectoryDownload {
@@ -602,6 +632,19 @@ class DirectoryFileDownload extends FileDownload {
     async write (buffer: Uint8Array): Promise<void> {
         await this.inner.write(buffer)
         this.parent.recordProgress(buffer.length)
+    }
+
+    async saved (): Promise<void> {
+        await this.inner.saved()
+    }
+
+    isCancelled (): boolean {
+        // A cancelled folder stops the file it is on, too
+        return super.isCancelled() || this.parent.isCancelled()
+    }
+
+    getLocalPath (): string {
+        return this.inner.getLocalPath()
     }
 
     close (): void {

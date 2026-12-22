@@ -122,11 +122,12 @@ export class SFTPSession {
         const tempPath = path + '.tlink-upload'
         // The file being replaced, if any: its permissions carry over (a 0600 file must not become 0644)
         const existing = await this.stat(path).catch(() => null)
+        let handle: Awaited<ReturnType<typeof this.open>> | null = null
         try {
             // Clear a leftover temp file first (or a symlink planted under its name), then truncate
             // anyway so no bytes of an older, longer upload survive
             await this.unlink(tempPath).catch(() => null)
-            const handle = await this.open(tempPath, russh.OPEN_WRITE | russh.OPEN_CREATE | russh.OPEN_TRUNCATE)
+            handle = await this.open(tempPath, russh.OPEN_WRITE | russh.OPEN_CREATE | russh.OPEN_TRUNCATE)
             // 0 means the server didn't report permissions. russh's stat() never
             // does (seen live: a 0600 file came back 0644), but a listing of the folder does.
             const keptMode = existing && !existing.isDirectory ? (existing.mode || await this.listedMode(path)) & 0o7777 : 0
@@ -144,13 +145,21 @@ export class SFTPSession {
                 await handle.write(chunk)
             }
             await handle.close()
+            handle = null
             await this.unlink(path).catch(() => null)
             await this.rename(tempPath, path)
             transfer.close()
         } catch (e) {
-            this.logger.warn('Upload into', path, 'stopped at', transfer.getCompletedBytes(), 'of', transfer.getSize(), 'bytes:', e)
+            // A cancel closes the local file under the read: that's not a failure
+            const cancelled = transfer.isCancelled()
             transfer.cancel()
+            try { await handle?.close() } catch { /* already gone */ }
             this.unlink(tempPath).catch(() => null)
+            if (cancelled) {
+                this.logger.info('Upload into', path, 'cancelled')
+                return
+            }
+            this.logger.warn('Upload into', path, 'stopped at', transfer.getCompletedBytes(), 'of', transfer.getSize(), 'bytes:', e)
             throw e
         }
     }
@@ -166,10 +175,15 @@ export class SFTPSession {
             // Stops between chunks on a user cancel (closing the panel
             // too), and throws when the file ends short of its size.
             await copyToDownload(handle, transfer)
-            if (!transfer.isCancelled()) {
-                transfer.close()
-            }
             handle.close()
+            if (transfer.isCancelled()) {
+                // Its own cancel, or its folder's: no part left behind either way
+                transfer.cancel()
+            } else {
+                transfer.close()
+                // In place under its name (it was written as "<name>.part").
+                await transfer.saved()
+            }
         } catch (e) {
             this.logger.warn('Download of', path, 'stopped at', transfer.getCompletedBytes(), 'of', transfer.getSize(), 'bytes:', e)
             // The "file closed" race is now neutered inside

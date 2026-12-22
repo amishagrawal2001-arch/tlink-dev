@@ -297,6 +297,21 @@ export class SettingsTabComponent extends BaseTabComponent {
         this.platform.showItemInFolder(this.platform.getConfigPath()!)
     }
 
+    /** The app's log (warnings and errors of every part, e.g. why a transfer stopped). */
+    get logPath (): string|null {
+        // Asked once: it doesn't change while the app runs
+        this.cachedLogPath ??= this.platform.getLogPath() ?? ''
+        return this.cachedLogPath || null
+    }
+
+    private cachedLogPath: string|undefined
+
+    showLogFile (): void {
+        if (this.logPath) {
+            this.platform.showItemInFolder(this.logPath)
+        }
+    }
+
     isConfigFileValid () {
         try {
             yaml.load(this.configFile)

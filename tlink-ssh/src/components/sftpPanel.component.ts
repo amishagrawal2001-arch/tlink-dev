@@ -1,4 +1,3 @@
-import * as C from 'constants'
 import { posix as path } from 'path'
 import { Component, Input, Output, EventEmitter, Inject, Optional, ElementRef, OnDestroy, ViewChild, AfterViewChecked } from '@angular/core'
 import { FileUpload, DirectoryUpload, DirectoryDownload, FileTransfer, MenuItemOptions, NotificationsService, PlatformService, ConfigService } from 'tlink-core'
@@ -9,11 +8,24 @@ import { SFTPContextMenuItemProvider } from '../api'
 import { NgbModal } from '@ng-bootstrap/ng-bootstrap'
 import { SFTPCreateDirectoryModalComponent } from './sftpCreateDirectoryModal.component'
 import { replacePromptText } from '../session/sftpReplacePrompt'
-import { downloadStoppedMessage, uploadStoppedMessage } from '../sftpTransfer'
+import { downloadStoppedMessage, modeString, transferDetail, transferErrorText, transferSize, uploadStoppedMessage } from '../sftpTransfer'
 
 interface PathSegment {
     name: string
     path: string
+}
+
+/** A transfer under the file list: running, or failed (kept with Retry until dismissed). */
+export interface TransferRow {
+    transfer: FileTransfer
+    download: boolean
+    /** "69.5 MB of 309.5 MB · 300.0 kB/s · 13 min left", refreshed while it runs. */
+    detail: string
+    /** Why it stopped. */
+    failed: string|null
+    retry: (() => Promise<void>)|null
+    /** Bytes done over the last seconds, for a steady speed. */
+    samples: { at: number, bytes: number }[]
 }
 
 @Component({
@@ -48,8 +60,10 @@ export class SFTPPanelComponent implements OnDestroy, AfterViewChecked {
     private hardTimeoutId: ReturnType<typeof setTimeout>|null = null
     private pendingPathFocus = false
 
-    activeTransfers: FileTransfer[] = []
+    transferRows: TransferRow[] = []
     private transferPollTimer: ReturnType<typeof setInterval> | null = null
+    /** Remote files being downloaded: a second click (a double-click) doesn't start another. */
+    private downloadsRunning = new Set<string>()
 
     // eslint-disable-next-line @typescript-eslint/max-params -- Angular dependency injection
     constructor (
@@ -175,6 +189,12 @@ export class SFTPPanelComponent implements OnDestroy, AfterViewChecked {
         if (this.transferPollTimer) {
             clearInterval(this.transferPollTimer)
             this.transferPollTimer = null
+        }
+        // Running transfers carry on without the panel: show them in the global transfers list
+        for (const row of this.transferRows) {
+            if (!row.failed && !row.transfer.isComplete() && !row.transfer.isCancelled()) {
+                this.platform.showTransfer(row.transfer)
+            }
         }
     }
 
@@ -673,17 +693,28 @@ export class SFTPPanelComponent implements OnDestroy, AfterViewChecked {
 
     async uploadOne (transfer: FileUpload, dir = this.path): Promise<void> {
         const savedPath = this.path
-        this.trackTransfer(transfer)
+        const row = this.addTransferRow(transfer, false)
         try {
+            // A cancel ends it without an error
             await this.sftp.upload(path.join(dir, transfer.getName()), transfer)
+            this.removeTransferRow(row)
         } catch (error) {
             this.notifications.error(uploadStoppedMessage(transfer.getName(), { done: transfer.getCompletedBytes(), total: transfer.getSize() }, error))
-        } finally {
-            this.untrackTransfer(transfer)
+            const localPath = transfer.getLocalPath()
+            this.failTransferRow(row, error, localPath ? () => this.uploadAgain(localPath, dir) : null)
         }
         if (this.path === savedPath) {
             await this.navigate(this.path)
         }
+    }
+
+    /** Retry: the same local file into the same folder (no replace question: it was asked the first time). */
+    private async uploadAgain (localPath: string, dir: string): Promise<void> {
+        const transfers = await this.platform.startUpload({ multiple: false, silent: true }, [localPath]).catch((error: unknown) => {
+            this.notifications.error(`Can't upload ${path.basename(localPath)} again: ${transferErrorText(error)}`)
+            return []
+        })
+        await Promise.all(transfers.map(t => this.uploadOne(t, dir)))
     }
 
     private async uploadTree (remoteDir: string, items: (FileUpload|DirectoryUpload)[]): Promise<void> {
@@ -697,7 +728,15 @@ export class SFTPPanelComponent implements OnDestroy, AfterViewChecked {
                 }
                 await this.uploadTree(remotePath, t.getChildrens())
             } else {
-                await this.sftp.upload(remotePath, t)
+                const row = this.addTransferRow(t, false)
+                try {
+                    await this.sftp.upload(remotePath, t)
+                    this.removeTransferRow(row)
+                } catch (error) {
+                    // The folder stops here; uploading it again picks up from the start
+                    this.failTransferRow(row, error, null)
+                    throw error
+                }
             }
         }
     }
@@ -763,52 +802,111 @@ export class SFTPPanelComponent implements OnDestroy, AfterViewChecked {
         }
     }
 
+    /** Downloads one file, asking where to save it. */
     async download (itemPath: string, mode: number, size: number): Promise<void> {
-        // silent: true — same reasoning as upload(): we own the
-        // inline progress rendering and the global widget would dup.
-        const transfer = await this.platform.startDownload(safeLocalName(path.basename(itemPath)) ?? 'download', mode, size, true)
-        if (!transfer) {
+        await this.downloadFile({ itemPath, mode, size })
+    }
+
+    /**
+     * `filePath` (Retry) saves to the same place again instead of asking.
+     * While it starts or runs, another click on the file (a double-click) does nothing.
+     */
+    private async downloadFile ({ itemPath, mode, size, filePath }: { itemPath: string, mode: number, size: number, filePath?: string }): Promise<void> {
+        if (this.downloadsRunning.has(itemPath)) {
             return
         }
-        this.trackTransfer(transfer)
+        this.downloadsRunning.add(itemPath)
         try {
-            await this.sftp.download(itemPath, transfer)
-        } catch (error) {
-            // A user cancel ends the download without an error; this is a
-            // failure (connection, server, disk) and the bar just vanishes.
-            this.notifications.error(downloadStoppedMessage(transfer.getName(), { done: transfer.getCompletedBytes(), total: size }, error))
+            // silent: the panel shows the transfer itself (the global list gets it if the panel closes)
+            const transfer = await this.platform.startDownload(safeLocalName(path.basename(itemPath)) ?? 'download', mode, size, true, filePath)
+            if (!transfer) {
+                return
+            }
+            const row = this.addTransferRow(transfer, true)
+            try {
+                // A cancel ends it without an error
+                await this.sftp.download(itemPath, transfer)
+                this.removeTransferRow(row)
+                if (!transfer.isCancelled()) {
+                    this.notifications.notice(`Downloaded ${transfer.getName()} (${transferSize(transfer.getCompletedBytes())})`)
+                }
+            } catch (error) {
+                this.notifications.error(downloadStoppedMessage(transfer.getName(), { done: transfer.getCompletedBytes(), total: size }, error))
+                const savedTo = transfer.getLocalPath() ?? undefined
+                this.failTransferRow(row, error, () => this.downloadFile({ itemPath, mode, size, filePath: savedTo }))
+            }
         } finally {
-            this.untrackTransfer(transfer)
+            this.downloadsRunning.delete(itemPath)
         }
     }
 
-    onDoubleClick (item: SFTPFile, event: Event): void {
-        event.stopPropagation()
-        if (!item.isDirectory) {
-            this.download(item.fullPath, item.mode, item.size)
+    cancelTransfer (row: TransferRow): void {
+        row.transfer.cancel()
+        this.removeTransferRow(row)
+    }
+
+    async retryTransfer (row: TransferRow): Promise<void> {
+        this.removeTransferRow(row)
+        await row.retry?.()
+    }
+
+    dismissTransfer (row: TransferRow): void {
+        this.removeTransferRow(row)
+    }
+
+    transferPercent (row: TransferRow): number {
+        const total = row.transfer.getSize()
+        return total > 0 ? Math.min(100, row.transfer.getCompletedBytes() / total * 100) : 0
+    }
+
+    private addTransferRow (transfer: FileTransfer, download: boolean): TransferRow {
+        const row: TransferRow = { transfer, download, detail: '', failed: null, retry: null, samples: [] }
+        this.transferRows = [...this.transferRows, row]
+        this.refreshTransferRows()
+        this.transferPollTimer ??= setInterval(() => this.refreshTransferRows(), 500)
+        return row
+    }
+
+    private removeTransferRow (row: TransferRow): void {
+        this.transferRows = this.transferRows.filter(r => r !== row)
+        this.stopTransferPollIfIdle()
+    }
+
+    private failTransferRow (row: TransferRow, error: unknown, retry: (() => Promise<void>)|null): void {
+        if (!this.transferRows.includes(row)) {
+            // Cancelled meanwhile
+            return
         }
+        row.failed = transferErrorText(error)
+        row.retry = retry
+        this.transferRows = [...this.transferRows]
+        this.stopTransferPollIfIdle()
     }
 
-    cancelTransfer (transfer: FileTransfer): void {
-        transfer.cancel()
-        this.untrackTransfer(transfer)
-    }
-
-    private trackTransfer (transfer: FileTransfer): void {
-        this.activeTransfers = [...this.activeTransfers, transfer]
-        if (!this.transferPollTimer) {
-            this.transferPollTimer = setInterval(() => {
-                this.activeTransfers = [...this.activeTransfers]
-            }, 500)
-        }
-    }
-
-    private untrackTransfer (transfer: FileTransfer): void {
-        this.activeTransfers = this.activeTransfers.filter(t => t !== transfer)
-        if (this.activeTransfers.length === 0 && this.transferPollTimer) {
+    private stopTransferPollIfIdle (): void {
+        if (this.transferPollTimer && this.transferRows.every(r => r.failed)) {
             clearInterval(this.transferPollTimer)
             this.transferPollTimer = null
         }
+    }
+
+    private refreshTransferRows (): void {
+        const now = Date.now()
+        for (const row of this.transferRows) {
+            if (row.failed) {
+                continue
+            }
+            const done = row.transfer.getCompletedBytes()
+            row.samples.push({ at: now, bytes: done })
+            // The speed over the last 10 seconds: steady enough for a time left
+            while (row.samples.length > 2 && now - row.samples[0].at > 10_000) {
+                row.samples.shift()
+            }
+            const [first] = row.samples
+            const speed = now > first.at ? (done - first.bytes) * 1000 / (now - first.at) : 0
+            row.detail = transferDetail({ done, total: row.transfer.getSize() }, speed)
+        }
+        this.transferRows = [...this.transferRows]
     }
 
     async downloadFolder (folder: SFTPFile): Promise<void> {
@@ -823,23 +921,31 @@ export class SFTPPanelComponent implements OnDestroy, AfterViewChecked {
             const sizeCalculationPromise = this.calculateFolderSizeAndUpdate(folder, transfer)
             const skipped: string[] = []
             const downloadPromise = this.downloadFolderRecursive(folder, transfer, { relativePath: '', skipped })
+            const row = this.addTransferRow(transfer, true)
 
             try {
                 await Promise.all([sizeCalculationPromise, downloadPromise])
                 transfer.setStatus('')
                 transfer.setCompleted(true)
+                this.removeTransferRow(row)
+                this.notifications.notice(`Downloaded ${transfer.getName()} (${transferSize(transfer.getCompletedBytes())})`)
                 if (skipped.length) {
                     this.notifications.error(`Skipped ${skipped.length} item(s) whose names can't be used on this computer: ${skipped.slice(0, 3).map(n => JSON.stringify(n)).join(', ')}${skipped.length > 3 ? '…' : ''}`)
                 }
             } catch (error) {
+                const cancelled = transfer.isCancelled()
                 transfer.cancel()
+                if (cancelled) {
+                    // Stopped with ×: the files done so far stay
+                    return
+                }
+                this.failTransferRow(row, error, () => this.downloadFolder(folder))
                 throw error
             } finally {
                 transfer.close()
             }
         } catch (error) {
-            this.notifications.error(`Failed to download folder: ${error.message}`)
-            throw error
+            this.notifications.error(`Downloading ${folder.name} stopped: ${transferErrorText(error)}. The files done so far were kept.`)
         }
     }
 
@@ -886,19 +992,7 @@ export class SFTPPanelComponent implements OnDestroy, AfterViewChecked {
     }
 
     getModeString (item: SFTPFile): string {
-        const s = 'SGdrwxrwxrwx'
-        const e = '   ---------'
-        const c = [
-            0o4000, 0o2000, C.S_IFDIR,
-            C.S_IRUSR, C.S_IWUSR, C.S_IXUSR,
-            C.S_IRGRP, C.S_IWGRP, C.S_IXGRP,
-            C.S_IROTH, C.S_IWOTH, C.S_IXOTH,
-        ]
-        let result = ''
-        for (let i = 0; i < c.length; i++) {
-            result += item.mode & c[i] ? s[i] : e[i]
-        }
-        return result
+        return modeString(item.mode, item.isDirectory ? 'directory' : item.isSymlink ? 'symlink' : 'file')
     }
 
     async buildContextMenu (item: SFTPFile): Promise<MenuItemOptions[]> {
@@ -921,6 +1015,16 @@ export class SFTPPanelComponent implements OnDestroy, AfterViewChecked {
 
     dismissCWDTip (): void {
         window.localStorage.sshCWDTipDismissed = 'true'
+    }
+
+    /** The guide's part on it (in the user guide window). */
+    openCWDHelp (): void {
+        try {
+            const { ipcRenderer } = require('electron')
+            ipcRenderer.send('open-help-window', 'sftp', 'Working directory detection')
+        } catch {
+            // No guide window outside the desktop app
+        }
     }
 
     close (): void {

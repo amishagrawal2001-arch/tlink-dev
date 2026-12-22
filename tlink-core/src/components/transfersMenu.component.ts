@@ -13,6 +13,7 @@ export class TransfersMenuComponent implements OnInit, OnDestroy {
     @HostBinding('class.transfers-floating-positioned') get hasCustomPosition (): boolean {
         return this.floating && this.left !== null && this.top !== null
     }
+
     @HostBinding('style.left.px') left: number|null = null
     @HostBinding('style.top.px') top: number|null = null
     @Input() transfers: FileTransfer[]
@@ -24,6 +25,7 @@ export class TransfersMenuComponent implements OnInit, OnDestroy {
     private dragMoveHandler: ((event: MouseEvent) => void)|null = null
     private dragUpHandler: (() => void)|null = null
 
+    // eslint-disable-next-line @typescript-eslint/max-params -- Angular dependency injection
     constructor (
         private platform: PlatformService,
         private translate: TranslateService,
@@ -77,11 +79,12 @@ export class TransfersMenuComponent implements OnInit, OnDestroy {
         if (!bytes) {
             return this.translate.instant('0 B')
         }
-        const units = ['B', 'KB', 'MB', 'GB', 'TB']
+        // Decimal units, as the speed beside it and the file lists show sizes
+        const units = ['B', 'kB', 'MB', 'GB', 'TB']
         let value = bytes
         let unitIndex = 0
-        while (value >= 1024 && unitIndex < units.length - 1) {
-            value /= 1024
+        while (value >= 1000 && unitIndex < units.length - 1) {
+            value /= 1000
             unitIndex++
         }
         const precision = value >= 100 ? 0 : value >= 10 ? 1 : 2
@@ -150,8 +153,8 @@ export class TransfersMenuComponent implements OnInit, OnDestroy {
             this.left = rect.left
             this.top = rect.top
         }
-        this.dragOffsetX = event.clientX - (this.left ?? rect.left)
-        this.dragOffsetY = event.clientY - (this.top ?? rect.top)
+        this.dragOffsetX = event.clientX - this.left
+        this.dragOffsetY = event.clientY - this.top
         this.dragging = true
 
         this.dragMoveHandler = moveEvent => this.onDrag(moveEvent)
