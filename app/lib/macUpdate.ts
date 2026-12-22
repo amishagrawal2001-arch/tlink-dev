@@ -88,18 +88,19 @@ export async function sha256File (file: string): Promise<string> {
 }
 
 /**
- * One request for the rest of a download into `part`, which holds the bytes
- * from `base` of the file on: from `base + have` to the end of the file, or
- * to `base + size` when `base` isn't 0 (a file inside the update pack). The
+ * One request for the rest of a download into `part`, which holds `have`
+ * bytes: of the whole file from its start, or, for a piece (`base` given: a
+ * file inside the update pack), of the `size` bytes from `base` on. The
  * answer is appended when the server sends the range asked for; a whole file
- * starts `part` over for a whole-file download and is refused for a range.
+ * starts `part` over for a whole-file download and is refused for a piece.
  * Gives up when no data comes for `stallMs`. Returns the size of `part`
  * afterwards, also when it fails (`error`): the next try goes on from there.
  */
-async function fetchRest (url: string, options: { part: string, base: number, have: number, size: number, fetchFn: FetchLike, stallMs: number, onBytes: (size: number) => void }): Promise<{ size: number, error?: Error }> {
+async function fetchRest (url: string, options: { part: string, base?: number, have: number, size: number, fetchFn: FetchLike, stallMs: number, onBytes: (size: number) => void }): Promise<{ size: number, error?: Error }> {
     const { part, base, have } = options
-    const from = base + have
-    const range = base > 0 ? `bytes=${from}-${base + options.size - 1}` : from > 0 ? `bytes=${from}-` : null
+    const piece = base !== undefined
+    const from = (base ?? 0) + have
+    const range = piece ? `bytes=${from}-${base + options.size - 1}` : from > 0 ? `bytes=${from}-` : null
     const controller = new AbortController()
     let timer = setTimeout(() => controller.abort(), options.stallMs)
     const awake = () => {
@@ -118,7 +119,7 @@ async function fetchRest (url: string, options: { part: string, base: number, ha
             throw retry ? new Error(`Download failed: HTTP ${response.status}`) : new DownloadRefused(`Download failed: HTTP ${response.status}`)
         }
         // 206: the range asked for, appended. 200: the whole file again.
-        if (response.status !== 206 && base > 0) {
+        if (response.status !== 206 && piece) {
             throw new DownloadRefused('The server sent the whole file, not the part asked for.')
         }
         const start = response.status === 206 ? have : 0
@@ -146,7 +147,7 @@ async function fetchRest (url: string, options: { part: string, base: number, ha
 }
 
 /**
- * Downloads `size` bytes of `url` from `base` on (the whole file: base 0)
+ * Downloads `size` bytes of `url` from `base` on (no `base`: the whole file)
  * into `part`, going on from what `part` already holds. A connection that
  * stalls or breaks is dropped and the next try goes on from where it
  * stopped. Throws when tries in a row add nothing (`part` is kept, for a
@@ -154,7 +155,7 @@ async function fetchRest (url: string, options: { part: string, base: number, ha
  * of `part`: `size`, or less when the server ended the file early.
  */
 export async function downloadPart (url: string, options: { part: string, base?: number, size: number, fetchFn: FetchLike, onBytes?: (size: number) => void, stallMs?: number, retryDelayMs?: number }): Promise<number> {
-    const base = options.base ?? 0
+    const { base } = options
     let size = fs.existsSync(options.part) ? fs.statSync(options.part).size : 0
     if (size > options.size) {
         fs.rmSync(options.part, { force: true })

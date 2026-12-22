@@ -54,11 +54,18 @@
 
                                 //- The found release downloading; Update installs it once it's here.
                                 ng-container(*ngIf='updateAvailable && updater.download as download', [ngSwitch]='download.state')
-                                    .small.update-status(
-                                        *ngSwitchCase='"downloading"',
-                                        translate='Downloading version {version}: {percent}%',
-                                        [translateParams]='{ version: download.version, percent: wholePercent(download.percent) }'
-                                    )
+                                    ng-container(*ngSwitchCase='"downloading"')
+                                        //- The size says whether only the changed files come (macOS).
+                                        .small.update-status(
+                                            *ngIf='download.size',
+                                            translate='Downloading version {version}: {percent}% of {size}',
+                                            [translateParams]='{ version: download.version, percent: wholePercent(download.percent), size: megabytes(download.size) }'
+                                        )
+                                        .small.update-status(
+                                            *ngIf='!download.size',
+                                            translate='Downloading version {version}: {percent}%',
+                                            [translateParams]='{ version: download.version, percent: wholePercent(download.percent) }'
+                                        )
                                     .small.update-status(
                                         *ngSwitchCase='"ready"',
                                         translate='Version {version} is downloaded: Update installs it.',

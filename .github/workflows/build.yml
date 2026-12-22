@@ -82,10 +82,11 @@ jobs:
     - name: Update feed check
       run: node --test scripts/update-feed.test.mjs
 
-    # macOS updater (app/lib/macUpdate.ts): which dmg to take and checking
-    # the download. Its install tests need hdiutil, so they skip here.
+    # macOS updater (app/lib/macUpdate.ts, macPatch.ts): which dmg or
+    # changed files to take and checking the download. Its install tests
+    # need hdiutil, plutil and ditto, so they skip here.
     - name: macOS updater check
-      run: node --experimental-strip-types --test app/lib/macUpdate.test.mjs
+      run: node --experimental-strip-types --test app/lib/macUpdate.test.mjs app/lib/macPatch.test.mjs
 
     # Same for the other plugins with unit tests: AI Chat (agent loop,
     # providers, conversations), core (left-dock groups) and SSH (port
@@ -257,6 +258,13 @@ jobs:
         find dist -maxdepth 1 -name '*.dmg' -exec mv {} artifact-dmg/ \;
         find dist -maxdepth 1 -name '*.zip' -exec mv {} artifact-zip/ \;
 
+    # Changed-files updates (app/lib/macPatch.ts): for each dmg, the list of
+    # its app's files and a pack of them, so an installed app downloads only
+    # the files that changed. Release only (about 340 MB a dmg); built on
+    # every run so a break shows before a tag.
+    - name: Update files
+      run: node scripts/mac-update-files.mjs artifact-dmg artifact-files
+
     - uses: actions/upload-artifact@master
       name: Upload DMG
       with:
@@ -282,6 +290,7 @@ jobs:
         files: |
           artifact-dmg/*
           artifact-zip/*
+          artifact-files/*
       env:
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 

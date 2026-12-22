@@ -13,6 +13,8 @@ export interface UpdateDownload {
     state: 'downloading' | 'ready' | 'failed'
     /** 0 to 100 while downloading, once the download reports it. */
     percent?: number
+    /** Bytes to download, once known (macOS: only the changed files when it can). */
+    size?: number
     /** Why it failed, as shown under Update. */
     error?: string
     /** After a failure, Update downloads it again (macOS); otherwise Update opens the release page. */
