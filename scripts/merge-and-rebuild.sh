@@ -40,6 +40,18 @@ done
 
 say ()     { printf '\033[1m==>\033[0m %s\n' "$*"; }
 fail ()    { printf '\033[31mStopped:\033[0m %s\n' "$*" >&2; exit 1; }
+# Right after a merge another tool watching the repository (an editor, the
+# desktop app's PR view) may fetch at the same moment, and git refuses with
+# "cannot lock ref 'refs/remotes/origin/main'"; a network hiccup fails the
+# same way. Try a few times before giving up.
+fetch_main () {
+    local attempt
+    for attempt in 1 2 3 4 5; do
+        git fetch -q origin main && return 0
+        [ "$attempt" = 5 ] || sleep 3
+    done
+    return 1
+}
 confirm () { [ "$YES" = 1 ] && return 0; read -r -p "$1 [y/N] " answer; [ "$answer" = y ] || [ "$answer" = Y ]; }
 
 # --- Preconditions -----------------------------------------------------------
@@ -223,7 +235,7 @@ fi
 # switched this checkout to another branch meanwhile: check again.
 [ -z "$PR" ] || checkout_ready "run this script again without the PR number (PR #$PR is already merged)"
 before="$(git rev-parse HEAD)"
-git fetch -q origin main
+fetch_main || fail "git couldn't fetch main from GitHub (see its messages above).${PR:+ PR #$PR is merged already: run this script again without the PR number.}"
 [ -z "$(git log --oneline origin/main..HEAD)" ] \
     || fail "your local main has commits that aren't on GitHub (git log origin/main..main), so it can't simply be updated."
 # An untracked file that main now tracks with the same content (for example a
