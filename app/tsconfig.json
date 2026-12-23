@@ -27,8 +27,7 @@
     },
     "compileOnSave": false,
     "include": [
-        "src/**/*",
-        "lib/sentry.ts"
+        "src/**/*"
     ],
     "exclude": [
         "dist",

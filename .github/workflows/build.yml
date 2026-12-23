@@ -238,15 +238,6 @@ jobs:
         find staging-ollama -maxdepth 1 -type f -exec mv {} dist/ \;
         rmdir staging-ollama || true
 
-    - name: Upload symbols
-      run: |
-        sudo npm install -g @sentry/cli --unsafe-perm
-        ./scripts/sentry-upload.mjs
-      env:
-        SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
-        SENTRY_ORG: ${{ secrets.SENTRY_ORG }}
-        SENTRY_PROJECT: ${{ secrets.SENTRY_PROJECT }}
-
     - name: Package artifacts
       # Tolerate missing formats — build-macos.mjs defaults to dmg only
       # now (zip opt-in via TLINK_MAC_ARTIFACTS). A bare `mv dist/*.zip`
@@ -403,16 +394,6 @@ jobs:
     - name: Build web resources (amd64 only)
       run: zsh -c 'tar czf tlink-web.tar.gz (tlink-*|web)/dist'
       if: matrix.build-arch == 'x64'
-
-    - name: Upload symbols (amd64 only)
-      run: |
-        sudo npm install -g @sentry/cli --unsafe-perm
-        ./scripts/sentry-upload.mjs
-      if: matrix.build-arch == 'x64'
-      env:
-        SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
-        SENTRY_ORG: ${{ secrets.SENTRY_ORG }}
-        SENTRY_PROJECT: ${{ secrets.SENTRY_PROJECT }}
 
     - name: Upload packages to packagecloud.io
       uses: TykTechnologies/packagecloud-action@main
@@ -699,15 +680,6 @@ jobs:
         mkdir -p dist
         find staging-ollama -maxdepth 1 -type f -exec mv {} dist/ \;
         rmdir staging-ollama || true
-
-    - name: Upload symbols
-      run: |
-        npm install @sentry/cli
-        node scripts/sentry-upload.mjs
-      env:
-        SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
-        SENTRY_ORG: ${{ secrets.SENTRY_ORG }}
-        SENTRY_PROJECT: ${{ secrets.SENTRY_PROJECT }}
 
     - name: Package artifacts
       # Tolerate missing formats — build-windows.mjs defaults to nsis only

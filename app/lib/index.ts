@@ -105,7 +105,6 @@ process.env.TLINK_CONFIG_DIRECTORY ??= app.getPath('userData')
 
 require('v8-compile-cache')
 require('source-map-support/register')
-require('./sentry')
 require('./lru')
 
 // Silence a noisy deprecation warning from electron-debug on newer Electron:
