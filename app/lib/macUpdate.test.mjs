@@ -8,7 +8,7 @@ import * as os from 'node:os'
 import * as path from 'node:path'
 import { execFileSync, spawn } from 'node:child_process'
 
-import { appBundleFor, downloadMacUpdate, macAssetName, pickMacUpdate, prepareMacInstall, RELEASES_DOWNLOAD_PREFIX } from './macUpdate.ts'
+import { ADMIN_APPLESCRIPT, appBundleFor, downloadMacUpdate, macAssetName, pickMacUpdate, prepareMacInstall, RELEASES_DOWNLOAD_PREFIX, swapPaths } from './macUpdate.ts'
 
 const sha = data => crypto.createHash('sha256').update(data).digest('hex')
 const asset = (name, extra = {}) => ({
@@ -366,6 +366,109 @@ test('says so when it cannot write the app folder', onMac, async () => {
         assert.match(result.error, /can't replace itself/)
     } finally {
         fs.chmodSync(apps, 0o755)
+        fs.rmSync(root, { recursive: true, force: true })
+    }
+})
+
+test('puts the new version together in its own folder where an administrator has to swap it in', onMac, async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mac-install-test-'))
+    const apps = path.join(root, 'Applications')
+    try {
+        const target = path.join(apps, 'NexTerm.app')
+        makeApp(target, 'org.tlink', '2.1.19')
+        fs.chmodSync(apps, 0o555)
+        const updates = path.join(root, 'updates')
+        assert.deepEqual(swapPaths(target, '2.1.24', { stagingDir: updates, adminFolders: [apps] }), {
+            staged: path.join(updates, 'NexTerm-2.1.24-update.app'), backup: path.join(apps, '.NexTerm-previous.app'), admin: true,
+        })
+        // Only the folders an administrator's password is for (/Applications by default).
+        assert.match(swapPaths(target, '2.1.24', { stagingDir: updates }).error, /can't replace itself/)
+        fs.chmodSync(apps, 0o755)
+        assert.equal(swapPaths(target, '2.1.24', { stagingDir: updates, adminFolders: [apps] }).admin, false, 'no password when the folder can be written')
+    } finally {
+        fs.chmodSync(apps, 0o755)
+        fs.rmSync(root, { recursive: true, force: true })
+    }
+})
+
+// Stands in for osascript: records the dialog's text, then runs the script
+// as this user (the test has given the folder back its write access, as
+// root has it), or refuses as when nobody gives an administrator's password.
+function fakeOsascript (root, bin, allow) {
+    fs.writeFileSync(path.join(bin, 'osascript'), `#!/bin/sh
+while [ "$1" = "-e" ]; do shift 2; done
+echo "$1" > "${path.join(root, 'prompt')}"
+shift
+${allow ? 'script="$1"\nshift\nexec /bin/sh -c "$script" sh "$@"' : 'echo "execution error: User canceled. (-128)" >&2\nexit 1'}
+`, { mode: 0o755 })
+}
+
+async function adminInstall (root, allow) {
+    const apps = path.join(root, 'Applications')
+    const target = path.join(apps, 'NexTerm.app')
+    makeApp(target, 'org.tlink', '2.1.19')
+    const dmg = makeDmg(root, 'org.tlink', '2.1.24')
+    fs.chmodSync(apps, 0o555)
+    const app = spawn('/bin/sleep', ['2'])
+    const updates = path.join(root, 'updates')
+    const prepared = await prepareMacInstall({ dmg, appBundle: target, version: '2.1.24', pid: app.pid, tmpDir: root, stagingDir: updates, adminFolders: [apps] })
+    assert.ok(!('error' in prepared), prepared.error)
+    const staged = path.join(updates, 'NexTerm-2.1.24-update.app')
+    assert.equal(prepared.args[2], staged)
+    assert.equal(fs.readFileSync(path.join(staged, 'Contents', 'MacOS', 'version.txt'), 'utf8'), '2.1.24')
+    assert.deepEqual(fs.readdirSync(apps), ['NexTerm.app'], 'nothing written to the folder before the password')
+    fs.chmodSync(apps, 0o755)
+    const bin = path.join(root, 'bin')
+    fs.mkdirSync(bin)
+    fs.writeFileSync(path.join(bin, 'open'), `#!/bin/sh\necho "$1" >> "${path.join(root, 'opened')}"\n`, { mode: 0o755 })
+    fakeOsascript(root, bin, allow)
+    const swap = spawn('/bin/sh', [prepared.script, ...prepared.args], { env: { PATH: `${bin}:/usr/bin:/bin` } })
+    const code = await new Promise(resolve => swap.on('exit', resolve))
+    assert.equal(fs.readFileSync(path.join(root, 'prompt'), 'utf8').trim(), `NexTerm wants to install version 2.1.24 in ${apps}.`)
+    assert.equal(fs.existsSync(staged), false, 'the new copy is moved in or removed')
+    return { code, apps, target, dmg, opened: fs.readFileSync(path.join(root, 'opened'), 'utf8').trim().split('\n') }
+}
+
+test('swaps the app in with an administrator\'s password once it has quit', onMac, async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mac-install-test-'))
+    try {
+        const { code, apps, target, dmg, opened } = await adminInstall(root, true)
+        assert.equal(code, 0)
+        assert.equal(fs.readFileSync(path.join(target, 'Contents', 'MacOS', 'version.txt'), 'utf8'), '2.1.24')
+        assert.deepEqual(fs.readdirSync(apps), ['NexTerm.app'], 'no old version left')
+        assert.equal(fs.existsSync(dmg), false, 'download removed')
+        assert.deepEqual(opened, [target])
+    } finally {
+        fs.chmodSync(path.join(root, 'Applications'), 0o755)
+        fs.rmSync(root, { recursive: true, force: true })
+    }
+})
+
+test('starts the old version and shows the disk image when no administrator allows the swap', onMac, async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mac-install-test-'))
+    try {
+        const { code, target, dmg, opened } = await adminInstall(root, false)
+        assert.equal(code, 1)
+        assert.equal(fs.readFileSync(path.join(target, 'Contents', 'MacOS', 'version.txt'), 'utf8'), '2.1.19', 'old version still there')
+        assert.deepEqual(opened, [target, dmg])
+        assert.ok(fs.existsSync(dmg), 'disk image kept for the user')
+    } finally {
+        fs.chmodSync(path.join(root, 'Applications'), 0o755)
+        fs.rmSync(root, { recursive: true, force: true })
+    }
+})
+
+test('hands paths to the administrator\'s script unchanged', onMac, () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mac-install-test-'))
+    try {
+        // The real osascript, without asking for the password.
+        const lines = ADMIN_APPLESCRIPT.map(line => line.replace(' with administrator privileges', ''))
+        assert.equal(lines.filter((line, i) => line !== ADMIN_APPLESCRIPT[i]).length, 1)
+        const out = path.join(root, 'out')
+        const args = [path.join(root, 'Application Support', 'NexTerm-2.1.24-update.app'), 'it\'s "quoted" $HOME `date` \\ back', '']
+        execFileSync('/usr/bin/osascript', [...lines.flatMap(line => ['-e', line]), 'prompt', 'printf "%s|" "$@" > "$OUT"', ...args], { env: { ...process.env, OUT: out } })
+        assert.equal(fs.readFileSync(out, 'utf8'), args.map(arg => `${arg}|`).join(''))
+    } finally {
         fs.rmSync(root, { recursive: true, force: true })
     }
 })

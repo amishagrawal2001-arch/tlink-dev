@@ -273,10 +273,70 @@ open "$fallback"
 exit 1
 `
 
+// What ADMIN_SWAP_SCRIPT runs as root, after an administrator allowed it:
+// only the two renames ($1 the app bundle, $2 the new bundle, $3 where the
+// old one is kept until the new one is in place). Everything else (waiting,
+// clean-up, starting the app) stays with the user.
+const ROOT_SWAP = '/bin/mv "$1" "$3" || exit 1; if /bin/mv "$2" "$1"; then /bin/rm -rf "$3"; exit 0; fi; /bin/mv "$3" "$1"; exit 1'
+
+/**
+ * Asks macOS for an administrator's name and password, then runs a script
+ * as root: `osascript -e line... prompt script args...`. Each argument goes
+ * through AppleScript's `quoted form`, so paths reach the script unchanged.
+ */
+export const ADMIN_APPLESCRIPT = [
+    'on run argv',
+    'set command to "/bin/sh -c " & quoted form of (item 2 of argv) & " sh"',
+    'repeat with i from 3 to count of argv',
+    'set command to command & " " & quoted form of (item i of argv)',
+    'end repeat',
+    'do shell script command with prompt (item 1 of argv) with administrator privileges',
+    'end run',
+]
+
+// SWAP_SCRIPT for an app folder this user can't write (/Applications when
+// they aren't an administrator, as on managed Macs). The new bundle ($3) is
+// put together in NexTerm's own folder; once the app has quit, macOS asks
+// for an administrator's name and password ($7 says why) and root swaps the
+// two. If nobody allows it, or macOS refuses, the old version starts again
+// and $6 opens, as in SWAP_SCRIPT.
+export const ADMIN_SWAP_SCRIPT = `#!/bin/sh
+pid="$1" target="$2" staged="$3" backup="$4" download="$5" fallback="$6" prompt="$7"
+waited=0
+while kill -0 "$pid" 2>/dev/null; do
+    if [ "$waited" -ge 600 ]; then
+        rm -rf "$staged"
+        exit 1
+    fi
+    sleep 1
+    waited=$((waited + 1))
+done
+if osascript ${ADMIN_APPLESCRIPT.map(line => `-e '${line}'`).join(' ')} "$prompt" '${ROOT_SWAP}' "$target" "$staged" "$backup" >/dev/null; then
+    rm -rf "$download"
+    open "$target"
+    exit 0
+fi
+rm -rf "$staged"
+open "$target"
+open "$fallback"
+exit 1
+`
+
 export interface MacInstall {
     /** Run as `/bin/sh script ...args`, detached, then quit the app. */
     script: string
     args: string[]
+}
+
+/** Where an update is put together, and which app folders an administrator's password can swap it into. */
+export interface SwapOptions {
+    /**
+     * A folder of NexTerm's own: when the app's folder can't be written, the
+     * new version is put together here and swapped in as root (ADMIN_SWAP_SCRIPT).
+     */
+    stagingDir?: string
+    /** App folders that may be swapped into that way (default /Applications). */
+    adminFolders?: string[]
 }
 
 async function plistValue (plist: string, key: string): Promise<string> {
@@ -286,20 +346,31 @@ async function plistValue (plist: string, key: string): Promise<string> {
 
 /**
  * Where the new app is put together (next to the old one, so the swap is a
- * rename) and where the old one is kept during the swap; an error instead
- * when the app's folder can't be written (an app run from the dmg, a
- * translocated copy, another user's /Applications).
+ * rename) and where the old one is kept during the swap. When the app's
+ * folder can't be written but is /Applications (a user who isn't an
+ * administrator) and `stagingDir` is given, the new app is put together
+ * there instead and `admin` is set: an administrator's password swaps it in.
+ * An error otherwise (an app run from the dmg, a translocated copy).
  */
-export function swapPaths (appBundle: string, version: string): { staged: string, backup: string } | { error: string } {
+export function swapPaths (appBundle: string, version: string, options: SwapOptions = {}): { staged: string, backup: string, admin: boolean } | { error: string } {
     const parent = path.dirname(appBundle)
+    const base = path.basename(appBundle, '.app')
+    const backup = path.join(parent, `.${base}-previous.app`)
     try {
         fs.accessSync(parent, fs.constants.W_OK)
         fs.accessSync(appBundle, fs.constants.W_OK)
+        return { staged: path.join(parent, `.${base}-${version}-update.app`), backup, admin: false }
     } catch {
+        if (options.stagingDir && (options.adminFolders ?? ['/Applications']).includes(parent)) {
+            return { staged: path.join(options.stagingDir, `${base}-${version}-update.app`), backup, admin: true }
+        }
         return { error: `NexTerm can't replace itself in ${parent} (no write access).` }
     }
-    const base = path.basename(appBundle, '.app')
-    return { staged: path.join(parent, `.${base}-${version}-update.app`), backup: path.join(parent, `.${base}-previous.app`) }
+}
+
+/** What the administrator's password dialog says (ADMIN_SWAP_SCRIPT's $7). */
+export function adminPrompt (appBundle: string, version: string): string {
+    return `NexTerm wants to install version ${version} in ${path.dirname(appBundle)}.`
 }
 
 /** Null when `staged` is the same app as `appBundle` at `version`, else what's wrong (`staged` is removed then). */
@@ -322,27 +393,36 @@ export async function checkStagedApp (appBundle: string, staged: string, version
     }
 }
 
-/** The swap script (SWAP_SCRIPT) written to a new folder under `tmpDir`; run it as `/bin/sh script ...args`. */
-export function writeSwapScript (tmpDir?: string): string {
+/** A swap script (SWAP_SCRIPT, or ADMIN_SWAP_SCRIPT) written to a new folder under `tmpDir`; run it as `/bin/sh script ...args`. */
+export function writeSwapScript (tmpDir?: string, text: string = SWAP_SCRIPT): string {
     const script = path.join(fs.mkdtempSync(path.join(tmpDir ?? os.tmpdir(), 'nexterm-swap-')), 'swap.sh')
-    fs.writeFileSync(script, SWAP_SCRIPT, { mode: 0o700 })
+    fs.writeFileSync(script, text, { mode: 0o700 })
     return script
 }
 
+/** The script to run once the new app is at `paths.staged`, and its arguments. */
+export function swapInstall (paths: { staged: string, backup: string, admin: boolean }, options: { appBundle: string, version: string, pid: number, download: string, fallback: string, tmpDir?: string }): MacInstall {
+    const args = [String(options.pid), options.appBundle, paths.staged, paths.backup, options.download, options.fallback]
+    return paths.admin
+        ? { script: writeSwapScript(options.tmpDir, ADMIN_SWAP_SCRIPT), args: [...args, adminPrompt(options.appBundle, options.version)] }
+        : { script: writeSwapScript(options.tmpDir), args }
+}
+
 /**
- * Gets the swap ready: checks the app's folder can be written (not for an
- * app run from the dmg, a translocated copy or another user's /Applications),
- * copies the new app out of the dmg next to the old one and checks it is the
- * same app at the expected version. Returns an error message instead when it
- * can't; the caller then opens the dmg for the user to drag the app over.
+ * Gets the swap ready: checks the app's folder can be written, or swapped
+ * into with an administrator's password (swapPaths; not for an app run from
+ * the dmg or a translocated copy), copies the new app out of the dmg next to
+ * the old one (or into `stagingDir`) and checks it is the same app at the
+ * expected version. Returns an error message instead when it can't; the
+ * caller then opens the dmg for the user to drag the app over.
  */
-export async function prepareMacInstall (options: { dmg: string, appBundle: string, version: string, pid: number, tmpDir?: string }): Promise<MacInstall | { error: string }> {
+export async function prepareMacInstall (options: { dmg: string, appBundle: string, version: string, pid: number, tmpDir?: string } & SwapOptions): Promise<MacInstall | { error: string }> {
     const { dmg, appBundle, version, pid } = options
-    const paths = swapPaths(appBundle, version)
+    const paths = swapPaths(appBundle, version, options)
     if ('error' in paths) {
         return paths
     }
-    const { staged, backup } = paths
+    const { staged } = paths
     const tmpDir = options.tmpDir ?? os.tmpdir()
     const mountPoint = fs.mkdtempSync(path.join(tmpDir, 'nexterm-update-'))
     let mounted = false
@@ -354,6 +434,7 @@ export async function prepareMacInstall (options: { dmg: string, appBundle: stri
             return { error: 'The downloaded disk image has no app in it.' }
         }
         fs.rmSync(staged, { recursive: true, force: true })
+        fs.mkdirSync(path.dirname(staged), { recursive: true })
         await execFileAsync('/usr/bin/ditto', [path.join(mountPoint, appName), staged])
     } catch (error: any) {
         fs.rmSync(staged, { recursive: true, force: true })
@@ -369,5 +450,5 @@ export async function prepareMacInstall (options: { dmg: string, appBundle: stri
     if (wrong) {
         return { error: wrong }
     }
-    return { script: writeSwapScript(tmpDir), args: [String(pid), appBundle, staged, backup, dmg, dmg] }
+    return swapInstall(paths, { appBundle, version, pid, download: dmg, fallback: dmg, tmpDir })
 }
