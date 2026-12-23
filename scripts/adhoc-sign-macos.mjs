@@ -90,7 +90,7 @@ export default async function afterPack (context) {
         const canApplyFuses = typeof packager?.generateFuseConfig === 'function' && typeof packager?.addElectronFuses === 'function'
         if (canApplyFuses) {
             console.log('Applying electronFuses before ad-hoc signing')
-            const fuseConfig = packager.generateFuseConfig(configuredFuses)
+            const fuseConfig = await packager.generateFuseConfig(configuredFuses)
             await packager.addElectronFuses(context, fuseConfig)
         } else {
             console.log('Skipping electronFuses, required packager hooks are unavailable')
