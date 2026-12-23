@@ -5,6 +5,7 @@
     "dist",
     "typings",
     "integration-tests",
+    "tests",
     "src/**/*.spec.ts",
     "setup-jest.ts"
   ],
