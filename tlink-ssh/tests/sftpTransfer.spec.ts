@@ -1,4 +1,5 @@
 import { JobLimit, copyRangesToDownload, copyToDownload, goodPrefix, splitRange, downloadStoppedMessage, modeString, timeLeft, transferDetail, transferErrorText, transferSize, uploadStoppedMessage } from '../src/sftpTransfer'
+import { firstDifference } from './firstDifference'
 
 /** A remote file read in chunks; `fail` makes the read after `failAfter` chunks reject. */
 function reader (chunks: number[], options: { fail?: Error, failAfter?: number } = {}) {
@@ -270,7 +271,7 @@ describe('reading a download in parts', () => {
         const done: number[] = []
         await copyRangesToDownload(source.open, out, { ranges, done })
         expect(source.opened()).toBe(4)
-        expect(out.data).toEqual(expected(size))
+        expect(firstDifference(out.data, expected(size))).toBe(-1)
         expect(goodPrefix(ranges, done)).toBe(size)
     })
 
@@ -282,7 +283,7 @@ describe('reading a download in parts', () => {
         await expect(copyRangesToDownload(remote(size, { failAfter: 3 * MB }).open, out, { ranges, done })).rejects.toThrow('Timeout')
         expect(done.reduce((a, b) => a + b, 0)).toBeLessThanOrEqual(3 * MB + 4 * 256 * 1024)
         const good = goodPrefix(ranges, done)
-        expect(out.data.slice(0, good)).toEqual(expected(size).slice(0, good))
+        expect(firstDifference(out.data.slice(0, good), expected(size).slice(0, good))).toBe(-1)
     })
 
     it('fails when the server ends the file early', async () => {
