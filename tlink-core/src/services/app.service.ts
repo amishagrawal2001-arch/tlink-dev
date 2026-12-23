@@ -75,6 +75,14 @@ export class AppService {
     /** Fires once when the app is ready */
     get ready$ (): Observable<void> { return this.ready }
 
+    /**
+     * Resolves once the license is known and the last session's tabs are open
+     * again. Before that a window without tabs may still get some, and new
+     * sessions are refused.
+     * @hidden
+     */
+    readonly startupTabsRestored: Promise<void>
+
     /** @hidden */
     // eslint-disable-next-line @typescript-eslint/max-params -- Angular dependency injection
     private constructor (
@@ -100,7 +108,7 @@ export class AppService {
             this.tabRecovery.saveTabs(this.tabs)
         })
 
-        config.ready$.toPromise().then(async () => {
+        this.startupTabsRestored = config.ready$.toPromise().then(async () => {
             if (this.bootstrapData.isMainWindow) {
                 if (config.store.recoverTabs) {
                     // Wait for the license to resolve BEFORE restoring tabs.
@@ -130,6 +138,7 @@ export class AppService {
                 /** Continue to store the tabs even if the setting is currently off */
                 this.tabRecovery.enabled = true
             }
+            await this.licenseSvc.bootstrap()
         })
 
         this.tabClosed$.subscribe(() => {

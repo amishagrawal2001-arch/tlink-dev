@@ -17,7 +17,7 @@ export class TerminalCLIHandler extends CLIHandler {
     }
 
     async handle (event: CLIEvent): Promise<boolean> {
-        const op = event.argv._[0]
+        const [op] = event.argv._
 
         if (op === 'open') {
             this.handleOpenDirectory(path.resolve(event.cwd, event.argv.directory))
@@ -61,6 +61,7 @@ export class OpenPathCLIHandler extends CLIHandler {
     firstMatchOnly = true
     priority = -100
 
+    // eslint-disable-next-line @typescript-eslint/max-params -- Angular dependency injection
     constructor (
         private terminal: TerminalService,
         private profiles: ProfilesService,
@@ -71,7 +72,7 @@ export class OpenPathCLIHandler extends CLIHandler {
     }
 
     async handle (event: CLIEvent): Promise<boolean> {
-        const op = event.argv._[0]
+        const [op] = event.argv._
         const opAsPath = op ? path.resolve(event.cwd, op) : null
 
         const profile = await this.terminal.getDefaultProfile()
@@ -131,7 +132,8 @@ export class AutoOpenTabCLIHandler extends CLIHandler {
 
     async handle (event: CLIEvent): Promise<boolean> {
         if (!event.secondInstance && this.config.store.terminal.autoOpen && !this.config.store.enableWelcomeTab) {
-            this.app.ready$.subscribe(() => {
+            this.app.ready$.subscribe(async () => {
+                await this.app.startupTabsRestored.catch(() => null)
                 if (this.app.tabs.length === 0) {
                     this.terminal.openTab()
                 }
