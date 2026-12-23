@@ -7,8 +7,9 @@ import * as http from 'node:http'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import { execFileSync, spawn } from 'node:child_process'
+import './updaterTestHooks.mjs'
 
-import { ADMIN_APPLESCRIPT, appBundleFor, downloadMacUpdate, macAssetName, pickMacUpdate, prepareMacInstall, RELEASES_DOWNLOAD_PREFIX, swapPaths } from './macUpdate.ts'
+const { ADMIN_APPLESCRIPT, appBundleFor, downloadMacUpdate, macAssetName, pickMacUpdate, prepareMacInstall, RELEASES_DOWNLOAD_PREFIX, swapPaths } = await import('./macUpdate.ts')
 
 const sha = data => crypto.createHash('sha256').update(data).digest('hex')
 const asset = (name, extra = {}) => ({

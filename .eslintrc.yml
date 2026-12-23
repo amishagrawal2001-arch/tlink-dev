@@ -1,4 +1,6 @@
 settings:
+  # Built into Electron.
+  import/core-modules: [original-fs]
   import/parsers:
     '@typescript-eslint/parser': ['.ts']
   import/resolver:

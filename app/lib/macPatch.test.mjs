@@ -1,20 +1,15 @@
 // node --experimental-strip-types --test app/lib/macPatch.test.mjs
+// and the same in Electron, whose fs shows .asar files as folders:
+// ELECTRON_RUN_AS_NODE=1 node_modules/.bin/electron --experimental-strip-types --test app/lib/macPatch.test.mjs
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import * as crypto from 'node:crypto'
-import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
-import { register } from 'node:module'
 import { Readable } from 'node:stream'
+import './updaterTestHooks.mjs'
 
-// macPatch.ts imports './macUpdate' as the app's bundler wants it; Node needs the extension.
-register(`data:text/javascript,${encodeURIComponent(`export async function resolve (specifier, context, next) {
-    if (specifier === './macUpdate' && context.parentURL?.endsWith('/macPatch.ts')) {
-        return next('./macUpdate.ts', context)
-    }
-    return next(specifier, context)
-}`)}`)
+const fs = await import('original-fs')
 const { downloadMacFiles, FilesUnusable, parseFileList, pickMacFiles, planFiles, prepareMacFilesInstall } = await import('./macPatch.ts')
 const { RELEASES_DOWNLOAD_PREFIX } = await import('./macUpdate.ts')
 const { buildUpdateFiles } = await import('../../scripts/mac-update-files.mjs')
@@ -73,10 +68,25 @@ function snapshot (dir) {
     return found
 }
 
+/** An .asar archive with one file in it (Electron's fs only takes a real one for a folder). */
+function asar (name, data) {
+    const header = Buffer.from(JSON.stringify({ files: { [name]: { size: data.length, offset: '0' } } }))
+    const padded = Math.ceil(header.length / 4) * 4
+    const out = Buffer.alloc(16 + padded)
+    out.writeUInt32LE(4, 0)
+    out.writeUInt32LE(8 + padded, 4)
+    out.writeUInt32LE(4 + padded, 8)
+    out.writeUInt32LE(header.length, 12)
+    header.copy(out, 16)
+    return Buffer.concat([out, data])
+}
+
 const moved = random(100_000, 'moved')
 const OLD = {
     'Contents/Info.plist': plist('1.0.0'),
     'Contents/MacOS/app': { data: random(150_000, 'app 1'), mode: 0o755 },
+    'Contents/Resources/app.asar': asar('index.js', random(80_000, 'code 1')),
+    'Contents/Resources/same.asar': asar('index.js', random(70_000, 'same code')),
     'Contents/Resources/same.bin': random(200_000, 'same'),
     'Contents/Resources/changed.txt': 'old text',
     'Contents/Resources/mode.txt': { data: 'same text, new mode', mode: 0o644 },
@@ -90,6 +100,8 @@ const OLD = {
 const NEW = {
     'Contents/Info.plist': plist('1.0.1'),
     'Contents/MacOS/app': { data: random(150_000, 'app 2'), mode: 0o755 },
+    'Contents/Resources/app.asar': asar('index.js', random(80_000, 'code 2')),
+    'Contents/Resources/same.asar': asar('index.js', random(70_000, 'same code')),
     'Contents/Resources/same.bin': random(200_000, 'same'),
     'Contents/Resources/changed.txt': 'new text',
     'Contents/Resources/mode.txt': { data: 'same text, new mode', mode: 0o600 },
@@ -108,8 +120,8 @@ async function setup () {
     const newApp = makeApp(path.join(root, 'release', 'NexTerm.app'), NEW)
     const out = path.join(root, 'release', 'tlink-Nexterm-1.0.1-macos-arm64')
     const list = await buildUpdateFiles(newApp, out, '1.0.1')
-    const listFile = `${out}.files.json.gz`
-    const packFile = `${out}.files.pack`
+    const listFile = `${out}.changes.json.gz`
+    const packFile = `${out}.changes.pack`
     const installed = makeApp(path.join(root, 'Applications', 'NexTerm.app'), OLD)
     const files = {
         version: '1.0.1', base: 'tlink-Nexterm-1.0.1-macos-arm64',
@@ -147,19 +159,19 @@ test('picks the file list and pack for this build', () => {
         version: '2.1.32',
         assets: [
             asset('tlink-Nexterm-2.1.32-macos-arm64-ollama.dmg'),
-            asset('tlink-Nexterm-2.1.32-macos-arm64-ollama.files.json.gz'),
-            asset('tlink-Nexterm-2.1.32-macos-arm64-ollama.files.pack', { size: 5000 }),
-            asset('tlink-Nexterm-2.1.32-macos-x64.files.json.gz', { digest: null }),
-            asset('tlink-Nexterm-2.1.32-macos-x64.files.pack'),
+            asset('tlink-Nexterm-2.1.32-macos-arm64-ollama.changes.json.gz'),
+            asset('tlink-Nexterm-2.1.32-macos-arm64-ollama.changes.pack', { size: 5000 }),
+            asset('tlink-Nexterm-2.1.32-macos-x64.changes.json.gz', { digest: null }),
+            asset('tlink-Nexterm-2.1.32-macos-x64.changes.pack'),
         ],
     }
     assert.deepEqual(pickMacFiles(release, { arch: 'arm64', ollama: true }), {
         version: '2.1.32',
         base: 'tlink-Nexterm-2.1.32-macos-arm64-ollama',
-        listUrl: `${RELEASES_DOWNLOAD_PREFIX}v2.1.32/tlink-Nexterm-2.1.32-macos-arm64-ollama.files.json.gz`,
+        listUrl: `${RELEASES_DOWNLOAD_PREFIX}v2.1.32/tlink-Nexterm-2.1.32-macos-arm64-ollama.changes.json.gz`,
         listSize: 100,
         listSha256: 'c'.repeat(64),
-        packUrl: `${RELEASES_DOWNLOAD_PREFIX}v2.1.32/tlink-Nexterm-2.1.32-macos-arm64-ollama.files.pack`,
+        packUrl: `${RELEASES_DOWNLOAD_PREFIX}v2.1.32/tlink-Nexterm-2.1.32-macos-arm64-ollama.changes.pack`,
         packSize: 5000,
     })
     // None for this build, no SHA-256 for the list, or from somewhere else: the dmg then.
@@ -200,7 +212,7 @@ test('downloads only what changed, each piece by its own range', async () => {
         const download = await downloadMacFiles(files, { ...options, onSize: bytes => { size = bytes }, onProgress: p => percents.push(p) })
         assert.equal(download.version, '1.0.1')
         const byPath = Object.fromEntries(list.entries.map(e => [e.path, e]))
-        const want = ['Contents/MacOS/app', 'Contents/Resources/changed.txt', 'Contents/Resources/new-1.txt', 'Contents/Frameworks/Lib.framework/Versions/B/Lib', 'Contents/Info.plist']
+        const want = ['Contents/MacOS/app', 'Contents/Resources/app.asar', 'Contents/Resources/changed.txt', 'Contents/Resources/new-1.txt', 'Contents/Frameworks/Lib.framework/Versions/B/Lib', 'Contents/Info.plist']
         assert.equal(size, want.reduce((sum, p) => sum + byPath[p].csize, 0))
         const pieces = server.requests.filter(r => r.url === files.packUrl)
         // new-1 and new-2 are one piece; same, moved and the mode change come from the installed app.
@@ -227,7 +239,7 @@ test('goes on from the files already downloaded after a connection failure', asy
         assert.ok(await downloadMacFiles(files, options))
         // The list and the two pieces that came aren't asked for again.
         assert.equal(server.requests.slice(before).filter(r => r.url === files.listUrl).length, 0)
-        assert.equal(server.requests.slice(before).length, 5 - 2)
+        assert.equal(server.requests.slice(before).length, 6 - 2)
     } finally {
         fs.rmSync(root, { recursive: true, force: true })
     }

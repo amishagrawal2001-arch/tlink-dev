@@ -1,11 +1,13 @@
 #!/usr/bin/env node
 // For each macOS dmg, two release files that let an installed app update by
 // downloading only the files that changed (app/lib/macPatch.ts):
-//   <name>.files.json.gz  every entry of the app (gzipped JSON): path, type and
+//   <name>.changes.json.gz  every entry of the app (gzipped JSON): path, type and
 //                      mode, and for a file its size, SHA-256 and where its
 //                      bytes are in the pack
-//   <name>.files.pack  each file's bytes deflated on their own, one after
+//   <name>.changes.pack  each file's bytes deflated on their own, one after
 //                      another (a file that is in the app twice is in it once)
+//
+// Also checks the signature of the app in each dmg, and fails if it's broken.
 //
 // Usage: scripts/mac-update-files.mjs <folder with the dmgs> <output folder>
 import * as crypto from 'node:crypto'
@@ -38,12 +40,12 @@ function walk (appDir) {
 }
 
 /**
- * Writes `<outBase>.files.json.gz` and `<outBase>.files.pack` for the app at
+ * Writes `<outBase>.changes.json.gz` and `<outBase>.changes.pack` for the app at
  * `appDir` (an .app folder) and returns the file list.
  */
 export async function buildUpdateFiles (appDir, outBase, version) {
-    const packName = `${path.basename(outBase)}.files.pack`
-    const fd = fs.openSync(`${outBase}.files.pack`, 'w')
+    const packName = `${path.basename(outBase)}.changes.pack`
+    const fd = fs.openSync(`${outBase}.changes.pack`, 'w')
     let offset = 0
     const stored = new Map()
     const entries = []
@@ -74,7 +76,7 @@ export async function buildUpdateFiles (appDir, outBase, version) {
         fs.closeSync(fd)
     }
     const list = { format: FORMAT, version, pack: packName, packSize: offset, entries }
-    fs.writeFileSync(`${outBase}.files.json.gz`, zlib.gzipSync(JSON.stringify(list), { level: 9 }))
+    fs.writeFileSync(`${outBase}.changes.json.gz`, zlib.gzipSync(JSON.stringify(list), { level: 9 }))
     return list
 }
 
@@ -90,6 +92,8 @@ async function main (dmgDir, outDir) {
                 throw new Error(`${name} has no app in it`)
             }
             const appDir = path.join(mountPoint, app)
+            // Every file as it was signed: the dmg can change the app (HFS+ rewrites accented names).
+            execFileSync('/usr/bin/codesign', ['--verify', '--deep', '--strict', '--verbose=2', appDir], { stdio: ['ignore', 'ignore', 'inherit'] })
             const version = execFileSync('/usr/bin/plutil', ['-extract', 'CFBundleShortVersionString', 'raw', path.join(appDir, 'Contents', 'Info.plist')], { encoding: 'utf8' }).trim()
             const list = await buildUpdateFiles(appDir, path.join(outDir, path.basename(name, '.dmg')), version)
             const files = list.entries.filter(entry => entry.type === 'file').length

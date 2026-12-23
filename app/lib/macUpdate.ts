@@ -8,7 +8,8 @@
 // Node only (no electron import), so it can be tested outside the app.
 
 import * as crypto from 'crypto'
-import * as fs from 'fs'
+// Not `fs`: Electron's shows the app's app.asar as a folder.
+import * as fs from 'original-fs'
 import * as os from 'os'
 import * as path from 'path'
 import { execFile } from 'child_process'
