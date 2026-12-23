@@ -1,4 +1,4 @@
-import { app, BrowserWindow as ElectronBrowserWindow, clipboard, ClipboardItem, ipcMain, Menu, Tray, shell, screen, globalShortcut, MenuItemConstructorOptions, WebContents, nativeImage } from 'electron'
+import { app, BrowserWindow as ElectronBrowserWindow, clipboard, ClipboardItem, ipcMain, Menu, Tray, shell, screen, globalShortcut, MenuItemConstructorOptions, WebContents } from 'electron'
 import promiseIpc from 'electron-promise-ipc'
 import * as remote from '@electron/remote/main'
 import { exec } from 'mz/child_process'
@@ -762,19 +762,12 @@ export class Application {
             return
         }
 
-        const customTrayPath = path.join(app.getAppPath(), '..', 'build', 'icons', 'Tlink-logo.png')
-        const customTrayIcon = nativeImage.createFromPath(customTrayPath)
-        const hasCustomTrayIcon = !customTrayIcon.isEmpty()
-
+        // The logo's prompt (scripts/build-icons.mjs); a template image, so macOS colours it for the menu bar.
         if (process.platform === 'darwin') {
-            if (hasCustomTrayIcon) {
-                this.tray = new Tray(customTrayIcon)
-            } else {
-                this.tray = new Tray(`${app.getAppPath()}/assets/tray-darwinTemplate.png`)
-                this.tray.setPressedImage(`${app.getAppPath()}/assets/tray-darwinHighlightTemplate.png`)
-            }
+            this.tray = new Tray(`${app.getAppPath()}/assets/tray-darwinTemplate.png`)
+            this.tray.setPressedImage(`${app.getAppPath()}/assets/tray-darwinHighlightTemplate.png`)
         } else {
-            this.tray = new Tray(hasCustomTrayIcon ? customTrayIcon : `${app.getAppPath()}/assets/tray.png`)
+            this.tray = new Tray(`${app.getAppPath()}/assets/tray.png`)
         }
 
         this.tray.on('click', () => setTimeout(() => this.focus()))
