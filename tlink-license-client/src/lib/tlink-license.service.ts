@@ -303,9 +303,8 @@ export class TlinkLicenseService implements OnDestroy {
      *   window.__tlinkLicenseLogFullTokens = true
      *
      * Rationale: full access / refresh tokens in DevTools leak via
-     * copy-paste, screenshare, attached issue logs, and Sentry
-     * breadcrumbs. Audit finding #9 called out the previous opt-out
-     * posture as a live-token leak vector — this is the flipped
+     * copy-paste, screenshare and attached issue logs. Audit
+     * finding #9 called out the previous opt-out posture as a live-token leak vector — this is the flipped
      * default. Local debugging can still opt in on demand.
      */
     private fullTokenLoggingEnabled (): boolean {
