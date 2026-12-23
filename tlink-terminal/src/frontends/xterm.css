@@ -11,6 +11,13 @@
     scrollbar-width: none;
 }
 
+/* xterm's stylesheet makes this layer black. Since xterm 6 the theme colour is
+   painted on another layer, so with a transparent background (a terminal that
+   follows the app's theme) the black showed instead of the app's background. */
+.xterm .xterm-viewport {
+    background-color: transparent;
+}
+
 .xterm-viewport::-webkit-scrollbar {
     width: 0;
     height: 0;
