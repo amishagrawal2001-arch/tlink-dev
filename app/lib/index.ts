@@ -326,7 +326,8 @@ app.on('ready', async () => {
     }
 
     if (process.platform === 'darwin') {
-        const dockIconPath = path.join(app.getAppPath(), '..', 'build', 'icons', 'Tlink-logo.png')
+        // Development builds only: a packaged app's icon is build/mac/icon.icns.
+        const dockIconPath = path.join(app.getAppPath(), '..', 'build', 'mac', 'icon.png')
         const dockIcon = nativeImage.createFromPath(dockIconPath)
         if (!dockIcon.isEmpty()) {
             app.dock.setIcon(dockIcon)
