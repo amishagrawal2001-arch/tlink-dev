@@ -48,12 +48,12 @@
     "@ngx-translate/core": "^14.0.0",
     "@types/mz": "2.7.9",
     "@types/node": "20.3.1",
-    "@types/ws": "^8.5.10",
+    "@types/ws": "^8.18.2",
     "atomically": "^2.1.1",
     "filesize": "^9",
     "ngx-filesize": "^3.0.7",
     "uuid": "^11.1.1",
-    "ws": "^8.23.1"
+    "ws": "^8.23.4"
   },
   "peerDependencies": {
     "tlink-community-color-schemes": "*",
