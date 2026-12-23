@@ -19,3 +19,22 @@ export function getTerminalBackgroundColor (
 
     return shouldUseCSBackground && scheme ? scheme.background : null
 }
+
+/**
+ * The background to give xterm when the app's own background shows through.
+ * Fully transparent, but with the real colour in it: xterm ignores the
+ * transparency when it works out text contrast and the selection colour, so
+ * plain #00000000 made it treat light themes as black.
+ */
+export function getTransparentBackgroundColor (
+    themes: ThemesService,
+    scheme: TerminalColorScheme,
+): string {
+    const appTheme = themes.findCurrentTheme()
+    const background = appTheme.followsColorScheme ? scheme.background : appTheme.terminalBackground
+    const hex = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(background.trim())?.[1]
+    if (!hex) {
+        return '#00000000'
+    }
+    return `#${hex.length === 3 ? hex.replace(/./g, '$&$&') : hex}00`
+}

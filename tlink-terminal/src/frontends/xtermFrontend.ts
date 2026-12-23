@@ -14,7 +14,7 @@ import { ImageAddon } from '@xterm/addon-image'
 import { CanvasAddon } from '@xterm/addon-canvas'
 import { WebLinksAddon } from '@xterm/addon-web-links'
 import { BaseTerminalProfile, TerminalColorScheme } from '../api/interfaces'
-import { getTerminalBackgroundColor } from '../helpers'
+import { getTerminalBackgroundColor, getTransparentBackgroundColor } from '../helpers'
 import './xterm.css'
 
 const COLOR_NAMES = [
@@ -377,7 +377,8 @@ export class XTermFrontend extends Frontend {
         const selectionForeground = scheme.selectionForeground?.trim()
             ? scheme.selectionForeground
             : scheme.foreground
-        const terminalBackground = getTerminalBackgroundColor(this.configService, this.themes, scheme) ?? '#00000000'
+        const terminalBackground = getTerminalBackgroundColor(this.configService, this.themes, scheme)
+            ?? getTransparentBackgroundColor(this.themes, scheme)
 
         const theme: ITheme = {
             foreground: scheme.foreground,
