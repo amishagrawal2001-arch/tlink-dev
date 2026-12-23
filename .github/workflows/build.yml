@@ -84,9 +84,10 @@ jobs:
 
     # macOS updater (app/lib/macUpdate.ts, macPatch.ts): which dmg or
     # changed files to take and checking the download. Its install tests
-    # need hdiutil, plutil and ditto, so they skip here.
-    - name: macOS updater check
-      run: node --experimental-strip-types --test app/lib/macUpdate.test.mjs app/lib/macPatch.test.mjs app/lib/logFile.test.mjs
+    # need hdiutil, plutil and ditto, so they skip here. Also the log file
+    # and the certificates the plugin installer trusts.
+    - name: macOS updater, log file and certificates check
+      run: node --experimental-strip-types --test app/lib/macUpdate.test.mjs app/lib/macPatch.test.mjs app/lib/logFile.test.mjs app/lib/certificates.test.mjs
 
     # Same for the other plugins with unit tests: AI Chat (agent loop,
     # providers, conversations), core (left-dock groups) and SSH (port

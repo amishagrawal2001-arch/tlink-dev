@@ -1,5 +1,6 @@
 import * as fs from 'fs'
 import * as path from 'path'
+import { trustedCertificates } from './certificates'
 
 // Same rules as app/src/plugins.ts uses to find plugins at startup.
 const PLUGIN_PREFIXES = ['tlink-', 'terminus-', 'tabby-']
@@ -13,11 +14,11 @@ const MANIFEST_NAME = 'nexterm-user-plugins'
 
 export interface RegistryOptions {
     registry?: string
-    ca?: string
+    ca?: string[]
     strictSSL?: boolean
 }
 
-/** Registry, CA file and strict-SSL from the environment, as the old npm 6 installer read them. */
+/** Registry, CA file and strict-SSL from the environment, as the old npm 6 installer read them, plus the certificates this computer trusts. */
 export function registryOptionsFromEnv (env: Record<string, string | undefined> = process.env, readFile: (file: string) => string = f => fs.readFileSync(f, 'utf8')): RegistryOptions {
     const options: RegistryOptions = {}
     const registry = env.TLINK_NPM_REGISTRY ?? env.NPM_CONFIG_REGISTRY
@@ -25,13 +26,15 @@ export function registryOptionsFromEnv (env: Record<string, string | undefined> 
         options.registry = registry
     }
     const cafile = env.TLINK_NPM_CAFILE ?? env.NODE_EXTRA_CA_CERTS
+    let extra = ''
     if (cafile) {
         try {
-            options.ca = readFile(cafile)
+            extra = readFile(cafile)
         } catch (error) {
             console.error(`Plugin manager: cannot read the CA file ${cafile}:`, error)
         }
     }
+    options.ca = trustedCertificates(extra)
     const strictSSL = env.TLINK_NPM_STRICT_SSL ?? env.NPM_CONFIG_STRICT_SSL
     if (strictSSL !== undefined) {
         options.strictSSL = ['1', 'true', 'yes'].includes(String(strictSSL).toLowerCase())
