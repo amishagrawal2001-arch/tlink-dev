@@ -15,6 +15,8 @@ jest.mock('russh', () => ({
 import * as russh from 'russh'
 // eslint-disable-next-line import/first
 import { SFTPSession } from '../src/session/sftp'
+// eslint-disable-next-line import/first
+import { firstDifference } from './firstDifference'
 
 const MB = 1024 * 1024
 
@@ -111,7 +113,7 @@ describe('download in parts and resume', () => {
         const download = new FakeDownload(source.length)
         await session.download(remotePath, download as any, { keepPart: true })
         expect(server.opened).toBe(4)
-        expect(download.part).toEqual(source)
+        expect(firstDifference(download.part, source)).toBe(-1)
         expect(download.closed && !download.cancelled).toBe(true)
     })
 
@@ -124,14 +126,14 @@ describe('download in parts and resume', () => {
         const kept = first.kept!
         expect(kept).toBeGreaterThan(0)
         expect(kept).toBeLessThan(source.length)
-        expect(first.part.slice(0, kept)).toEqual(source.slice(0, kept))
+        expect(firstDifference(first.part.slice(0, kept), source.slice(0, kept))).toBe(-1)
 
         server.failAfter = Infinity
         server.served = 0
         const resumed = new FakeDownload(source.length, first.part.slice(0, kept))
         await session.download(remotePath, resumed as any, { keepPart: true })
         expect(server.served).toBe(source.length - kept)
-        expect(resumed.part).toEqual(source)
+        expect(firstDifference(resumed.part, source)).toBe(-1)
     })
 
     it('goes on in order when the download can only be written in order', async () => {
@@ -145,7 +147,7 @@ describe('download in parts and resume', () => {
         server.failAfter = Infinity
         const resumed = new FakeDownload(source.length, first.part.slice(0, first.kept!), false)
         await session.download(remotePath, resumed as any)
-        expect(resumed.part).toEqual(source)
+        expect(firstDifference(resumed.part, source)).toBe(-1)
     })
 
     it('without seek in the SSH library: one handle, and a stop keeps nothing', async () => {
@@ -159,7 +161,7 @@ describe('download in parts and resume', () => {
             const whole = new FakeDownload(source.length)
             await session.download(remotePath, whole as any, { keepPart: true })
             expect(server.opened).toBe(1)
-            expect(whole.part).toEqual(source)
+            expect(firstDifference(whole.part, source)).toBe(-1)
 
             server.failAfter = server.served + MB
             const stopped = new FakeDownload(source.length)
