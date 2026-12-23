@@ -23,7 +23,7 @@
     "electron-updater": "^6.8.12",
     "fontmanager-redux": "1.1.0",
     "glasstron": "0.1.1",
-    "js-yaml": "4.3.2",
+    "js-yaml": "5.6.1",
     "keytar": "^7.9.0",
     "lru-cache": "^11.0.0",
     "mz": "^2.7.0",
