@@ -174,6 +174,7 @@ mark.current { background: #facc15; color: #1a1a2e; }
     <a href="#tabby">Self-hosted AI</a>
     <a href="#own-model">Use your own model</a>
     <a href="#sharing">Session Sharing</a>
+    <a href="#updates">Updates</a>
     <a href="#license">License</a>
     <a href="#report">Report a Problem</a>
     </div>
@@ -227,7 +228,7 @@ mark.current { background: #facc15; color: #1a1a2e; }
 <tr><td><b>Command window</b></td><td>A panel that sends commands to several sessions at once.</td></tr>
 <tr><td><b>Button bar</b></td><td>Shows or hides your own command buttons in terminal tabs (see <a href="#terminal">Terminal Settings</a>).</td></tr>
 <tr><td><b>Tools</b> (wrench)</td><td><b>API Client</b>, <b>gNMI</b>, <b>Prometheus</b>, <b>Telegraf endpoint</b>.</td></tr>
-<tr><td>On the right</td><td><b>Switch color scheme</b>; the Self-hosted AI status dot; <b>API Client</b>; <b>Dashboards</b>; and a gift icon when an update is ready to install.</td></tr>
+<tr><td>On the right</td><td><b>Switch color scheme</b>; the Self-hosted AI status dot; <b>API Client</b>; <b>Dashboards</b>; and a gift icon when an update is available (see <a href="#updates">Updates</a>).</td></tr>
 </table>
 <p>The license badge (for example <b>Trial: 12d</b>) sits next to these; see <a href="#license">License</a>.</p>
 
@@ -236,11 +237,12 @@ mark.current { background: #facc15; color: #1a1a2e; }
 
 <h3>Other settings</h3>
 <table>
-<tr><td><b>Appearance</b>, <b>Window</b></td><td>Font, cursor, background, tab position and size, window frame and opacity.</td></tr>
+<tr><td><b>Appearance</b>, <b>Window</b></td><td>Font, cursor, background, tab position and size, window frame and opacity. <b>Dock the terminal</b> (Window) snaps the window to a side of the screen; <kbd>Ctrl+Space</kbd> shows and hides it from any app.</td></tr>
 <tr><td><b>Workspaces</b></td><td>Save the open tabs and layout to reopen later.</td></tr>
 <tr><td><b>Backup &amp; Restore</b></td><td><b>Create Backup Now</b>, <b>Import Backup</b>, and automatic backups (off by default).</td></tr>
-<tr><td><b>Vault</b></td><td>Keeps passwords and keys behind a master passphrase; <b>Encrypt config file</b>.</td></tr>
-<tr><td><b>Config sync</b></td><td>Keeps your settings the same on several computers.</td></tr>
+<tr><td><b>Vault</b></td><td><b>Set master passphrase</b> makes an encrypted store for passwords and key passphrases. With <b>Encrypt config file</b> on, all of NexTerm's settings are kept there too, and NexTerm asks for the passphrase every time it starts.</td></tr>
+<tr><td><b>Config sync</b></td><td>Keeps your settings the same on several computers, through a NexTerm Web server you run (<b>Sync host</b> and <b>Secret sync token</b>). Its <b>Advanced</b> tab lists the settings that always stay on this computer.</td></tr>
+<tr><td><b>Plugins</b></td><td>Search for plugins and install, update, turn off or remove them. Changes take effect after a restart. Plugins come from the public npm registry and can do anything NexTerm can, so install only ones you trust.</td></tr>
 <tr><td><b>Hotkeys</b></td><td>Change any keyboard shortcut.</td></tr>
 <tr><td><b>Config file</b></td><td>The settings as YAML, for direct edits (<b>Save and apply</b>).</td></tr>
 </table>
@@ -296,7 +298,7 @@ mark.current { background: #facc15; color: #1a1a2e; }
 <tr><td><span class="badge badge-green">&bull;</span> <span class="badge badge-orange">&bull;</span> <span class="badge badge-red">&bull;</span></td><td>Health. Green: connected and output is arriving. Yellow: connected, but nothing has been printed for a while (about 15 seconds with the default keep-alive), so an idle session turns yellow too. Red: disconnected.</td></tr>
 <tr><td><b>Session log directory</b>, <b>Session log file</b></td><td>Shown when the profile has session logging on.</td></tr>
 <tr><td><b>Reconnect</b></td><td>Connects again.</td></tr>
-<tr><td><b>SFTP</b> (folder tree)</td><td>Opens the file browser (see <a href="#sftp">SFTP</a>).</td></tr>
+<tr><td><b>SFTP</b> (the folder marked SFTP)</td><td>Opens the file browser (see <a href="#sftp">SFTP</a>).</td></tr>
 <tr><td><b>Ports</b> (plug)</td><td>Port forwarding (below).</td></tr>
 <tr><td><b>Network snippets</b> (lightning bolt)</td><td>Common commands for the device's vendor (detected from the session). The one you pick is typed at the prompt, without Enter, so you can check it first.</td></tr>
 <tr><td><b>Help</b></td><td>Help for this kind of tab.</td></tr>
@@ -353,6 +355,8 @@ mark.current { background: #facc15; color: #1a1a2e; }
 <tr><td>fish</td><td><code>~/.config/fish/config.fish</code></td><td><code>function __report_cwd --on-event fish_prompt; printf "\e]1337;CurrentDir=%s\a" $PWD; end</code></td></tr>
 </table>
 <p>Switches and routers (Junos, EOS, IOS) don't report their folder; type the path at the top of the panel instead. To hide the tip, click &times; on it.</p>
+<h3>If the panel doesn't open</h3>
+<p>The device has to allow file transfers. On Junos and Junos OS Evolved that is off until <code>set system services ssh sftp-server</code> is configured; the message says so when the device refuses.</p>
 </div>
 <a href="#" class="back-top">&uarr; Back to top</a>
 
@@ -641,10 +645,22 @@ mark.current { background: #facc15; color: #1a1a2e; }
 <tr><td><code>list_terminal_targets</code>, <code>select_terminal_target</code></td><td>See the open terminals and pick one.</td></tr>
 <tr><td><code>run_terminal_command</code>, <code>run_on_terminals</code></td><td>Run a command in one terminal, or the same command in several, and read the output. The agent is told which terminals are open. If it names one that isn't and you didn't name a device, the command runs on the terminal selected in the header, and the step says so; a device you named that isn't open is reported as not open.</td></tr>
 <tr><td><code>get_terminal_output</code></td><td>Read a terminal's recent output (or what its screen shows).</td></tr>
+<tr><td><code>check_network_health</code></td><td>Check one or more devices for problems (see <b>Troubleshooting and topology</b> below).</td></tr>
+<tr><td><code>discover_topology</code></td><td>Work out how the open devices are cabled, and plan an eBGP underlay over those links.</td></tr>
 <tr><td><code>open_connection</code>, <code>disconnect_connection</code></td><td>Open or close an SSH / Telnet / serial session (you confirm closing).</td></tr>
 <tr><td><code>update_plan</code>, <code>task_complete</code></td><td>Show its plan as steps, and finish with a summary.</td></tr>
 <tr><td><code>propose_config_change</code>, <code>confirm_config_change</code>, <code>rollback_config_change</code></td><td>Change the configuration of a Junos, Arista EOS or Cisco IOS / IOS XE / NX-OS / IOS XR device, with your approval (only with <b>Allow configuration changes</b> on; see below).</td></tr>
 <tr><td>MCP tools</td><td>Tools from MCP servers you add under settings &rarr; MCP.</td></tr>
+</table>
+
+<h3>Troubleshooting and topology</h3>
+<p>Open a terminal to each device first, then ask in your own words. The checks only read; the app works the problems out from the output itself, so they don't depend on how well the model reads it.</p>
+<table>
+<tr><th>Ask</th><th>What you get</th></tr>
+<tr><td>&ldquo;What's wrong on these switches?&rdquo;</td><td>The problems found on each device: links that are configured but down or flapping, interface errors, BGP peers that are down or flapping (with the link they use and their last error), and routes that keep changing. On Junos and Junos OS Evolved also the optics of down ports, chassis and system alarms, and routes that differ between the routing table, the forwarding table and the PFE.</td></tr>
+<tr><td>&ldquo;How are these switches connected?&rdquo;</td><td>The links between the open devices, from their LLDP neighbors, and the neighbors you have no terminal for. If LLDP is off, tell it the cabling: both devices and both ports of each link.</td></tr>
+<tr><td>&ldquo;Set up an eBGP underlay between them&rdquo;</td><td>A plan for those links (Junos and Junos OS Evolved): /31 addresses, loopbacks and AS numbers. It keeps what the devices already have and leaves out ports in use. To choose the address ranges, the first AS number or the BGP group name, say so in the request. It needs <b>Allow configuration changes</b>, and nothing changes until you approve the cards, unless <b>Commit changes without asking</b> is on (see <b>Configuration changes</b>).</td></tr>
+<tr><td>&ldquo;Remove the underlay again&rdquo;</td><td>Cards that take out the lines NexTerm added, on every device. It remembers an underlay you kept, also after a restart.</td></tr>
 </table>
 
 <h3>Safety</h3>
@@ -688,7 +704,7 @@ mark.current { background: #facc15; color: #1a1a2e; }
 </ul>
 <p>If IOS reports that its revert timer didn't start, the card says <b>Applied, no automatic rollback</b>: the change is in the running configuration but not saved. Check it, and undo it yourself if needed.</p>
 <p>The cards sit between the conversation and the message box. A finished card folds to its first line (click its title to open it again), <b>Clear finished</b> removes finished cards, and the bar above them folds the whole panel to one line; it opens again by itself when a change needs your answer.</p>
-<p>Junos commits show up in <code>show system commit</code> with a <code>nexterm-ai:</code> comment (<code>tlink-ai:</code> before 2.1.27). One change at a time per terminal; to change several devices, the agent proposes one change per device and you approve each card. AI Chat tells device types apart from each terminal's output (its login banner or <code>show version</code>) and the <b>Device type</b> setting, so with several kinds of devices the agent runs <code>show version</code> first.</p>
+<p>Junos commits show up in <code>show system commit</code> with a <code>nexterm-ai:</code> comment (<code>tlink-ai:</code> before 2.1.27). One change at a time per terminal; to change several devices, the agent proposes one change per device, and you approve the cards one by one or with <b>Approve all</b>. AI Chat tells device types apart from each terminal's output (its login banner or <code>show version</code>) and the <b>Device type</b> setting, so with several kinds of devices the agent runs <code>show version</code> first.</p>
 
 <h3>MCP servers</h3>
 <p>MCP servers are add-ons that give the agent extra tools, such as reading the files in a folder. Settings &rarr; <b>MCP</b>:</p>
@@ -868,6 +884,29 @@ model_id = "/Users/me/models/my-model"</pre>
 <h3>Safety</h3>
 <p>Anyone who has the link and can reach your computer can watch the session, and with <b>Interactive</b> type into it as you. Send links privately, use <b>Read-only</b> unless they need to type, and <b>Stop sharing</b> (or stop the server) when you're done.</p>
 <p>The server listens on all of the computer's network connections, and the link uses this computer's network address. Don't run it on a network you don't trust, such as public Wi-Fi.</p>
+</div>
+<a href="#" class="back-top">&uarr; Back to top</a>
+
+<h2 id="updates">Updates</h2>
+<div class="section">
+<p>NexTerm looks for a new version when it starts and every 12 hours. When there is one, a gift icon appears in the bottom bar; clicking it installs the update. <b>Settings &rarr; Application</b> shows your version, <b>Check for updates</b>, and <b>What's new</b> (the release notes). To look only when you click, turn off <b>Automatic Updates</b> on the same page.</p>
+<h3>Install an update</h3>
+<ol>
+<li>Open <b>Settings &rarr; Application</b>. The new version downloads in the background, and the page shows how far it is.</li>
+<li>Click <b>Update</b>, then confirm. All tabs close and NexTerm restarts, so finish what's running on your devices first.</li>
+</ol>
+<p>If a download stops, the page says why, and <b>Update</b> tries again.</p>
+<table>
+<tr><th>System</th><th>How it installs</th></tr>
+<tr><td>macOS</td><td>NexTerm replaces itself in Applications and opens again. From version 2.1.32 on, only the files that changed are downloaded.</td></tr>
+<tr><td>Windows</td><td>The new version installs in the background, which can take several minutes with antivirus software. NexTerm opens again by itself: don't start it before then.</td></tr>
+<tr><td>Linux</td><td>The AppImage updates itself. Other packages, and the portable Windows app, open the release page to download the new version.</td></tr>
+</table>
+<h3>On a Mac</h3>
+<ul>
+<li><b>If your account isn't an administrator</b>, macOS asks for an administrator's name and password after NexTerm closes (updating from version 2.1.36 or later). If nobody can approve it, the old version opens again with the disk image: drag NexTerm to Applications yourself.</li>
+<li><b>Keychain question after an update:</b> macOS asks once for your login password so the new version can read <b>NexTerm Safe Storage</b>, where NexTerm keeps the key to its saved passwords. Enter it and choose <b>Always Allow</b>.</li>
+</ul>
 </div>
 <a href="#" class="back-top">&uarr; Back to top</a>
 

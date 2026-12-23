@@ -177,6 +177,9 @@ describe('the real user guide', () => {
         ['self hosted ai token', 'tabby'],
         ['change the color theme', 'terminal'],
         ['can the AI change router configuration', 'agent'],
+        ['how do I update NexTerm to the new version', 'updates'],
+        ['why does macOS ask for my keychain password after an update', 'updates'],
+        ['find what is wrong on my switches', 'agent'],
     ])('%s → %s', (question, section) => {
         expect(top(question)).toContain(section)
     })
