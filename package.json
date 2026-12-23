@@ -132,7 +132,9 @@
     "**/graceful-fs": "^4.2.4",
     "nan": "2.22.2",
     "node-abi": "^4",
-    "node-gyp": "^10.0.0"
+    "node-gyp": "^10.0.0",
+    "node-rdpjs/lodash": "^4.18.1",
+    "**/ipv6/cli": "^1.0.1"
   },
   "scripts": {
     "build": "cross-env NODE_OPTIONS=--max-old-space-size=8192 npm run build:typings && cross-env NODE_OPTIONS=--max-old-space-size=8192 node scripts/build-modules.mjs",
