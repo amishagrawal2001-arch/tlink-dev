@@ -89,6 +89,10 @@ jobs:
     - name: macOS updater, log file and certificates check
       run: node --experimental-strip-types --test app/lib/macUpdate.test.mjs app/lib/macPatch.test.mjs app/lib/logFile.test.mjs app/lib/certificates.test.mjs
 
+    # The same in Electron, as in the app: its fs shows app.asar as a folder.
+    - name: macOS updater check in Electron
+      run: ELECTRON_RUN_AS_NODE=1 node_modules/.bin/electron --experimental-strip-types --test app/lib/macUpdate.test.mjs app/lib/macPatch.test.mjs
+
     # Same for the other plugins with unit tests: AI Chat (agent loop,
     # providers, conversations), core (left-dock groups) and SSH (port
     # forwards, snippets). Pure logic only, a few seconds each.
@@ -250,10 +254,15 @@ jobs:
         find dist -maxdepth 1 -name '*.dmg' -exec mv {} artifact-dmg/ \;
         find dist -maxdepth 1 -name '*.zip' -exec mv {} artifact-zip/ \;
 
+    # With the install tests, which need macOS.
+    - name: macOS updater check in Electron
+      run: ELECTRON_RUN_AS_NODE=1 node_modules/.bin/electron --experimental-strip-types --test app/lib/macUpdate.test.mjs app/lib/macPatch.test.mjs
+
     # Changed-files updates (app/lib/macPatch.ts): for each dmg, the list of
     # its app's files and a pack of them, so an installed app downloads only
     # the files that changed. Release only (about 340 MB a dmg); built on
-    # every run so a break shows before a tag.
+    # every run so a break shows before a tag. Also checks the signature of
+    # the app in each dmg.
     - name: Update files
       run: node scripts/mac-update-files.mjs artifact-dmg artifact-files
 

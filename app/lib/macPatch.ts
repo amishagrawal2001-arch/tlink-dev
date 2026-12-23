@@ -1,17 +1,23 @@
 // macOS updates made of only the files that changed. A release has, next to
 // each dmg, a list of every file in the app with its SHA-256
-// (`<dmg name>.files.json.gz`) and a pack with each file deflated on its own
-// (`<dmg name>.files.pack`, scripts/mac-update-files.mjs). The app hashes its
+// (`<dmg name>.changes.json.gz`) and a pack with each file deflated on its own
+// (`<dmg name>.changes.pack`, scripts/mac-update-files.mjs). The app hashes its
 // own files, downloads from the pack (HTTP ranges) the ones it doesn't
 // already have, and at Update puts the new app together next to the old one
 // (a copy-on-write copy with the changed files put in), checks every file
 // against the list and swaps the two as for a dmg (macUpdate.ts). Between
 // releases on the same Electron that is tens of MB instead of the whole dmg.
 //
-// Node only (no electron import), so it can be tested outside the app.
+// Node only (no electron import), so it can be tested outside the app. Files
+// go through `original-fs`: Electron's own `fs` shows an .asar file (the app's
+// app.asar) as a folder, so it can't be hashed by size, copied or replaced.
+//
+// 2.1.32 to 2.1.38 did use `fs` and failed at Update. They look for
+// `.files.json.gz`/`.files.pack`; under the names above they don't find any
+// and download the dmg, which works.
 
 import * as crypto from 'crypto'
-import * as fs from 'fs'
+import * as fs from 'original-fs'
 import * as path from 'path'
 import * as zlib from 'zlib'
 import { execFile } from 'child_process'
@@ -76,8 +82,8 @@ export function pickMacFiles (release: { version: string, assets: ReleaseAsset[]
     }
     const base = macAssetName(release.version, build.arch, build.ollama).replace(/\.dmg$/, '')
     const find = (name: string) => release.assets.find(asset => asset.name === name)
-    const list = find(`${base}.files.json.gz`)
-    const pack = find(`${base}.files.pack`)
+    const list = find(`${base}.changes.json.gz`)
+    const pack = find(`${base}.changes.pack`)
     if (!list || !pack) {
         return null
     }

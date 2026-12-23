@@ -65,6 +65,10 @@ nsis:
   installerIcon: "./build/windows/icon.ico"
   allowToChangeInstallationDirectory: true
   shortcutName: NexTerm
+dmg:
+  # The default, HFS+, rewrites accented file names ("Rosé Pine"), and the
+  # app's signature is then broken in every install.
+  filesystem: APFS
 mac:
   category: public.app-category.utilities
   icon: "./build/mac/icon.icns"
