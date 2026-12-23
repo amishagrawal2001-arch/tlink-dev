@@ -28,12 +28,12 @@ jobs:
 
     steps:
     - name: Checkout
-      uses: actions/checkout@v4
+      uses: actions/checkout@v7
       with:
         fetch-depth: 0
 
     - name: Installing Node
-      uses: actions/setup-node@v4.4.0
+      uses: actions/setup-node@v7
       with:
         node-version: 22
 
@@ -138,12 +138,12 @@ jobs:
 
     steps:
     - name: Checkout
-      uses: actions/checkout@v4
+      uses: actions/checkout@v7
       with:
         fetch-depth: 0
 
     - name: Installing Node
-      uses: actions/setup-node@v4.4.0
+      uses: actions/setup-node@v7
       with:
         node-version: 22
 
@@ -257,7 +257,7 @@ jobs:
     - name: Update files
       run: node scripts/mac-update-files.mjs artifact-dmg artifact-files
 
-    - uses: actions/upload-artifact@master
+    - uses: actions/upload-artifact@v7
       name: Upload DMG
       with:
         name: macOS .dmg (${{matrix.arch}})
@@ -265,7 +265,7 @@ jobs:
         retention-days: 7
         if-no-files-found: ignore
 
-    - uses: actions/upload-artifact@master
+    - uses: actions/upload-artifact@v7
       name: Upload ZIP
       with:
         name: macOS .zip (${{matrix.arch}})
@@ -317,12 +317,12 @@ jobs:
 
     steps:
     - name: Checkout
-      uses: actions/checkout@v4
+      uses: actions/checkout@v7
       with:
         fetch-depth: 0
 
     - name: Install Node
-      uses: actions/setup-node@v4.4.0
+      uses: actions/setup-node@v7
       with:
         node-version: 22
 
@@ -411,7 +411,7 @@ jobs:
     # build-linux.mjs defaults to appimage only now (deb/rpm/pacman/tar.gz
     # opt-in via TLINK_LINUX_ARTIFACTS). Each format uploader tolerates
     # an empty glob so the leg stays green when a format isn't built.
-    - uses: actions/upload-artifact@master
+    - uses: actions/upload-artifact@v7
       name: Upload AppImage (${{matrix.arch}})
       with:
         name: Linux AppImage (${{matrix.arch}})
@@ -419,7 +419,7 @@ jobs:
         retention-days: 7
         if-no-files-found: ignore
 
-    - uses: actions/upload-artifact@master
+    - uses: actions/upload-artifact@v7
       name: Upload DEB (${{matrix.arch}})
       with:
         name: Linux DEB (${{matrix.arch}})
@@ -427,7 +427,7 @@ jobs:
         retention-days: 7
         if-no-files-found: ignore
 
-    - uses: actions/upload-artifact@master
+    - uses: actions/upload-artifact@v7
       name: Upload RPM (${{matrix.arch}})
       with:
         name: Linux RPM (${{matrix.arch}})
@@ -435,7 +435,7 @@ jobs:
         retention-days: 7
         if-no-files-found: ignore
 
-    - uses: actions/upload-artifact@master
+    - uses: actions/upload-artifact@v7
       name: Upload Pacman Package (${{matrix.arch}})
       with:
         name: Linux Pacman (${{matrix.arch}})
@@ -443,7 +443,7 @@ jobs:
         retention-days: 7
         if-no-files-found: ignore
 
-    - uses: actions/upload-artifact@master
+    - uses: actions/upload-artifact@v7
       name: Upload Linux tarball (${{matrix.arch}})
       with:
         name: Linux tarball (${{matrix.arch}})
@@ -451,7 +451,7 @@ jobs:
         retention-days: 7
         if-no-files-found: ignore
 
-    - uses: actions/upload-artifact@master
+    - uses: actions/upload-artifact@v7
       name: Upload web tarball (amd64 only)
       with:
         name: Web tarball
@@ -507,7 +507,7 @@ jobs:
 
     steps:
     - name: Checkout
-      uses: actions/checkout@v4
+      uses: actions/checkout@v7
       with:
         fetch-depth: 0
 
@@ -518,7 +518,7 @@ jobs:
         FORCE_DOWNLOAD_TOOLS: 'true'
 
     - name: Installing Node
-      uses: actions/setup-node@v4.4.0
+      uses: actions/setup-node@v7
       with:
         node-version: 22
 
@@ -699,7 +699,7 @@ jobs:
         # and the installers' blockmaps, uploaded with the release.
         find dist -maxdepth 1 \( -name 'latest*.yml' -o -name '*-setup-*.exe.blockmap' \) -exec mv {} artifact-update/ \;
 
-    - uses: actions/upload-artifact@master
+    - uses: actions/upload-artifact@v7
       name: Upload installer
       with:
         name: Windows installer (${{matrix.arch}})
@@ -707,7 +707,7 @@ jobs:
         retention-days: 7
         if-no-files-found: ignore
 
-    - uses: actions/upload-artifact@master
+    - uses: actions/upload-artifact@v7
       name: Upload portable build
       with:
         name: Windows portable build (${{matrix.arch}})
