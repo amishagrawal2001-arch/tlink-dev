@@ -80,7 +80,7 @@ jobs:
     # The update feed: each build's app must ask for the update file that
     # build writes (scripts/update-feed.mjs).
     - name: Update feed check
-      run: node --test scripts/update-feed.test.mjs
+      run: node --test scripts/update-feed.test.mjs scripts/check-windows-installer.test.mjs
 
     # macOS updater (app/lib/macUpdate.ts, macPatch.ts): which dmg or
     # changed files to take and checking the download. Its install tests
@@ -698,6 +698,10 @@ jobs:
         # Update feed (scripts/update-feed.mjs): latest-<arch>[-ollama].yml
         # and the installers' blockmaps, uploaded with the release.
         find dist -maxdepth 1 \( -name 'latest*.yml' -o -name '*-setup-*.exe.blockmap' \) -exec mv {} artifact-update/ \;
+
+    - name: Check the installers
+      shell: bash
+      run: node scripts/check-windows-installer.mjs artifact-setup ${{matrix.arch}}
 
     - uses: actions/upload-artifact@v7
       name: Upload installer
