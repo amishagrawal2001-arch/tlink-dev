@@ -1,15 +1,6 @@
 {
   "files": [
-    "README.md",
-    "README.zh-CN.md",
-    "README.ru-RU.md",
-    "README.ko-KR.md",
-    "README.it-IT.md",
-    "README.de-DE.md",
-    "README.id-ID.md",
-    "README.ja-JP.md",
-    "README.pt-BR.md",
-    "README.es-ES.md"
+    "README.md"
   ],
   "imageSize": 100,
   "commit": false,
