@@ -165,10 +165,10 @@ safe-stable-stringify@^2.3.1:
   resolved "https://registry.yarnpkg.com/safe-stable-stringify/-/safe-stable-stringify-2.3.1.tgz#ab67cbe1fe7d40603ca641c5e765cb942d04fc73"
   integrity sha512-kYBSfT+troD9cDA85VDnHZ1rpHC50O0g1e6WlGHVCz/g+JS+9WKLj+XwFYyR8UbrZN8ll9HUpDAAddY58MGisg==
 
-ssh-config@^5.1.0:
-  version "5.3.2"
-  resolved "https://registry.yarnpkg.com/ssh-config/-/ssh-config-5.3.2.tgz#8f36372774f74ba6826847f7722dd9fbe694f94d"
-  integrity sha512-yChZWSPB4rD4RkOLZ1MKCEv7+q25+PlnqvowTonARAdoCQKH2aMi8wt5QteXHorsqQWpqFWXpV0Y245PjULnzg==
+ssh-config@^5.3.3:
+  version "5.3.3"
+  resolved "https://registry.yarnpkg.com/ssh-config/-/ssh-config-5.3.3.tgz#dd7f2e6139aee664ac8b4a79a303f8de2b4c2702"
+  integrity sha512-wvrNjUzm972ycXCZzt20RxRgrjcvC7qnITEkmsY5vt0+45Nx9jzL+NROLKcWt6uxziHAwIGLmIgIpmvkGoOUFw==
 
 stack-trace@0.0.x:
   version "0.0.10"
