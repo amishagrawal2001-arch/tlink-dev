@@ -61,6 +61,7 @@ import { BookmarksPanelComponent } from './components/bookmarksPanel.component'
 import { BookmarkEditModalComponent } from './components/bookmarkEditModal.component'
 import { CodeEditorTabComponent } from './components/codeEditorTab.component'
 // import { CodeEditorRecoveryProvider } from './codeEditorRecoveryProvider' // Tlink Studio - deactivated
+import { TLINK_LICENSE_CONFIG } from '../../tlink-license-client/src/lib/tlink-license.config'
 import { TlinkLicenseModule } from '../../tlink-license-client/src/lib/tlink-license.module'
 import { OFFLINE_PUBLIC_KEY } from './offline-public-key'
 
@@ -123,6 +124,27 @@ function installCancellationRejectionHandler (): void {
     })
 }
 
+// License server used until the user saves one in Settings › License.
+// TLINK_LICENSE_SERVER_URL overrides it; dev builds (TLINK_DEV) default to a
+// locally running tyllink-be, release builds to the production Tyllink API
+// (the "/dev" stage name is historical: this gateway is production).
+const PRODUCTION_LICENSE_SERVER_URL = 'https://b8yf8qingg.execute-api.us-west-1.amazonaws.com/dev/api/v1'
+const LICENSE_SERVER_URL_OVERRIDE = process.env.TLINK_LICENSE_SERVER_URL?.trim()
+const DEFAULT_LICENSE_SERVER_URL = LICENSE_SERVER_URL_OVERRIDE
+    ? LICENSE_SERVER_URL_OVERRIDE
+    : process.env.TLINK_DEV ? 'http://127.0.0.1:8000/api/v1' : PRODUCTION_LICENSE_SERVER_URL
+
+const LICENSE_CONFIG = {
+    productCode: 'tyllink_terminal',
+    appName: 'NexTerm',
+    appLogoUrl: require('../../build/icons/256x256.png'),
+    serverUrl: DEFAULT_LICENSE_SERVER_URL,
+    purchaseUrl: 'https://www.tyllink.net/',
+    splashDurationMs: 2000,
+    gracePeriodHours: 48,
+    offlinePublicKey: OFFLINE_PUBLIC_KEY,
+}
+
 const PROVIDERS = [
     { provide: HotkeyProvider, useClass: AppHotkeyProvider, multi: true },
     { provide: Theme, useClass: NewTheme, multi: true },
@@ -145,20 +167,16 @@ const PROVIDERS = [
         useFactory: locale => locale.getLocale(),
     },
     {
+        // The version is shown on the start screen and sent to the license server.
+        provide: TLINK_LICENSE_CONFIG,
+        deps: [PlatformService],
+        useFactory: (platform: PlatformService) => ({ ...LICENSE_CONFIG, appVersion: platform.getAppVersion() }),
+    },
+    {
         provide: MESSAGE_FORMAT_CONFIG,
         useValue: LocaleService.allLanguages.map(x => x.code),
     },
 ]
-
-// License server used until the user saves one in Settings › License.
-// TLINK_LICENSE_SERVER_URL overrides it; dev builds (TLINK_DEV) default to a
-// locally running tyllink-be, release builds to the production Tyllink API
-// (the "/dev" stage name is historical: this gateway is production).
-const PRODUCTION_LICENSE_SERVER_URL = 'https://b8yf8qingg.execute-api.us-west-1.amazonaws.com/dev/api/v1'
-const LICENSE_SERVER_URL_OVERRIDE = process.env.TLINK_LICENSE_SERVER_URL?.trim()
-const DEFAULT_LICENSE_SERVER_URL = LICENSE_SERVER_URL_OVERRIDE
-    ? LICENSE_SERVER_URL_OVERRIDE
-    : process.env.TLINK_DEV ? 'http://127.0.0.1:8000/api/v1' : PRODUCTION_LICENSE_SERVER_URL
 
 /** @hidden */
 @NgModule({
@@ -168,16 +186,7 @@ const DEFAULT_LICENSE_SERVER_URL = LICENSE_SERVER_URL_OVERRIDE
         FormsModule,
         NgbModule,
         DragDropModule,
-        TlinkLicenseModule.forRoot({
-            productCode: 'tyllink_terminal',
-            appName: 'NexTerm',
-            appVersion: '1.0.1',
-            serverUrl: DEFAULT_LICENSE_SERVER_URL,
-            purchaseUrl: 'https://www.tyllink.net/',
-            splashDurationMs: 2000,
-            gracePeriodHours: 48,
-            offlinePublicKey: OFFLINE_PUBLIC_KEY,
-        }),
+        TlinkLicenseModule.forRoot(),
         TranslateModule.forRoot({
             defaultLanguage: 'en',
             compiler: {
