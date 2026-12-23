@@ -103,7 +103,6 @@ if (shouldIsolateDevProfile()) {
 process.env.TLINK_PLUGINS ??= ''
 process.env.TLINK_CONFIG_DIRECTORY ??= app.getPath('userData')
 
-require('v8-compile-cache')
 require('source-map-support/register')
 require('./lru')
 

@@ -78,7 +78,7 @@ export class PluginsSettingsTabComponent {
             return err
         }
         if (err instanceof Error) {
-            return err.stack ?? err.message
+            return err.message || err.name
         }
         const { message } = (err as { message?: unknown })
         if (typeof message === 'string' && message.length) {

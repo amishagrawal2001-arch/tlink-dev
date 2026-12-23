@@ -43,4 +43,13 @@ export class ElectronService {
         this.MenuItem = remote.MenuItem
         this.nativeTheme = remote.nativeTheme
     }
+
+    /** Runs a handler in the main process. If it fails, the error carries the handler's own message, without Electron's words in front. */
+    async invoke (channel: string, ...args: unknown[]): Promise<any> {
+        try {
+            return await this.ipcRenderer.invoke(channel, ...args)
+        } catch (error) {
+            throw new Error(String(error.message).replace(/^Error invoking remote method '[^']*': (?:\w*Error\w*: )?/, ''))
+        }
+    }
 }

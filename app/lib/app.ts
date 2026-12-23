@@ -1,5 +1,4 @@
 import { app, BrowserWindow as ElectronBrowserWindow, clipboard, ClipboardItem, ipcMain, Menu, Tray, shell, screen, globalShortcut, MenuItemConstructorOptions, WebContents } from 'electron'
-import promiseIpc from 'electron-promise-ipc'
 import * as remote from '@electron/remote/main'
 import { exec } from 'mz/child_process'
 import * as path from 'path'
@@ -94,15 +93,15 @@ export class Application {
             return clipboard.write([new ClipboardItem(items)])
         })
 
-        ;(promiseIpc as any).on('plugin-manager:install', (name, version) => {
+        ipcMain.handle('plugin-manager:install', (_event, name: string, version: string) => {
             return pluginManager.install(this.userPluginsPath, name, version)
         })
 
-        ;(promiseIpc as any).on('plugin-manager:uninstall', (name) => {
+        ipcMain.handle('plugin-manager:uninstall', (_event, name: string) => {
             return pluginManager.uninstall(this.userPluginsPath, name)
         })
 
-        ;(promiseIpc as any).on('get-default-mac-shell', async () => {
+        ipcMain.handle('get-default-mac-shell', async () => {
             try {
                 return (await exec(`/usr/bin/dscl . -read /Users/${process.env.LOGNAME} UserShell`))[0].toString().split(' ')[1].trim()
             } catch {

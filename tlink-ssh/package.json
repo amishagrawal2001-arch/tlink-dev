@@ -47,6 +47,7 @@
     "tlink-terminal": "*"
   },
   "resolutions": {
-    "glob": "7.2.3"
+    "glob": "7.2.3",
+    "**/ipv6/cli": "^1.0.1"
   }
 }

@@ -148,7 +148,6 @@ export default options => {
             '@serialport/bindings-cpp',
             'any-promise',
             'child_process',
-            'electron-promise-ipc',
             'electron-updater',
             'electron',
             'fontmanager-redux',
