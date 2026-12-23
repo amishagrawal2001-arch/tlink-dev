@@ -36,6 +36,8 @@ const activityIcon = nativeImage.createFromPath(`${app.getAppPath()}/assets/acti
 let macDownload: { version: string, file: Promise<{ dmg: string } | { files: MacFilesDownload }> } | null = null
 // Versions whose changed files couldn't be put together: Update downloads their dmg.
 const macWholeOnly = new Set<string>()
+// Downloads, and the new version when it's swapped in with an administrator's password.
+const macUpdatesDir = (): string => path.join(app.getPath('userData'), 'updates')
 
 export class Window {
     ready: Promise<void>
@@ -630,7 +632,7 @@ export class Window {
                     window.webContents.send(channel, value)
                 }
             }
-            const dir = path.join(app.getPath('userData'), 'updates')
+            const dir = macUpdatesDir()
             const fetchFn = (url: string, init?: { headers?: Record<string, string>, signal?: AbortSignal }) => net.fetch(url, init)
             const onProgress = (percent: number) => broadcast('updater:mac-progress', percent)
             const files = macWholeOnly.has(update.version) ? null : pickMacFiles(release, {
@@ -638,8 +640,9 @@ export class Window {
                 ollama: fs.existsSync(path.join(process.resourcesPath, 'ollama')),
             })
             const bundle = appBundleFor(process.execPath)
-            // Only when the app can replace itself; otherwise the dmg, which is then opened for a drag to Applications.
-            const canSwap = bundle !== null && !('error' in swapPaths(bundle, update.version))
+            // Only when the app can replace itself (with an administrator's password where
+            // the user can't write /Applications); otherwise the dmg, opened for a drag to Applications.
+            const canSwap = bundle !== null && !('error' in swapPaths(bundle, update.version, { stagingDir: dir }))
             const file = (async () => {
                 if (files && bundle && canSwap) {
                     try {
@@ -688,7 +691,7 @@ export class Window {
         }
         if ('files' in result) {
             const prepared = await prepareMacFilesInstall({
-                download: result.files, appBundle: bundle, version: download.version, pid: process.pid,
+                download: result.files, appBundle: bundle, version: download.version, pid: process.pid, stagingDir: macUpdatesDir(),
                 releaseUrl: `${RELEASES_DOWNLOAD_PREFIX.replace(/download\/$/, 'tag/')}v${download.version}`,
             })
             if ('error' in prepared) {
@@ -705,7 +708,7 @@ export class Window {
             return
         }
         const { dmg } = result
-        const prepared = await prepareMacInstall({ dmg, appBundle: bundle, version: download.version, pid: process.pid })
+        const prepared = await prepareMacInstall({ dmg, appBundle: bundle, version: download.version, pid: process.pid, stagingDir: macUpdatesDir() })
         if ('error' in prepared) {
             // Can't swap it in place: open the disk image so the user can drag the app over.
             await shell.openPath(dmg)

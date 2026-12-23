@@ -20,7 +20,7 @@ import { Transform } from 'stream'
 import { promisify } from 'util'
 import {
     checkStagedApp, downloadPart, DownloadRefused, type FetchLike, macAssetName, type MacInstall,
-    type ReleaseAsset, RELEASES_DOWNLOAD_PREFIX, sha256File, swapPaths, writeSwapScript,
+    type ReleaseAsset, RELEASES_DOWNLOAD_PREFIX, sha256File, swapInstall, type SwapOptions, swapPaths,
 } from './macUpdate'
 
 const execFileAsync = promisify(execFile)
@@ -444,23 +444,25 @@ async function applyFileList (list: FileList, staged: string, sources: { objects
 
 /**
  * Gets the swap ready for an update made of changed files: copies the
- * installed app next to it (copy-on-write where the disk allows), makes the
- * copy the listed app and checks it is the same app at the expected
- * version. Returns an error message instead when it can't; the caller then
- * downloads the dmg. `releaseUrl` opens if macOS refuses the swap.
+ * installed app next to it, or into `stagingDir` when an administrator's
+ * password swaps it in (swapPaths), copy-on-write where the disk allows;
+ * makes the copy the listed app and checks it is the same app at the
+ * expected version. Returns an error message instead when it can't; the
+ * caller then downloads the dmg. `releaseUrl` opens if the swap is refused.
  */
-export async function prepareMacFilesInstall (options: { download: MacFilesDownload, appBundle: string, version: string, pid: number, releaseUrl: string, tmpDir?: string }): Promise<MacInstall | { error: string }> {
+export async function prepareMacFilesInstall (options: { download: MacFilesDownload, appBundle: string, version: string, pid: number, releaseUrl: string, tmpDir?: string } & SwapOptions): Promise<MacInstall | { error: string }> {
     const { download, appBundle, version, pid } = options
-    const paths = swapPaths(appBundle, version)
+    const paths = swapPaths(appBundle, version, options)
     if ('error' in paths) {
         return paths
     }
-    const { staged, backup } = paths
+    const { staged } = paths
     try {
         const text = readFileList(path.join(download.dir, 'files.json.gz'))
         const list = parseFileList(text, JSON.parse(text).packSize)
         const have = JSON.parse(fs.readFileSync(path.join(download.dir, 'have.json'), 'utf8'))
         fs.rmSync(staged, { recursive: true, force: true })
+        fs.mkdirSync(path.dirname(staged), { recursive: true })
         try {
             await execFileAsync('/bin/cp', ['-c', '-p', '-R', appBundle, staged])
         } catch {
@@ -476,5 +478,5 @@ export async function prepareMacFilesInstall (options: { download: MacFilesDownl
     if (wrong) {
         return { error: wrong }
     }
-    return { script: writeSwapScript(options.tmpDir), args: [String(pid), appBundle, staged, backup, download.dir, options.releaseUrl] }
+    return swapInstall(paths, { appBundle, version, pid, download: download.dir, fallback: options.releaseUrl, tmpDir: options.tmpDir })
 }

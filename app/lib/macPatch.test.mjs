@@ -277,6 +277,31 @@ test('puts the new version together next to the installed one', onMac, async () 
     }
 })
 
+test('puts the new version together in its own folder where an administrator has to swap it in', onMac, async () => {
+    const { root, newApp, installed, files, options } = await setup()
+    const apps = path.join(root, 'Applications')
+    try {
+        const before = snapshot(installed)
+        const download = await downloadMacFiles(files, options)
+        fs.chmodSync(apps, 0o555)
+        const updates = path.join(root, 'updates')
+        const prepared = await prepareMacFilesInstall({ download, appBundle: installed, version: '1.0.1', pid: 4242, releaseUrl: 'https://release.invalid/page', tmpDir: root, stagingDir: updates, adminFolders: [apps] })
+        assert.ok(!('error' in prepared), prepared.error)
+        const [, target, staged, backup, remove, fallback, prompt] = prepared.args
+        assert.deepEqual([target, remove, fallback], [installed, download.dir, 'https://release.invalid/page'])
+        assert.equal(staged, path.join(updates, 'NexTerm-1.0.1-update.app'))
+        assert.equal(backup, path.join(apps, '.NexTerm-previous.app'))
+        assert.equal(prompt, `NexTerm wants to install version 1.0.1 in ${apps}.`)
+        assert.deepEqual(snapshot(staged), snapshot(newApp))
+        assert.deepEqual(snapshot(installed), before, 'the installed app is left alone')
+        assert.deepEqual(fs.readdirSync(apps), ['NexTerm.app'])
+        assert.match(fs.readFileSync(prepared.script, 'utf8'), /with administrator privileges/)
+    } finally {
+        fs.chmodSync(apps, 0o755)
+        fs.rmSync(root, { recursive: true, force: true })
+    }
+})
+
 test('says so when the new version can\'t be put together', onMac, async () => {
     const { root, installed, files, options } = await setup()
     try {
