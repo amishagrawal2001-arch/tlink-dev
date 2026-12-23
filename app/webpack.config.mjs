@@ -1,5 +1,6 @@
 import * as fs from 'fs'
 import * as path from 'path'
+import pug from 'pug'
 import wp from 'webpack'
 import * as url from 'url'
 import { createRequire } from 'module'
@@ -34,11 +35,21 @@ function copyMonacoAssets () {
 
 copyMonacoAssets()
 
+/** Writes dist/index.html, the page the app's window loads, from index.pug. */
+const indexPagePlugin = {
+    apply (compiler) {
+        const source = path.resolve(__dirname, 'index.pug')
+        compiler.hooks.thisCompilation.tap('index-page', compilation => {
+            compilation.fileDependencies.add(source)
+            compilation.emitAsset('index.html', new wp.sources.RawSource(pug.renderFile(source)))
+        })
+    },
+}
+
 export default () => ({
     name: 'tlink',
     target: 'node',
     entry: {
-        'index.ignore': 'file-loader?name=index.html!pug-html-loader!' + path.resolve(__dirname, './index.pug'),
         preload: path.resolve(__dirname, 'src/entry.preload.ts'),
         bundle: path.resolve(__dirname, 'src/entry.ts'),
     },
@@ -101,6 +112,7 @@ export default () => ({
         path: 'commonjs path',
     },
     plugins: [
+        indexPagePlugin,
         new wp.optimize.ModuleConcatenationPlugin(),
         new wp.DefinePlugin({
             'process.type': '"renderer"',
