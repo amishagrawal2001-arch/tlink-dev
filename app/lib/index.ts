@@ -22,12 +22,10 @@ require('dotenv/config')
 
 // set defaults of environment variables
 
-const bundledCAFile = app.isPackaged
-    ? path.join(process.resourcesPath, 'certs', 'corp-root.pem')
-    : path.join(app.getAppPath(), '..', 'build', 'certs', 'corp-root.pem')
+const devCAFile = path.join(app.getAppPath(), '..', 'build', 'certs', 'corp-root.pem')
 const extraCAFile = process.env.TLINK_NPM_CAFILE
 const resolvedExtraCAFile = extraCAFile && fs.existsSync(extraCAFile) ? extraCAFile : undefined
-const resolvedCAFile = resolvedExtraCAFile ?? (fs.existsSync(bundledCAFile) ? bundledCAFile : undefined)
+const resolvedCAFile = resolvedExtraCAFile ?? (!app.isPackaged && fs.existsSync(devCAFile) ? devCAFile : undefined)
 if (resolvedCAFile && !process.env.NODE_EXTRA_CA_CERTS) {
     process.env.NODE_EXTRA_CA_CERTS = resolvedCAFile
 }

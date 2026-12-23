@@ -48,7 +48,6 @@ extraResources:
   - "!gnmic/mac-*/**"
   - "!uv/mac-*/**"
   - "!automator-workflows/**"
-- build/certs
 - from: app/node_modules
   to: node_modules
 asarUnpack:
