@@ -1,10 +1,10 @@
 import { Component, HostBinding, Injector, Input } from '@angular/core'
 import { AppService, BaseTabComponent as CoreBaseTabComponent, BottomPanelService, GetRecoveryTokenOptions, MenuItemOptions, NotificationsService, PlatformService, RecoveryToken, SplitTabComponent } from 'tlink-core'
 import { BaseTerminalTabComponent } from '../api/baseTerminalTab.component'
+import { scriptCommand, ScriptType } from '../scriptCommand'
 
 // Fallback base class to avoid runtime crashes if the core export is undefined
 const BaseTabComponentRuntime: typeof CoreBaseTabComponent = (CoreBaseTabComponent ?? class extends (Object as any) {}) as typeof CoreBaseTabComponent
-type BaseTabComponent = CoreBaseTabComponent
 
 type TargetMode = 'active' | 'visible' | 'all'
 
@@ -18,6 +18,7 @@ export class CommandWindowTabComponent extends BaseTabComponentRuntime {
     @HostBinding('class.command-window-tab') get isTabHost (): boolean {
         return !this.inBottomPanel && !(this.parent instanceof SplitTabComponent)
     }
+
     @HostBinding('class.command-window-split') get isSplitHost (): boolean { return this.parent instanceof SplitTabComponent }
     @HostBinding('class.command-window-bottom') get isBottomPanelHost (): boolean { return this.inBottomPanel }
 
@@ -29,6 +30,7 @@ export class CommandWindowTabComponent extends BaseTabComponentRuntime {
 
     private lastTerminalTab?: BaseTerminalTabComponent<any>
 
+    // eslint-disable-next-line @typescript-eslint/max-params
     constructor (
         private app: AppService,
         private notifications: NotificationsService,
@@ -213,11 +215,11 @@ export class CommandWindowTabComponent extends BaseTabComponentRuntime {
         if (this.lastTerminalTab && terminals.includes(this.lastTerminalTab)) {
             return
         }
-        this.lastTerminalTab = terminals[0]
+        [this.lastTerminalTab] = terminals
     }
 
-    private getAllTabs (): BaseTabComponent[] {
-        const expanded: BaseTabComponent[] = []
+    private getAllTabs (): CoreBaseTabComponent[] {
+        const expanded: CoreBaseTabComponent[] = []
         for (const tab of this.app.tabs) {
             if (tab instanceof SplitTabComponent) {
                 expanded.push(...tab.getAllTabs())
@@ -228,7 +230,7 @@ export class CommandWindowTabComponent extends BaseTabComponentRuntime {
         return expanded
     }
 
-    private resolveFocusedTab (tab: BaseTabComponent | null): BaseTabComponent | null {
+    private resolveFocusedTab (tab: CoreBaseTabComponent | null): CoreBaseTabComponent | null {
         if (tab instanceof SplitTabComponent) {
             return tab.getFocusedTab() ?? tab.getAllTabs()[0] ?? tab
         }
@@ -259,7 +261,7 @@ export class CommandWindowTabComponent extends BaseTabComponentRuntime {
     }
 
     private getVisibleTerminalTargets (): BaseTerminalTabComponent<any>[] {
-        const activeTab = this.app.activeTab
+        const { activeTab } = this.app
         if (activeTab instanceof SplitTabComponent) {
             return activeTab.getAllTabs()
                 .filter(tab => tab instanceof BaseTerminalTabComponent) as BaseTerminalTabComponent<any>[]
@@ -282,8 +284,8 @@ export class CommandWindowTabComponent extends BaseTabComponentRuntime {
         return value.replace(/\r\n/g, '\n').replace(/\r/g, '\n')
     }
 
-    private detectScriptType (script: string): 'python' | 'bash' | 'sh' | 'raw' {
-        const shebangMatch = script.match(/^[ \t]*#!.*$/m)
+    private detectScriptType (script: string): ScriptType | 'raw' {
+        const shebangMatch = /^[ \t]*#!.*$/m.exec(script)
         if (shebangMatch) {
             const shebang = shebangMatch[0].trimStart().toLowerCase()
             if (shebang.includes('python')) {
@@ -324,41 +326,16 @@ export class CommandWindowTabComponent extends BaseTabComponentRuntime {
         return 'raw'
     }
 
-    private sendScript (script: string, scriptType: 'python' | 'bash' | 'sh'): void {
-        const payload = this.wrapScript(script, scriptType)
+    private sendScript (script: string, scriptType: ScriptType): void {
+        const command = scriptCommand(script, scriptType)
         const targets = this.resolveTargets().filter(tab => tab.session?.open)
         if (!targets.length) {
             this.notifications.error('No connected terminal session available')
             return
         }
         for (const tab of targets) {
-            this.sendRawToTab(tab, payload)
+            tab.runCommand(command)
         }
         this.notifications.notice('Sent script to terminal')
-    }
-
-    private wrapScript (script: string, scriptType: 'python' | 'bash' | 'sh'): string {
-        const delimiter = this.getHeredocDelimiter(script)
-        const trimmed = script.endsWith('\n') ? script.slice(0, -1) : script
-        let interpreter = 'sh -s'
-        if (scriptType === 'python') {
-            interpreter = 'python3 -'
-        } else if (scriptType === 'bash') {
-            interpreter = 'bash -s'
-        }
-        return `${interpreter} <<'${delimiter}'\n${trimmed}\n${delimiter}\n`
-    }
-
-    private getHeredocDelimiter (script: string): string {
-        let delimiter = 'TLINK_EOF'
-        while (script.includes(delimiter)) {
-            delimiter = `${delimiter}_X`
-        }
-        return delimiter
-    }
-
-    private sendRawToTab (tab: BaseTerminalTabComponent<any>, payload: string): void {
-        const normalized = payload.replace(/\r\n/g, '\n').replace(/\n/g, '\r')
-        tab.sendInput(normalized)
     }
 }

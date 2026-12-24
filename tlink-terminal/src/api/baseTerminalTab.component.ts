@@ -17,6 +17,7 @@ import { getTerminalBackgroundColor } from '../helpers'
 import { applyOutputHighlighting, compileOutputHighlightRules, OutputHighlightRule } from '../outputHighlighting'
 import { clipboardPreview, wrapBracketedPaste } from '../clipboardSafety'
 import { toEnterKeys, withoutFinalLineBreak } from '../pasteText'
+import { typedCommand } from '../scriptCommand'
 
 // Fallback base class to avoid runtime crashes if the core export is undefined
 // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-assertion, @typescript-eslint/no-unnecessary-condition -- the typings say defined; the fallback is for when the runtime export isn't
@@ -704,13 +705,22 @@ export class BaseTerminalTabComponent<P extends BaseTerminalProfile> extends Bas
             }
         }
 
-        // Only when the running program asked for it (mode 2004); otherwise the markers would be typed as text
-        if (this.config.store.terminal.bracketedPaste && this.frontend?.supportsBracketedPaste()) {
+        if (this.takesBracketedPaste()) {
             data = wrapBracketedPaste(data)
         }
 
         this.frontend?.clearSelection()
         this.sendInput(data)
+    }
+
+    /** Types a command, which can have several lines, and runs it. */
+    runCommand (command: string): void {
+        this.sendInput(typedCommand(command, this.takesBracketedPaste()))
+    }
+
+    /** Only when the running program asked for it (mode 2004); otherwise the markers would be typed as text. */
+    private takesBracketedPaste (): boolean {
+        return !!this.config.store.terminal.bracketedPaste && !!this.frontend?.supportsBracketedPaste()
     }
 
     /**

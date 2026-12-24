@@ -1,7 +1,8 @@
 /* eslint-disable @typescript-eslint/explicit-module-boundary-types */
-import * as shellQuote from 'shell-quote'
 import { Component, Input } from '@angular/core'
+import { HostAppService, Platform } from 'tlink-core'
 import { SessionOptions } from '../api'
+import { joinCommandLine, splitCommandLine } from '../commandLine'
 
 /** @hidden */
 @Component({
@@ -12,6 +13,11 @@ export class CommandLineEditorComponent {
     @Input() argvMode = false
     @Input() _model: SessionOptions
     command = ''
+    private windows: boolean
+
+    constructor (hostApp: HostAppService) {
+        this.windows = hostApp.platform === Platform.Windows
+    }
 
     @Input() get model (): SessionOptions {
         return this._model
@@ -32,18 +38,13 @@ export class CommandLineEditorComponent {
     }
 
     parseCommand () {
-        // parse() can also return operator objects (|, &&). The command runs without
-        // a shell, so only a plain command line is supported here.
-        const args = shellQuote.parse(this.command) as string[]
-        this.model.command = args[0] ?? ''
-        this.model.args = args.slice(1)
+        const args = splitCommandLine(this.command, this.windows)
+        this.model.command = args.shift() ?? ''
+        this.model.args = args
     }
 
     updateCommand () {
-        this.command = shellQuote.quote([
-            this.model.command,
-            ...this.model.args ?? [],
-        ])
+        this.command = joinCommandLine([this.model.command, ...this.model.args ?? []], this.windows)
     }
 
     trackByIndex (index) {

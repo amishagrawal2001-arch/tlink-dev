@@ -5,6 +5,10 @@ import { HostAppService, ConfigService, WIN_BUILD_CONPTY_SUPPORTED, isWindowsBui
 import { BaseSession } from 'tlink-terminal'
 import { SessionOptions, ChildProcess, PTYInterface, PTYProxy } from './api'
 
+/** A command that fails this soon after its start most likely never ran. */
+const FAILED_START_MS = 1500
+const PRESS_ANY_KEY = Buffer.from('\r\nPress any key to close\r\n')
+
 const windowsDirectoryRegex = /([a-zA-Z]:[^\:\[\]\?\"\<\>\|]+)/mi
 
 function mergeEnv (...envs) {
@@ -135,20 +139,35 @@ export class Session extends BaseSession {
             }
         })
 
-        this.pty.subscribe('exit', () => {
-            if (this.pauseAfterExit) {
-                return
-            } else if (this.open) {
+        const started = Date.now()
+        const justStarted = () => Date.now() - started < FAILED_START_MS
+        const end = () => {
+            if (this.open && !this.pauseAfterExit) {
                 this.destroy()
             }
+        }
+
+        this.pty.subscribe('exit', (code: number, signal: number) => {
+            if (code && !signal && this.open && justStarted()) {
+                // Or the tab is gone before anyone can read why.
+                this.emitOutput(Buffer.from(`\r\n${options.command} ended right after its start (exit code ${code}).\r\n`))
+                if (this.ptyClosed && !this.pauseAfterExit) {
+                    this.emitOutput(PRESS_ANY_KEY)
+                }
+                this.pauseAfterExit = true
+            }
+            end()
         })
 
         this.pty.subscribe('close', () => {
             this.ptyClosed = true
             if (this.pauseAfterExit) {
-                this.emitOutput(Buffer.from('\r\nPress any key to close\r\n'))
-            } else if (this.open) {
-                this.destroy()
+                this.emitOutput(PRESS_ANY_KEY)
+            } else if (justStarted()) {
+                // On macOS and Linux the exit code comes after this.
+                setTimeout(end, 300)
+            } else {
+                end()
             }
         })
 
