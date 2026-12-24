@@ -269,7 +269,7 @@
                                 //- All non-active states.
                                 strong.license-account(*ngIf='licenseSvc.licenseStatus !== "active"') Not signed in
                                 small.text-muted(*ngIf='licenseSvc.licenseStatus === "active" && licenseSvc.endDate') Expires {{ formatExpiry() }}
-                                small.text-muted(*ngIf='licenseSvc.licenseStatus !== "active"') Please sign in to continue
+                                small.text-muted(*ngIf='licenseSvc.licenseStatus !== "active"') {{ licenseSvc.problem || 'Please sign in to continue' }}
 
                         //- Trial progress bar — only on local trials. Shows
                         //- proportion of the 30-day window used up. Helps
@@ -277,7 +277,14 @@
                         .trial-progress.mt-2(*ngIf='licenseSvc.licenseStatus === "active" && licenseSvc.isLocalTrial')
                             .trial-progress-fill([style.width.%]='trialProgressPercent()')
                             .trial-progress-label
-                                | {{ licenseSvc.trialDaysRemaining }} of {{ licenseSvc.trialDurationDays }} trial days left
+                                | {{ licenseSvc.trialLeft }} of the {{ licenseSvc.trialDurationDays }}-day trial left
+
+                    //- The license works, but the server wants a new sign-in
+                    //- (the saved one lasts a day without NexTerm running).
+                    .license-inline-notice.notice-warn(*ngIf='licenseSvc.signInNeeded')
+                        i.fas.fa-key.me-1
+                        span Your sign-in has expired. Sign in again to keep your license up to date.
+                        a.ms-2(*ngIf='!showSignInForm', href='#', (click)='toggleSignInForm(); $event.preventDefault()') Sign in
 
                     //- Working-offline notice — calmer messaging when a paid
                     //- user is in offlineGrace inside their subscription
@@ -286,7 +293,7 @@
                     //- the alarming amber-triangle look that suggests "your
                     //- license has a problem".
                     .license-inline-notice.notice-info(
-                        *ngIf='licenseSvc.offlineGrace && licenseSvc.paidAndWithinSubscription'
+                        *ngIf='licenseSvc.offlineGrace && licenseSvc.paidAndWithinSubscription && !licenseSvc.signInNeeded'
                     )
                         i.fas.fa-cloud.me-1
                         span Working offline — license valid through {{ formatExpiryDateOnly() }}.
@@ -297,7 +304,7 @@
                     //- past the 48h window) and any other case where we
                     //- don't have a paid endDate to fall back on.
                     .license-inline-notice.notice-warn(
-                        *ngIf='licenseSvc.offlineGrace && !licenseSvc.paidAndWithinSubscription'
+                        *ngIf='licenseSvc.offlineGrace && !licenseSvc.paidAndWithinSubscription && !licenseSvc.signInNeeded'
                     )
                         i.fas.fa-triangle-exclamation.me-1
                         span Server unreachable — running on cached credentials.
@@ -321,7 +328,9 @@
                     //- Fresh launch with no session → form stays expanded
                     //- (showSignInForm initialized from !userEmail in TS).
                     .d-flex.align-items-center.justify-content-between.mt-3(*ngIf='licenseSvc.userEmail && !showSignInForm')
-                        .small.text-muted Signed in as <strong>{{ licenseSvc.userEmail }}</strong>
+                        .small.text-muted
+                            | Signed in as <strong>{{ licenseSvc.userEmail }}</strong>
+                            div(*ngIf='licenseSuccess') {{ licenseSuccess }}
                         button.btn.btn-sm.btn-outline-secondary((click)='toggleSignInForm()')
                             i.fas.fa-user-edit.me-1
                             | Switch account
@@ -332,7 +341,7 @@
                             span(translate) Sign in
                         h5.mt-4(*ngIf='licenseSvc.userEmail')
                             i.fas.fa-user-edit
-                            span(translate) Switch account
+                            span(translate) {{ licenseSvc.signInNeeded ? 'Sign in again' : 'Switch account' }}
                         .form-line
                             .header
                                 .title(translate) Email

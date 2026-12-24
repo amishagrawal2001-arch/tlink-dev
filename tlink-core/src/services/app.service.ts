@@ -125,8 +125,9 @@ export class AppService {
                         // reactivate in-session, instead of forcing them to
                         // close and reopen the app. The subscription unsubs
                         // after the first successful recovery.
+                        // Tabs aren't saved until then: that would replace
+                        // the saved ones with an empty list.
                         this.scheduleRecoveryOnReactivate()
-                        this.tabRecovery.enabled = true
                         return
                     }
                     this.recoveryAlreadyRan = true
@@ -223,6 +224,8 @@ export class AppService {
                 // Recovery failure is non-fatal — the user is already in an
                 // active session, just without their prior tabs. They can
                 // still open new ones.
+            } finally {
+                this.tabRecovery.enabled = true
             }
         })
     }
@@ -461,12 +464,13 @@ export class AppService {
     }
 
     async closeWindow (): Promise<void> {
+        const { enabled } = this.tabRecovery
         this.tabRecovery.enabled = false
         await this.tabRecovery.saveTabs(this.tabs)
         if (await this.closeAllTabs()) {
             this.hostWindow.close()
         } else {
-            this.tabRecovery.enabled = true
+            this.tabRecovery.enabled = enabled
         }
     }
 

@@ -18,6 +18,7 @@ import {
 } from './models/license.models'
 import { FingerprintService } from './services/fingerprint.service'
 import { LicenseTokenStorageService, StoredLicenseBundle } from './services/tokenStorage.service'
+import { licenseKind, refreshRetryDelayMs, serverTime } from './license-policy'
 
 // localStorage keys for the user-editable serverUrl and productCode
 // overrides (Settings → License → License Server). Fall back to the
@@ -52,6 +53,8 @@ export class TlinkLicenseService implements OnDestroy {
     trialStartAt: number | null = null
     /** True while running on the local trial (no server session). */
     isLocalTrial = false
+    /** Why the saved sign-in or code could not be used at start, for the user. */
+    problem: string | null = null
 
     /** Reactive license state stream. */
     private readonly info$ = new BehaviorSubject<LicenseInfo>(this.snapshot())
@@ -127,6 +130,7 @@ export class TlinkLicenseService implements OnDestroy {
      * time the access_token was freshly-minted server-side; a
      * SIGNATURE_INVALID there really is the server rejecting our
      * signed token (revocation), not merely a stale refresh_token.
+     * A refresh never answers with those two: see callRefresh.
      */
     private static readonly HEARTBEAT_REVOCATION_CODES = new Set<string>([
         'LICENSE_EXPIRED', 'SEAT_REVOKED', 'DEVICE_LIMIT_REACHED',
@@ -227,6 +231,7 @@ export class TlinkLicenseService implements OnDestroy {
                 this.offlineGrace = info.offlineGrace
                 this.isLocalTrial = info.isLocalTrial
                 this._clockRollbackDetected = info.clockRollbackDetected
+                this.problem = info.problem
                 this.info$.next(info)
             }
             apply(primary.getLicenseInfo())
@@ -379,8 +384,9 @@ export class TlinkLicenseService implements OnDestroy {
     private static readonly DEFAULT_FETCH_TIMEOUT_MS = 15_000
     /** Activation: a user is actively watching a spinner, give it room. */
     private static readonly FETCH_TIMEOUT_ACTIVATE_MS = 30_000
-    /** Refresh is bootstrap-blocking; keep it modest. */
     private static readonly FETCH_TIMEOUT_REFRESH_MS = 15_000
+    /** At start, a license that may run without the server doesn't wait longer than this for an answer. */
+    private static readonly START_WAIT_MS = 3_000
     /** Heartbeat + validate run in the background, short-circuit faster. */
     private static readonly FETCH_TIMEOUT_HEARTBEAT_MS = 10_000
     /** Deactivate is best-effort fire-and-forget on sign-out. */
@@ -473,7 +479,8 @@ export class TlinkLicenseService implements OnDestroy {
     // URL + product code safe to leave user-editable.
 
     get serverUrl (): string {
-        return localStorage.getItem(STORAGE_KEY_SERVER_URL) ?? this.config.serverUrl
+        // eslint-disable-next-line @typescript-eslint/prefer-nullish-coalescing
+        return localStorage.getItem(STORAGE_KEY_SERVER_URL)?.trim() || this.config.serverUrl
     }
 
     set serverUrl (url: string) {
@@ -648,8 +655,26 @@ export class TlinkLicenseService implements OnDestroy {
     }
 
     private bootstrapPromise: Promise<LicenseStatus> | null = null
+    /** Counts the user's own sign-ins, sign-outs and codes. */
+    private signInChanges = 0
 
     private async _bootstrap (): Promise<LicenseStatus> {
+        try {
+            return await this.restoreSession()
+        } catch (err) {
+            // An unresolved state would refuse every session until the next start.
+            // eslint-disable-next-line no-console
+            console.error('[license:bootstrap] failed', err)
+            if (this.licenseStatus === 'unknown') {
+                this.licenseStatus = 'unauthenticated'
+                this.problem = 'NexTerm could not check your license. Sign in again, or restart NexTerm.'
+                this.emit()
+            }
+            return this.licenseStatus
+        }
+    }
+
+    private async restoreSession (): Promise<LicenseStatus> {
         // Fire-and-forget — pin the RSA public key for offline activation codes
         // while we (probably) have network. Next launch can redeem a code even
         // if the server is blocked by firewall/VPN.
@@ -661,7 +686,12 @@ export class TlinkLicenseService implements OnDestroy {
         // rollback-defense design (audit #1).
         await this.loadClockHwm()
 
-        const bundle = await this.storage.load()
+        let bundle: StoredLicenseBundle | null = null
+        try {
+            bundle = await this.storage.load()
+        } catch (err) {
+            return this.startWithoutSavedSession(err)
+        }
 
         // Offline-session path: a previous launch redeemed an offline activation
         // code. We stored the JWT blob in the accessToken slot and the sentinel
@@ -687,137 +717,143 @@ export class TlinkLicenseService implements OnDestroy {
                 // this session type. The blob's exp determines validity.
                 return this.licenseStatus
             }
-            // Blob no longer verifies (expired, key changed, tampered, etc.).
-            // Wipe and drop to sign-in with the specific reason surfaced.
+            // The code can't be used now. It stays saved: the reason may pass (a
+            // clock set wrong, a machine id that can't be read), and it is checked
+            // again at every start.
             // eslint-disable-next-line no-console
-            console.warn('%c[license:bootstrap] stored offline session no longer verifies — clearing',
+            console.warn('%c[license:bootstrap] stored offline session does not verify',
                 'color:#dc2626;font-weight:700',
                 { reason: verified.message })
-            await this.storage.clear()
             this.reset()
-            this.licenseStatus = 'unauthenticated'
-            this.lastReasonCode = null
-            this.emit()
-            return this.licenseStatus
+            return this.useTrialOrExplain(verified.message)
         }
 
         // Fast path: real license bundle exists — try to refresh against server.
         if (bundle) {
             this.hydrateFromBundle(bundle)
+            this.licenseStatus = 'unknown'   // resolved below
 
-            const envelope = await this.callRefresh()
-            if (envelope?.license_status === 'VALID') {
-                this.applyEnvelope(envelope)
-                // Re-persist so the fresh tokens + (now server-sourced) email
-                // make it back to the keychain. Self-heals bundles written by
-                // older builds that didn't carry userEmail.
-                await this.persist()
-                this.scheduleRefresh()
-                this.startHeartbeat()
-                return this.licenseStatus
-            }
-
-            // Server contact failed (unreachable / not VALID).
-            // Within grace window we stay active on cached state.
-            const withinGrace = this.isWithinGrace(bundle.lastServerContactAt)
-            if (withinGrace) {
-                this.offlineGrace = true
-                this.licenseStatus = 'active'
-                this.emit()
-                this.startHeartbeat()
-                return this.licenseStatus
-            }
-
-            // Past 48h grace, BUT a paid user inside their subscription period
-            // shouldn't be kicked out for transient unreachability. Their
-            // endDate IS the local validity boundary — that's what they paid
-            // for. Stay active in offline-grace mode and let the heartbeat
-            // keep retrying in the background; server-side revocations will
-            // propagate the next time we successfully reach the server.
-            // Only applies when the server was UNREACHABLE (envelope === null).
-            // An explicit revocation envelope still goes through the hard-stop
-            // path below.
-            if (!envelope && this.isPaidWithinSubscription()) {
-                // eslint-disable-next-line no-console
-                console.warn('%c[license:bootstrap] past 48h grace BUT paid + within endDate — staying active',
-                    'color:#f59e0b;font-weight:700',
-                    {
-                        endDate: this.endDate,
-                        lastServerContactAt: this.lastServerContactAt?.toISOString() ?? null,
-                        gracePeriodHours: this.config.gracePeriodHours,
+            const answer = this.refreshSession()
+            if (this.canRunWithoutServer()) {
+                const slow = new Promise<'slow'>(resolve => setTimeout(() => resolve('slow'), TlinkLicenseService.START_WAIT_MS))
+                if (await Promise.race([answer, slow]) === 'slow') {
+                    // The server takes its time, and this license may run
+                    // without it: open the app, and act on the answer when it comes.
+                    this.licenseStatus = 'active'
+                    this.emit()
+                    this.startHeartbeat()
+                    const change = this.signInChanges
+                    void answer.then(envelope => {
+                        // The user may have signed in or out meanwhile.
+                        if (change === this.signInChanges) {void this.applyStartAnswer(envelope)}
                     })
-                this.offlineGrace = true
-                this.licenseStatus = 'active'
-                this.emit()
-                this.startHeartbeat()
-                return this.licenseStatus
+                    return this.licenseStatus
+                }
             }
-
-            // Grace expired AND server either unreachable or said INVALID.
-            // At bootstrap, be strict about which reason codes actually
-            // warrant wiping the session — an expired refresh_token
-            // (SIGNATURE_INVALID) or a merely-wrong-credentials response
-            // should keep the local cache and let the user re-authenticate,
-            // not wipe their paying subscription state. See
-            // BOOTSTRAP_REVOCATION_CODES for the exact list.
-            const reason = envelope?.reason_code ?? null
-            const isRevocation = envelope && reason
-                ? TlinkLicenseService.BOOTSTRAP_REVOCATION_CODES.has(reason)
-                : false
-
-            if (envelope && !isRevocation && this.isPaidWithinSubscription()) {
-                // Server responded with a non-VALID envelope but the reason
-                // isn't a genuine revocation AND we're a paid user still
-                // within our subscription period. This is almost always a
-                // stale refresh_token — treat as offline-grace and let the
-                // user re-authenticate at their convenience.
-                // eslint-disable-next-line no-console
-                console.warn('%c[license:bootstrap] non-revocation reason on paid subscription — staying active',
-                    'color:#f59e0b;font-weight:700',
-                    {
-                        reason,
-                        endDate: this.endDate,
-                        billingType: this.billingType,
-                        note: 'Session preserved; user should re-authenticate to refresh tokens.',
-                    })
-                this.offlineGrace = true
-                this.licenseStatus = 'active'
-                this.lastReasonCode = reason
-                this.emit()
-                this.startHeartbeat()
-                return this.licenseStatus
-            }
-
-            // Real revocation OR server unreachable + not paid-within-
-            // subscription. Wipe and drop to the sign-in dialog with the
-            // reason preserved so the UI can show "device limit reached"
-            // / "seat revoked" / etc. instead of a generic "trial expired".
-            // eslint-disable-next-line no-console
-            console.warn('%c[license:bootstrap] clearing session',
-                'color:#dc2626;font-weight:700',
-                {
-                    reason,
-                    isRevocation,
-                    endDate: this.endDate,
-                    billingType: this.billingType,
-                    isPaidWithinSubscription: this.isPaidWithinSubscription(),
-                    envelope: envelope ? 'non-VALID' : 'unreachable',
-                })
-            await this.storage.clear()
-            this.reset()
-            if (envelope) {
-                this.licenseStatus = reason === 'LICENSE_EXPIRED' ? 'expired' : 'invalid'
-                this.lastReasonCode = reason
-            } else {
-                this.licenseStatus = 'unauthenticated'
-                this.lastReasonCode = null
-            }
-            this.emit()
-            return this.licenseStatus
+            return this.applyStartAnswer(await answer)
         }
 
         // No prior bundle: first-time user path → trial.
         return this.resolveTrial()
+    }
+
+    /** What the server's answer at start (null: no answer) means for the saved session. */
+    private async applyStartAnswer (envelope: LicenseEnvelope | null): Promise<LicenseStatus> {
+        if (envelope?.license_status === 'VALID') {
+            this.applyEnvelope(envelope)
+            // Re-persist so the fresh tokens + (now server-sourced) email
+            // make it back to the keychain. Self-heals bundles written by
+            // older builds that didn't carry userEmail.
+            await this.persist()
+            this.scheduleRefresh()
+            this.startHeartbeat()
+            return this.licenseStatus
+        }
+
+        // No answer, or the server didn't accept the saved session. Within the
+        // 48h window it stays active on cached state. Past it, a paid license
+        // stays active until its end date, unless the server names a genuine
+        // revocation: their endDate IS the local validity boundary, that's what
+        // they paid for. An expired sign-in (SESSION_EXPIRED) is not a
+        // revocation; the user is asked to sign in again when it suits them.
+        // Server-side revocations propagate at the next successful contact.
+        const reason = envelope?.reason_code ?? null
+        const isRevocation = !!reason && TlinkLicenseService.BOOTSTRAP_REVOCATION_CODES.has(reason)
+        const withinGrace = !!this.lastServerContactAt && this.isWithinGrace(this.lastServerContactAt.getTime())
+        if (withinGrace || !isRevocation && this.isPaidWithinSubscription()) {
+            // eslint-disable-next-line no-console
+            console.warn('%c[license:bootstrap] license not confirmed by the server — staying active',
+                'color:#f59e0b;font-weight:700',
+                {
+                    reason: reason ?? 'unreachable',
+                    endDate: this.endDate,
+                    billingType: this.billingType,
+                    lastServerContactAt: this.lastServerContactAt?.toISOString() ?? null,
+                    gracePeriodHours: this.config.gracePeriodHours,
+                })
+            this.offlineGrace = true
+            this.licenseStatus = 'active'
+            this.lastReasonCode = reason
+            this.emit()
+            this.startHeartbeat()
+            if (!envelope) {this.retryRefreshLater()}
+            return this.licenseStatus
+        }
+
+        // Real revocation OR server unreachable + not paid-within-
+        // subscription. Wipe and drop to the sign-in dialog with the
+        // reason preserved so the UI can show "device limit reached"
+        // / "seat revoked" / etc. instead of a generic "trial expired".
+        // eslint-disable-next-line no-console
+        console.warn('%c[license:bootstrap] clearing session',
+            'color:#dc2626;font-weight:700',
+            {
+                reason,
+                isRevocation,
+                endDate: this.endDate,
+                billingType: this.billingType,
+                envelope: envelope ? 'non-VALID' : 'unreachable',
+            })
+        this.stopTimers()
+        await this.clearOwnSession()
+        this.reset()
+        if (envelope) {
+            this.licenseStatus = reason === 'LICENSE_EXPIRED' ? 'expired' : 'invalid'
+            this.lastReasonCode = reason
+        } else {
+            this.licenseStatus = 'unauthenticated'
+            this.lastReasonCode = null
+        }
+        this.emit()
+        return this.licenseStatus
+    }
+
+    /**
+     * The keychain can't be read: there is none (some Linux desktops), or the
+     * question macOS asks was answered with Deny. A saved sign-in stays where
+     * it is. Someone who never signed in runs on the trial.
+     */
+    private async startWithoutSavedSession (err: unknown): Promise<LicenseStatus> {
+        // eslint-disable-next-line no-console
+        console.warn('[license:bootstrap] saved license not readable:', (err as Error).message)
+        const problem = 'NexTerm could not read your saved license from the system keychain. Restart NexTerm and allow access, or sign in again.'
+        if (!this.lastSignInEmail) {return this.useTrialOrExplain(problem)}
+        this.licenseStatus = 'unauthenticated'
+        this.lastReasonCode = null
+        this.problem = problem
+        this.emit()
+        return this.licenseStatus
+    }
+
+    /** The trial while it lasts; after it, "sign in" with the reason the saved license isn't used. */
+    private async useTrialOrExplain (problem: string): Promise<LicenseStatus> {
+        if (await this.resolveTrial() !== 'active') {
+            this.licenseStatus = 'unauthenticated'
+            this.lastReasonCode = null
+            this.problem = problem
+            this.emit()
+        }
+        return this.licenseStatus
     }
 
     /**
@@ -833,8 +869,8 @@ export class TlinkLicenseService implements OnDestroy {
         }
         this.trialStartAt = startMs
 
-        const remaining = this.trialDaysRemaining
-        if (remaining > 0) {
+        // Hours, not whole days: the last day of the trial counts too.
+        if (this.trialHoursRemaining > 0) {
             // Enter trial: full features (TRIAL + INDIVIDUAL, server-equivalent).
             this.isLocalTrial = true
             this.billingType = 'TRIAL'
@@ -867,6 +903,22 @@ export class TlinkLicenseService implements OnDestroy {
         if (!this.trialStartAt) {return 0}
         const endMs = this.trialStartAt + this.config.trialDurationDays * 24 * 60 * 60 * 1000
         return Math.max(0, Math.floor((endMs - Date.now()) / (24 * 60 * 60 * 1000)))
+    }
+
+    /** Trial time left, for the UI: "12 days", "1 day", and "5 hours" on the last day. */
+    get trialLeft (): string {
+        const days = this.trialDaysRemaining
+        const [count, unit] = days > 0 ? [days, 'day'] : [this.trialHoursRemaining, 'hour']
+        return `${count} ${unit}${count === 1 ? '' : 's'}`
+    }
+
+    /**
+     * True when the server wants a new sign-in while the license goes on
+     * working: the saved sign-in had expired, for example after a few days
+     * without NexTerm.
+     */
+    get signInNeeded (): boolean {
+        return this.licenseStatus === 'active' && !this.isLocalTrial && this.lastReasonCode === 'SESSION_EXPIRED'
     }
 
     /**
@@ -1008,6 +1060,21 @@ export class TlinkLicenseService implements OnDestroy {
     }
 
     /**
+     * The server just told us the time. That beats this computer's clock, and
+     * corrects a mark left ahead by a clock that was once set fast: such a
+     * mark refused offline codes until the date came round.
+     */
+    private async noteServerTime (seconds: number | null): Promise<void> {
+        if (seconds === null) {return this.bumpClockHwm()}
+        if ((this.clockHwmSeconds ?? 0) > seconds) {
+            this.clockHwmSeconds = null
+            this.clockHwmPersistedSeconds = 0
+        }
+        await this.bumpClockHwm(seconds)
+        this._clockRollbackDetected = Date.now() / 1000 + TlinkLicenseService.CLOCK_ROLLBACK_TOLERANCE_SECONDS < seconds
+    }
+
+    /**
      * Loads the persisted HWM into memory. Called once at bootstrap
      * before any verify. If local wall-clock now is already behind the
      * stored HWM, latches `_clockRollbackDetected` immediately so the
@@ -1071,6 +1138,7 @@ export class TlinkLicenseService implements OnDestroy {
             const envelope = this.normalizeEnvelope(await res.json())
 
             if (envelope.license_status === 'VALID') {
+                this.signInChanges += 1
                 this.userEmail = email.trim()
                 // Remember the email separately (localStorage, not keychain)
                 // so the Settings UI can pre-fill it on next launch even if
@@ -1083,10 +1151,16 @@ export class TlinkLicenseService implements OnDestroy {
                 // can't mint a fresh trial window.
                 this.isLocalTrial = false
                 this.applyEnvelope(envelope)
-                await this.persist()
+                const saved = await this.persist()
                 this.scheduleRefresh()
                 this.startHeartbeat()
-                return { success: true, message: 'Activation successful', reasonCode: 'OK' }
+                return {
+                    success: true,
+                    message: saved
+                        ? 'Activation successful'
+                        : 'Signed in. NexTerm could not save the sign-in in the system keychain, so it will ask again at the next start.',
+                    reasonCode: 'OK',
+                }
             }
 
             this.lastReasonCode = envelope.reason_code
@@ -1163,7 +1237,7 @@ export class TlinkLicenseService implements OnDestroy {
                 message: 'This license server requires sign-in to refresh — your current tokens stay valid until you sign out.',
             }
         }
-        const envelope = await this.callRefresh()
+        const envelope = await this.refreshSession()
         if (!envelope) {
             // callRefresh might have set heartbeatDisabledByServer just now
             // if THIS call detected the missing-credentials shape. Return a
@@ -1192,6 +1266,9 @@ export class TlinkLicenseService implements OnDestroy {
         // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
         if (envelope.reason_code && TlinkLicenseService.HEARTBEAT_REVOCATION_CODES.has(envelope.reason_code)) {
             await this.handleInvalid(envelope.reason_code)
+        } else {
+            this.lastReasonCode = envelope.reason_code
+            this.emit()
         }
         return { success: false, message: this.humanReason(envelope.reason_code), reasonCode: envelope.reason_code }
     }
@@ -1229,7 +1306,13 @@ export class TlinkLicenseService implements OnDestroy {
             }
         }
         this.stopTimers()
-        await this.storage.clear()
+        this.signInChanges += 1
+        try {
+            await this.storage.clear()
+        } catch (err) {
+            // eslint-disable-next-line no-console
+            console.warn('[license] saved session not deleted:', (err as Error).message)
+        }
         this.reset()
         // Intentional sign-out → go straight to unauthenticated. We don't
         // resume the local trial here: trial is for first-time users who've
@@ -1266,8 +1349,9 @@ export class TlinkLicenseService implements OnDestroy {
      */
     get blockedReason (): string {
         if (!this.shouldBlockApp) {return ''}
+        if (this.problem) {return this.problem}
         if (this.licenseStatus === 'expired') {
-            return 'License expired — reactivate to open new sessions. Existing tabs stay read-only.'
+            return 'License expired — reactivate to open new sessions. Open tabs keep working.'
         }
         if (this.licenseStatus === 'invalid') {
             const code = this.lastReasonCode
@@ -1279,6 +1363,9 @@ export class TlinkLicenseService implements OnDestroy {
             }
             if (code === 'DEVICE_MISMATCH') {
                 return 'Your license is now in use on another computer — sign in again to use it here.'
+            }
+            if (code === 'SESSION_EXPIRED') {
+                return 'Your sign-in has expired — sign in again to open new sessions.'
             }
             return 'License is invalid — reactivate to open new sessions.'
         }
@@ -1594,6 +1681,8 @@ export class TlinkLicenseService implements OnDestroy {
         persist: boolean,
     ): Promise<void> {
         const fp = await this.fingerprint.get()
+        this.signInChanges += 1
+        this.stopTimers()
 
         // Apply claims — no tokens are issued (this is a local session). We
         // stash a synthetic "device id" and a unique "license id" so the admin
@@ -1602,8 +1691,7 @@ export class TlinkLicenseService implements OnDestroy {
         this.userEmail = payload.email || null
         this.licenseId = String(payload.license_id ?? '')
         this.deviceId = 'offline:' + fp.slice(0, 16)
-        this.licenseType = payload.license_type ?? null
-        this.billingType = payload.billing_type ?? null
+        Object.assign(this, licenseKind(payload.license_type, payload.billing_type))
         this.startDate = payload.start_date ?? null
         this.endDate = payload.end_date ?? null
         // We deliberately keep accessToken/refreshToken empty in memory after
@@ -1617,6 +1705,7 @@ export class TlinkLicenseService implements OnDestroy {
         this.accessExpiresAt = payload.exp ? payload.exp * 1000 : 0
         this.refreshExpiresAt = 0
         this.lastReasonCode = 'OK'
+        this.problem = null
         this.isLocalTrial = false
         this.licenseStatus = 'active'
         this.offlineGrace = true
@@ -1691,6 +1780,46 @@ export class TlinkLicenseService implements OnDestroy {
         }
     }
 
+    /**
+     * Refresh the session. When the server refuses it, another NexTerm window
+     * may have signed in since: then the sign-in that window saved is used.
+     */
+    private async refreshSession (): Promise<LicenseEnvelope | null> {
+        const envelope = await this.callRefresh()
+        if (envelope && envelope.license_status !== 'VALID' && await this.takeSavedSession()) {
+            return this.callRefresh()
+        }
+        return envelope
+    }
+
+    private async loadSavedSession (): Promise<StoredLicenseBundle | null> {
+        try {
+            return await this.storage.load()
+        } catch {
+            return null
+        }
+    }
+
+    /** Switch to the saved session if it isn't the one this window uses. */
+    private async takeSavedSession (): Promise<boolean> {
+        const saved = await this.loadSavedSession()
+        if (!saved || saved.refreshToken === this.refreshToken || saved.refreshToken === TlinkLicenseService.OFFLINE_SESSION_SENTINEL) {return false}
+        this.hydrateFromBundle(saved)
+        return true
+    }
+
+    /** Delete the saved session, unless another window has saved a different one since. */
+    private async clearOwnSession (): Promise<void> {
+        const saved = await this.loadSavedSession()
+        if (saved?.refreshToken !== this.refreshToken) {return}
+        try {
+            await this.storage.clear()
+        } catch (err) {
+            // eslint-disable-next-line no-console
+            console.warn('[license] saved session not deleted:', (err as Error).message)
+        }
+    }
+
     /** Uses the stored refresh_token to obtain a fresh access/refresh pair. */
     private async callRefresh (): Promise<LicenseEnvelope | null> {
         if (!this.refreshToken) {return null}
@@ -1736,7 +1865,14 @@ export class TlinkLicenseService implements OnDestroy {
                     { status: res.status, body: bodyText })
                 return null
             }
-            return this.normalizeEnvelope(await res.json())
+            const envelope = this.normalizeEnvelope(await res.json())
+            // This call sends a token, never a password: "invalid credentials"
+            // means the token has expired (it lasts a day), not that the
+            // license was taken away.
+            if (envelope.reason_code === 'INVALID_CREDENTIALS' || envelope.reason_code === 'SIGNATURE_INVALID') {
+                envelope.reason_code = 'SESSION_EXPIRED'
+            }
+            return envelope
         } catch {
             return null
         }
@@ -1859,39 +1995,16 @@ export class TlinkLicenseService implements OnDestroy {
      * `LicenseEnvelope` shape. Different deployments use slightly different
      * field semantics:
      *
-     *   - **Local Express server** returns `license_type` as the SEAT tier
-     *     (`'INDIVIDUAL' | 'TEAM'`) and `billing_type` as the billing
-     *     flavor (`'TRIAL' | 'PAID'`). Two distinct fields.
-     *
-     *   - **AWS API Gateway server** returns `license_type` as the BILLING
-     *     flavor (`'PAID'`, `'TRIAL'`) and omits `billing_type` entirely.
-     *     The seat tier isn't surfaced.
-     *
-     * Detection: if `license_type` matches a billing value AND `billing_type`
-     * is absent, swap them. Default the missing seat tier to `INDIVIDUAL`
-     * since the AWS server doesn't surface team-vs-individual yet — team-
-     * only feature flags will gate appropriately on `isFeatureAvailable()`.
+     * The Tyllink server sends `license_type` as TRIAL, INDIVIDUAL or
+     * ORGANISATION and no `billing_type`; older ones sent the two fields the
+     * client uses, or PAID / TRIAL as `license_type`. See licenseKind.
      *
      * Also coerces `reason_code: null` → 'OK' when status is VALID so the
      * downstream `lastReasonCode` field stays typed.
      */
     private normalizeEnvelope (raw: any): LicenseEnvelope {
         const r = raw && typeof raw === 'object' ? raw : {}
-        const licenseTypeRaw = r.license_type ?? null
-        const billingTypeRaw = r.billing_type ?? null
-
-        // Detect AWS-style "license_type holds billing flavor" responses.
-        const looksLikeBilling = (v: any): v is BillingType =>
-            v === 'PAID' || v === 'TRIAL'
-
-        let licenseType: LicenseType | null = licenseTypeRaw
-        let billingType: BillingType | null = billingTypeRaw
-        if (billingType == null && looksLikeBilling(licenseTypeRaw)) {
-            billingType = licenseTypeRaw
-            // Server didn't tell us seat tier — assume individual; team-only
-            // features check `licenseType` and will deny correctly.
-            licenseType = 'INDIVIDUAL'
-        }
+        const { licenseType, billingType } = licenseKind(r.license_type, r.billing_type)
 
         const status: 'VALID' | 'INVALID' = r.license_status === 'VALID' ? 'VALID' : 'INVALID'
         const reasonCode: ReasonCode = r.reason_code ?? (status === 'VALID' ? 'OK' : 'INVALID_CREDENTIALS')
@@ -1964,13 +2077,13 @@ export class TlinkLicenseService implements OnDestroy {
         this.refreshExpiresAt = e.refresh_expires_in_sec ? Date.now() + e.refresh_expires_in_sec * 1000 : 0
         this.lastReasonCode = e.reason_code
         this.lastServerContactAt = new Date()
-        // We just successfully round-tripped the license server, so
-        // wall-clock `now` is as trustworthy as it ever gets. Bump
-        // the rollback-defense HWM. Fire-and-forget: a keychain
+        // Bump the rollback-defense HWM. Fire-and-forget: a keychain
         // persist failure doesn't fail the envelope application.
-        void this.bumpClockHwm()
+        void this.noteServerTime(serverTime(e.access_token, e.access_expires_in_sec))
         this.offlineGrace = false
         this.consecutiveHeartbeatFailures = 0
+        this.refreshFailures = 0
+        this.problem = null
         this.licenseStatus = 'active'
         // A successful envelope (activate / refresh / validate) PROVES the
         // server accepts our credentials right now. Clear any stale
@@ -2013,7 +2126,7 @@ export class TlinkLicenseService implements OnDestroy {
         if (h.refresh_expires_in_sec) {this.refreshExpiresAt = Date.now() + h.refresh_expires_in_sec * 1000}
         this.lastReasonCode = h.reason_code
         this.lastServerContactAt = new Date()
-        void this.bumpClockHwm()
+        void this.noteServerTime(serverTime(h.access_token, h.access_expires_in_sec))
         this.offlineGrace = false
         this.consecutiveHeartbeatFailures = 0
         this.emit()
@@ -2025,30 +2138,37 @@ export class TlinkLicenseService implements OnDestroy {
         this.userEmail = b.userEmail
         this.deviceId = b.deviceId
         this.licenseId = b.licenseId
-        this.licenseType = b.licenseType as LicenseType | null
-        this.billingType = b.billingType as BillingType | null
+        // Sessions saved before 2.1.41 have no billing type.
+        Object.assign(this, licenseKind(b.licenseType, b.billingType))
         this.startDate = b.startDate
         this.endDate = b.endDate
         this.lastServerContactAt = b.lastServerContactAt ? new Date(b.lastServerContactAt) : null
-        this.licenseStatus = 'unknown'   // will resolve after network call
     }
 
-    private async persist (): Promise<void> {
+    /** Save the session. False when it wasn't saved; it then works until NexTerm closes. */
+    private async persist (): Promise<boolean> {
         if (!this.accessToken || !this.refreshToken || !this.userEmail || !this.deviceId || !this.licenseId) {
-            return
+            return false
         }
-        await this.storage.save({
-            accessToken: this.accessToken,
-            refreshToken: this.refreshToken,
-            userEmail: this.userEmail,
-            deviceId: this.deviceId,
-            licenseId: this.licenseId,
-            licenseType: this.licenseType,
-            billingType: this.billingType,
-            startDate: this.startDate,
-            endDate: this.endDate,
-            lastServerContactAt: this.lastServerContactAt?.getTime() ?? Date.now(),
-        })
+        try {
+            await this.storage.save({
+                accessToken: this.accessToken,
+                refreshToken: this.refreshToken,
+                userEmail: this.userEmail,
+                deviceId: this.deviceId,
+                licenseId: this.licenseId,
+                licenseType: this.licenseType,
+                billingType: this.billingType,
+                startDate: this.startDate,
+                endDate: this.endDate,
+                lastServerContactAt: this.lastServerContactAt?.getTime() ?? Date.now(),
+            })
+            return true
+        } catch (err) {
+            // eslint-disable-next-line no-console
+            console.warn('[license] session not saved:', (err as Error).message)
+            return false
+        }
     }
 
     private reset (): void {
@@ -2068,6 +2188,8 @@ export class TlinkLicenseService implements OnDestroy {
         this.isLocalTrial = false
         this.trialStartAt = null
         this.consecutiveHeartbeatFailures = 0
+        this.refreshFailures = 0
+        this.problem = null
     }
 
     private isAccessExpired (): boolean {
@@ -2096,12 +2218,19 @@ export class TlinkLicenseService implements OnDestroy {
     private isPaidWithinSubscription (): boolean {
         if (this.billingType !== 'PAID') {return false}
         if (this.isLocalTrial) {return false}
-        if (!this.endDate) {return false}
+        // No end date: the license doesn't expire.
+        if (!this.endDate) {return true}
         // endDate is YYYY-MM-DD; compare as midnight UTC. Add a 24h cushion
         // so the user keeps working through the last day of their period.
         const endMs = Date.parse(`${this.endDate}T23:59:59Z`)
         if (!Number.isFinite(endMs)) {return false}
         return Date.now() <= endMs
+    }
+
+    /** Whether this license may go on without an answer from the server. */
+    private canRunWithoutServer (): boolean {
+        return this.isPaidWithinSubscription()
+            || !!this.lastServerContactAt && this.isWithinGrace(this.lastServerContactAt.getTime())
     }
 
     private humanReason (code: ReasonCode): string {
@@ -2115,6 +2244,7 @@ export class TlinkLicenseService implements OnDestroy {
             case 'APP_VERSION_BLOCKED': return 'This app version is blocked. Please update.'
             case 'TOO_MANY_ATTEMPTS': return 'Too many failed attempts. Try again in a few minutes.'
             case 'SIGNATURE_INVALID': return 'Session is invalid. Please sign in again.'
+            case 'SESSION_EXPIRED': return 'Your sign-in has expired. Please sign in again.'
             case 'DEVICE_MISMATCH': return 'Your license is now in use on another computer. Sign in again to use it here.'
             case 'INVALID_REQUEST': return 'Invalid request.'
             default: return 'Activation failed.'
@@ -2145,15 +2275,14 @@ export class TlinkLicenseService implements OnDestroy {
      * call-to-action so the user knows what clicking the pill will do.
      */
     get dockPillTooltip (): string {
+        if (this.problem) {return this.problem}
         if (this.lastReasonCode && this.lastReasonCode !== 'OK') {
             return this.humanReason(this.lastReasonCode) + ' Click to sign in.'
         }
         if (this.licenseStatus === 'expired') {return 'License expired — sign in to continue.'}
         if (this.licenseStatus === 'invalid') {return 'Your session is no longer valid — sign in again.'}
         if (this.isLocalTrial) {
-            const d = this.trialDaysRemaining
-            if (d > 0) {return `Trial: ${d} day(s) left — sign in to activate.`}
-            return `Trial: ${this.trialHoursRemaining} hour(s) left — sign in to activate.`
+            return `Trial: ${this.trialLeft} left — sign in to activate.`
         }
         return 'Sign in to activate your license.'
     }
@@ -2175,6 +2304,7 @@ export class TlinkLicenseService implements OnDestroy {
             isLocalTrial: this.isLocalTrial,
             trialDaysRemaining: this.trialDaysRemaining,
             clockRollbackDetected: this._clockRollbackDetected,
+            problem: this.problem,
         }
     }
 
@@ -2199,36 +2329,48 @@ export class TlinkLicenseService implements OnDestroy {
     private scheduleRefresh (): void {
         if (this.refreshTimer) {clearTimeout(this.refreshTimer)}
         if (!this.accessExpiresAt) {return}
-        const ms = this.accessExpiresAt - Date.now() - this.config.refreshSkewSec * 1000
-        if (ms <= 0) {
-            this.refreshTick()
-            return
-        }
+        // Never at once: this runs right after a refresh.
+        const ms = Math.max(60_000, this.accessExpiresAt - Date.now() - this.config.refreshSkewSec * 1000)
         this.refreshTimer = setTimeout(() => this.refreshTick(), ms)
     }
 
+    private refreshFailures = 0
+
+    /** No answer from the server: try again soon. The sign-in only lasts a day without a refresh. */
+    private retryRefreshLater (): void {
+        if (this.refreshTimer) {clearTimeout(this.refreshTimer)}
+        this.refreshFailures += 1
+        this.refreshTimer = setTimeout(() => this.refreshTick(), refreshRetryDelayMs(this.refreshFailures))
+    }
+
     private async refreshTick (): Promise<void> {
-        const envelope = await this.callRefresh()
+        const envelope = await this.refreshSession()
         if (envelope?.license_status === 'VALID') {
             this.applyEnvelope(envelope)
             await this.persist()
             this.scheduleRefresh()
         } else if (envelope) {
-            // Server returned a structurally-INVALID envelope. Only clear
-            // the session if it's tagged with a known revocation reason —
-            // anything else (server bug, malformed response, unknown
-            // status) is treated as transient. Same policy as
-            // heartbeatTick.
-            // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
-            if (envelope.reason_code && TlinkLicenseService.HEARTBEAT_REVOCATION_CODES.has(envelope.reason_code)) {
-                await this.handleInvalid(envelope.reason_code)
-            } else {
-                // eslint-disable-next-line no-console
-                console.warn('[license:refresh] INVALID without revocation reason — keeping session',
-                    { reason: envelope.reason_code })
-            }
+            await this.applyRefusal(envelope.reason_code)
+        } else if (!this.heartbeatDisabledByServer) {
+            this.retryRefreshLater()
         }
-        // envelope === null → unreachable, rely on grace window; will retry next heartbeat.
+    }
+
+    /**
+     * The server refused the session. A known revocation reason ends it. Any
+     * other (an expired sign-in, a server bug) doesn't, as long as the license
+     * may run without the server.
+     */
+    private async applyRefusal (reason: ReasonCode | null): Promise<void> {
+        const revoked = reason !== null && TlinkLicenseService.HEARTBEAT_REVOCATION_CODES.has(reason)
+        if (revoked || !this.canRunWithoutServer()) {
+            await this.handleInvalid(reason)
+            return
+        }
+        // eslint-disable-next-line no-console
+        console.warn('[license] refused without a revocation reason — keeping the session', { reason })
+        this.lastReasonCode = reason
+        this.emit()
     }
 
     private async heartbeatTick (): Promise<void> {
@@ -2349,17 +2491,14 @@ export class TlinkLicenseService implements OnDestroy {
             // than "your license is dead") is treated as transient. Loud
             // log either way so a real revocation is still obvious.
             const reason = h.reason_code ?? null
-            const shouldLogOut = !!reason && TlinkLicenseService.HEARTBEAT_REVOCATION_CODES.has(reason)
             // eslint-disable-next-line no-console
             console.error(`%c[license:heartbeat] tick #${this.heartbeatCount} → INVALID`,
                 'color:#dc2626;font-weight:700',
-                {
-                    durationMs: this.heartbeatLastDurationMs,
-                    reason,
-                    action: shouldLogOut ? 'CLEARING SESSION' : 'keeping session (no revocation reason)',
-                })
-            if (shouldLogOut) {
-                await this.handleInvalid(reason)
+                { durationMs: this.heartbeatLastDurationMs, reason })
+            if (await this.takeSavedSession()) {
+                await this.refreshTick()
+            } else {
+                await this.applyRefusal(reason)
             }
         }
         // eslint-disable-next-line no-console
@@ -2487,7 +2626,7 @@ export class TlinkLicenseService implements OnDestroy {
         this.handlingInvalid = (async () => {
             try {
                 this.stopTimers()
-                await this.storage.clear()
+                await this.clearOwnSession()
                 this.reset()
                 this.licenseStatus = reason === 'LICENSE_EXPIRED' ? 'expired' : 'invalid'
                 this.lastReasonCode = reason
