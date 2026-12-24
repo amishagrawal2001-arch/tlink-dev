@@ -15,5 +15,7 @@ module.exports = {
         '^tlink-core$': '<rootDir>/tests/stubs/tlinkCore.ts',
         '^tlink-terminal$': '<rootDir>/tests/stubs/tlinkTerminal.ts',
         '^tlink-ssh$': '<rootDir>/tests/stubs/tlinkSSH.ts',
+        // Only the app itself has this one
+        '^@serialport/stream$': '<rootDir>/../app/node_modules/@serialport/stream',
     },
 }
