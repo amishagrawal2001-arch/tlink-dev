@@ -37,6 +37,7 @@ export class LoginScriptsSettingsComponent {
             },
         )).response === 0) {
             this.scripts = this.scripts.filter(x => x !== script)
+            this.save()
         }
     }
 
@@ -47,8 +48,10 @@ export class LoginScriptsSettingsComponent {
 
     addScript () {
         this.scripts.push({ expect: '', send: '' })
+        this.save()
     }
 
+    /** Puts the list into the profile. Not every profile form calls this when it is saved. */
     save () {
         this.options.scripts = this.scripts
     }
