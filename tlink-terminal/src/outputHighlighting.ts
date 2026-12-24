@@ -19,7 +19,7 @@ const LEGACY_COUNTERS_PATTERN = '^(\\s*\\d+\\s+\\d+\\s+\\d+\\s+)([1-9]\\d*)(\\s*
 /** Four numbers on a line of their own, with only spaces in between. */
 const COUNTERS_PATTERN = LEGACY_COUNTERS_PATTERN.replaceAll('\\s', '[^\\S\\r\\n]')
 
-interface HighlightRuleDefinition extends TerminalOutputHighlightRule {
+export interface HighlightRuleDefinition extends TerminalOutputHighlightRule {
     prefixGroup?: number
     captureGroup?: number
     suffixGroup?: number
