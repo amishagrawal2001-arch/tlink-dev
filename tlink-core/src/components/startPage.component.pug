@@ -8,7 +8,7 @@
             *ngFor='let command of commands; trackBy: buttonsTrackBy',
             (click)='command.run()',
         )
-            .d-flex.align-self-center([innerHTML]='sanitizeIcon(command.icon)')
+            .d-flex.align-self-center([fastHtmlBind]='command.icon')
             span {{command.label}}
 
 footer.d-flex.align-items-center

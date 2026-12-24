@@ -7,14 +7,17 @@ import {
     HostWindowService,
     ParsedShareSessionBundleLink,
     ParsedShareSessionLink,
+    PlatformService,
     SessionSharingService,
     SplitTabComponent,
+    TranslateService,
 } from 'tlink-core'
 import { BaseTerminalTabComponent } from './api/baseTerminalTab.component'
 import { SharedSessionTabComponent } from './components/sharedSessionTab.component'
 
 // Fallback base class to avoid runtime crashes if the core export is undefined
-const CLIHandlerRuntime = (CoreCLIHandler ?? class {}) as typeof CoreCLIHandler
+// eslint-disable-next-line @typescript-eslint/no-unnecessary-condition, @typescript-eslint/no-extraneous-class -- the types say the export exists; this guards the runtime case they can't see
+const CLIHandlerRuntime = CoreCLIHandler ?? class {}
 
 @Injectable()
 export class TerminalCLIHandler extends CLIHandlerRuntime {
@@ -24,19 +27,22 @@ export class TerminalCLIHandler extends CLIHandlerRuntime {
     private readonly shareOpenDedupeWindowMs = 3000
     private recentlyOpenedShares = new Map<string, number>()
 
+    // eslint-disable-next-line @typescript-eslint/max-params -- Angular injection
     constructor (
         private app: AppService,
         private hostWindow: HostWindowService,
         private sessionSharing: SessionSharingService,
+        private platform: PlatformService,
+        private translate: TranslateService,
     ) {
         super()
     }
 
     async handle (event: CLIEvent): Promise<boolean> {
-        const op = event.argv._[0]
+        const [op] = event.argv._
 
         if (op === 'paste') {
-            let text = event.argv.text
+            let { text } = event.argv
             if (event.argv.escape) {
                 text = shellQuote.quote([text])
             }
@@ -46,7 +52,9 @@ export class TerminalCLIHandler extends CLIHandlerRuntime {
 
         const shareUrl = this.extractShareUrl(event)
         if (shareUrl) {
-            return this.handleJoinSharedSession(shareUrl)
+            // Pasted into NexTerm's own window: the user chose it. Any website or
+            // message can send one from outside (`tlink://share/…`), so ask.
+            return this.handleJoinSharedSession(shareUrl, event.secondInstance)
         }
 
         return false
@@ -84,10 +92,13 @@ export class TerminalCLIHandler extends CLIHandlerRuntime {
         return null
     }
 
-    private handleJoinSharedSession (shareUrl: string): boolean {
-        const normalizedShareUrl = String(shareUrl ?? '').trim()
+    private async handleJoinSharedSession (shareUrl: string, askFirst: boolean): Promise<boolean> {
+        const normalizedShareUrl = shareUrl.trim()
         const parsedBundle = this.sessionSharing.parseShareBundleUrl(normalizedShareUrl)
         if (parsedBundle) {
+            if (askFirst && !await this.confirmJoin(parsedBundle.sessions)) {
+                return true
+            }
             return this.handleJoinSharedSessionBundle(parsedBundle)
         }
 
@@ -95,7 +106,39 @@ export class TerminalCLIHandler extends CLIHandlerRuntime {
         if (!parsedLink) {
             return false
         }
+        if (askFirst && !await this.confirmJoin([parsedLink])) {
+            return true
+        }
         return this.openSharedSessionTab(normalizedShareUrl, parsedLink, true)
+    }
+
+    /** Asks before connecting to the computers a link names, unless their tabs are open already. */
+    private async confirmJoin (links: ParsedShareSessionLink[]): Promise<boolean> {
+        const unknown = links.filter(link => !this.findOpenSharedSessionTab(link))
+        if (!unknown.length) {
+            return true
+        }
+        this.hostWindow.bringToFront()
+        const hosts = [...new Set(unknown.map(link => link.wsUrl.replace(/^wss?:\/\/|\/session$/g, '')))].join(', ')
+        const detail = [
+            this.translate.instant('This link shows you a terminal on another computer. If you can type in it, everything you type goes to that computer, passwords included.'),
+            this.translate.instant('Open it only if you know who sent it.'),
+        ]
+        if (unknown.some(link => link.wsUrl.startsWith('ws:'))) {
+            detail.push(this.translate.instant('The connection is not encrypted.'))
+        }
+        const { response } = await this.platform.showMessageBox({
+            type: 'warning',
+            message: this.translate.instant('Open a shared session from {host}?', { host: hosts }),
+            detail: detail.join('\n\n'),
+            buttons: [
+                this.translate.instant('Cancel'),
+                this.translate.instant('Open'),
+            ],
+            defaultId: 0,
+            cancelId: 0,
+        })
+        return response === 1
     }
 
     private handleJoinSharedSessionBundle (bundle: ParsedShareSessionBundleLink): boolean {

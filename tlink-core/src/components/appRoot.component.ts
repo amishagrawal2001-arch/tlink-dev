@@ -933,10 +933,6 @@ export class AppRootComponent implements OnInit {
         }
     }
 
-    openBuyLicense () {
-        window.open('https://tlink.io/buy', '_blank')
-    }
-
     @HostListener('dragover')
     onDragOver () {
         return false
