@@ -406,6 +406,9 @@ mark.current { background: #facc15; color: #1a1a2e; }
 </table>
 <p>The cog on each line switches between <b>Exact match</b> and <b>Regex</b>. <b>Optional</b> lets the script go on to the next line when that prompt doesn't appear. Send texts are saved encrypted, and only this computer can read them; a script saved on another computer (through config sync or a backup) is skipped with a notice. SSH and serial profiles have the same tab.</p>
 
+<h3>Reconnecting</h3>
+<p>With <b>When a session ends</b> set to <b>Reconnect</b>, a Telnet or serial tab that loses its connection tries again after 1 second, then less often, up to every 30 seconds. Press any key to try at once, or disconnect to stop. If the login script ran and the session ended soon after, three times in a row, the tab waits for a key instead, so that a wrong password doesn't lock your account.</p>
+
 <h3>Echo and line endings</h3>
 <p>The General tab sets how typing and output are handled:</p>
 <table>

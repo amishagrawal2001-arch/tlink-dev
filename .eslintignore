@@ -15,6 +15,10 @@
 /tlink-ssh/tests/
 /tlink-core/jest.config.js
 /tlink-ssh/jest.config.js
+/tlink-terminal/tests/
+/tlink-terminal/jest.config.js
+/tlink-telnet/tests/
+/tlink-telnet/jest.config.js
 /tlink-rdp/tests/
 /tlink-rdp/jest.config.js
 /tlink-api-client/tests/

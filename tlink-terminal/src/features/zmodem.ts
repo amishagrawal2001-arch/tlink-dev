@@ -1,11 +1,12 @@
 import colors from 'ansi-colors'
 import * as ZModem from 'zmodem.js'
-import { Observable, filter, first } from 'rxjs'
+import { Observable, filter } from 'rxjs'
 import { Injectable } from '@angular/core'
 import { TerminalDecorator } from '../api/decorator'
 import { BaseTerminalTabComponent } from '../api/baseTerminalTab.component'
 import { SessionMiddleware } from '../api/middleware'
-import { LogService, Logger, HotkeysService, PlatformService, FileUpload } from 'tlink-core'
+import { WriteQueue } from './writeQueue'
+import { LogService, Logger, HotkeysService, PlatformService, FileDownload, FileUpload } from 'tlink-core'
 
 const SPACER = '            '
 
@@ -37,7 +38,10 @@ class ZModemMiddleware extends SessionMiddleware {
                     this.isActive = true
                     await this.process(detection)
                 } finally {
-                    this.isActive = false
+                    // Another one can have started while the last file of this one was being written
+                    if (!this.activeSession) {
+                        this.isActive = false
+                    }
                 }
             },
             on_retract: () => {
@@ -86,19 +90,27 @@ class ZModemMiddleware extends SessionMiddleware {
                 let filesRemaining = transfers.length
                 let sizeRemaining = transfers.reduce((a, b) => a + b.getSize(), 0)
                 for (const transfer of transfers) {
-                    await this.sendFile(zsession, transfer, filesRemaining, sizeRemaining)
+                    await this.sendFile(zsession, transfer, { files: filesRemaining, bytes: sizeRemaining })
                     filesRemaining--
                     sizeRemaining -= transfer.getSize()
                 }
                 await zsession.close()
             } else {
+                const sessionEnd = new Promise<void>(resolve => zsession.on('session_end', () => resolve()))
+                const files: Promise<void>[] = []
                 zsession.on('offer', xfer => {
-                    this.receiveFile(xfer, zsession)
+                    files.push(this.receiveFile(xfer, zsession, sessionEnd))
                 })
 
                 zsession.start()
 
-                await new Promise(resolve => zsession.on('session_end', resolve))
+                await sessionEnd
+                // The terminal goes on while the last file is still being written
+                this.releaseTerminal(zsession)
+                await Promise.all(files)
+                if (zsession.aborted()) {
+                    return
+                }
             }
 
             this.showMessage(colors.bgBlue.black(' ZMODEM ') + ' Complete')
@@ -109,11 +121,18 @@ class ZModemMiddleware extends SessionMiddleware {
                 zsession.abort()
             } catch { }
         } finally {
-            this.activeSession = null
+            this.releaseTerminal(zsession)
         }
     }
 
-    private async receiveFile (xfer, zsession) {
+    private releaseTerminal (zsession) {
+        if (this.activeSession === zsession) {
+            this.activeSession = null
+            this.isActive = false
+        }
+    }
+
+    private async receiveFile (xfer, zsession, sessionEnd: Promise<void>) {
         const details: {
             name: string,
             size: number,
@@ -121,57 +140,101 @@ class ZModemMiddleware extends SessionMiddleware {
         this.showMessage(colors.bgYellow.black(' Offered ') + ' ' + details.name, true)
         this.logger.info('offered', xfer)
 
-        const transfer = await this.platform.startDownload(details.name, 0o644, details.size)
+        let transfer: FileDownload|null = null
+        try {
+            transfer = await this.platform.startDownload(details.name, 0o644, details.size)
+        } catch (error) {
+            this.showFileError(details.name, error)
+        }
         if (!transfer) {
             this.showMessage(colors.bgRed.black(' Rejected ') + ' ' + details.name)
-            xfer.skip()
+            try {
+                xfer.skip()
+            } catch { } // The other side is gone
             return
         }
 
         let canceled = false
-        const cancelSubscription = this.cancelEvent.subscribe(() => {
-            try {
-                zsession._skip()
-            } catch {}
-            canceled = true
+        let receiving = true
+        let interrupt: (reason: Error) => void = () => null
+        const interrupted = new Promise<never>((_resolve, reject) => {
+            interrupt = reject
         })
+        const stop = (reason: Error) => {
+            interrupt(reason)
+            // Once all of the file is in, this would skip the next one
+            if (receiving) {
+                receiving = false
+                try {
+                    zsession._skip()
+                } catch { }
+            }
+        }
+        const cancel = () => {
+            canceled = true
+            stop(new Error('Canceled'))
+        }
+        const cancelSubscription = this.cancelEvent.subscribe({
+            next: cancel,
+            complete: () => stop(new Error('The connection was closed')),
+        })
+        const file = transfer
+        const queue = new WriteQueue(chunk => file.write(chunk), stop)
 
         try {
             await Promise.race([
                 xfer.accept({
                     on_input: chunk => {
-                        if (canceled) {
+                        if (!receiving) {
                             return
                         }
-                        transfer.write(Buffer.from(chunk))
-                        this.showMessage(colors.bgYellow.black(' ' + Math.round(100 * transfer.getCompletedBytes() / details.size).toString().padStart(3, ' ') + '% ') + ' ' + details.name, true)
+                        if (file.isCancelled()) { // In the list of transfers
+                            cancel()
+                            return
+                        }
+                        queue.push(Buffer.from(chunk))
+                        this.showMessage(colors.bgYellow.black(' ' + Math.round(100 * file.getCompletedBytes() / details.size).toString().padStart(3, ' ') + '% ') + ' ' + details.name, true)
                     },
                 }),
-                this.cancelEvent.pipe(first()).toPromise(),
+                interrupted,
+                sessionEnd.then(() => {
+                    throw new Error('The transfer ended before the file did')
+                }),
             ])
+            receiving = false
 
-            // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
-            if (canceled) {
-                transfer.cancel()
+            await Promise.race([queue.finish(), interrupted])
+            if (file.isCancelled()) {
+                throw new Error('Canceled')
+            }
+            file.close()
+            await file.saved()
+            this.showMessage(colors.bgGreen.black(' Received ') + ' ' + details.name)
+        } catch (error) {
+            // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- set by the callbacks above
+            if (canceled || file.isCancelled()) {
                 this.showMessage(colors.bgRed.black(' Canceled ') + ' ' + details.name)
             } else {
-                transfer.close()
-                this.showMessage(colors.bgGreen.black(' Received ') + ' ' + details.name)
+                this.showFileError(details.name, error)
             }
-        } catch {
-            this.showMessage(colors.bgRed.black(' Error ') + ' ' + details.name)
+            file.cancel()
+        } finally {
+            cancelSubscription.unsubscribe()
         }
-
-        cancelSubscription.unsubscribe()
     }
 
-    private async sendFile (zsession, transfer: FileUpload, filesRemaining, sizeRemaining) {
+    private showFileError (name: string, error: any) {
+        this.logger.error('could not receive the file', error)
+        this.showMessage(colors.bgRed.black(' Error ') + ` ${name}: ${error?.message ?? error}`)
+    }
+
+    private async sendFile (zsession, transfer: FileUpload, remaining: { files: number, bytes: number }) {
         const offer = {
             name: transfer.getName(),
             size: transfer.getSize(),
             mode: transfer.getMode(),
-            files_remaining: filesRemaining,
-            bytes_remaining: sizeRemaining,
+            files_remaining: remaining.files,
+            bytes_remaining: remaining.bytes,
         }
         this.logger.info('offering', offer)
         this.showMessage(colors.bgYellow.black(' Offered ') + ' ' + offer.name, true)

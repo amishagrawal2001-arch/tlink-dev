@@ -112,11 +112,19 @@ export class TelnetTabComponent extends ConnectableTerminalTabComponent<TelnetPr
             } catch (e) {
                 this.stopSpinner()
                 this.write(colors.black.bgRed(' X ') + ' ' + colors.red(e.message) + '\r\n')
+                this.onConnectionFailed()
                 return
             }
         } catch (e) {
             this.write(colors.black.bgRed(' X ') + ' ' + colors.red(e.message) + '\r\n')
         }
+    }
+
+    async destroy (): Promise<void> {
+        const { session } = this
+        await super.destroy()
+        // One that is still connecting would go on without its tab
+        await session?.destroy()
     }
 
     async canClose (): Promise<boolean> {

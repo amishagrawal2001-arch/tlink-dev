@@ -103,15 +103,21 @@ export class SerialTabComponent extends ConnectableTerminalTabComponent<SerialPr
         this.startSpinner(this.translate.instant(_('Connecting')))
 
         try {
-            await this.session!.start()
+            await session.start()
             this.stopSpinner()
             session.emitServiceMessage(this.translate.instant(_('Port opened')))
         } catch (e) {
             this.stopSpinner()
             this.write(colors.black.bgRed(' X ') + ' ' + colors.red(e.message) + '\r\n')
+            this.onConnectionFailed()
             return
         }
-        this.session!.resize(this.size.columns, this.size.rows)
+        if (!this.frontend) {
+            // The tab was closed in the meantime: don't keep the port
+            await session.destroy()
+            return
+        }
+        session.resize(this.size.columns, this.size.rows)
     }
 
     protected attachSessionHandlers () {

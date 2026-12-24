@@ -14,6 +14,9 @@ export function sudoPromptUser (output: string): string|null {
 
 export class AutoSudoPasswordMiddleware extends SessionMiddleware {
     private pendingPasswordToPaste: string | null = null
+    /** Goes up with everything printed or typed: a password that was still being loaded then comes too late. */
+    private activity = 0
+
     constructor (
         private profile: SSHProfile,
         private ps: PasswordStorageService,
@@ -30,6 +33,12 @@ export class AutoSudoPasswordMiddleware extends SessionMiddleware {
     }
 
     feedFromSession (data: Buffer): void {
+        if (data.length) {
+            // sudo prints nothing while it waits. Whatever this is, sudo is gone (it
+            // timed out) and the password would go to the shell.
+            this.activity++
+            this.takeBackOffer()
+        }
         const username = sudoPromptUser(data.toString('utf-8'))
         if (username) {
             this.handlePrompt(username)
@@ -38,26 +47,32 @@ export class AutoSudoPasswordMiddleware extends SessionMiddleware {
     }
 
     feedFromTerminal (data: Buffer): void {
-        if (this.pendingPasswordToPaste) {
-            const backspaces = Buffer.alloc(this.pasteHintLength, 8) // backspace
-            const spaces = Buffer.alloc(this.pasteHintLength, 32) // space
-            const clear = Buffer.concat([backspaces, spaces, backspaces])
-            this.outputToTerminal.next(clear)
-            if (data.length === 1 && data[0] === 13) { // Enter key
-                this.outputToSession.next(Buffer.from(this.pendingPasswordToPaste + '\n'))
-                this.pendingPasswordToPaste = null
-                return
-            } else {
-                this.pendingPasswordToPaste = null
-            }
+        this.activity++
+        const password = this.takeBackOffer()
+        if (password && data.length === 1 && data[0] === 13) { // Enter key
+            this.outputToSession.next(Buffer.from(password + '\n'))
+            return
         }
         this.outputToSession.next(data)
     }
 
+    /** Removes the hint from the screen; returns the password it was about, if there was one. */
+    private takeBackOffer (): string|null {
+        const password = this.pendingPasswordToPaste
+        if (password) {
+            this.pendingPasswordToPaste = null
+            const backspaces = Buffer.alloc(this.pasteHintLength, 8) // backspace
+            const spaces = Buffer.alloc(this.pasteHintLength, 32) // space
+            this.outputToTerminal.next(Buffer.concat([backspaces, spaces, backspaces]))
+        }
+        return password
+    }
+
     async handlePrompt (username: string): Promise<void> {
+        const { activity } = this
         // Only for the user this profile logs in as: the saved password is that account's.
         const pw = await this.loadPassword(username)
-        if (pw) {
+        if (pw && activity === this.activity) {
             this.outputToTerminal.next(Buffer.from(this.pasteHint))
             this.pendingPasswordToPaste = pw
         }

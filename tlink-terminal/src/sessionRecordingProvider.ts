@@ -1,5 +1,5 @@
 import { Inject, Injectable, Optional } from '@angular/core'
-import { AppService, Command, CommandProvider, SplitTabComponent, TranslateService } from 'tlink-core'
+import { AppService, Command, CommandProvider, NotificationsService, SplitTabComponent, TranslateService } from 'tlink-core'
 import { TerminalDecorator } from './api/decorator'
 import { SessionRecorderDecorator } from './features/sessionRecorder'
 import { SessionReplayTabComponent } from './components/sessionReplayTab.component'
@@ -11,13 +11,15 @@ import * as path from 'path'
 export class SessionRecordingCommandProvider extends CommandProvider {
     private recorder: SessionRecorderDecorator | null = null
 
+    // eslint-disable-next-line @typescript-eslint/max-params -- Angular DI constructor
     constructor (
         private app: AppService,
         private translate: TranslateService,
-        @Optional() @Inject(TerminalDecorator) decorators: TerminalDecorator[],
+        private notifications: NotificationsService,
+        @Optional() @Inject(TerminalDecorator) decorators: TerminalDecorator[]|null,
     ) {
         super()
-        this.recorder = decorators?.find(d => d instanceof SessionRecorderDecorator) as SessionRecorderDecorator ?? null
+        this.recorder = decorators?.find((d): d is SessionRecorderDecorator => d instanceof SessionRecorderDecorator) ?? null
     }
 
     async provide (): Promise<Command[]> {
@@ -68,11 +70,15 @@ export class SessionRecordingCommandProvider extends CommandProvider {
     }
 
     private async openRecordingPicker (): Promise<void> {
-        const home = process.env.HOME || process.env.USERPROFILE || ''
-        const dirs = [
+        const home = process.env.HOME ?? process.env.USERPROFILE ?? ''
+        const dirs = new Set([
+            // Where older versions could have put them
             path.join(home, '.config', 'tlink', 'recordings'),
             path.join(home, '.tlink', 'recordings'),
-        ]
+        ])
+        if (this.recorder) {
+            dirs.add(this.recorder.getRecordingDirectory())
+        }
 
         const files: string[] = []
         for (const dir of dirs) {
@@ -89,6 +95,7 @@ export class SessionRecordingCommandProvider extends CommandProvider {
         }
 
         if (files.length === 0) {
+            this.notifications.notice(this.translate.instant('There are no session recordings yet'))
             return
         }
 

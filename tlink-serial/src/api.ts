@@ -4,8 +4,9 @@ import { LogService, NotificationsService } from 'tlink-core'
 import { NetworkPlatformService } from 'tlink-ssh'
 import { Subject, Observable } from 'rxjs'
 import { Injector, NgZone } from '@angular/core'
-import { BaseSession, ConnectableTerminalProfile, InputProcessingOptions, InputProcessor, LoginScriptsOptions, SessionMiddleware, StreamProcessingOptions, TerminalStreamProcessor, UTF8SplitterMiddleware } from 'tlink-terminal'
+import { BaseSession, ConnectableTerminalProfile, InputProcessingOptions, InputProcessor, LoginScriptsOptions, StreamProcessingOptions, TerminalStreamProcessor, UTF8SplitterMiddleware } from 'tlink-terminal'
 import { SerialService } from './services/serial.service'
+import { SlowFeed } from './slowFeed'
 
 export interface SerialProfile extends ConnectableTerminalProfile {
     options: SerialProfileOptions
@@ -34,20 +35,13 @@ export interface SerialPortInfo {
     description?: string
 }
 
-class SlowFeedMiddleware extends SessionMiddleware {
-    feedFromTerminal (data: Buffer): void {
-        for (const byte of data) {
-            this.outputToSession.next(Buffer.from([byte]))
-        }
-    }
-}
-
 export class SerialSession extends BaseSession {
     serial: SerialPortStream|null
 
     get serviceMessage$ (): Observable<string> { return this.serviceMessage }
     private serviceMessage = new Subject<string>()
     private streamProcessor: TerminalStreamProcessor
+    private slowFeed: SlowFeed|null = null
     private zone: NgZone
     private notifications: NotificationsService
     private serialService: SerialService
@@ -76,7 +70,10 @@ export class SerialSession extends BaseSession {
         this.middleware.push(this.streamProcessor)
 
         if (this.profile.options.slowSend) {
-            this.middleware.unshift(new SlowFeedMiddleware())
+            this.slowFeed = new SlowFeed(
+                byte => this.serial?.write(byte),
+                () => parseInt(this.profile.options.baudrate as any),
+            )
         }
 
         this.middleware.push(new UTF8SplitterMiddleware())
@@ -156,10 +153,16 @@ export class SerialSession extends BaseSession {
     }
 
     write (data: Buffer): void {
-        this.serial?.write(data)
+        const { slowFeed } = this
+        if (slowFeed) {
+            this.zone.runOutsideAngular(() => slowFeed.push(data))
+        } else {
+            this.serial?.write(data)
+        }
     }
 
     async destroy (): Promise<void> {
+        this.slowFeed?.stop()
         this.serviceMessage.complete()
         // Free the platform-detection bookkeeping for this session.
         this.platformService?.forget(this.platformSessionId)

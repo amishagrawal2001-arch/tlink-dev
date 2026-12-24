@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-use-before-define -- the exported functions come first */
 import { TerminalOutputHighlightConfig, TerminalOutputHighlightRule } from './api/interfaces'
 
 export interface OutputHighlightRule {
@@ -13,7 +14,12 @@ const ANSI_SEQUENCE_REGEX = /(?:\x1b\[[0-?]*[ -/]*[@-~])|(?:\x1b\][^\x07\x1b]*(?
 
 const LEGACY_IPV6_PATTERN = '\\b(?:(?:[0-9a-fA-F]{1,4}:){2,7}[0-9a-fA-F]{1,4}|(?:[0-9a-fA-F]{1,4}:){1,7}:|:(?::[0-9a-fA-F]{1,4}){1,7})(?:%[\\w./-]+)?\\b'
 
-type HighlightRuleDefinition = TerminalOutputHighlightRule & {
+/** Its \s also matched line breaks, so thousands of empty lines in a row took seconds. Saved settings can still have it. */
+const LEGACY_COUNTERS_PATTERN = '^(\\s*\\d+\\s+\\d+\\s+\\d+\\s+)([1-9]\\d*)(\\s*)$'
+/** Four numbers on a line of their own, with only spaces in between. */
+const COUNTERS_PATTERN = LEGACY_COUNTERS_PATTERN.replaceAll('\\s', '[^\\S\\r\\n]')
+
+export interface HighlightRuleDefinition extends TerminalOutputHighlightRule {
     prefixGroup?: number
     captureGroup?: number
     suffixGroup?: number
@@ -51,7 +57,7 @@ export const DEFAULT_OUTPUT_HIGHLIGHT_RULES: HighlightRuleDefinition[] = [
         color: '#f59e0b',
     },
     {
-        pattern: '^(\\s*\\d+\\s+\\d+\\s+\\d+\\s+)([1-9]\\d*)(\\s*)$',
+        pattern: COUNTERS_PATTERN,
         flags: 'm',
         color: '#f59e0b',
         prefixGroup: 1,
@@ -139,14 +145,14 @@ function applyRule (input: string, rule: OutputHighlightRule): string {
             })
         }
         return part.value.replace(rule.regex, (...args) => {
-            const match = args[0]
+            const [match] = args
             const groups = args.slice(1, -2)
             const target = groups[rule.captureGroup! - 1]
             if (!target) {
                 return match
             }
             changed = true
-            if (rule.prefixGroup || rule.suffixGroup) {
+            if (rule.prefixGroup ?? rule.suffixGroup) {
                 const prefix = rule.prefixGroup ? (groups[rule.prefixGroup - 1] ?? '') : ''
                 const suffix = rule.suffixGroup ? (groups[rule.suffixGroup - 1] ?? '') : ''
                 return `${prefix}${rule.start}${target}${RESET_FOREGROUND}${suffix}`
@@ -154,12 +160,16 @@ function applyRule (input: string, rule: OutputHighlightRule): string {
             return `${rule.start}${match}${RESET_FOREGROUND}`
         })
     }).join('')
+    // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- set by the callbacks above
     return changed ? out : input
 }
 
 function normalizeOutputHighlightRules (rules?: TerminalOutputHighlightRule[]): HighlightRuleDefinition[] {
-    const customRules = (rules ?? []).filter(rule => rule?.pattern && rule?.color) as HighlightRuleDefinition[]
-    const filteredCustomRules = customRules.filter(rule => rule.pattern !== LEGACY_IPV6_PATTERN)
+    // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- from the config file, where any of it can be missing
+    const customRules: HighlightRuleDefinition[] = (rules ?? []).filter(rule => rule?.pattern && rule?.color)
+    const filteredCustomRules = customRules
+        .filter(rule => rule.pattern !== LEGACY_IPV6_PATTERN)
+        .map(rule => rule.pattern === LEGACY_COUNTERS_PATTERN ? { ...rule, pattern: COUNTERS_PATTERN } : rule)
     const customByKey = new Map<string, HighlightRuleDefinition>()
     for (const rule of filteredCustomRules) {
         customByKey.set(ruleKey(rule), rule)
@@ -187,17 +197,17 @@ function ruleKey (rule: TerminalOutputHighlightRule): string {
     return `${rule.pattern}@@${rule.flags ?? ''}`
 }
 
-function splitByAnsi (input: string): Array<{ value: string, ansi: boolean }> {
+function splitByAnsi (input: string): { value: string, ansi: boolean }[] {
     if (!input.includes('\x1b') && !input.includes('\x9b')) {
         return [{ value: input, ansi: false }]
     }
 
-    const parts: Array<{ value: string, ansi: boolean }> = []
+    const parts: { value: string, ansi: boolean }[] = []
     let lastIndex = 0
     ANSI_SEQUENCE_REGEX.lastIndex = 0
-    let match: RegExpExecArray|null
+    let match: RegExpExecArray|null = null
     while ((match = ANSI_SEQUENCE_REGEX.exec(input)) !== null) {
-        const index = match.index
+        const { index } = match
         if (index > lastIndex) {
             parts.push({ value: input.slice(lastIndex, index), ansi: false })
         }
@@ -244,7 +254,7 @@ function parseHexColor (color: string): [number, number, number]|null {
     if (!match) {
         return null
     }
-    const hex = match[1]
+    const [, hex] = match
     const r = parseInt(hex.slice(0, 2), 16)
     const g = parseInt(hex.slice(2, 4), 16)
     const b = parseInt(hex.slice(4, 6), 16)
