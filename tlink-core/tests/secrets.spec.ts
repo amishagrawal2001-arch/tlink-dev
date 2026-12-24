@@ -1,4 +1,4 @@
-import { ENCRYPTED_SECRET_PREFIX, isEncryptedSecret, mapSecretPaths, mapSecretPathsUnfiltered, openSecret, profileSecretOptionKeys, readableSecret, restoreProfileSecrets, sealSecret, SecretCipher, stripProfileSecrets } from '../src/secrets'
+import { ENCRYPTED_SECRET_PREFIX, isEncryptedSecret, mapSecretPaths, mapSecretPathsUnfiltered, openSecret, profileSecretOptionKeys, readableSecret, restoreProfileSecrets, sealSecret, SecretCipher, stripProfileSecrets, stripSavedTabSecrets, withoutProfileSecrets } from '../src/secrets'
 
 /** Reversible stand-in for safeStorage: base64 of the reversed text. */
 const cipher: SecretCipher = {
@@ -160,6 +160,41 @@ describe('profile secrets in saved tab state', () => {
         expect(JSON.stringify(t)).not.toMatch(/pw[1234]/)
         expect(t.children[0].profile.options).toEqual({ host: 'r1', user: 'u' })
         expect(t.savedState).toBe('terminal contents')
+    })
+
+    /** Options as a new tab has them (ConfigProxy): own properties that can't be deleted, over the stored values. */
+    class LiveOptions {
+        constructor (stored: Record<string, unknown>) {
+            for (const key of Object.keys(stored)) {
+                Object.defineProperty(this, key, { enumerable: true, configurable: false, get: () => stored[key], set: value => { stored[key] = value } })
+            }
+        }
+    }
+
+    test('the state of a new tab is copied without them, and the tab keeps its own', () => {
+        const stored = { host: 'r1', password: 'pw1', scripts: [{ send: 'pw4' }] }
+        const live = { type: 'app:ssh-tab', profile: { id: 'ssh-1', type: 'ssh', options: new LiveOptions(stored) } }
+        expect(withoutProfileSecrets(live, keys)).toEqual({ type: 'app:ssh-tab', profile: { id: 'ssh-1', type: 'ssh', options: { host: 'r1' } } })
+        expect(withoutProfileSecrets([live], keys)[0].profile.options).toEqual({ host: 'r1' })
+        expect(stored).toEqual({ host: 'r1', password: 'pw1', scripts: [{ send: 'pw4' }] })
+        expect(() => stripProfileSecrets(live, keys)).toThrow('Cannot remove the secret option')
+    })
+
+    test('a config keeps its profiles\' secrets, but none in workspaces and split layouts', () => {
+        const config = {
+            profiles: [
+                { id: 'ssh-1', type: 'ssh', options: { host: 'r1', password: 'sealed' } },
+                { id: 'l-1', type: 'split-layout', options: { recoveryToken: token() } },
+                null,
+            ],
+            workspaces: [{ name: 'w', tabs: [token()] }],
+        }
+        stripSavedTabSecrets(config, keys)
+        expect(JSON.stringify(config)).not.toMatch(/pw[1234]/)
+        expect(config.profiles[0]!.options).toEqual({ host: 'r1', password: 'sealed' })
+        for (const other of [{}, { workspaces: null, profiles: 'x' }]) {
+            expect(() => stripSavedTabSecrets(other, keys)).not.toThrow()
+        }
     })
 
     test('restore puts them back from the stored profile with the same id', () => {

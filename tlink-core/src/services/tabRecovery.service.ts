@@ -4,7 +4,7 @@ import { TabRecoveryProvider, RecoveryToken } from '../api/tabRecovery'
 import { BaseTabComponent, GetRecoveryTokenOptions } from '../components/baseTab.component'
 import { Logger, LogService } from './log.service'
 import { ConfigService } from './config.service'
-import { restoreProfileSecrets, stripProfileSecrets } from '../secrets'
+import { restoreProfileSecrets, stripProfileSecrets, withoutProfileSecrets } from '../secrets'
 import { NewTabParameters } from './tabs.service'
 import { SyncedCodeService } from './syncedCode.service'
 
@@ -22,6 +22,7 @@ export class TabRecoveryService {
         log: LogService,
     ) {
         this.logger = log.create('tabRecovery')
+        this.config.ready$.subscribe(() => this.dropStoredSecrets())
     }
 
     async saveTabs (tabs: BaseTabComponent[]): Promise<void> {
@@ -44,10 +45,8 @@ export class TabRecoveryService {
      */
     async getFullRecoveryToken (tab: BaseTabComponent, options?: GetRecoveryTokenOptions): Promise<RecoveryToken|null> {
         const live = await tab.getRecoveryToken(options)
-        // A copy: the token holds the tab's own profile object.
-        const token: RecoveryToken|null = live ? deepClone(live) : null
+        const token: RecoveryToken|null = live ? withoutProfileSecrets(live, this.config.secretProfileOptionKeys) : null
         if (token) {
-            stripProfileSecrets(token, this.config.secretProfileOptionKeys)
             token.tabTitle = tab.title
             token.tabCustomTitle = tab.customTitle
             if (tab.icon) {
@@ -90,6 +89,20 @@ export class TabRecoveryService {
             }
         }
         return null
+    }
+
+    /** Up to version 2.1.40 a new tab was saved with its password: drops those copies. */
+    private dropStoredSecrets (): void {
+        try {
+            const saved = window.localStorage.tabsRecovery
+            if (saved) {
+                const tabs = JSON.parse(saved)
+                stripProfileSecrets(tabs, this.config.secretProfileOptionKeys)
+                window.localStorage.tabsRecovery = JSON.stringify(tabs)
+            }
+        } catch (error) {
+            this.logger.error('Could not clean the saved tabs:', error)
+        }
     }
 
     async recoverTabs (): Promise<NewTabParameters<BaseTabComponent>[]> {

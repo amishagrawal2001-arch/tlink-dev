@@ -13,11 +13,16 @@ import { BaseTerminalTabComponent } from './stubs/baseTab'
 
 let root = ''
 let notes: string[] = []
+let tabs: any[] = []
 beforeEach(() => {
     root = fs.mkdtempSync(path.join(os.tmpdir(), 'session-files-'))
     notes = []
+    tabs = []
 })
-afterEach(() => {
+afterEach(async () => {
+    // Closes their files, so that none is still written in the next test
+    tabs.filter(tab => tab.session).forEach(tab => tab.drop())
+    await settle()
     jest.restoreAllMocks()
     fs.rmSync(root, { recursive: true })
 })
@@ -40,7 +45,13 @@ function files (directory: string): Record<string, string> {
     return Object.fromEntries(fs.readdirSync(directory).sort().map(name => [name, fs.readFileSync(path.join(directory, name), 'utf8')]))
 }
 
-const settle = () => new Promise(resolve => setTimeout(resolve, 60))
+/** Waits for the files to be written: with file work of its own, so that it takes longer on a busy computer too. */
+async function settle (): Promise<void> {
+    await new Promise(resolve => setTimeout(resolve, 60))
+    for (let i = 0; i < 300; i++) {
+        await fs.promises.stat(root)
+    }
+}
 
 const newSession = () => ({ binaryOutput$: new Subject<Buffer>(), closed$: new Subject<void>(), destroyed$: new Subject<void>() })
 
@@ -66,6 +77,7 @@ function newTab (sessionLog?: any): any {
             tab.sessionChanged$.next(tab.session)
         },
     })
+    tabs.push(tab)
     return tab
 }
 
