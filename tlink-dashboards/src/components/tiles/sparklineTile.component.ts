@@ -18,14 +18,15 @@ export class SparklineTileComponent {
     @Input() data!: TileData
 
     get label (): string {
-        return this.tile.title ?? this.tile.path
+        // The editor saves an empty title as ''.
+        return this.tile.title ? this.tile.title : this.tile.path
     }
 
     get hasValue (): boolean {
-        return this.data?.current !== null && this.data?.current !== undefined
+        return this.data.current !== null
     }
 
     get spark (): SparklinePath | null {
-        return sparklinePath(this.data?.samples ?? [])
+        return sparklinePath(this.data.samples ?? [])
     }
 }

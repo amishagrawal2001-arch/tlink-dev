@@ -2,7 +2,7 @@ import { Injectable } from '@angular/core'
 import { NgbModal } from '@ng-bootstrap/ng-bootstrap'
 import { Dashboard, DashboardTile, DashboardSourceRef } from '../api'
 import { DashboardEditorModalComponent } from '../components/dashboardEditorModal.component'
-import { normalizeDashboard, findFreeCell } from '../util/layout'
+import { cloneDashboard, findFreeCell } from '../util/layout'
 
 /**
  * Opens the dashboard editor modal. Uses a deep-cloned draft so Save
@@ -18,12 +18,7 @@ export class DashboardsEditorService {
 
     /** Edit an existing dashboard. Returns the saved draft, or null if cancelled. */
     async openForDashboard (source: Dashboard): Promise<Dashboard | null> {
-        const normalized = normalizeDashboard(source)
-        const draft: Dashboard = {
-            ...normalized,
-            tiles: normalized.tiles.map(t => ({ ...t, source: { ...t.source } })),
-        }
-        return this.openModal(draft, false)
+        return this.openModal(cloneDashboard(source), false)
     }
 
     /** Open the editor with an empty draft. Returns a new dashboard, or null if cancelled. */

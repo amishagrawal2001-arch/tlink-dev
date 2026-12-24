@@ -2,6 +2,15 @@ import { Injectable } from '@angular/core'
 import { NotificationsService } from 'tlink-core'
 import { Dashboard, DashboardTile, TileThreshold } from '../api'
 
+function formatPredicate (t: TileThreshold): string {
+    return `${t.op} ${t.value}`
+}
+
+function pathLeaf (path: string): string {
+    const parts = path.split('/').filter(Boolean)
+    return parts.length ? parts[parts.length - 1] : path
+}
+
 /**
  * Fires a threshold alert — in-app toast when the window is focused,
  * native OS Notification when it isn't — with per-tile cooldown so a
@@ -32,6 +41,7 @@ export class DashboardAlertService {
      * passes a `focus` closure that selects the originating tab —
      * invoked when the user clicks the toast or native notification.
      */
+    // eslint-disable-next-line @typescript-eslint/max-params
     fire (
         dashboard: Dashboard,
         tile: DashboardTile,
@@ -48,7 +58,7 @@ export class DashboardAlertService {
         if (now - last < cooldownMs) { return }
         this.lastFired.set(key, now)
 
-        const title = `${dashboard.name} — ${tile.title || pathLeaf(tile.path)}`
+        const title = `${dashboard.name} — ${tile.title ? tile.title : pathLeaf(tile.path)}`
         const body = `${tile.path}\n${formatPredicate(t)} (currently ${currentValue})`
 
         // Window-focused: use the in-app toast with a tap action.
@@ -74,29 +84,4 @@ export class DashboardAlertService {
             this.notifications.actionable(title, body, focus)
         }
     }
-}
-
-/**
- * Pure predicate evaluator. Exported so DashboardTabComponent can call
- * it from its per-sample loop without re-implementing the switch.
- * Non-numeric samples are skipped upstream — this function only runs
- * on coerced finite numbers.
- */
-export function evaluateThreshold (v: number, t: TileThreshold): boolean {
-    switch (t.op) {
-        case '>':  return v >  t.value
-        case '>=': return v >= t.value
-        case '<':  return v <  t.value
-        case '<=': return v <= t.value
-        case '==': return v === t.value
-    }
-}
-
-function formatPredicate (t: TileThreshold): string {
-    return `${t.op} ${t.value}`
-}
-
-function pathLeaf (path: string): string {
-    const parts = path.split('/').filter(Boolean)
-    return parts.length ? parts[parts.length - 1] : path
 }

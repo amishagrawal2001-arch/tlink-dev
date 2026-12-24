@@ -1,58 +1,29 @@
 import { ChangeDetectionStrategy, ChangeDetectorRef, Component, HostBinding, Injector, Input, OnDestroy, OnInit } from '@angular/core'
 import { CdkDragDrop, moveItemInArray } from '@angular/cdk/drag-drop'
-import { Subject, Subscription } from 'rxjs'
+import { Subject } from 'rxjs'
 import { takeUntil } from 'rxjs/operators'
-import { AppService, BaseTabComponent, TelemetrySample } from 'tlink-core'
+import { AppService, BaseTabComponent } from 'tlink-core'
 import { Dashboard, DashboardTile, DASHBOARD_GRID_COLS } from '../api'
 import { TileAlertState, TileData, TileDelta } from './tileData'
-import { Sample } from '../util/paths'
-import { MAX_TILE_ROWS, normalizeDashboard, orderTiles, packTiles, resizeTile } from '../util/layout'
+import { MAX_TILE_ROWS, cloneDashboard, normalizeDashboard, orderTiles, packTiles, resizeTile } from '../util/layout'
 import { DashboardsTelemetryBroker } from '../services/telemetryBroker.service'
 import { DashboardsEditorService } from '../services/dashboardsEditor.service'
-import { DashboardAlertService, evaluateThreshold } from '../services/alertService.service'
-
-/** How many recent samples each tile keeps for sparkline / chart rendering. */
-const TILE_BUFFER_SIZE = 60
-
-interface TileRuntime {
-    /** Rolling buffer of recent numeric samples (oldest-first). */
-    samples: Sample[]
-    /** Most recent value, numeric or string. Null before the first sample. */
-    latest: number | string | null
-    /** Value just before `latest` — drives the delta chip. */
-    previous: number | null
-    /** Wall-clock ms of the most recent sample for age label. */
-    latestWallMs: number | null
-    /** Error message, when the broker reported one. */
-    error: string | null
-    /** rxjs teardown for this tile's observe() subscription. */
-    sub: Subscription | null
-    /** True when the latest sample satisfies tile.threshold (M4.4). Ephemeral. */
-    alertActive: boolean
-}
+import { DashboardAlertService } from '../services/alertService.service'
+import { TileRuntime, TileStreams } from '../util/tileStreams'
 
 /**
  * A tab rendering one dashboard. Reads the Dashboard by id from
  * `config.store.dashboards[]`, renders its tiles in a 3-column grid.
  *
- * M4.2a: each tile opens an observe() on the dashboards-side
- * TelemetryBroker, which dispatches to the gNMI or collector broker
- * by `tile.source.kind`. Samples are buffered in a rolling 60-slot
- * ring per tile; the tile components receive the derived TileData
- * through the same @Input contract the M4.1 mock stub used. Session
+ * Each tile's live data is in `TileStreams`, which asks the
+ * dashboards-side TelemetryBroker; that dispatches to the gNMI or
+ * collector broker by `tile.source.kind`. The dashboard is read again
+ * whenever the config changes, so a second tab or window, the side panel
+ * and this tab never overwrite each other's changes. Session
  * tabs still call their source services directly — M4.2b migrates
  * them so a live tab and a dashboard tile on the same (profile,
  * path) really share one underlying process.
  */
-function coerceNumber (v: unknown): number | null {
-    if (typeof v === 'number' && Number.isFinite(v)) { return v }
-    if (typeof v === 'string') {
-        const n = Number(v)
-        return Number.isFinite(n) ? n : null
-    }
-    return null
-}
-
 function formatAge (ms: number): string {
     if (ms < 2000) { return '·' }
     const sec = Math.round(ms / 1000)
@@ -80,7 +51,7 @@ export class DashboardTabComponent extends BaseTabComponent implements OnInit, O
 
     readonly gridCols = DASHBOARD_GRID_COLS
 
-    private readonly runtime = new Map<string, TileRuntime>()
+    private readonly streams: TileStreams
     private readonly destroy$ = new Subject<void>()
     private ageTicker: ReturnType<typeof setInterval> | null = null
 
@@ -96,28 +67,23 @@ export class DashboardTabComponent extends BaseTabComponent implements OnInit, O
         super(injector)
         this.icon = 'fas fa-chart-line'
         this.setTitle('Dashboard')
+        this.streams = new TileStreams(
+            this.broker,
+            () => this.cdr.markForCheck(),
+            (tile, value) => {
+                if (this.dashboard) {
+                    this.alerts.fire(this.dashboard, tile, value, () => this.app.selectTab(this))
+                }
+            },
+        )
     }
 
     ngOnInit (): void {
-        const store = this.config.store as { dashboards?: Dashboard[] }
-        const list = store.dashboards ?? []
-        const raw = list.find(d => d.id === this.dashboardId) ?? null
-        // Normalize on load so legacy no-layout tiles get stable
-        // col/row for render. Non-destructive — config stays untouched
-        // until the user explicitly saves or drags.
-        const found = raw ? normalizeDashboard(raw) : null
-        this.dashboard = found
-        if (found) {
-            this.setTitle(found.name || 'Dashboard')
-            for (const tile of found.tiles) {
-                this.startTile(tile)
-            }
-            // Age labels refresh on a timer because samples don't arrive
-            // in time with wall-clock seconds.
-            this.ageTicker = setInterval(() => this.cdr.markForCheck(), 1000)
-        } else {
-            this.missingMessage = `Dashboard "${this.dashboardId}" not found in config`
-        }
+        this.showStored()
+        this.config.changed$.pipe(takeUntil(this.destroy$)).subscribe(() => this.showStored())
+        // Age labels refresh on a timer because samples don't arrive
+        // in time with wall-clock seconds.
+        this.ageTicker = setInterval(() => this.cdr.markForCheck(), 1000)
     }
 
     override ngOnDestroy (): void {
@@ -127,10 +93,7 @@ export class DashboardTabComponent extends BaseTabComponent implements OnInit, O
             clearInterval(this.ageTicker)
             this.ageTicker = null
         }
-        for (const r of this.runtime.values()) {
-            r.sub?.unsubscribe()
-        }
-        this.runtime.clear()
+        this.streams.stopAll()
         super.ngOnDestroy()
     }
 
@@ -151,7 +114,8 @@ export class DashboardTabComponent extends BaseTabComponent implements OnInit, O
         if (!this.dashboard) { return }
         const next = await this.editor.openForDashboard(this.dashboard)
         if (next) {
-            this.applyUpdatedDashboard(next)
+            this.show(next)
+            this.persistDashboard()
         }
     }
 
@@ -162,9 +126,6 @@ export class DashboardTabComponent extends BaseTabComponent implements OnInit, O
         // Lay the tiles out again in the new order, each where its size
         // fits (a wide or tall tile takes several cells). w/h preserved.
         packTiles(ordered)
-        // Persist via config.save() — the underlying array is the same
-        // reference that lives in config.store.dashboards[].tiles, so
-        // mutations have already landed; config.save() flushes to disk.
         this.persistDashboard()
         this.cdr.markForCheck()
     }
@@ -201,9 +162,7 @@ export class DashboardTabComponent extends BaseTabComponent implements OnInit, O
         // eslint-disable-next-line no-alert
         if (!confirm(`Delete tile ${tile.title ? tile.title : tile.path}?`)) { return }
         this.dashboard.tiles = this.dashboard.tiles.filter(t => t.id !== tile.id)
-        const r = this.runtime.get(tile.id)
-        r?.sub?.unsubscribe()
-        this.runtime.delete(tile.id)
+        this.streams.setTiles(this.dashboard.tiles)
         this.persistDashboard()
         this.cdr.markForCheck()
     }
@@ -214,33 +173,37 @@ export class DashboardTabComponent extends BaseTabComponent implements OnInit, O
         const list = store.dashboards ?? []
         const i = list.findIndex(x => x.id === this.dashboard!.id)
         if (i === -1) {
-            list.push(this.dashboard)
+            list.push(cloneDashboard(this.dashboard))
         } else {
-            list.splice(i, 1, this.dashboard)
+            list.splice(i, 1, cloneDashboard(this.dashboard))
         }
         store.dashboards = list
         void this.config.save()
     }
 
-    private applyUpdatedDashboard (next: Dashboard): void {
-        if (!this.dashboard) { return }
-        // Teardown stale subscriptions for removed tiles.
-        const nextIds = new Set(next.tiles.map(t => t.id))
-        for (const [id, r] of this.runtime) {
-            if (!nextIds.has(id)) {
-                r.sub?.unsubscribe()
-                this.runtime.delete(id)
-            }
+    /** Show the dashboard as it is in the config now. */
+    private showStored (): void {
+        const stored = (this.config.store as { dashboards?: Dashboard[] }).dashboards?.find(d => d.id === this.dashboardId)
+        if (!stored) {
+            this.missingMessage = this.dashboard
+                ? `Dashboard "${this.dashboard.name}" was deleted`
+                : `Dashboard "${this.dashboardId}" not found in config`
+            this.dashboard = null
+            this.streams.stopAll()
+            this.cdr.markForCheck()
+            return
         }
-        // Normalize incoming layout so any new tiles pick up positions.
-        this.dashboard = normalizeDashboard(next)
+        // Tiles without a place in the grid get one here. The config stays
+        // as it is until the user saves or moves something.
+        if (JSON.stringify(normalizeDashboard(stored)) !== JSON.stringify(this.dashboard)) {
+            this.show(stored)
+        }
+    }
+
+    private show (dashboard: Dashboard): void {
+        this.dashboard = cloneDashboard(dashboard)
         this.setTitle(this.dashboard.name || 'Dashboard')
-        for (const tile of this.dashboard.tiles) {
-            if (!this.runtime.has(tile.id)) {
-                this.startTile(tile)
-            }
-        }
-        this.persistDashboard()
+        this.streams.setTiles(this.dashboard.tiles)
         this.cdr.markForCheck()
     }
 
@@ -250,12 +213,9 @@ export class DashboardTabComponent extends BaseTabComponent implements OnInit, O
      * components render `—` for null and keep the structural shape.
      */
     tileData (tile: DashboardTile): TileData {
-        const r = this.runtime.get(tile.id)
+        const r = this.streams.get(tile.id)
         if (!r) {
             return { current: null }
-        }
-        if (r.error) {
-            return { current: null, unit: undefined }
         }
         const current = r.latest
         const delta = this.computeDelta(r.latest, r.previous)
@@ -280,91 +240,17 @@ export class DashboardTabComponent extends BaseTabComponent implements OnInit, O
 
     /** Error message for a tile, or '' when the stream is healthy or pending. */
     tileError (tile: DashboardTile): string {
-        return this.runtime.get(tile.id)?.error ?? ''
+        return this.streams.get(tile.id)?.error ?? ''
     }
 
-    private startTile (tile: DashboardTile): void {
-        const r: TileRuntime = {
-            samples: [],
-            latest: null,
-            previous: null,
-            latestWallMs: null,
-            error: null,
-            sub: null,
-            alertActive: false,
-        }
-        this.runtime.set(tile.id, r)
-        r.sub = this.broker.observe(tile.source, tile.path)
-            .pipe(takeUntil(this.destroy$))
-            .subscribe({
-                next: (s: TelemetrySample) => this.applySample(tile, r, s),
-                error: (err: Error) => {
-                    r.error = err.message || 'Stream error'
-                    this.cdr.markForCheck()
-                },
-                complete: () => {
-                    // Stream closed server-side — show the latest
-                    // known value with an age-only label; no error.
-                },
-            })
+    /** Nothing more comes unless the user asks for it. */
+    tileEnded (tile: DashboardTile): boolean {
+        return this.streams.get(tile.id)?.ended ?? false
     }
 
-    private applySample (tile: DashboardTile, r: TileRuntime, s: TelemetrySample): void {
-        if (s.kind === 'delete') {
-            return
-        }
-        const numericValue = coerceNumber(s.value)
-        // Chart / sparkline want a continuous numeric series. Value
-        // tile may show a string label too.
-        if (tile.type !== 'value' && numericValue === null) {
-            return
-        }
-
-        if (tile.type !== 'value' && numericValue !== null) {
-            r.samples.push({ t: Math.floor(s.timestampNs / 1_000_000), v: numericValue })
-            if (r.samples.length > TILE_BUFFER_SIZE) {
-                r.samples.splice(0, r.samples.length - TILE_BUFFER_SIZE)
-            }
-        }
-
-        const prevLatest = r.latest
-        if (typeof prevLatest === 'number') {
-            r.previous = prevLatest
-        } else if (numericValue !== null) {
-            r.previous = r.previous
-        }
-        r.latest = numericValue !== null ? Number(numericValue.toFixed(2)) : (s.value == null ? null : String(s.value))
-        r.latestWallMs = Date.now()
-        this.evaluateTileThreshold(tile, r, numericValue)
+    retryTile (tile: DashboardTile): void {
+        this.streams.restart(tile.id)
         this.cdr.markForCheck()
-    }
-
-    /**
-     * Run the tile's threshold predicate against the just-arrived sample.
-     * String values are skipped silently (gnmi paths can return labels
-     * like 'UP' / 'DOWN' — a numeric threshold never matches those).
-     * Fires the alert service only on an inactive→active transition
-     * so a steady-state over-threshold value doesn't spam notifications.
-     */
-    private evaluateTileThreshold (tile: DashboardTile, r: TileRuntime, numericValue: number | null): void {
-        if (!tile.threshold) {
-            r.alertActive = false
-            return
-        }
-        if (numericValue === null) {
-            // Non-numeric sample — leave existing state as-is. No
-            // flip-to-false either, since a transient null shouldn't
-            // clear a legitimate active alert.
-            return
-        }
-        const nowActive = evaluateThreshold(numericValue, tile.threshold)
-        if (nowActive !== r.alertActive) {
-            r.alertActive = nowActive
-            if (nowActive && this.dashboard) {
-                const { dashboard } = this
-                this.alerts.fire(dashboard, tile, numericValue, () => this.app.selectTab(this))
-            }
-        }
     }
 
     private computeDelta (latest: number | string | null, previous: number | null): TileDelta | undefined {
