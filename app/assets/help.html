@@ -932,6 +932,15 @@ model_id = "/Users/me/models/my-model"</pre>
 <h3>Without the license server</h3>
 <p>If the license server can't be reached, a paid license keeps working until its end date. A trial with an account keeps working for 48 hours after the last contact.</p>
 <p>After a few days without NexTerm, its sign-in expires. A paid license still works; <b>Settings &rarr; License</b> and the menu of the license badge then ask you to sign in again, so that changes to your license reach this computer.</p>
+<h3 id="license-data">What the license check sends</h3>
+<p>When you sign in, and regularly while you stay signed in, NexTerm sends this to the license server:</p>
+<table>
+<tr><td><b>Your account</b></td><td>Your email. Your password only when you sign in: NexTerm doesn't save it.</td></tr>
+<tr><td><b>This computer</b></td><td>The device fingerprint (a code calculated from the system's machine ID; the ID itself isn't sent), the system and its version, and the MAC address of a network adapter.</td></tr>
+<tr><td><b>NexTerm</b></td><td>Its version, and the IDs of your license and this device.</td></tr>
+</table>
+<p>The MAC address doesn't decide whether your license works. The server stores it with this computer's entry, where you, your organization's administrator and the NexTerm team at Tyllink can see it.</p>
+<p>Your connections, commands, passwords for devices and terminal output are never part of it. A trial without an account, and a license activated with a code, send none of this.</p>
 </div>
 <a href="#" class="back-top">&uarr; Back to top</a>
 

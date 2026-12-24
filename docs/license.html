@@ -323,7 +323,7 @@
                         <li><span class="num">3</span><span>Click <strong>Sign in</strong>. The modal closes and the pill flips to your plan name.</span></li>
                     </ol>
                     <div class="section-note" style="margin-top:16px;background:rgba(16,163,74,0.06);border-color:rgba(16,163,74,0.2)">
-                        Tokens are saved to your OS keychain (macOS Keychain &middot; Windows Credential Manager &middot; Linux libsecret) so you stay signed in across restarts. NexTerm refreshes the session automatically every hour.
+                        Tokens are saved to your OS keychain (macOS Keychain &middot; Windows Credential Manager &middot; Linux libsecret) so you stay signed in across restarts. NexTerm renews the sign-in by itself while it runs.
                     </div>
                 </div>
 
@@ -417,8 +417,8 @@
                 </div>
                 <div class="fail-card offline">
                     <h4><span class="pill-chip trial-server" style="font-size:9px;padding:1px 7px">O</span> License server unreachable</h4>
-                    <p>You&rsquo;ll see an <strong>Offline</strong> banner briefly. NexTerm grants a <strong>48-hour offline grace</strong> &mdash; a flaky VPN or airport Wi-Fi dropout won&rsquo;t lock you out.</p>
-                    <p>After 48 h without server contact the Reactivate pill appears.</p>
+                    <p>You&rsquo;ll see an <strong>Offline</strong> banner briefly. A paid license keeps working until its end date &mdash; a flaky VPN or airport Wi-Fi dropout won&rsquo;t lock you out.</p>
+                    <p>A trial with an account keeps working for 48 hours after the last contact. Then the Reactivate pill appears.</p>
                 </div>
                 <div class="fail-card offline">
                     <h4><span class="pill-chip trial-server" style="font-size:9px;padding:1px 7px">O</span> Offline code expired</h4>
@@ -482,7 +482,11 @@
                 </div>
                 <div class="faq-item">
                     <div class="q">Do I need to be online for NexTerm to work?</div>
-                    <p class="a">Only to activate. After sign-in NexTerm heartbeats every hour but tolerates up to <strong>48 hours offline</strong> before asking you to reconnect. Offline-activated installs don&rsquo;t heartbeat at all until their code expires.</p>
+                    <p class="a">Only to activate. After that a paid license works <strong>offline until its end date</strong>, and a trial with an account for 48 hours. Installs activated with an offline code never contact the license server for it.</p>
+                </div>
+                <div class="faq-item" id="license-data">
+                    <div class="q">What does the license check send?</div>
+                    <p class="a">When you sign in, and regularly while you stay signed in: your email (and your password only when you sign in), the device fingerprint, your system and its version, the <strong>MAC address</strong> of a network adapter, NexTerm&rsquo;s version, and the IDs of your license and device. The MAC address doesn&rsquo;t decide whether your license works; the server stores it with the computer&rsquo;s entry, where you, your organization&rsquo;s administrator and the NexTerm team at Tyllink can see it. Your connections, commands, passwords for devices and terminal output are never part of it. A trial without an account, and a license activated with an offline code, send none of this.</p>
                 </div>
                 <div class="faq-item">
                     <div class="q">Can I use one license on multiple devices?</div>
