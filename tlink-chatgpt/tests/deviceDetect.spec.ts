@@ -121,6 +121,23 @@ describe('isPromptLine', () => {
     })
 })
 
+describe('very long lines', () => {
+    const long = 'a'.repeat(300_000)
+
+    it('don\'t hold up the app', () => {
+        const start = performance.now()
+        expect(isPromptLine(long)).toBe(false)
+        expect(isPromptLine(`${long}>`)).toBe(true) // shaped like `router1>`
+        expect(detectDeviceInfo(`admin@r1>\n${long}`).hostname).toBe('r1')
+        expect(performance.now() - start).toBeLessThan(1000)
+    })
+
+    it('can end with the prompt', () => {
+        expect(isPromptLine(`{"a":"${long}"}root@leaf1:~#`)).toBe(true)
+        expect(detectDeviceInfo(`{"a":"${long}"}root@leaf1:~#`).hostname).toBe('leaf1')
+    })
+})
+
 describe('isPromptLine — other systems\' default shells', () => {
     it('knows RHEL/Fedora and macOS bash, PowerShell, cmd.exe and oh-my-zsh prompts', () => {
         for (const line of ['[user@host ~]$', '[root@rhel-9 network-scripts]#', '[user@host ~]$ ', 'Users-Mac:~ user$', 'mac-mini:tlink-dev user$',
