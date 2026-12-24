@@ -131,6 +131,10 @@ export class HttpClientService {
             }
         }
 
+        if (typeof body === 'string' && !Object.keys(headers).some(k => k.toLowerCase() === 'content-type')) {
+            headers['Content-Type'] = 'text/plain;charset=UTF-8'
+        }
+
         // ---- AWS SigV4 ------------------------------------------------
         // Sign *after* the body is built so the body hash is correct.
         // FormData / Blob bodies aren't signable in the renderer
@@ -172,8 +176,6 @@ export class HttpClientService {
                 const encoded = new Response(body)
                 headers['Content-Type'] = encoded.headers.get('content-type') ?? 'multipart/form-data'
                 body = new Uint8Array(await encoded.arrayBuffer())
-            } else if (typeof body === 'string' && !Object.keys(headers).some(k => k.toLowerCase() === 'content-type')) {
-                headers['Content-Type'] = 'text/plain;charset=UTF-8'
             }
             const answer = await sendRequest({
                 url: options.url,
