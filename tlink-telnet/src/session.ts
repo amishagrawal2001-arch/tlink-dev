@@ -4,9 +4,10 @@ import colors from 'ansi-colors'
 import stripAnsi from 'strip-ansi'
 import { Injector } from '@angular/core'
 import { LogService } from 'tlink-core'
-import { BaseSession, ConnectableTerminalProfile, InputProcessingOptions, InputProcessor, LoginScriptsOptions, SessionMiddleware, StreamProcessingOptions, TerminalStreamProcessor } from 'tlink-terminal'
+import { BaseSession, ConnectableTerminalProfile, InputProcessingOptions, InputProcessor, LoginScriptsOptions, StreamProcessingOptions, TerminalStreamProcessor, UTF8SplitterMiddleware } from 'tlink-terminal'
 import { NetworkPlatformService } from 'tlink-ssh'
 import { Subject, Observable } from 'rxjs'
+import { findTelnetStart, TelnetCommands, TelnetParser } from './telnetParser'
 
 
 export interface TelnetProfile extends ConnectableTerminalProfile {
@@ -17,18 +18,6 @@ export interface TelnetProfileOptions extends StreamProcessingOptions, LoginScri
     host: string
     port?: number
     input: InputProcessingOptions,
-}
-
-enum TelnetCommands {
-    SUBOPTION_SEND = 1,
-    SUBOPTION_END = 240,
-    GA = 249,
-    SUBOPTION = 250,
-    WILL = 251,
-    WONT = 252,
-    DO = 253,
-    DONT = 254,
-    IAC = 255,
 }
 
 enum TelnetOptions {
@@ -44,21 +33,6 @@ enum TelnetOptions {
     NEW_ENVIRON = 0x27,
 }
 
-class UnescapeFFMiddleware extends SessionMiddleware {
-    feedFromSession (data: Buffer): void {
-        while (data.includes(0xff)) {
-            const pos = data.indexOf(0xff)
-
-            this.outputToTerminal.next(data.slice(0, pos))
-            this.outputToTerminal.next(Buffer.from([0xff, 0xff]))
-
-            data = data.slice(pos + 1)
-        }
-
-        this.outputToTerminal.next(data)
-    }
-}
-
 export class TelnetSession extends BaseSession {
     get serviceMessage$ (): Observable<string> { return this.serviceMessage }
 
@@ -66,9 +40,19 @@ export class TelnetSession extends BaseSession {
     private socket: Socket
     private streamProcessor: TerminalStreamProcessor
     private telnetProtocol = false
+    /** Not telnet but plain text or data: nothing in it is a command. */
+    private rawSocket = false
+    /** An IAC at the end of a packet, until the next one shows whether telnet starts there. */
+    private heldByte = Buffer.alloc(0)
+    private telnetParser = new TelnetParser({
+        onOption: (command, option) => this.onTelnetOption(command, option),
+        onSuboption: (option, value) => this.onTelnetSuboption(option, value),
+    })
+
     private lastWidth = 0
     private lastHeight = 0
-    private requestedOptions = new Set<number>()
+    /** Our requests that the server hasn't answered yet, as `command option`. */
+    private requestedOptions = new Set<string>()
     private telnetRemoteEcho = false
     private platformService: NetworkPlatformService | null = null
     /** Stable id used by NetworkPlatformService to key the detected
@@ -83,6 +67,7 @@ export class TelnetSession extends BaseSession {
         super(injector.get(LogService).create(`telnet-${profile.options.host}-${profile.options.port}`))
         this.streamProcessor = new TerminalStreamProcessor(profile.options)
         this.middleware.push(this.streamProcessor)
+        this.middleware.push(new UTF8SplitterMiddleware())
         this.middleware.push(new InputProcessor(profile.options.input))
         this.setLoginScriptsOptions(profile.options)
         this.platformSessionId = `telnet:${profile.options.host}:${profile.options.port ?? 23}:${Date.now()}`
@@ -128,7 +113,7 @@ export class TelnetSession extends BaseSession {
     }
 
     requestOption (cmd: TelnetCommands, option: TelnetOptions): void {
-        this.requestedOptions.add(option)
+        this.requestedOptions.add(`${cmd} ${option}`)
         this.emitTelnet(cmd, option)
     }
 
@@ -138,16 +123,29 @@ export class TelnetSession extends BaseSession {
     }
 
     onData (data: Buffer): void {
-        if (!this.telnetProtocol && data[0] === TelnetCommands.IAC) {
+        if (this.telnetProtocol) {
+            this.emitOutput(this.telnetParser.parse(data))
+            return
+        }
+        if (this.rawSocket) {
+            this.emitOutput(data)
+            return
+        }
+
+        data = Buffer.concat([this.heldByte, data])
+        this.heldByte = Buffer.alloc(0)
+        const { start, isRaw, unsure } = findTelnetStart(data)
+        if (start !== null) {
             this.telnetProtocol = true
-            this.middleware.push(new UnescapeFFMiddleware())
             this.requestOption(TelnetCommands.DO, TelnetOptions.SUPPRESS_GO_AHEAD)
             this.emitTelnet(TelnetCommands.WILL, TelnetOptions.TERMINAL_TYPE)
             this.emitTelnet(TelnetCommands.WILL, TelnetOptions.NEGO_WINDOW_SIZE)
+            data = Buffer.concat([data.subarray(0, start), this.telnetParser.parse(data.subarray(start))])
+        } else if (unsure) {
+            this.heldByte = data.subarray(-1)
+            data = data.subarray(0, -1)
         }
-        if (this.telnetProtocol) {
-            data = this.processTelnetProtocol(data)
-        }
+        this.rawSocket = isRaw
         this.emitOutput(data)
     }
 
@@ -168,97 +166,77 @@ export class TelnetSession extends BaseSession {
         ]))
     }
 
-    processTelnetProtocol (data: Buffer): Buffer {
-        while (data.length) {
-            if (data[0] === TelnetCommands.IAC) {
-                const [, command, option] = data
-                const commandName = TelnetCommands[command]
-                const optionName = TelnetOptions[option]
+    private onTelnetOption (command: TelnetCommands, option: TelnetOptions): void {
+        this.logger.debug('<', TelnetCommands[command], TelnetOptions[option] || option)
 
-                if (command === TelnetCommands.IAC) {
-                    data = data.slice(1)
-                    break
-                }
+        if (option === TelnetOptions.ECHO && (command === TelnetCommands.WILL || command === TelnetCommands.WONT)) {
+            this.telnetRemoteEcho = command === TelnetCommands.WILL
+            this.streamProcessor.setRemoteEcho(this.telnetRemoteEcho)
+        }
 
-                data = data.slice(3)
-                this.logger.debug('<', commandName || command, optionName || option)
+        // An answer to a request of ours needs no answer
+        const isWillOrWont = command === TelnetCommands.WILL || command === TelnetCommands.WONT
+        const requests = isWillOrWont ? [TelnetCommands.DO, TelnetCommands.DONT] : [TelnetCommands.WILL, TelnetCommands.WONT]
+        if (requests.filter(request => this.requestedOptions.delete(`${request} ${option}`)).length) {
+            return
+        }
 
-                if (command === TelnetCommands.WILL || command === TelnetCommands.WONT || command === TelnetCommands.DONT) {
-                    if (this.requestedOptions.has(option)) {
-                        this.requestedOptions.delete(option)
-                        continue
-                    }
-                }
-
-                if (command === TelnetCommands.WILL) {
-                    if ([
-                        TelnetOptions.SUPPRESS_GO_AHEAD,
-                        TelnetOptions.ECHO,
-                    ].includes(option)) {
-                        this.emitTelnet(TelnetCommands.DO, option)
-                        if (option === TelnetOptions.ECHO && this.streamProcessor.forceEcho) {
-                            this.telnetRemoteEcho = true
-                            this.streamProcessor.forceEcho = false
-                            this.requestOption(TelnetCommands.WONT, option)
-                        }
-                    } else {
-                        this.logger.debug('(!) Unhandled option')
-                        this.emitTelnet(TelnetCommands.DONT, option)
-                    }
-                }
-                if (command === TelnetCommands.DO) {
-                    if (option === TelnetOptions.NEGO_WINDOW_SIZE) {
-                        this.emitTelnet(TelnetCommands.WILL, option)
-                        this.emitSize()
-                    } else if (option === TelnetOptions.ECHO) {
-                        if (this.telnetRemoteEcho) {
-                            this.streamProcessor.forceEcho = false
-                            this.emitTelnet(TelnetCommands.WONT, option)
-                        } else {
-                            this.streamProcessor.forceEcho = true
-                            this.emitTelnet(TelnetCommands.WILL, option)
-                        }
-                    } else if (option === TelnetOptions.TERMINAL_TYPE) {
-                        this.emitTelnet(TelnetCommands.WILL, option)
-                    } else {
-                        this.logger.debug('(!) Unhandled option')
-                        this.emitTelnet(TelnetCommands.WONT, option)
-                    }
-                }
-                if (command === TelnetCommands.DONT) {
-                    if (option === TelnetOptions.ECHO) {
-                        this.streamProcessor.forceEcho = false
-                        this.emitTelnet(TelnetCommands.WONT, option)
-                    } else {
-                        this.logger.debug('(!) Unhandled option')
-                        this.emitTelnet(TelnetCommands.WONT, option)
-                    }
-                }
-                if (command === TelnetCommands.WONT) {
-                    if (option === TelnetOptions.ECHO) {
-                        this.telnetRemoteEcho = false
-                        this.emitTelnet(TelnetCommands.DONT, option)
-                    } else {
-                        this.logger.debug('(!) Unhandled option')
-                        this.emitTelnet(TelnetCommands.DONT, option)
-                    }
-                }
-                if (command === TelnetCommands.SUBOPTION) {
-                    const endIndex = data.indexOf(TelnetCommands.IAC)
-                    const optionValue = data.slice(0, endIndex)
-                    this.logger.debug('<', commandName || command, optionName || option, optionValue)
-
-                    if (option === TelnetOptions.TERMINAL_TYPE && optionValue[0] === TelnetCommands.SUBOPTION_SEND) {
-                        this.emitTelnetSuboption(option, Buffer.from([0, ...Buffer.from('XTERM-256COLOR')]))
-                    }
-
-                    data = data.slice(endIndex + 2)
+        if (command === TelnetCommands.WILL) {
+            if ([
+                TelnetOptions.SUPPRESS_GO_AHEAD,
+                TelnetOptions.ECHO,
+            ].includes(option)) {
+                this.emitTelnet(TelnetCommands.DO, option)
+                if (option === TelnetOptions.ECHO && this.streamProcessor.forceEcho) {
+                    this.streamProcessor.forceEcho = false
+                    this.requestOption(TelnetCommands.WONT, option)
                 }
             } else {
-                return data
+                this.logger.debug('(!) Unhandled option')
+                this.emitTelnet(TelnetCommands.DONT, option)
             }
         }
-        return data
+        if (command === TelnetCommands.DO) {
+            if (option === TelnetOptions.NEGO_WINDOW_SIZE) {
+                this.emitTelnet(TelnetCommands.WILL, option)
+                this.emitSize()
+            } else if (option === TelnetOptions.ECHO) {
+                if (this.telnetRemoteEcho) {
+                    this.streamProcessor.forceEcho = false
+                    this.emitTelnet(TelnetCommands.WONT, option)
+                } else {
+                    this.streamProcessor.forceEcho = true
+                    this.emitTelnet(TelnetCommands.WILL, option)
+                }
+            } else if (option === TelnetOptions.TERMINAL_TYPE) {
+                this.emitTelnet(TelnetCommands.WILL, option)
+            } else {
+                this.logger.debug('(!) Unhandled option')
+                this.emitTelnet(TelnetCommands.WONT, option)
+            }
+        }
+        if (command === TelnetCommands.DONT) {
+            if (option === TelnetOptions.ECHO) {
+                this.streamProcessor.forceEcho = false
+            } else {
+                this.logger.debug('(!) Unhandled option')
+            }
+            this.emitTelnet(TelnetCommands.WONT, option)
+        }
+        if (command === TelnetCommands.WONT) {
+            if (option !== TelnetOptions.ECHO) {
+                this.logger.debug('(!) Unhandled option')
+            }
+            this.emitTelnet(TelnetCommands.DONT, option)
+        }
+    }
+
+    private onTelnetSuboption (option: TelnetOptions, value: Buffer): void {
+        this.logger.debug('<', 'SUBOPTION', TelnetOptions[option] || option, value)
+
+        if (option === TelnetOptions.TERMINAL_TYPE && value[0] === TelnetCommands.SUBOPTION_SEND) {
+            this.emitTelnetSuboption(option, Buffer.from([0, ...Buffer.from('XTERM-256COLOR')]))
+        }
     }
 
     // eslint-disable-next-line @typescript-eslint/no-empty-function
@@ -292,6 +270,10 @@ export class TelnetSession extends BaseSession {
     }
 
     async destroy (): Promise<void> {
+        if (this.heldByte.length) {
+            this.emitOutput(this.heldByte)
+            this.heldByte = Buffer.alloc(0)
+        }
         this.streamProcessor.close()
         this.serviceMessage.complete()
         this.kill()

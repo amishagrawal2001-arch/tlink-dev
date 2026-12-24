@@ -84,6 +84,29 @@ test('comes back after the server was away', async () => {
     expect(tab.text).toContain('Reconnecting in 1 s')
 }, 15000)
 
+test('logging in to a server that hides the password', async () => {
+    const port = await listen()
+    const tab = openTab(port, 'keep')
+    tab.profile.options.inputMode = 'local-echo'
+    await until(() => connections.length)
+    const [server] = connections
+    let typed = ''
+    server.on('data', data => {
+        // Without our side of the negotiation (IAC + 2 bytes each)
+        typed += data.toString('latin1').replace(/\xff[\xfb-\xfe][^]/g, '')
+    })
+    server.write(Buffer.from([255, 251, 1, 255, 251, 3]))
+    server.write('\r\nPassword: ')
+    await until(() => tab.text.endsWith('Password: '))
+    tab.session.feedFromTerminal(Buffer.from('s3c'))
+    tab.session.feedFromTerminal(Buffer.from('\r'))
+    await until(() => typed.includes('\r'))
+    expect(typed).toBe('s3c\r')
+    server.write('\r\nleaf1> ')
+    await until(() => tab.text.endsWith('leaf1> '))
+    expect(tab.text).not.toContain('s3c')
+})
+
 test('a refused first connection offers to reconnect', async () => {
     const port = await listen()
     await stopListening()

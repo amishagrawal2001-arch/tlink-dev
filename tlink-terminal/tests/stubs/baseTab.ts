@@ -57,6 +57,7 @@ export class BaseTerminalTabComponent {
         this.session = session
         if (session) {
             this.attachSessionHandlers()
+            session.releaseInitialDataBuffer()
         }
     }
 

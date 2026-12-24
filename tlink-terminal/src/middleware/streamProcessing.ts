@@ -20,6 +20,7 @@ export interface StreamProcessingOptions {
 
 export class TerminalStreamProcessor extends SessionMiddleware {
     forceEcho = false
+    private remoteEcho = false
     private inputReadline: ReadLine|null = null
     private inputPromptVisible = false
     private inputReadlineInStream: Readable & Writable
@@ -41,27 +42,36 @@ export class TerminalStreamProcessor extends SessionMiddleware {
     }
 
     start (): void {
-        this.inputReadline = createReadline({
-            input: this.inputReadlineInStream,
-            output: this.inputReadlineOutStream,
-            terminal: true,
-            prompt: this.options.inputMode === 'readline-hex' ? 'hex> ' : '> ',
-        })
-        this.inputReadline.on('line', line => {
-            this.onTerminalInput(Buffer.from(line + '\n'))
-            this.resetInputPrompt()
-        })
         this.started = true
+        if (!this.remoteEcho) {
+            this.startReadline()
+        }
+    }
+
+    /**
+     * Telnet: the other side shows what is typed, or keeps it hidden (a password).
+     * Everything goes there as it is typed then, and nothing is shown from here.
+     */
+    setRemoteEcho (enabled: boolean): void {
+        if (this.remoteEcho === enabled || this.options.inputMode === 'readline-hex') {
+            return
+        }
+        this.remoteEcho = enabled
+        if (enabled) {
+            this.hideInputPrompt()
+            const typed = this.inputReadline?.line
+            this.inputReadline?.close()
+            this.inputReadline = null
+            if (typed) {
+                this.onTerminalInput(Buffer.from(typed))
+            }
+        } else if (this.started) {
+            this.startReadline()
+        }
     }
 
     feedFromSession (data: Buffer): void {
-        if (this.options.inputMode?.startsWith('readline')) {
-            if (this.inputPromptVisible) {
-                clearLine(this.inputReadlineOutStream, 0)
-                this.outputToTerminal.next(Buffer.from('\r'))
-                this.inputPromptVisible = false
-            }
-        }
+        this.hideInputPrompt()
 
         data = this.replaceNewlines(data, this.options.outputNewlines)
 
@@ -82,10 +92,10 @@ export class TerminalStreamProcessor extends SessionMiddleware {
     }
 
     feedFromTerminal (data: Buffer): void {
-        if (this.options.inputMode === 'local-echo' || this.forceEcho) {
+        if (!this.remoteEcho && (this.options.inputMode === 'local-echo' || this.forceEcho)) {
             this.outputToTerminal.next(this.replaceNewlines(data, 'crlf'))
         }
-        if (this.options.inputMode?.startsWith('readline')) {
+        if (this.usesReadline) {
             this.inputReadlineInStream.write(data)
         } else {
             this.onTerminalInput(data)
@@ -93,7 +103,7 @@ export class TerminalStreamProcessor extends SessionMiddleware {
     }
 
     resize (): void {
-        if (this.options.inputMode?.startsWith('readline')) {
+        if (this.usesReadline) {
             this.inputReadlineOutStream.emit('resize')
         }
     }
@@ -101,6 +111,31 @@ export class TerminalStreamProcessor extends SessionMiddleware {
     close (): void {
         this.inputReadline?.close()
         super.close()
+    }
+
+    private get usesReadline (): boolean {
+        return !this.remoteEcho && !!this.options.inputMode?.startsWith('readline')
+    }
+
+    private startReadline () {
+        this.inputReadline = createReadline({
+            input: this.inputReadlineInStream,
+            output: this.inputReadlineOutStream,
+            terminal: true,
+            prompt: this.options.inputMode === 'readline-hex' ? 'hex> ' : '> ',
+        })
+        this.inputReadline.on('line', line => {
+            this.onTerminalInput(Buffer.from(line + '\n'))
+            this.resetInputPrompt()
+        })
+    }
+
+    private hideInputPrompt () {
+        if (this.inputPromptVisible) {
+            clearLine(this.inputReadlineOutStream, 0)
+            this.outputToTerminal.next(Buffer.from('\r'))
+            this.inputPromptVisible = false
+        }
     }
 
     private onTerminalInput (data: Buffer) {
@@ -119,7 +154,7 @@ export class TerminalStreamProcessor extends SessionMiddleware {
     }
 
     private onOutputSettled () {
-        if (this.options.inputMode?.startsWith('readline') && !this.inputPromptVisible) {
+        if (this.usesReadline && !this.inputPromptVisible) {
             this.resetInputPrompt()
         }
     }
