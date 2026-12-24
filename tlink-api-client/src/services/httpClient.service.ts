@@ -6,11 +6,11 @@ import { OAuth2Service } from './oauth2.service'
 import { CookiesService } from './cookies.service'
 import { getByPath } from './jsonPath'
 import { signRequest as awsSign } from './awsSigV4'
-import { needsNodeFetch, nodeFetch } from './nodeFetch'
 import { copyToken } from './oauth2Tokens'
 import { joinProxy } from './proxy'
 import { defaultContentType, sendsBody, textBody, withQueryParam } from './requestBody'
-import { formatJson, MAX_RESPONSE_BYTES, readBody } from './responseView'
+import { formatJson, MAX_RESPONSE_BYTES } from './responseView'
+import { sendRequest } from './sendRequest'
 
 /** The abort reason when the time is up; cancelling has another. */
 const TIMED_OUT = 'timed out'
@@ -92,22 +92,6 @@ export class HttpClientService {
         // AWS SigV4 is signed *after* the body is built (it hashes the
         // body). Defer until below.
 
-        // Cookie jar — attach matching cookies to outgoing request.
-        if (options.sendCookies !== false) {
-            try {
-                const u = new URL(options.url)
-                const cookieHeader = this.cookies.buildCookieHeader(u.host)
-                if (cookieHeader) {
-                    const existing = Object.keys(headers).find(k => k.toLowerCase() === 'cookie')
-                    if (existing) {
-                        headers[existing] = `${headers[existing]}; ${cookieHeader}`
-                    } else {
-                        headers['Cookie'] = cookieHeader
-                    }
-                }
-            } catch { /* URL not parseable yet */ }
-        }
-
         // ---- Body -------------------------------------------------
         let body: any = undefined
         if (sendsBody(options.method)) {
@@ -183,62 +167,25 @@ export class HttpClientService {
         const timeoutId = setTimeout(() => controller.abort(TIMED_OUT), timeout)
 
         try {
-            // Decide between renderer fetch and Node-side fetch. The
-            // Node path handles mTLS, custom CAs, ignore-TLS, and
-            // HTTP proxies — features fetch doesn't expose.
-            const proxy = joinProxy(options)
-            const useNode = needsNodeFetch({
+            if (body instanceof FormData) {
+                // The senders take bytes: let fetch's Response encode the form.
+                const encoded = new Response(body)
+                headers['Content-Type'] = encoded.headers.get('content-type') ?? 'multipart/form-data'
+                body = new Uint8Array(await encoded.arrayBuffer())
+            } else if (typeof body === 'string' && !Object.keys(headers).some(k => k.toLowerCase() === 'content-type')) {
+                headers['Content-Type'] = 'text/plain;charset=UTF-8'
+            }
+            const answer = await sendRequest({
+                url: options.url,
                 method: options.method,
                 headers,
                 body,
+                signal: controller.signal,
                 tls: options.tls,
-                proxy,
-            })
-
-            let responseStatus = 0
-            let responseStatusText = ''
-            let responseHeaders: Record<string, string> = {}
-            let bodyBytes: Uint8Array = new Uint8Array(0)
-            let tooLarge = false
-
-            if (useNode) {
-                if (body instanceof FormData) {
-                    // Node's http takes bytes: let fetch's Response encode the form.
-                    const encoded = new Response(body)
-                    headers['Content-Type'] = encoded.headers.get('content-type') ?? 'multipart/form-data'
-                    body = new Uint8Array(await encoded.arrayBuffer())
-                }
-                const r = await nodeFetch(options.url, {
-                    method: options.method,
-                    headers,
-                    body,
-                    signal: controller.signal,
-                    tls: options.tls,
-                    proxy,
-                })
-                responseStatus = r.status
-                responseStatusText = r.statusText
-                responseHeaders = r.headers
-                bodyBytes = r.body
-                tooLarge = !!r.tooLarge
-            } else {
-                const response = await fetch(options.url, {
-                    method: options.method,
-                    headers,
-                    body,
-                    signal: controller.signal,
-                    redirect: 'follow',
-                })
-                responseStatus = response.status
-                responseStatusText = response.statusText
-                responseHeaders = {}
-                response.headers.forEach((value, key) => {
-                    responseHeaders[key.toLowerCase()] = value
-                })
-                const read = await readBody(response)
-                bodyBytes = read ?? bodyBytes
-                tooLarge = !read
-            }
+                proxy: joinProxy(options),
+                secretHeaders: options.auth.type === 'apikey' && options.auth.apiKeyName ? [options.auth.apiKeyName] : [],
+            }, options.sendCookies === false ? null : this.cookies)
+            const { status, statusText, headers: responseHeaders, body: bodyBytes, tooLarge } = answer
 
             clearTimeout(timeoutId)
             const elapsed = performance.now() - startTime
@@ -246,8 +193,8 @@ export class HttpClientService {
             const bodyText = new TextDecoder('utf-8', { fatal: false }).decode(bodyBytes)
 
             const apiResponse: APIResponse = {
-                status: responseStatus,
-                statusText: responseStatusText,
+                status,
+                statusText,
                 headers: responseHeaders,
                 body: bodyText,
                 bodyBytes,
@@ -257,14 +204,6 @@ export class HttpClientService {
             }
             if (tooLarge) {
                 apiResponse.error = `The response is larger than ${this.formatSize(MAX_RESPONSE_BYTES)}, so it wasn't loaded`
-            }
-
-            // Cookie ingest — Set-Cookie response header(s).
-            if (options.sendCookies !== false) {
-                try {
-                    const u = new URL(options.url)
-                    this.cookies.ingestSetCookie(u.host, responseHeaders['set-cookie'])
-                } catch { /* URL not parseable */ }
             }
 
             // ---- Post-response side effects -------------------------

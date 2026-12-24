@@ -3,14 +3,10 @@ import { bareHost, proxyAddress } from './proxy'
 import { MAX_RESPONSE_BYTES } from './responseView'
 
 /**
- * Node-side fetch shim — same call signature shape as the browser's
- * fetch, but reaches all the way down to Node's http/https stack so we
- * can plumb mTLS, custom CAs, "ignore TLS errors", and HTTP proxies.
- *
- * We only route through here when the request needs Node-level
- * features. Plain HTTP / HTTPS without TLS overrides + no proxy keeps
- * the renderer's fetch path (lighter, supports streaming + AbortSignal
- * out of the box).
+ * Sends one request with Node's http/https, so we can plumb mTLS, custom
+ * CAs, "ignore TLS errors", and HTTP proxies. Only for requests that need
+ * one of those; the others go through the app's main process. Redirects
+ * are followed in sendRequest.ts.
  *
  * Limitations:
  *   - No streaming response — we collect the full body into memory, up
@@ -33,6 +29,8 @@ export interface NodeFetchResponse {
     status: number
     statusText: string
     headers: Record<string, string>
+    /** The Set-Cookie headers, one each. */
+    setCookies: string[]
     /** Raw response bytes — caller decodes as needed. */
     body: Uint8Array
     /** The body was over MAX_RESPONSE_BYTES and wasn't kept. */
@@ -40,8 +38,7 @@ export interface NodeFetchResponse {
 }
 
 /**
- * Returns true if `init` requires the Node-side path. The renderer's
- * fetch is plenty for the common case; we only switch when one of
+ * Returns true if `init` requires the Node-side path: when one of
  * the Node-only knobs is in play.
  */
 export function needsNodeFetch (init: NodeFetchInit): boolean {
@@ -192,6 +189,7 @@ export async function nodeFetch (urlString: string, init: NodeFetchInit): Promis
                     status: res.statusCode ?? 0,
                     statusText: res.statusMessage ?? '',
                     headers,
+                    setCookies: res.headers['set-cookie'] ?? [],
                     body,
                     tooLarge,
                 })

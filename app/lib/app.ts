@@ -1,4 +1,4 @@
-import { app, BrowserWindow as ElectronBrowserWindow, clipboard, ClipboardItem, ipcMain, Menu, Tray, shell, screen, globalShortcut, MenuItemConstructorOptions, WebContents } from 'electron'
+import { app, BrowserWindow as ElectronBrowserWindow, clipboard, ClipboardItem, ipcMain, Menu, Tray, shell, screen, globalShortcut, MenuItemConstructorOptions, net, session, WebContents } from 'electron'
 import * as remote from '@electron/remote/main'
 import { exec } from 'mz/child_process'
 import * as path from 'path'
@@ -6,6 +6,7 @@ import * as fs from 'fs'
 import * as yaml from 'js-yaml'
 import { Subject, throttleTime } from 'rxjs'
 
+import { ApiRequest, ApiRequests } from './apiRequests'
 import { saveConfig } from './config'
 import { writeFile } from 'atomically'
 import { keepOnOwnPage } from './navigation'
@@ -93,6 +94,11 @@ export class Application {
             }
             return clipboard.write([new ClipboardItem(items)])
         })
+
+        // In memory, and with no HTTP cache: a request always reaches its server.
+        const apiRequests = new ApiRequests(net, () => session.fromPartition('api-client', { cache: false }))
+        ipcMain.handle('api-client:send', (event, id: string, request: ApiRequest) => apiRequests.send(`${event.sender.id}:${id}`, request))
+        ipcMain.on('api-client:cancel', (event, id: string) => apiRequests.cancel(`${event.sender.id}:${id}`))
 
         ipcMain.handle('plugin-manager:install', (_event, name: string, version: string) => {
             return pluginManager.install(this.userPluginsPath, name, version)

@@ -454,6 +454,7 @@ mark.current { background: #facc15; color: #1a1a2e; }
 
 <h3>Send a request</h3>
 <p>Pick the method (GET, POST, PUT, DELETE, PATCH, HEAD or OPTIONS), enter the URL, and click <b>Send</b>. <kbd>Enter</kbd> in the URL field, or <kbd>Cmd+Enter</kbd> anywhere in the tab, sends too.</p>
+<p>Redirects are followed. A redirect to another site doesn't get your sign-in, API key or client certificate.</p>
 <p>The response appears on the right with its status, time and size, as <b>Body</b>, <b>Preview</b> (for images), <b>Headers</b> or <b>Raw</b>. <b>Find in response</b> (<kbd>Cmd+F</kbd>), copy and <b>Save as file</b> are above it.</p>
 
 <h3>The request tabs</h3>
@@ -464,7 +465,7 @@ mark.current { background: #facc15; color: #1a1a2e; }
 <tr><td><b>Extract</b></td><td>Copies values from the response into the active environment.</td></tr>
 <tr><td><b>Net</b></td><td>Cookies, an HTTP proxy, <b>Ignore TLS certificate errors</b>, and a client certificate, key or custom CA.</td></tr>
 <tr><td><b>Coll</b></td><td>Collections (below).</td></tr>
-<tr><td><b>Cookies</b></td><td>The cookie jar.</td></tr>
+<tr><td><b>Cookies</b></td><td>The cookies servers have set, also on a redirect such as a sign-in. They go along with every later request to the same site, unless cookies are off under <b>Net</b>. You can add, change and delete them here.</td></tr>
 <tr><td><b>Hist</b></td><td>The requests you've sent; click one to load it again.</td></tr>
 <tr><td><b>Env</b></td><td>Environments: sets of variables you use as <code>{{name}}</code> in the URL, headers and body. Pick the active one with the button next to the method.</td></tr>
 </table>
