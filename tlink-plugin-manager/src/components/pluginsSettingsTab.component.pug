@@ -233,8 +233,7 @@ ul.nav-tabs.mb-2(ngbNav, #nav='ngbNav')
                     [class.active]='availableChip === "official"',
                     (click)='availableChip = "official"'
                 )
-                    i.fas.fa-check.me-1(style='font-size: 9px;')
-                    | Official
+                    span(translate) By Tabby's author
                 button.chip(
                     [class.active]='availableChip === "not-installed"',
                     (click)='availableChip = "not-installed"',
@@ -250,7 +249,7 @@ ul.nav-tabs.mb-2(ngbNav, #nav='ngbNav')
                                     strong {{plugin.name}}
                                     span.badge.text-bg-success.ms-2(*ngIf='plugin.isOfficial')
                                         i.fas.fa-check
-                                        span.ms-1(translate) Official
+                                        span.ms-1(translate) By Tabby's author
                                 small.d-block.text-muted {{plugin.description}}
                         ng-template(ngbPanelContent)
                             .row
@@ -283,7 +282,11 @@ ul.nav-tabs.mb-2(ngbNav, #nav='ngbNav')
                             .mt-2 {{plugin.description}}
 
             //- Empty states for the Available tab.
-            .empty-state(*ngIf='availablePluginsReady && availableCount === 0 && !availableFilter')
+            .empty-state(*ngIf='availablePluginsFailed')
+                i.fas.fa-cloud(style='font-size: 32px; opacity: 0.2;')
+                .mt-2.text-muted(translate) The plugin list couldn't be loaded from npm. Check your network connection.
+                button.btn.btn-secondary.mt-2((click)='searchAvailable(availableFilter)', translate) Try again
+            .empty-state(*ngIf='availablePluginsReady && !availablePluginsFailed && availableCount === 0 && !availableFilter')
                 i.fas.fa-cloud(style='font-size: 32px; opacity: 0.2;')
                 .mt-2.text-muted(translate) No new plugins to install — already on top of npm.
             .empty-state(*ngIf='availablePluginsReady && availableCount > 0 && filteredAvailable(availablePluginsList).length === 0')
@@ -302,7 +305,7 @@ ng-template(#pluginInfo, let-plugin='plugin')
         .col-8
             .badge.text-bg-success(*ngIf='plugin.isOfficial')
                 i.fas.fa-check
-                span.ms-1(translate) Official
+                span.ms-1(translate) By Tabby's author
             a.btn.btn-link.px-0.w-auto((click)='showPluginInfo(plugin)', *ngIf='!plugin.isOfficial')
                 span {{plugin.author}}
                 i.fas.fa-fw.fa-external-link-alt.ms-2

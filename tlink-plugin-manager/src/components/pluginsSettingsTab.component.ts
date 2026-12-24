@@ -1,7 +1,6 @@
 /* eslint-disable @typescript-eslint/explicit-module-boundary-types */
 import { marker as _ } from '@biesbjerg/ngx-translate-extract-marker'
-import { BehaviorSubject, Observable, debounceTime, distinctUntilChanged, first, tap, flatMap, map } from 'rxjs'
-import semverGt from 'semver/functions/gt'
+import { BehaviorSubject, Observable, catchError, debounceTime, distinctUntilChanged, of, tap, flatMap, switchMap } from 'rxjs'
 
 import { Component, HostBinding, Input } from '@angular/core'
 import { ConfigService, PlatformService, PluginInfo } from 'tlink-core'
@@ -31,6 +30,8 @@ export class PluginsSettingsTabComponent {
     @Input() availablePlugins$: Observable<PluginInfo[]>
     @Input() availablePluginsQuery$ = new BehaviorSubject<string>('')
     @Input() availablePluginsReady = false
+    /** npm couldn't be searched. */
+    availablePluginsFailed = false
     @Input() installedPluginsQuery$ = new BehaviorSubject<string>('')
     @Input() knownUpgrades: Record<string, PluginInfo|null> = {}
     @Input() busy = new Map<string, BusyState>()
@@ -96,22 +97,27 @@ export class PluginsSettingsTabComponent {
             .asObservable()
             .pipe(
                 debounceTime(200),
-                distinctUntilChanged(),
-                flatMap(query => {
+                switchMap(query => {
                     this.availablePluginsReady = false
-                    return this.pluginManager.listAvailable(query).pipe(tap(plugins => {
-                        this.availablePluginsReady = true
-                        this.availablePluginsList = plugins
-                    }))
+                    this.availablePluginsFailed = false
+                    return this.pluginManager.listAvailable(query).pipe(
+                        // Without this, one failed search ends all later ones.
+                        catchError(() => {
+                            this.availablePluginsFailed = true
+                            return of([])
+                        }),
+                        tap(plugins => {
+                            this.availablePluginsReady = true
+                            this.availablePluginsList = plugins
+                        }),
+                    )
                 }),
             )
-        this.availablePlugins$.pipe(first(), map((plugins: PluginInfo[]) => {
-            plugins.sort((a, b) => a.name > b.name ? 1 : -1)
-            return plugins
-        })).subscribe(available => {
-            for (const plugin of this.pluginManager.installedPlugins) {
-                this.knownUpgrades[plugin.name] = available.find(x => x.name === plugin.name && semverGt(x.version, plugin.version)) ?? null
-            }
+        this.pluginManager.listUpgrades().subscribe({
+            next: upgrades => {
+                this.knownUpgrades = upgrades
+            },
+            error: () => { /* already logged; no updates shown */ },
         })
 
         this.installedPluginsQuery$
