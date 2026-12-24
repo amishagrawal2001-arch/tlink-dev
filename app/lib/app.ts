@@ -8,6 +8,7 @@ import { Subject, throttleTime } from 'rxjs'
 
 import { saveConfig } from './config'
 import { writeFile } from 'atomically'
+import { keepOnOwnPage } from './navigation'
 import { Window, WindowOptions } from './window'
 import { pluginManager } from './pluginManager'
 import { PTYManager } from './pty'
@@ -657,6 +658,7 @@ export class Application {
                 contextIsolation: true,
             },
         })
+        keepOnOwnPage(win.webContents, address => shell.openExternal(address))
         this.showHelpSection(win, hash, heading)
         win.setMenuBarVisibility(false)
         this.helpWindow = win
@@ -1051,7 +1053,7 @@ export class Application {
                     {
                         label: 'Website',
                         click () {
-                            shell.openExternal('https://eugeny.github.io/tlink')
+                            shell.openExternal('https://www.tyllink.net/')
                         },
                     },
                 ],

@@ -87,7 +87,7 @@ jobs:
     # need hdiutil, plutil and ditto, so they skip here. Also the log file
     # and the certificates the plugin installer trusts.
     - name: macOS updater, log file and certificates check
-      run: node --experimental-strip-types --test app/lib/macUpdate.test.mjs app/lib/macPatch.test.mjs app/lib/logFile.test.mjs app/lib/certificates.test.mjs
+      run: node --experimental-strip-types --test app/lib/macUpdate.test.mjs app/lib/macPatch.test.mjs app/lib/logFile.test.mjs app/lib/certificates.test.mjs app/lib/navigation.test.mjs
 
     # The same in Electron, as in the app: its fs shows app.asar as a folder.
     - name: macOS updater check in Electron

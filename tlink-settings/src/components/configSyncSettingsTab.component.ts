@@ -145,11 +145,7 @@ export class ConfigSyncSettingsTabComponent extends BaseComponent {
     }
 
     openSyncHost () {
-        if (this.config.store.configSync.host === 'https://api.tlink.sh') {
-            this.platform.openExternal('https://app.tlink.sh')
-        } else {
-            this.platform.openExternal(this.config.store.configSync.host)
-        }
+        this.platform.openExternal(this.config.store.configSync.host)
     }
 
     openTlinkWebInfo () {

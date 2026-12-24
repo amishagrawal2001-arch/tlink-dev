@@ -44,10 +44,6 @@ export class HomeBaseService {
         this.platform.openExternal(PROJECT_REPO_URL)
     }
 
-    openTranslations (): void {
-        this.platform.openExternal('https://translate.tlink.sh/project/tlink')
-    }
-
     /**
      * "Report a problem": a dialog that sends the report privately to the
      * Tyllink server. (It used to open a pre-filled issue on the public

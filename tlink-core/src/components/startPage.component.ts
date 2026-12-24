@@ -1,5 +1,4 @@
 import { Component } from '@angular/core'
-import { DomSanitizer } from '@angular/platform-browser'
 import { HomeBaseService } from '../services/homeBase.service'
 import { CommandService } from '../services/commands.service'
 import { Command, CommandLocation } from '../api/commands'
@@ -15,17 +14,12 @@ export class StartPageComponent {
     commands: Command[] = []
 
     constructor (
-        private domSanitizer: DomSanitizer,
         public homeBase: HomeBaseService,
         commands: CommandService,
     ) {
         commands.getCommands({}).then(c => {
             this.commands = c.filter(x => x.locations?.includes(CommandLocation.StartPage))
         })
-    }
-
-    sanitizeIcon (icon?: string): any {
-        return this.domSanitizer.bypassSecurityTrustHtml(icon ?? '')
     }
 
     // eslint-disable-next-line @typescript-eslint/explicit-module-boundary-types

@@ -12,6 +12,7 @@ import { compare as compareVersions } from 'compare-versions'
 
 import type { Application } from './app'
 import { parseArgs } from './cli'
+import { keepOnOwnPage } from './navigation'
 import { appBundleFor, downloadMacUpdate, pickMacUpdate, prepareMacInstall, ReleaseAsset, RELEASES_DOWNLOAD_PREFIX, swapPaths } from './macUpdate'
 import { downloadMacFiles, FilesUnusable, MacFilesDownload, pickMacFiles, prepareMacFilesInstall } from './macPatch'
 
@@ -508,9 +509,7 @@ export class Window {
             this.touchBarControl.selectedIndex = selectedIndex
         })
 
-        this.window.webContents.setWindowOpenHandler(() => {
-            return { action: 'deny' }
-        })
+        keepOnOwnPage(this.window.webContents, address => shell.openExternal(address))
 
         ipcMain.on('window-set-disable-vibrancy-while-dragging', (event, value) => {
             // Only handle if this message is for this window

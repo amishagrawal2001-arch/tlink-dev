@@ -115,9 +115,6 @@
                     .form-line
                         .header
                             .title(translate) Language
-                            a.description((click)='homeBase.openTranslations()')
-                                span(translate) Help translate NexTerm
-                                i.fas.fa-external-link-square-alt.ms-1
                         select.form-control([(ngModel)]='config.store.language', (ngModelChange)='saveConfiguration(true)')
                             option([ngValue]='null', translate) Automatic
                             option(
@@ -234,7 +231,7 @@
                             )
                                 i.fas.fa-sign-out-alt.me-2
                                 | {{ isSignedIn() ? 'Sign out' : 'Reset license' }}
-                            a.btn.btn-primary(href='https://tlink.io/buy', target='_blank')
+                            a.btn.btn-primary([href]='licenseSvc.purchaseUrl', target='_blank')
                                 i.fas.fa-shopping-cart.me-2
                                 | Buy License
 
@@ -312,7 +309,7 @@
                         span(*ngIf='daysUntilEndDate() === 0') Your license expires today.
                         span(*ngIf='daysUntilEndDate() === 1') Your license expires tomorrow.
                         span(*ngIf='daysUntilEndDate() > 1') Your license expires in {{ daysUntilEndDate() }} days.
-                        a(href='https://tlink.io/buy', target='_blank') Renew
+                        a([href]='licenseSvc.purchaseUrl', target='_blank') Renew
 
                     //- Sign-in form is heavy (two big inputs + button). When
                     //- the user is already signed in, hide it behind a
