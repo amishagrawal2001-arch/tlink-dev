@@ -6,7 +6,7 @@
     "scripts": {
         "build": "webpack --progress --color",
         "watch": "webpack --progress --color --watch",
-        "test": "jest"
+        "test": "node ../tlink-core/node_modules/jest/bin/jest.js"
     },
     "keywords": [
         "tlink-builtin-plugin",

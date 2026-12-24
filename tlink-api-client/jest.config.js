@@ -1,9 +1,9 @@
 // Unit tests for tlink-api-client (no Angular, no Electron).
-// Run from this directory: `yarn test` or `npx jest`.
+// Run from this directory: `yarn test`. jest and ts-jest are tlink-core's:
+// this package has no copy of its own.
 const path = require('path')
 
-// ts-jest is installed for tlink-core, not here.
-const tsJest = require.resolve('ts-jest', { paths: [__dirname, path.join(__dirname, '../tlink-core')] })
+const tsJest = require.resolve('ts-jest', { paths: [path.join(__dirname, '../tlink-core')] })
 
 module.exports = {
     testEnvironment: 'node',
