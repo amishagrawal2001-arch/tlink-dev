@@ -62,7 +62,9 @@
                             [title]="'Delete tile' | translate",
                         )
                             i.fas.fa-times
-                    .tile-error-banner(*ngIf='tileError(tile)') {{ tileError(tile) }}
+                    .tile-error-banner(*ngIf='tileError(tile)', [title]='tileError(tile)')
+                        span.tile-error-text {{ tileError(tile) }}
+                        button.btn.btn-sm.btn-link(*ngIf='tileEnded(tile)', type='button', (click)='retryTile(tile)') {{ 'Try again' | translate }}
                     ng-container([ngSwitch]='tile.type')
                         dashboard-value-tile(*ngSwitchCase='"value"', [tile]='tile', [data]='tileData(tile)')
                         dashboard-sparkline-tile(*ngSwitchCase='"sparkline"', [tile]='tile', [data]='tileData(tile)')

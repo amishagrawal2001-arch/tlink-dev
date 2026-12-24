@@ -1,14 +1,17 @@
+/* eslint-disable @typescript-eslint/no-unnecessary-condition -- a dashboard edited by hand in the config can lack any field */
 import { Component, Input, OnInit } from '@angular/core'
 import { NgbActiveModal } from '@ng-bootstrap/ng-bootstrap'
 import { CdkDragDrop, moveItemInArray } from '@angular/cdk/drag-drop'
-import { PartialProfile, Profile, ProfilesService, TranslateService } from 'tlink-core'
+import { ProfilesService, TranslateService } from 'tlink-core'
 import { GnmiPathCatalogService } from 'tlink-gnmi'
 import { CollectorPathCatalogService } from 'tlink-collector'
-import { Dashboard, DashboardTile, DashboardSourceRef, DASHBOARD_GRID_COLS, TileThreshold } from '../api'
-import { findFreeCell } from '../util/layout'
+import { Dashboard, DashboardTile, DashboardSourceRef, TileThreshold } from '../api'
+import { findFreeCell, packTiles } from '../util/layout'
 import { DashboardsImportExportService } from '../services/dashboardsImportExport.service'
 
+// eslint-disable-next-line @typescript-eslint/no-type-alias
 type SourceKind = DashboardSourceRef['kind']
+// eslint-disable-next-line @typescript-eslint/no-type-alias
 type TileType = DashboardTile['type']
 
 interface PathSuggestion {
@@ -20,6 +23,11 @@ interface PathSuggestion {
 interface ProfileOption {
     id: string
     name: string
+}
+
+function pathLeaf (path: string): string {
+    const parts = path.split('/').filter(Boolean)
+    return parts.length ? parts[parts.length - 1] : path
 }
 
 /**
@@ -51,6 +59,8 @@ export class DashboardEditorModalComponent implements OnInit {
     suggestOpenFor: string | null = null
     /** Per-tile cached suggestion list. */
     suggestions: Record<string, PathSuggestion[]> = {}
+    /** The source each tile's list is for. */
+    private readonly suggestionsFor: Record<string, string> = {}
     /** Per-tile loading flag — true while observedFor() is running. */
     suggestLoading: Record<string, boolean> = {}
 
@@ -59,6 +69,7 @@ export class DashboardEditorModalComponent implements OnInit {
     readonly thresholdOps: TileThreshold['op'][] = ['>', '>=', '<', '<=', '==']
     readonly thresholdSeverities: NonNullable<TileThreshold['severity']>[] = ['info', 'warning', 'critical']
 
+    // eslint-disable-next-line @typescript-eslint/max-params -- Angular dependency injection
     constructor (
         private readonly modal: NgbActiveModal,
         private readonly profilesService: ProfilesService,
@@ -69,10 +80,10 @@ export class DashboardEditorModalComponent implements OnInit {
     ) { }
 
     async ngOnInit (): Promise<void> {
-        const list = await this.profilesService.getProfiles({ includeBuiltin: false }) as PartialProfile<Profile>[]
+        const list = await this.profilesService.getProfiles({ includeBuiltin: false })
         this.profilesByKind = {
-            gnmi: list.filter(p => p.type === 'gnmi' && p.id && p.name).map(p => ({ id: p.id!, name: p.name! })),
-            collector: list.filter(p => p.type === 'collector' && p.id && p.name).map(p => ({ id: p.id!, name: p.name! })),
+            gnmi: list.filter(p => p.type === 'gnmi' && p.id && p.name).map(p => ({ id: p.id!, name: p.name })),
+            collector: list.filter(p => p.type === 'collector' && p.id && p.name).map(p => ({ id: p.id!, name: p.name })),
         }
     }
 
@@ -105,12 +116,8 @@ export class DashboardEditorModalComponent implements OnInit {
     onTileReordered (event: CdkDragDrop<DashboardTile[]>): void {
         if (event.previousIndex === event.currentIndex) { return }
         moveItemInArray(this.draft.tiles, event.previousIndex, event.currentIndex)
-        // Re-assign col/row sequentially so the next Save renders tiles
-        // in the user-chosen list order on the grid.
-        this.draft.tiles.forEach((t, i) => {
-            t.col = i % DASHBOARD_GRID_COLS
-            t.row = Math.floor(i / DASHBOARD_GRID_COLS)
-        })
+        // Lay the tiles out in the new order, each where its size fits.
+        packTiles(this.draft.tiles)
     }
 
     onKindChange (tile: DashboardTile, kind: SourceKind): void {
@@ -191,7 +198,10 @@ export class DashboardEditorModalComponent implements OnInit {
             return
         }
         this.suggestOpenFor = tile.id
-        if (!this.suggestions[tile.id]) {
+        const source = JSON.stringify(tile.source)
+        if (this.suggestionsFor[tile.id] !== source) {
+            this.suggestionsFor[tile.id] = source
+            this.suggestions[tile.id] = []
             await this.loadSuggestions(tile)
         }
     }
@@ -235,9 +245,4 @@ export class DashboardEditorModalComponent implements OnInit {
         }
         this.suggestions[tile.id] = []
     }
-}
-
-function pathLeaf (path: string): string {
-    const parts = path.split('/').filter(Boolean)
-    return parts.length ? parts[parts.length - 1] : path
 }

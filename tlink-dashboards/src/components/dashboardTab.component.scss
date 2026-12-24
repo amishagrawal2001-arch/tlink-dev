@@ -161,9 +161,23 @@
     color: var(--bs-danger, #dc3545);
     background: rgba(220, 53, 69, 0.08);
     border-radius: 4px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+
+    .tile-error-text {
+        flex: 1;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    .btn {
+        padding: 0;
+        flex: none;
+        font-size: inherit;
+    }
 }
 
 .unknown-tile {

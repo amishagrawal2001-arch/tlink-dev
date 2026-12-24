@@ -18,15 +18,16 @@ export class ChartTileComponent {
     @Input() data!: TileData
 
     get label (): string {
-        return this.tile.title ?? this.tile.path
+        // The editor saves an empty title as ''.
+        return this.tile.title ? this.tile.title : this.tile.path
     }
 
     get hasValue (): boolean {
-        return this.data?.current !== null && this.data?.current !== undefined
+        return this.data.current !== null
     }
 
     get chart (): ChartPath | null {
-        return chartPath(this.data?.samples ?? [])
+        return chartPath(this.data.samples ?? [])
     }
 
     get minLabel (): string {

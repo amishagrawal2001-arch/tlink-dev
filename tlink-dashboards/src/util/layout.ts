@@ -25,6 +25,11 @@ export function normalizeDashboard (d: Dashboard): Dashboard {
     return { ...d, tiles }
 }
 
+/** A normalized copy that shares nothing with the original, so it can be edited. */
+export function cloneDashboard (d: Dashboard): Dashboard {
+    return JSON.parse(JSON.stringify(normalizeDashboard(d))) as Dashboard
+}
+
 /**
  * Order tiles for render. Rows then columns — matches reading order
  * so change-detection track-by stays stable as layouts shift.
