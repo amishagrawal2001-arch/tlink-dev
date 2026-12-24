@@ -1,8 +1,10 @@
 import { Injectable } from '@angular/core'
 import { promises as fs } from 'fs'
+import { Subscription } from 'rxjs'
 import * as path from 'path'
 import { BaseTerminalTabComponent } from '../api/baseTerminalTab.component'
 import { TerminalDecorator } from '../api/decorator'
+import { openNewFile } from './newFile'
 import { ConfigService, HostAppService, LogService, Logger, NotificationsService, Platform, PlatformService } from 'tlink-core'
 
 interface RecordingState {
@@ -11,6 +13,7 @@ interface RecordingState {
     startTime: number
     closed: boolean
     writeQueue: Promise<void>
+    output?: Subscription
 }
 
 @Injectable()
@@ -19,6 +22,7 @@ export class SessionRecorderDecorator extends TerminalDecorator {
     private states = new Map<BaseTerminalTabComponent<any>, RecordingState>()
     private recordingActive = new Map<BaseTerminalTabComponent<any>, boolean>()
 
+    // eslint-disable-next-line @typescript-eslint/max-params -- Angular DI constructor
     constructor (
         log: LogService,
         private config: ConfigService,
@@ -30,7 +34,7 @@ export class SessionRecorderDecorator extends TerminalDecorator {
         this.logger = log.create('sessionRecorder')
     }
 
-    attach (terminal: BaseTerminalTabComponent<any>): void {
+    attach (_terminal: BaseTerminalTabComponent<any>): void {
         if (this.hostApp.platform === Platform.Web) {
             return
         }
@@ -52,8 +56,7 @@ export class SessionRecorderDecorator extends TerminalDecorator {
             return null
         }
 
-        const session = terminal.session
-        if (!session) {
+        if (!terminal.session) {
             this.notifications.error('No active session to record')
             return null
         }
@@ -66,9 +69,7 @@ export class SessionRecorderDecorator extends TerminalDecorator {
             const timestamp = `${now.getFullYear()}-${this.pad2(now.getMonth() + 1)}-${this.pad2(now.getDate())}_${this.pad2(now.getHours())}-${this.pad2(now.getMinutes())}-${this.pad2(now.getSeconds())}`
             const profileName = (terminal.profile?.name ?? 'session').replace(/[<>:"/\\|?*]/g, '_')
             const fileName = `${profileName}-${timestamp}.tlink-recording`
-            const filePath = path.join(dir, fileName)
-
-            const file = await fs.open(filePath, 'w')
+            const { file, filePath } = await openNewFile(path.join(dir, fileName))
             const startTime = Date.now()
 
             const state: RecordingState = {
@@ -93,20 +94,18 @@ export class SessionRecorderDecorator extends TerminalDecorator {
             this.states.set(terminal, state)
             this.recordingActive.set(terminal, true)
 
-            // Subscribe to output
-            this.subscribeUntilDetached(terminal, session.binaryOutput$.subscribe(data => {
-                if (!this.isRecording(terminal)) {
-                    return
-                }
+            // The tab's output, not the session's: it goes on after a reconnect
+            state.output = terminal.binaryOutput$.subscribe(data => {
                 const entry = JSON.stringify({
                     type: 'output',
                     ts: Date.now() - startTime,
                     data: data.toString('base64'),
                 })
                 this.enqueueWrite(state, entry + '\n')
-            }))
+            })
+            this.subscribeUntilDetached(terminal, state.output)
 
-            this.notifications.notice(`Recording started: ${fileName}`)
+            this.notifications.notice(`Recording started: ${path.basename(filePath)}`)
             this.logger.info(`Recording started: ${filePath}`)
             return filePath
         } catch (error) {
@@ -124,6 +123,7 @@ export class SessionRecorderDecorator extends TerminalDecorator {
 
         this.recordingActive.set(terminal, false)
         this.states.delete(terminal)
+        state.output?.unsubscribe()
 
         if (state.closed) {
             return null
@@ -158,7 +158,7 @@ export class SessionRecorderDecorator extends TerminalDecorator {
             })
     }
 
-    private getRecordingDirectory (): string {
+    getRecordingDirectory (): string {
         const configured = this.config.store.terminal?.sessionRecording?.directory
         if (configured) {
             return configured
@@ -167,8 +167,8 @@ export class SessionRecorderDecorator extends TerminalDecorator {
         if (configPath) {
             return path.join(path.dirname(configPath), 'recordings')
         }
-        const home = process.env.HOME || process.env.USERPROFILE
-        return path.join(home || process.cwd(), '.tlink', 'recordings')
+        const home = process.env.HOME ?? process.env.USERPROFILE
+        return path.join(home ?? process.cwd(), '.tlink', 'recordings')
     }
 
     private pad2 (value: number): string {
