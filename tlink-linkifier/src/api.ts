@@ -1,8 +1,25 @@
 import { BaseTerminalTabComponent } from 'tlink-terminal'
 
 export abstract class LinkHandler {
-    regex: RegExp
+    regex!: RegExp
     priority = 1
+
+    /**
+     * For text that is all over the place in a terminal, such as IP addresses:
+     * a link only while a key is held (Cmd on macOS, Ctrl elsewhere), so that a
+     * click in the terminal doesn't open anything.
+     */
+    needsKey = false
+
+    /** Whether text that matches `regex` is a link after all. */
+    accepts (_text: string): boolean {
+        return true
+    }
+
+    /** Whether there are such links in this tab. */
+    appliesTo (_tab: BaseTerminalTabComponent<any>): boolean {
+        return true
+    }
 
     convert (uri: string, _tab?: BaseTerminalTabComponent<any>): Promise<string>|string {
         return uri
