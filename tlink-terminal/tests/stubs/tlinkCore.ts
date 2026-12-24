@@ -11,7 +11,9 @@ export enum Platform {
     Web = 'Web',
 }
 
+export class BaseTabComponent {}
 export class LogService {}
 export class NotificationsService {}
 export class CommandProvider {}
 export class SplitTabComponent {}
+export class ProfileProvider {}

@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-unnecessary-condition -- profiles, groups and tabs come from the config file and the recovery data, where fields the types promise can be missing */
 import { Component, HostBinding, Inject, Injector } from '@angular/core'
 import { CdkDragDrop } from '@angular/cdk/drag-drop'
 import { NgbModal } from '@ng-bootstrap/ng-bootstrap'
@@ -5,9 +6,11 @@ import deepClone from 'clone-deep'
 import { AppService, BaseTabComponent as CoreBaseTabComponent, MenuItemOptions, NotificationsService, PartialProfile, PartialProfileGroup, PlatformService, Profile, ProfileGroup, ProfileProvider, ProfilesService, PromptModalComponent, SelectorService, SidePanelService, SplitTabComponent, TranslateService } from 'tlink-core'
 import { EditProfileGroupModalComponent, EditProfileGroupModalComponentResult, EditProfileModalComponent } from 'tlink-settings'
 import { BaseTerminalTabComponent } from '../api/baseTerminalTab.component'
+import { findTabForProfile } from '../sessionTabMatch'
 
 // Fallback base class to avoid runtime crashes if the core export is undefined
-const BaseTabComponentRuntime: typeof CoreBaseTabComponent = (CoreBaseTabComponent ?? class extends (Object as any) {}) as typeof CoreBaseTabComponent
+const BaseTabComponentRuntime: typeof CoreBaseTabComponent = CoreBaseTabComponent ?? class extends (Object as any) {}
+// eslint-disable-next-line @typescript-eslint/no-type-alias -- the import's own name, for the types below
 type BaseTabComponent = CoreBaseTabComponent
 
 interface SessionConnection {
@@ -19,6 +22,7 @@ interface SessionConnection {
     tab: BaseTerminalTabComponent<any>
 }
 
+// eslint-disable-next-line @typescript-eslint/no-type-alias -- adds the list's state to an existing type
 type SessionProfileGroup = PartialProfileGroup<ProfileGroup> & {
     collapsed?: boolean
     profiles?: PartialProfile<Profile>[]
@@ -52,6 +56,7 @@ export class SessionManagerTabComponent extends BaseTabComponentRuntime {
     private collapsedByGroupId: Record<string, boolean> = {}
     private connectionIdByTab = new WeakMap<BaseTerminalTabComponent<any>, string>()
 
+    // eslint-disable-next-line @typescript-eslint/max-params -- Angular DI constructor
     constructor (
         private app: AppService,
         private profiles: ProfilesService,
@@ -194,7 +199,7 @@ export class SessionManagerTabComponent extends BaseTabComponentRuntime {
     openGroupContextMenu (event: MouseEvent, group: SessionProfileGroup): void {
         event.preventDefault()
         event.stopPropagation()
-        const canCreate = !!group && (group.editable || group.id === 'ungrouped')
+        const canCreate = !!group && (group.editable === true || group.id === 'ungrouped')
         const canEdit = !!group?.editable
         const menu: MenuItemOptions[] = [
             {
@@ -257,7 +262,7 @@ export class SessionManagerTabComponent extends BaseTabComponentRuntime {
     }
 
     selectProfile (profile: PartialProfile<Profile>, event: MouseEvent): void {
-        if (profile.isBuiltin || !profile.id) {
+        if (profile.isBuiltin === true || !profile.id) {
             return
         }
         const multi = this.isMultiSelect(event)
@@ -274,47 +279,6 @@ export class SessionManagerTabComponent extends BaseTabComponentRuntime {
             const existing = this.findTabForProfile(profile)
             if (existing) {
                 this.focusTab(existing)
-                return
-            }
-            
-            // If not found by profile matching, try the connections list as fallback
-            this.refreshConnections()
-            
-            const matchingConnection = this.connections.find(conn => {
-                const connProfile = (conn.tab.profile ?? null) as PartialProfile<Profile> | null
-                if (!connProfile) {
-                    return false
-                }
-                // Try exact ID match first
-                if (connProfile.id === profile.id) {
-                    return true
-                }
-                // Fallback to name and type match
-                if (profile.name && profile.type && 
-                    connProfile.name === profile.name && 
-                    connProfile.type === profile.type) {
-                    return true
-                }
-                // Also try matching by host/user for SSH profiles
-                if (profile.type === 'ssh' && connProfile.type === 'ssh') {
-                    const profileHost = profile.options?.host
-                    const profileUser = profile.options?.user
-                    const connHost = connProfile.options?.host
-                    const connUser = connProfile.options?.user
-                    if (profileHost && connHost && profileHost === connHost) {
-                        if (!profileUser || !connUser || profileUser === connUser) {
-                            return true
-                        }
-                    }
-                }
-                // Try matching by connection title containing profile name
-                if (profile.name && conn.title?.toLowerCase().includes(profile.name.toLowerCase())) {
-                    return true
-                }
-                return false
-            })
-            if (matchingConnection) {
-                this.focusTab(matchingConnection.tab)
             }
         }
     }
@@ -505,7 +469,7 @@ export class SessionManagerTabComponent extends BaseTabComponentRuntime {
     }
 
     async createProfile (group?: SessionProfileGroup): Promise<void> {
-        const targetGroup = group || (this.selectedGroups.length === 1 ? this.selectedGroups[0] : null)
+        const targetGroup = group ?? (this.selectedGroups.length === 1 ? this.selectedGroups[0] : null)
         const provider = await this.pickProfileProvider()
         if (!provider) {
             return
@@ -552,7 +516,7 @@ export class SessionManagerTabComponent extends BaseTabComponentRuntime {
             result: provider,
         }))
 
-        return await this.selector.show<ProfileProvider<Profile>>(
+        return this.selector.show<ProfileProvider<Profile>>(
             this.translate.instant('Select profile type'),
             options,
         ).catch(() => null)
@@ -576,10 +540,10 @@ export class SessionManagerTabComponent extends BaseTabComponentRuntime {
                                 // Connection established, wait a bit more to ensure password is saved
                                 // Password is saved after session.open is set, so add a small delay
                                 await new Promise(resolve => setTimeout(resolve, 1500))
-                                
+
                                 // Use the profile from the session
                                 const sessionProfile = deepClone(sshTab.sshSession.profile)
-                                
+
                                 // CRITICAL: Ensure the profile has the authUsername that was used during authentication
                                 // The password is saved with authUsername, so we need to match it
                                 // This is essential for password retrieval on reconnect
@@ -590,13 +554,13 @@ export class SessionManagerTabComponent extends BaseTabComponentRuntime {
                                     }
                                     sessionProfile.options.user = sshTab.sshSession.authUsername
                                 }
-                                
+
                                 // CRITICAL: Ensure port is set (defaults to 22 if not specified)
                                 // Password storage uses host:port as key, so port must match exactly
                                 if (!sessionProfile.options.port) {
                                     sessionProfile.options.port = 22
                                 }
-                                
+
                                 // Save the profile with correct username
                                 this.saveQuickConnectProfile(sessionProfile, groupId)
                             }
@@ -619,25 +583,25 @@ export class SessionManagerTabComponent extends BaseTabComponentRuntime {
         try {
             // Create a copy to avoid modifying the original
             const profileToSave = deepClone(profile)
-            
+
             // Assign to the group
             profileToSave.group = groupId
-            
+
             // Ensure profile has a name
             if (!profileToSave.name || profileToSave.name.trim() === '') {
-                const host = (profileToSave as any).options?.host || 
+                const host = (profileToSave as any).options?.host ||
                             (profileToSave as any).options?.hostname ||
                             (profileToSave as any).options?.address ||
                             'Quick Connect'
                 profileToSave.name = host
             }
-            
+
             // CRITICAL: Ensure options object exists and has the user field set
             // This is essential for password retrieval on reconnect
             if (!profileToSave.options) {
                 profileToSave.options = {}
             }
-            
+
             // For SSH profiles, ensure user and port are set correctly
             if (profileToSave.type === 'ssh') {
                 // Ensure user is set (it should already be set from autoSaveQuickConnectProfile)
@@ -648,18 +612,18 @@ export class SessionManagerTabComponent extends BaseTabComponentRuntime {
                         (profileToSave as any).options.user = originalUser
                     }
                 }
-                
+
                 // Ensure port is set (defaults to 22 if not specified)
                 // Password storage uses host:port as key, so port must match exactly
                 if (!(profileToSave as any).options.port) {
                     (profileToSave as any).options.port = 22
                 }
             }
-            
+
             // Save the profile with auto-generated ID
             await this.profiles.newProfile(profileToSave)
             await this.config.save()
-            
+
             // Refresh to show the new profile in the group
             await this.refreshProfiles()
         } catch (err) {
@@ -773,8 +737,8 @@ export class SessionManagerTabComponent extends BaseTabComponentRuntime {
         target: 'header' | 'list',
     ): Promise<void> {
         const dragData = event.item.data as { profile?: PartialProfile<Profile>, groupId?: string }
-        const profile = dragData.profile
-        if (!profile || profile.isBuiltin || !profile.id) {
+        const { profile } = dragData
+        if (!profile || profile.isBuiltin === true || !profile.id) {
             return
         }
         if (!targetGroup.id) {
@@ -824,6 +788,7 @@ export class SessionManagerTabComponent extends BaseTabComponentRuntime {
         await this.refreshProfiles()
     }
 
+    // eslint-disable-next-line @typescript-eslint/max-params -- an existing signature
     private resolveDropIndex (
         fullList: PartialProfile<Profile>[],
         visibleList: PartialProfile<Profile>[],
@@ -882,6 +847,7 @@ export class SessionManagerTabComponent extends BaseTabComponentRuntime {
 
     private buildConnection (tab: BaseTerminalTabComponent<any>): SessionConnection {
         const profile = (tab.profile ?? null) as PartialProfile<Profile> | null
+        // eslint-disable-next-line @typescript-eslint/prefer-nullish-coalescing -- an empty title or name is none
         const title = tab.title || profile?.name || 'Terminal'
         const host = profile?.options?.host ?? ''
         const user = profile?.options?.user ?? ''
@@ -943,47 +909,7 @@ export class SessionManagerTabComponent extends BaseTabComponentRuntime {
     }
 
     private findTabForProfile (profile: PartialProfile<Profile>): BaseTerminalTabComponent<any> | null {
-        if (!profile?.id) {
-            return null
-        }
-        const profileName = profile.name?.toLowerCase() ?? ''
-        for (const tab of this.getAllTerminalTabs()) {
-            const tabProfile = tab.profile as PartialProfile<Profile> | undefined
-            if (!tabProfile) {
-                // Try matching by tab title as last resort
-                if (profileName && tab.title?.toLowerCase().includes(profileName)) {
-                    return tab
-                }
-                continue
-            }
-            // First try exact ID match
-            if (tabProfile.id === profile.id) {
-                return tab
-            }
-            // Fallback: match by name and type if both are available
-            if (profile.name && profile.type && 
-                tabProfile.name === profile.name && 
-                tabProfile.type === profile.type) {
-                return tab
-            }
-            // For SSH profiles, also try matching by host and user
-            if (profile.type === 'ssh' && tabProfile.type === 'ssh') {
-                const profileHost = profile.options?.host
-                const profileUser = profile.options?.user
-                const tabHost = tabProfile.options?.host
-                const tabUser = tabProfile.options?.user
-                if (profileHost && tabHost && profileHost === tabHost) {
-                    if (!profileUser || !tabUser || profileUser === tabUser) {
-                        return tab
-                    }
-                }
-            }
-            // Also try matching by tab title containing profile name
-            if (profileName && tab.title?.toLowerCase().includes(profileName)) {
-                return tab
-            }
-        }
-        return null
+        return findTabForProfile(this.getAllTerminalTabs(), this.profiles.getConfigProxyForProfile(profile))
     }
 
     private focusTab (tab: BaseTabComponent): void {
