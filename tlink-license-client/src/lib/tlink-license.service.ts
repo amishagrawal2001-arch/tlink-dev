@@ -1867,8 +1867,8 @@ export class TlinkLicenseService implements OnDestroy {
             }
             const envelope = this.normalizeEnvelope(await res.json())
             // This call sends a token, never a password: "invalid credentials"
-            // means the token has expired (it lasts a day), not that the
-            // license was taken away.
+            // means the token has expired, not that the license was taken
+            // away. (Newer servers say SESSION_EXPIRED themselves.)
             if (envelope.reason_code === 'INVALID_CREDENTIALS' || envelope.reason_code === 'SIGNATURE_INVALID') {
                 envelope.reason_code = 'SESSION_EXPIRED'
             }
@@ -2336,7 +2336,7 @@ export class TlinkLicenseService implements OnDestroy {
 
     private refreshFailures = 0
 
-    /** No answer from the server: try again soon. The sign-in only lasts a day without a refresh. */
+    /** No answer from the server: try again soon. Without a refresh, the sign-in expires. */
     private retryRefreshLater (): void {
         if (this.refreshTimer) {clearTimeout(this.refreshTimer)}
         this.refreshFailures += 1

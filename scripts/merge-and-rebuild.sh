@@ -13,8 +13,7 @@
 #              newer run for the same commit cancelled (adding the full-build
 #              label does that) doesn't count; the newer run does.
 #   --yes, -y  don't ask before merging. It still stops if CI failed, is still
-#              running or can't be read, and asks when the PR has no CI at all
-#              (a PR that only changes *.md or docs/ gets none).
+#              running or can't be read, and asks when the PR has no CI at all.
 #   --clean    clear every plugin's build cache (slower; use if the app looks stale)
 #
 # The dev build watcher (yarn watch) is restarted in the background and keeps
@@ -152,7 +151,7 @@ wait_for_ci () {  # until nothing runs and nothing failed; a PR without CI gets 
             [ "$now" = "$shown" ] || printf '    %s  still running: %s\n' "$(date +%H:%M)" "$now"
             shown="$now"
         elif [ -z "$CHECKS$RUNS" ] && [ "$polls" -lt $((120 / poll)) ]; then
-            [ "$polls" -gt 0 ] || say "PR #$PR has no CI yet. Giving it 2 minutes to start (a PR that only changes *.md or docs/ never gets any)..."
+            [ "$polls" -gt 0 ] || say "PR #$PR has no CI yet. Giving it 2 minutes to start..."
         else
             return 0
         fi
@@ -204,9 +203,9 @@ $(sed 's/^/    /' <<< "$notpassed")"
                 || fail "not merged. Run again with --wait to merge once CI passes."
         fi
         if [ -z "$CHECKS$RUNS" ]; then
-            # Only *.md / docs/ changes get no CI, but so does a PR whose CI hasn't started yet.
+            # Its CI hasn't started. GitHub's protection of main refuses the merge until Lint has passed.
             [ "$YES" = 0 ] || fail "GitHub reports no CI on PR #$PR, and --yes doesn't merge without it. Run without --yes to decide."
-            confirm "GitHub reports no CI on PR #$PR (normal when it only changes *.md or docs/). Merge anyway?" \
+            confirm "GitHub reports no CI on PR #$PR. Merge anyway?" \
                 || fail "not merged."
         fi
 

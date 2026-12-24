@@ -7,9 +7,8 @@ on:
   pull_request:
     # labeled: adding the full-build label starts the macOS and Windows builds too.
     types: [opened, synchronize, reopened, labeled]
-    paths-ignore:
-      - '**/*.md'
-      - 'docs/**'
+    # No paths-ignore: main only accepts a pull request once Lint has passed,
+    # and one that skipped it could never be merged.
 
 # The build jobs run code from hundreds of npm packages, so they can only read.
 # Only the Release job, which runs none of it, can write.
