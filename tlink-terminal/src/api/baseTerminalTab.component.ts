@@ -16,6 +16,7 @@ import { MultifocusService } from '../services/multifocus.service'
 import { getTerminalBackgroundColor } from '../helpers'
 import { applyOutputHighlighting, compileOutputHighlightRules, OutputHighlightRule } from '../outputHighlighting'
 import { clipboardPreview, wrapBracketedPaste } from '../clipboardSafety'
+import { toEnterKeys, withoutFinalLineBreak } from '../pasteText'
 
 // Fallback base class to avoid runtime crashes if the core export is undefined
 // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-assertion, @typescript-eslint/no-unnecessary-condition -- the typings say defined; the fallback is for when the runtime export isn't
@@ -668,18 +669,12 @@ export class BaseTerminalTabComponent<P extends BaseTerminalProfile> extends Bas
     async paste (): Promise<void> {
         let data = this.platform.readClipboard()
         data = this.stripAnsiSequences(data)
-        if (this.hostApp.platform === Platform.Windows) {
-            data = data.replaceAll('\r\n', '\r')
-        } else {
-            data = data.replaceAll('\n', '\r')
-        }
-
-        if (this.config.store.terminal.trimWhitespaceOnPaste && data.indexOf('\n') === data.length - 1) {
-            // Ends with a newline and has no other line breaks
-            data = data.substring(0, data.length - 1)
-        }
+        data = toEnterKeys(data, this.hostApp.platform === Platform.Windows)
 
         if (!this.alternateScreenActive) {
+            if (this.config.store.terminal.trimWhitespaceOnPaste) {
+                data = withoutFinalLineBreak(data)
+            }
             if ((data.includes('\r') || data.includes('\n')) && this.config.store.terminal.warnOnMultilinePaste) {
                 const buttons = [
                     this.translate.instant('Paste'),
