@@ -146,7 +146,7 @@ export class LoginScriptProcessor extends SessionMiddleware {
             return start === -1 ? -1 : start + script.expect.length
         }
         for (const match of text.matchAll(expression)) {
-            const end = match.index + match[0].length
+            const end = (match.index ?? 0) + match[0].length
             if (end > position) {
                 return end
             }
