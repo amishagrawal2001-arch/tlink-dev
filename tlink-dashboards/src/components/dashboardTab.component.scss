@@ -65,6 +65,16 @@
         outline: 1px solid var(--bs-danger, #dc3545);
         outline-offset: 2px;
         border-radius: 6px;
+        display: flex;
+        flex-direction: column;
+
+        // The tile takes what the message leaves, instead of the whole slot.
+        dashboard-value-tile,
+        dashboard-sparkline-tile,
+        dashboard-chart-tile {
+            flex: 1;
+            height: auto;
+        }
     }
 
     &.tile-editing {
