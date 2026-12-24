@@ -39,6 +39,8 @@ const extrasDir = path.resolve(repoRoot, 'extras', 'gnmic')
  * ship a new binary to users. Latest as of 2026-07 is v0.46.0.
  */
 const DEFAULT_VERSION = 'v0.46.0'
+/** Of that release's checksums.txt, so replaced files with a matching list are noticed too. */
+const CHECKSUMS_SHA256 = '725a8ce2e8c125a7f4af5ee9b396881c66aebbff50158a8240d046f7bc8b107b'
 
 /**
  * All (platform, arch) combos we ship. Keep parallel with the
@@ -109,7 +111,11 @@ async function fetchChecksums () {
     if (!res.ok) {
         throw new Error(`Failed to fetch checksums.txt from ${url}: ${res.status} ${res.statusText}`)
     }
-    return await res.text()
+    const text = await res.text()
+    if (VERSION === DEFAULT_VERSION && sha256(text) !== CHECKSUMS_SHA256) {
+        throw new Error(`${url} is not the file this script knows: expected SHA-256 ${CHECKSUMS_SHA256}, got ${sha256(text)}`)
+    }
+    return text
 }
 
 async function downloadFile (url, destPath) {

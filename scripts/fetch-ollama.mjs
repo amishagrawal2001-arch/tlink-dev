@@ -33,16 +33,18 @@
  * releases are public. Pin the version so a mid-release bump doesn't
  * silently ship a new binary to users.
  *
- * TODO: verify SHA256. Ollama's releases do not publish a single
- * SHA256SUMS.txt in an easy-to-grep format (per release 0.40.x), so
- * trust is anchored at HTTPS + github.com/ollama/ollama. Revisit when
- * their release workflow adds checksums.
+ * Every archive is checked against SHA256 below before it is opened. To
+ * move to another version: set DEFAULT_VERSION and take the checksums from
+ * sha256sum.txt in that release.
  */
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 import * as url from 'node:url'
 import * as childProcess from 'node:child_process'
 import * as os from 'node:os'
+import * as crypto from 'node:crypto'
+import { Readable, Transform } from 'node:stream'
+import { pipeline } from 'node:stream/promises'
 
 const __dirname = url.fileURLToPath(new URL('.', import.meta.url))
 const repoRoot = path.resolve(__dirname, '..')
@@ -54,6 +56,15 @@ const extrasDir = path.resolve(repoRoot, 'extras-ollama')
  * a silent model-compat change could break first-run.
  */
 const DEFAULT_VERSION = 'v0.40.18'
+
+/** The archives of DEFAULT_VERSION. */
+const SHA256 = {
+    'ollama-darwin.tgz': '015261f434d31d7f0781f8ba6b59cc8e1f70ecb562a4e6db44dfdd5e02f7e562',
+    'ollama-linux-amd64.tar.zst': 'b82649006cb5b54ed1237fa2d1a26a7f939a4fd03150033759acbff7ff315adf',
+    'ollama-linux-arm64.tar.zst': '63f01dae3b65641866991e75e2aecb7aed8a4041f4c2c3c7d92862c5a47ebed6',
+    'ollama-windows-amd64.zip': 'ca97292ac1e9acc77fcf473bb2741fa6acd12e3798f261b419680068b7cc4c16',
+    'ollama-windows-arm64.zip': '671d27e9f93e14662f3941d705e4b3626fc05bd120055f160489c80c9c552912',
+}
 
 const argv = process.argv.slice(2)
 const versionArg = argv.find(a => a.startsWith('--version='))
@@ -111,15 +122,50 @@ function detectHost () {
     throw new Error(`Unsupported host platform: ${process.platform}`)
 }
 
-async function downloadFile (fromUrl, destPath) {
+/** The checksum an archive must have. Of another version (--version), the one its release lists. */
+export async function expectedSha256 (version, archive) {
+    if (version === DEFAULT_VERSION) {
+        return SHA256[archive]
+    }
+    const listUrl = `https://github.com/ollama/ollama/releases/download/${version}/sha256sum.txt`
+    const res = await fetch(listUrl)
+    if (!res.ok) {
+        throw new Error(`Failed to download ${listUrl}: ${res.status} ${res.statusText}`)
+    }
+    const line = (await res.text()).split('\n').find(x => x.trim().endsWith(`/${archive}`))
+    if (!line) {
+        throw new Error(`No checksum for ${archive} in ${listUrl}`)
+    }
+    return line.trim().split(/\s+/)[0]
+}
+
+/** Download to a file. Throws, and leaves no file, when its checksum isn't the expected one. */
+export async function downloadFile (fromUrl, destPath, sha256) {
     const res = await fetch(fromUrl, { redirect: 'follow' })
     if (!res.ok) {
         throw new Error(`Failed to download ${fromUrl}: ${res.status} ${res.statusText}`)
     }
     fs.mkdirSync(path.dirname(destPath), { recursive: true })
-    const buf = Buffer.from(await res.arrayBuffer())
-    fs.writeFileSync(destPath, buf)
-    return buf.length
+    const hash = crypto.createHash('sha256')
+    let size = 0
+    const measure = new Transform({
+        transform (chunk, _encoding, done) {
+            hash.update(chunk)
+            size += chunk.length
+            done(null, chunk)
+        },
+    })
+    try {
+        await pipeline(Readable.fromWeb(res.body), measure, fs.createWriteStream(destPath))
+        const got = hash.digest('hex')
+        if (!sha256 || got !== sha256) {
+            throw new Error(`SHA-256 mismatch for ${path.basename(fromUrl)}: expected ${sha256}, got ${got}`)
+        }
+    } catch (err) {
+        fs.rmSync(destPath, { force: true })
+        throw err
+    }
+    return size
 }
 
 /**
@@ -284,8 +330,8 @@ async function main () {
     const tmpArchive = path.join(extrasDir, `.tmp-${host.dir}-${host.archive}`)
     if (!archive) {
         console.log(`  downloading ${releaseUrl}`)
-        const size = await downloadFile(releaseUrl, tmpArchive)
-        console.log(`  downloaded ${(size / 1024 / 1024).toFixed(1)} MiB`)
+        const size = await downloadFile(releaseUrl, tmpArchive, await expectedSha256(VERSION, host.archive))
+        console.log(`  downloaded ${(size / 1024 / 1024).toFixed(1)} MiB, checksum OK`)
         archive = tmpArchive
     }
 
