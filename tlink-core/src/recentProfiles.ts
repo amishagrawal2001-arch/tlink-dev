@@ -1,5 +1,5 @@
 import type { PartialProfile, Profile } from './api/profileProvider'
-import { restoreProfileSecrets, stripProfileSecrets } from './secrets'
+import { restoreProfileSecrets, withoutProfileSecrets } from './secrets'
 
 const STORAGE_KEY = 'recentProfiles'
 
@@ -48,9 +48,6 @@ export class RecentProfiles {
     }
 
     private write (profiles: PartialProfile<Profile>[]): void {
-        // A copy: these are the profiles of the open tabs.
-        const copy: PartialProfile<Profile>[] = JSON.parse(JSON.stringify(profiles))
-        stripProfileSecrets(copy, this.secretKeys())
-        this.storage.setItem(STORAGE_KEY, JSON.stringify(copy))
+        this.storage.setItem(STORAGE_KEY, JSON.stringify(withoutProfileSecrets(profiles, this.secretKeys())))
     }
 }

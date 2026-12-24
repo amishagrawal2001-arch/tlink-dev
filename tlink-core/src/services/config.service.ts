@@ -11,7 +11,7 @@ import { PlatformService } from '../api/platform'
 import { HostAppService } from '../api/hostApp'
 import { Vault, VaultService } from './vault.service'
 import { serializeFunction } from '../utils'
-import { mapSecretPaths, mapSecretPathsUnfiltered, openSecret, profileSecretOptionKeys, sealSecret, SecretCipher, stripProfileSecrets } from '../secrets'
+import { mapSecretPaths, mapSecretPathsUnfiltered, openSecret, profileSecretOptionKeys, sealSecret, SecretCipher, stripProfileSecrets, stripSavedTabSecrets } from '../secrets'
 import { PartialProfileGroup, ProfileGroup } from '../api/profileProvider'
 import { fixDoubleBoundSplitKeys } from '../splitHotkeys'
 const deepmerge = require('deepmerge')
@@ -231,7 +231,7 @@ export class ConfigService {
         const versionBefore = this._store.version ?? 0
         this.migrate(this._store)
         // A migration that removes data from the file has to reach it: save once.
-        this.saveAfterLoad = versionBefore < 11 && this._store.version >= 11
+        this.saveAfterLoad = versionBefore < 13 && this._store.version >= 13
         this.store = new ConfigProxy(this._store, this.defaults)
         this.vault.setStore(this.store.vault)
     }
@@ -289,11 +289,14 @@ export class ConfigService {
 
     /**
      * Encrypts, in place, the secrets (`ConfigProvider.secretPaths`) in a
-     * plain copy of the config, as save() writes them. For anything else that
-     * writes the config out, such as a backup. Returns the same object.
+     * plain copy of the config, as save() writes them, and removes those in
+     * saved workspaces and split layouts (an import can bring some). For
+     * anything else that writes the config out, such as a backup. Returns the
+     * same object.
      */
     sealSecrets<T> (copy: T): T {
         mapSecretPaths(copy, this.secretPaths, value => sealSecret(this.secretCipher, value))
+        stripSavedTabSecrets(copy, this.secretProfileOptionKeys)
         return copy
     }
 
@@ -455,7 +458,7 @@ export class ConfigService {
                 let group = groups.find(x => x.name === p.group)
                 if (!group) {
                     group = {
-                        id: `${uuidv4()}`,
+                        id: uuidv4(),
                         name: `${p.group}`,
                     }
                     groups.push(group)
@@ -588,6 +591,12 @@ export class ConfigService {
             // nothing split down (splitHotkeys.ts). Saved hotkeys still hold it.
             fixDoubleBoundSplitKeys(config.hotkeys)
             config.version = 12
+        }
+        if (config.version < 13) {
+            // Leaving secrets out didn't work for newly opened tabs until
+            // now: drop them from workspaces and split layouts once more.
+            stripSavedTabSecrets(config, this.secretProfileOptionKeys)
+            config.version = 13
         }
     }
 

@@ -178,6 +178,9 @@ function eachProfile (value: unknown, fn: (profile: ProfileLike) => void, depth 
  * layout, a workspace. Saved state is kept in places that aren't encrypted
  * (localStorage, workspace exports and share links), so secrets stay with
  * the profile and `restoreProfileSecrets` puts them back on restore.
+ *
+ * Only for plain data, such as parsed JSON. For a tab's own state, use
+ * `withoutProfileSecrets`.
  */
 export function stripProfileSecrets (value: unknown, keys: readonly string[]): void {
     if (!keys.length) {
@@ -185,9 +188,31 @@ export function stripProfileSecrets (value: unknown, keys: readonly string[]): v
     }
     eachProfile(value, profile => {
         for (const key of keys) {
-            Reflect.deleteProperty(profile.options, key)
+            if (!Reflect.deleteProperty(profile.options, key)) {
+                throw new Error(`Cannot remove the secret option "${key}"`)
+            }
         }
     })
+}
+
+/**
+ * A plain copy of `value` without the secret options of its profiles. A new
+ * tab's profile is a ConfigProxy: its options can't be deleted, and clone-deep
+ * returns it as it is instead of copying it.
+ */
+export function withoutProfileSecrets<T> (value: T, keys: readonly string[]): T {
+    const copy: T = JSON.parse(JSON.stringify(value))
+    stripProfileSecrets(copy, keys)
+    return copy
+}
+
+/** `stripProfileSecrets` for the tab states a config file holds: workspaces and split layouts. */
+export function stripSavedTabSecrets (config: unknown, keys: readonly string[]): void {
+    const { workspaces, profiles } = config as { workspaces?: unknown, profiles?: unknown }
+    stripProfileSecrets(workspaces, keys)
+    for (const profile of Array.isArray(profiles) ? profiles : []) {
+        stripProfileSecrets(profile?.options?.recoveryToken, keys)
+    }
 }
 
 /**
