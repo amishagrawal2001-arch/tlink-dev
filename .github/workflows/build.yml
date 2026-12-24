@@ -112,6 +112,12 @@ jobs:
     - name: SSH plugin tests
       run: yarn --cwd tlink-ssh run test
 
+    - name: Terminal tests
+      run: yarn --cwd tlink-terminal run test
+
+    - name: Telnet plugin tests
+      run: yarn --cwd tlink-telnet run test
+
     - name: RDP plugin tests
       run: yarn --cwd tlink-rdp run test
 

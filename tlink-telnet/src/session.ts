@@ -7,7 +7,7 @@ import { LogService } from 'tlink-core'
 import { BaseSession, ConnectableTerminalProfile, InputProcessingOptions, InputProcessor, LoginScriptsOptions, StreamProcessingOptions, TerminalStreamProcessor, UTF8SplitterMiddleware } from 'tlink-terminal'
 import { NetworkPlatformService } from 'tlink-ssh'
 import { Subject, Observable } from 'rxjs'
-import { findTelnetStart, TelnetCommands, TelnetParser } from './telnetParser'
+import { escapeCommands, findTelnetStart, TelnetCommands, TelnetParser } from './telnetParser'
 
 
 export interface TelnetProfile extends ConnectableTerminalProfile {
@@ -160,7 +160,7 @@ export class TelnetSession extends BaseSession {
             TelnetCommands.IAC,
             TelnetCommands.SUBOPTION,
             option,
-            ...value,
+            ...escapeCommands(value),
             TelnetCommands.IAC,
             TelnetCommands.SUBOPTION_END,
         ]))
@@ -262,7 +262,7 @@ export class TelnetSession extends BaseSession {
     }
 
     write (data: Buffer): void {
-        this.socket.write(data)
+        this.socket.write(this.telnetProtocol ? escapeCommands(data) : data)
     }
 
     kill (_signal?: string): void {

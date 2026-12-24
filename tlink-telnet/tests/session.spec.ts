@@ -106,6 +106,25 @@ describe('telnet commands', () => {
     })
 })
 
+describe('a 0xff that is sent', () => {
+    test('is doubled in telnet, so that it isn\'t a command', () => {
+        const t = setUp()
+        t.receive([IAC, DO, NAWS])
+        t.sent()
+        t.session.write(bytes('a', 0xff, 0xfd, 'b'))
+        expect(t.sent()).toEqual(bytes('a', 0xff, 0xff, 0xfd, 'b'))
+        t.session.resize(255, 50)
+        expect(t.sent()).toEqual(bytes([IAC, SB, NAWS, 0, 255, 255, 0, 50, IAC, SE]))
+    })
+
+    test('goes out as it is on a raw socket', () => {
+        const t = setUp()
+        t.receive('hello')
+        t.session.write(bytes(0xff, 'b'))
+        expect(t.sent()).toEqual(bytes(0xff, 'b'))
+    })
+})
+
 describe('plain text', () => {
     test('is passed on packet by packet, byte for byte', () => {
         const t = setUp()

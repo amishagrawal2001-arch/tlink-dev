@@ -132,6 +132,13 @@ export class TelnetParser {
     }
 }
 
+/** Data as it is sent: one 0xff would start a command, two of them are the byte itself. */
+export function escapeCommands (data: Buffer): Buffer {
+    return data.includes(TelnetCommands.IAC)
+        ? Buffer.from(data.toString('latin1').replaceAll('\xff', '\xff\xff'), 'latin1')
+        : data
+}
+
 /**
  * Where the telnet protocol starts in what a server sends first, or null when
  * it doesn't (a raw socket). `unsure`: it ends with an IAC, which says nothing

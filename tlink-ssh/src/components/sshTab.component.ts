@@ -377,7 +377,11 @@ export class SSHTabComponent extends ConnectableTerminalTabComponent<SSHProfile>
             }
 
             setTimeout(() => {
-                this.reconnect()
+                if (this.isDisconnectedByHand && !this.isDestroyed) { // While waiting
+                    this.offerReconnection()
+                } else {
+                    this.reconnect()
+                }
             }, 1000)
         } else if (this.profile.behaviorOnSessionEnd === 'keep' && this.frontendIsReady) {
             this.sshNotifications.actionable(

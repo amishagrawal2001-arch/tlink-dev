@@ -109,6 +109,58 @@ describe('a tab that reconnects by itself', () => {
         }
     })
 
+    describe('with a login script', () => {
+        const login = async (tab: any) => {
+            tab.session.setLoginScriptsOptions({ scripts: [{ expect: 'Password:', send: 'made-up' }] })
+            tab.session.feedFromSession?.(Buffer.from('Password:')) ?? tab.session.emitOutput(Buffer.from('Password:'))
+            await tab.wait(0)
+        }
+
+        test('stops after three logins that didn\'t last, also when the device takes a minute to hang up', async () => {
+            for (const seconds of [1, 60]) {
+                const tab = new TestTab('reconnect')
+                await tab.connect()
+                for (let i = 0; i < 3; i++) {
+                    await login(tab)
+                    await tab.wait(seconds)
+                    await tab.drop()
+                    if (i < 2) {
+                        await tab.wait(30)
+                    }
+                }
+                expect(tab.text).toContain('Not reconnecting by itself any more')
+                await tab.wait(3600)
+                expect(tab.attempts).toHaveLength(3)
+
+                // A key starts over
+                tab.input$.next(Buffer.from('x'))
+                await tab.wait(0)
+                expect(tab.attempts).toHaveLength(4)
+                await login(tab)
+                await tab.drop()
+                await tab.wait(30)
+                expect(tab.attempts).toHaveLength(5)
+            }
+        })
+
+        test('goes on when the sessions worked, or ended before the login', async () => {
+            const tab = new TestTab('reconnect')
+            await tab.connect()
+            for (let i = 0; i < 5; i++) {
+                await login(tab)
+                await tab.wait(300)
+                await tab.drop()
+                await tab.wait(30)
+            }
+            for (let i = 0; i < 5; i++) {
+                await tab.drop()
+                await tab.wait(30)
+            }
+            expect(tab.attempts).toHaveLength(11)
+            expect(tab.text).not.toContain('Not reconnecting')
+        })
+    })
+
     test('the delays start over after a connection that worked', async () => {
         const tab = new TestTab('reconnect')
         await tab.connect()

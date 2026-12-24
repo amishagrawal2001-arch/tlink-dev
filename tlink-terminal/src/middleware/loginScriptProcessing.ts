@@ -32,6 +32,8 @@ export class LoginScriptProcessor extends SessionMiddleware {
     private recentOutput = ''
     /** Shown after the first output. */
     private startNotices: string[] = []
+    /** When a script last sent something; null if none did. */
+    sentAt: number|null = null
     /** Scripts whose `send` is still encrypted (see UNREADABLE_NOTICE). */
     private unreadable = new Set<LoginScript>()
 
@@ -177,6 +179,7 @@ export class LoginScriptProcessor extends SessionMiddleware {
         }
         // Not what it sends: that's often a password.
         this.logger.info('Executing login script', script.expect ? `expecting: ${script.expect}` : '(unconditional)')
+        this.sentAt = Date.now()
         this.outputToSession.next(Buffer.from(script.send + '\n'))
         return false
     }

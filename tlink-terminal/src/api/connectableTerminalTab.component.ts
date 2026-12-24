@@ -6,7 +6,7 @@ import { Subscription, take } from 'rxjs'
 
 import { ConnectableTerminalProfile } from './interfaces'
 import { BaseTerminalTabComponent } from './baseTerminalTab.component'
-import { reconnectDelay, STABLE_CONNECTION_MS } from '../reconnectDelay'
+import { FAILED_LOGIN_MS, MAX_FAILED_LOGINS, reconnectDelay, STABLE_CONNECTION_MS } from '../reconnectDelay'
 import { GetRecoveryTokenOptions, RecoveryToken } from 'tlink-core'
 
 
@@ -24,6 +24,8 @@ export abstract class ConnectableTerminalTabComponent<P extends ConnectableTermi
 
     /** Automatic tries in a row that didn't lead to a lasting connection. */
     private reconnectTries = 0
+    /** Sessions in a row that ended soon after their login script ran. */
+    private failedLogins = 0
     private plannedReconnect: ReturnType<typeof setTimeout>|null = null
     /** Waits for the key that reconnects. */
     private reconnectKey: Subscription|null = null
@@ -79,6 +81,7 @@ export abstract class ConnectableTerminalTabComponent<P extends ConnectableTermi
     * Method called when session is destroyed. Handle the tab behavior on session end for connectable tab
     */
     protected onSessionDestroyed (): void {
+        const loginSentAt = this.session?.loginSentAt ?? null
         super.onSessionDestroyed()
 
         if (this.reconnecting) {
@@ -88,7 +91,15 @@ export abstract class ConnectableTerminalTabComponent<P extends ConnectableTermi
         if (this.frontend) {
             if (this.profile.behaviorOnSessionEnd === 'reconnect' && !this.isDisconnectedByHand) {
                 this.forgetTriesAfterStableConnection()
-                this.reconnectLater()
+                this.countFailedLogin(loginSentAt)
+                if (this.failedLogins >= MAX_FAILED_LOGINS) {
+                    // Every further try sends the password again
+                    this.failedLogins = 0
+                    this.write(this.translate.instant(_('Not reconnecting by itself any more: the last {count} sessions ended soon after the login script ran.'), { count: MAX_FAILED_LOGINS }) + '\r\n')
+                    this.offerReconnection()
+                } else {
+                    this.reconnectLater()
+                }
             } else if (this.profile.behaviorOnSessionEnd === 'keep' || !this.shouldTabBeDestroyedOnSessionClose()) {
                 this.offerReconnection()
             }
@@ -121,6 +132,7 @@ export abstract class ConnectableTerminalTabComponent<P extends ConnectableTermi
         this.plannedReconnect = setTimeout(() => this.reconnect(), delay)
         this.onNextKey(() => {
             this.reconnectTries = 0
+            this.failedLogins = 0
             this.reconnect()
         })
     }
@@ -143,6 +155,13 @@ export abstract class ConnectableTerminalTabComponent<P extends ConnectableTermi
     private noteConnection (): void {
         if (this.session?.open) {
             this.connectedAt = Date.now()
+        }
+    }
+
+    private countFailedLogin (loginSentAt: number|null): void {
+        // Without a login (the device is restarting, say) it says nothing about the password
+        if (loginSentAt !== null) {
+            this.failedLogins = Date.now() - loginSentAt < FAILED_LOGIN_MS ? this.failedLogins + 1 : 0
         }
     }
 

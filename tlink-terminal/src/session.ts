@@ -27,6 +27,8 @@ export abstract class BaseSession {
     get activity$ (): Observable<void> { return this.activity }
     get closed$ (): Observable<void> { return this.closed }
     get destroyed$ (): Observable<void> { return this.destroyed }
+    /** When a login script last sent something in this session; null if none did. */
+    get loginSentAt (): number|null { return this.loginScriptProcessor?.sentAt ?? null }
 
     constructor (protected logger: Logger) {
         this.middleware.push(this.oscProcessor)
