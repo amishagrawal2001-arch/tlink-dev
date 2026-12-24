@@ -82,7 +82,7 @@
     "mixpanel": "^0.20.0",
     "monaco-editor": "0.45.0",
     "ngx-colors": "^3.6.0",
-    "ngx-infinite-scroll": "^21.0.0",
+    "ngx-infinite-scroll": "^22.0.0",
     "ngx-toastr": "^16.0.2",
     "ngx-translate-messageformat-compiler": "^7.2.0",
     "node-abi": "^4",
