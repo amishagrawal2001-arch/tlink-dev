@@ -10,6 +10,7 @@ import { configMerge, ConfigProxy, ConfigService } from './config.service'
 import { NotificationsService } from './notifications.service'
 import { SelectorService } from './selector.service'
 import { SyncedCodeService } from './syncedCode.service'
+import { RecentProfiles } from '../recentProfiles'
 import { TlinkLicenseService } from '../../../tlink-license-client/src/lib/tlink-license.service'
 import deepClone from 'clone-deep'
 import { v4 as uuidv4 } from 'uuid'
@@ -34,6 +35,12 @@ export class ProfilesService {
         sessionLog: undefined,
     }
 
+    private recentProfiles = new RecentProfiles(
+        window.localStorage,
+        () => this.config.secretProfileOptionKeys,
+        () => this.config.store.profiles ?? [],
+    )
+
     // eslint-disable-next-line @typescript-eslint/max-params
     constructor (
         private app: AppService,
@@ -44,7 +51,9 @@ export class ProfilesService {
         private licenseSvc: TlinkLicenseService,
         @Inject(ProfileProvider) private profileProviders: ProfileProvider<Profile>[],
         private syncedCode: SyncedCodeService,
-    ) { }
+    ) {
+        this.config.ready$.subscribe(() => this.recentProfiles.dropStoredSecrets())
+    }
 
     /*
     * Methods used to interact with ProfileProvider
@@ -271,15 +280,7 @@ export class ProfilesService {
     async launchProfile (profile: PartialProfile<Profile>): Promise<void> {
         await this.openNewTabForProfile(profile)
 
-        let recentProfiles: PartialProfile<Profile>[] = JSON.parse(window.localStorage['recentProfiles'] ?? '[]')
-        if (this.config.store.terminal.showRecentProfiles > 0) {
-            recentProfiles = recentProfiles.filter(x => x.group !== profile.group || x.name !== profile.name)
-            recentProfiles.unshift(profile)
-            recentProfiles = recentProfiles.slice(0, this.config.store.terminal.showRecentProfiles)
-        } else {
-            recentProfiles = []
-        }
-        window.localStorage['recentProfiles'] = JSON.stringify(recentProfiles)
+        this.recentProfiles.add(profile, Math.max(this.config.store.terminal.showRecentProfiles, 0))
     }
 
     static getProfileHotkeyName (profile: PartialProfile<Profile>): string {
@@ -331,7 +332,7 @@ export class ProfilesService {
                         icon: 'fas fa-eraser',
                         weight: -1,
                         callback: async () => {
-                            window.localStorage.removeItem('recentProfiles')
+                            this.recentProfiles.clear()
                             this.config.save()
                             resolve(null)
                         },
@@ -394,9 +395,7 @@ export class ProfilesService {
     }
 
     getRecentProfiles (): PartialProfile<Profile>[] {
-        let recentProfiles: PartialProfile<Profile>[] = JSON.parse(window.localStorage['recentProfiles'] ?? '[]')
-        recentProfiles = recentProfiles.slice(0, this.config.store.terminal.showRecentProfiles)
-        return recentProfiles
+        return this.recentProfiles.list(this.config.store.terminal.showRecentProfiles)
     }
 
     async quickConnect (query: string): Promise<PartialProfile<Profile>|null> {
@@ -532,7 +531,7 @@ export class ProfilesService {
     */
     async newProfileGroup (group: PartialProfileGroup<ProfileGroup>, options?: { genId?: boolean }): Promise<void> {
         if (options?.genId ?? true) {
-            group.id = `${uuidv4()}`
+            group.id = uuidv4()
         }
 
         const cProfileGroup = this.config.store.groups.find(p => p.id === group.id)
