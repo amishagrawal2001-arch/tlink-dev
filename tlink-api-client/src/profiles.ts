@@ -47,6 +47,7 @@ const REQUEST_OPTION_DEFAULTS: Record<keyof APIClientOptions, unknown> = {
     saveResponseTo: null,
     tls: null,
     proxy: null,
+    proxyPassword: null,
     sendCookies: null,
 }
 

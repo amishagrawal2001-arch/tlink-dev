@@ -17,6 +17,8 @@
 /tlink-ssh/jest.config.js
 /tlink-rdp/tests/
 /tlink-rdp/jest.config.js
+/tlink-api-client/tests/
+/tlink-api-client/jest.config.js
 
 # Staged plugin snapshot used by electron-builder; not linted as source.
 /build/builtin-plugins/

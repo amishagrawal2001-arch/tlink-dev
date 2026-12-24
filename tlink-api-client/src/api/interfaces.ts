@@ -75,6 +75,8 @@ export interface OAuth2Config {
     refreshToken?: string
     tokenType?: string
     expiresAt?: number
+    /** What the token was issued for (`tokenOwner`): another environment's isn't reused. */
+    tokenFor?: string
 }
 
 /**
@@ -136,8 +138,10 @@ export interface APIClientOptions {
      *  mutual-TLS handshakes. */
     tls?: TLSConfig
     /** Per-request HTTP proxy URL (e.g. http://corp:3128). Empty / unset
-     *  means "respect the system proxy". */
+     *  means "respect the system proxy". Saved without its password. */
     proxy?: string
+    /** The password of `proxy`, kept apart so it can be encrypted (services/proxy.ts). */
+    proxyPassword?: string
     /** Whether to attach matching cookies from the cookie jar. */
     sendCookies?: boolean
 }

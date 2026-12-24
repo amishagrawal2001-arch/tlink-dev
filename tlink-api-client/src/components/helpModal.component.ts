@@ -103,7 +103,7 @@ const SECTIONS: HelpSection[] = [
             { label: 'Add folder to a collection', howto: 'Coll tab → folder-plus icon on the collection', keywords: 'folder organize' },
             { label: 'Move request to folder', howto: 'Per-row dropdown', keywords: 'folder move organize' },
             { label: 'Reorder requests', howto: '↑ / ↓ buttons on each row', keywords: 'reorder sort move' },
-            { label: 'Re-run from history', howto: 'Hist tab → click any row', detail: 'Auto-logged on every send (capped 100, persists across restarts).', keywords: 'history rerun replay' },
+            { label: 'Re-run from history', howto: 'Hist tab → click any row', detail: 'Auto-logged on every send (capped 100, persists across restarts, encrypted for this computer).', keywords: 'history rerun replay' },
             { label: 'Clear history', howto: 'Hist tab → trash icon at top', keywords: 'history clear delete' },
         ],
     },
@@ -121,7 +121,7 @@ const SECTIONS: HelpSection[] = [
         icon: 'fa-file-import',
         items: [
             { label: 'Import cURL', howto: '⋮ overflow → Import cURL → paste', keywords: 'curl import paste' },
-            { label: 'Import Postman v2.1', howto: '⋮ overflow → Import Postman → paste collection JSON', detail: 'Folders + variables come along.', keywords: 'postman import collection' },
+            { label: 'Import Postman v2.1', howto: '⋮ overflow → Import Postman → paste collection JSON', detail: 'Folders, variables and the auth of folders come along.', keywords: 'postman import collection' },
             { label: 'Import OpenAPI 3.x', howto: '⋮ overflow → Import OpenAPI → paste JSON', detail: 'One example request per (path, method).', keywords: 'openapi swagger import' },
         ],
     },

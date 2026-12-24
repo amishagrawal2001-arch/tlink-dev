@@ -1,4 +1,5 @@
 import { Injectable } from '@angular/core'
+import { isIP } from 'net'
 import { BehaviorSubject, Observable } from 'rxjs'
 import { ConfigService, isEncryptedSecret } from 'tlink-core'
 import { CookieEntry } from '../api/interfaces'
@@ -21,10 +22,8 @@ export class CookiesService {
     private cookiesSubject = new BehaviorSubject<CookieEntry[]>([])
 
     constructor (private config: ConfigService) {
-        const stored = this.config.store.apiClient?.cookies
-        if (Array.isArray(stored)) {
-            this.cookiesSubject.next(stored)
-        }
+        this.reload()
+        this.config.changed$.subscribe(() => this.reload())
     }
 
     get cookies$ (): Observable<CookieEntry[]> {
@@ -58,40 +57,45 @@ export class CookiesService {
 
     create (entry: Omit<CookieEntry, 'id'>): CookieEntry {
         const e: CookieEntry = { id: `ck-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, ...entry }
-        const next = [...this.cookies, e]
-        this.cookiesSubject.next(next)
-        this.persist(next)
+        this.persist([...this.cookies, e])
         return e
     }
 
     update (entry: CookieEntry): void {
-        const next = this.cookies.map(c => c.id === entry.id ? { ...entry } : c)
-        this.cookiesSubject.next(next)
-        this.persist(next)
+        this.persist(this.cookies.map(c => c.id === entry.id ? { ...entry } : c))
     }
 
     delete (id: string): void {
-        const next = this.cookies.filter(c => c.id !== id)
-        this.cookiesSubject.next(next)
-        this.persist(next)
+        this.persist(this.cookies.filter(c => c.id !== id))
     }
 
     clearAll (): void {
-        this.cookiesSubject.next([])
         this.persist([])
     }
 
     /**
      * Domain-suffix match. `cookie.domain` of `.example.com` matches
      * `api.example.com`; an exact domain matches itself only. We
-     * normalize a leading dot off both sides.
+     * normalize a leading dot off both sides. `host` can have a port:
+     * a domain without one matches any port.
      */
     private domainMatches (cookieDomain: string, host: string): boolean {
         const cd = cookieDomain.replace(/^\./, '').toLowerCase()
         const h = host.toLowerCase()
-        if (cd === h) {return true}
-        if (h.endsWith(`.${cd}`)) {return true}
+        const name = h.replace(/:\d+$/, '')
+        if (cd === h || cd === name) {return true}
+        // 0.0.1 isn't a parent domain of 10.0.0.1.
+        if (!isIP(name) && name.endsWith(`.${cd}`)) {return true}
         return false
+    }
+
+    /**
+     * Whether `host` may set a cookie for `domain`: its own name or a
+     * parent of it, but not a whole top-level domain such as `com`.
+     */
+    private mayBeSetBy (domain: string, host: string): boolean {
+        const own = domain.toLowerCase() === host.toLowerCase().replace(/:\d+$/, '')
+        return own || domain.includes('.') && this.domainMatches(domain, host)
     }
 
     /**
@@ -141,6 +145,9 @@ export class CookiesService {
             if (kk === 'domain' && v) {domain = v.replace(/^\./, '')} else if (kk === 'secure') {secure = true}
         }
 
+        // Browsers refuse these too: any site could plant a cookie for another.
+        if (domain !== host && !this.mayBeSetBy(domain, host)) {return}
+
         const existing = this.cookies.find(c =>
             c.name === name && this.domainMatches(c.domain, host),
         )
@@ -151,11 +158,20 @@ export class CookiesService {
         }
     }
 
+    /** Shows what the config holds now (see storedList.ts). */
+    private reload (): void {
+        const stored = this.config.store.apiClient?.cookies
+        if (Array.isArray(stored) && stored !== this.cookies) {
+            this.cookiesSubject.next(stored)
+        }
+    }
+
     private persist (next: CookieEntry[]): void {
         if (!this.config.store.apiClient) {
             (this.config.store).apiClient = { collections: [], cookies: [] }
         }
-        this.config.store.apiClient.cookies = JSON.parse(JSON.stringify(next))
+        this.config.store.apiClient.cookies = next
         this.config.save()
+        this.reload()
     }
 }

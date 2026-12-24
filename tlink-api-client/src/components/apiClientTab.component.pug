@@ -481,7 +481,7 @@
                     button.create-btn((click)='createCollection()', [disabled]='!newCollectionName.trim()')
                         i.fas.fa-plus
                 .collection-list(*ngIf='collections.length > 0')
-                    .collection-group(*ngFor='let col of collections')
+                    .collection-group(*ngFor='let col of collections; trackBy: trackById')
                         .collection-title
                             i.fas.fa-folder-open.me-2
                             span {{col.name}}
@@ -525,7 +525,7 @@
                         //- Group rendering: root, then folders. Empty groups
                         //- are shown so users can drop into them via the
                         //- per-row folder selector.
-                        div(*ngFor='let g of folderedRequests(col)')
+                        div(*ngFor='let g of folderedRequests(col); trackBy: trackByFolder')
                             .folder-header(*ngIf='g.folder')
                                 i.fas.fa-folder.me-1
                                 span {{g.folder.name}}
@@ -536,7 +536,7 @@
                                     i.fas.fa-times
 
                             .saved-request(
-                                *ngFor='let req of g.requests; let idx = index',
+                                *ngFor='let req of g.requests; trackBy: trackById',
                                 (click)='renamingRequest === req ? null : loadRequest(req)'
                             )
                                 span.req-method([class]='req.options.method.toLowerCase()') {{req.options.method}}
@@ -642,7 +642,7 @@
                     button.icon-btn.del-btn(*ngIf='cookiesService.cookies.length > 0', (click)='clearAllCookies()', title='Clear all cookies')
                         i.fas.fa-trash
                 .env-vars
-                    .cookie-row(*ngFor='let c of cookiesService.cookies')
+                    .cookie-row(*ngFor='let c of cookiesService.cookies; trackBy: trackById')
                         input(type='checkbox', [(ngModel)]='c.enabled', (ngModelChange)='updateCookie(c)')
                         input.var-key(type='text', placeholder='domain', [(ngModel)]='c.domain', (ngModelChange)='updateCookie(c)')
                         input.var-key(type='text', placeholder='name', [(ngModel)]='c.name', (ngModelChange)='updateCookie(c)')
@@ -670,7 +670,7 @@
                     )
                         span.req-method([class]='h.method.toLowerCase()') {{h.method}}
                         .history-meta
-                            span.history-url([title]='h.url') {{h.url}}
+                            span.history-url([title]='historyUrl(h)') {{historyUrl(h)}}
                             .history-status
                                 span.status-dot([class]='h.status >= 200 && h.status < 300 ? "ok" : "bad"')
                                 | {{h.status}} {{h.statusText}} · {{h.time}}ms · {{formatHistoryTime(h.timestamp)}}
@@ -694,7 +694,7 @@
                     button.create-btn((click)='createEnv()', [disabled]='!newEnvName.trim()')
                         i.fas.fa-plus
                 .env-list
-                    .env-group(*ngFor='let env of environments')
+                    .env-group(*ngFor='let env of environments; trackBy: trackById')
                         .env-title
                             i.fas.fa-layer-group.me-2
                             span {{env.name}}
@@ -713,7 +713,7 @@
                                 )
                                     i.fas.fa-trash
                         .env-vars
-                            .env-row(*ngFor='let v of env.variables; let i = index')
+                            .env-row(*ngFor='let v of env.variables; let i = index; trackBy: trackByIndex')
                                 input(type='checkbox', [(ngModel)]='v.enabled', (ngModelChange)='updateEnv(env)')
                                 input.var-key(type='text', [(ngModel)]='v.key', placeholder='key', (ngModelChange)='updateEnv(env)')
                                 input.var-val(
@@ -861,6 +861,8 @@
                             i.fas.fa-times
 
                     .response-content
+                        .script-hint(*ngIf='(activeResponseTab === "body" || activeResponseTab === "raw") && isResponseCut()')
+                            | Only the start of this response is shown. Copy it or save it as a file to get all of it.
                         pre.response-json(
                             *ngIf='activeResponseTab === "body" || activeResponseTab === "raw"',
                             [innerHTML]='getSearchHighlightedBody()'

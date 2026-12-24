@@ -10,7 +10,8 @@ import {
  * implement (auth helpers, scripts, test events, variable scopes,
  * folders-of-folders). We do a best-effort mapping that captures the
  * 80% case — endpoint, method, headers, body, simple bearer/basic
- * auth, and folder structure. Stuff we drop gets collected as
+ * auth (a request's own, or its folder's or collection's), and folder
+ * structure. Stuff we drop gets collected as
  * `import.warnings[]` so the UI can surface a "imported with N
  * caveats" toast without lying about success.
  *
@@ -36,8 +37,9 @@ function grabPostmanParam (block: unknown, k: string): string {
     return (found?.value as string | undefined) ?? ''
 }
 
-function mapPostmanAuth (auth: any): AuthConfig {
-    if (!auth?.type) {return { type: 'none' }}
+/** null for a kind of auth we don't have. */
+function mapPostmanAuth (auth: any): AuthConfig | null {
+    if (!auth?.type || auth.type === 'noauth') {return { type: 'none' }}
     switch (auth.type) {
         case 'bearer':
             return { type: 'bearer', token: grabPostmanParam(auth.bearer, 'token') }
@@ -69,13 +71,33 @@ function mapPostmanAuth (auth: any): AuthConfig {
                 },
             }
         default:
-            return { type: 'none' }
+            return null
     }
+}
+
+/** Warns when a collection, folder or request has scripts: they aren't imported. */
+function warnAboutScripts (it: any, path: string, warnings: ImportWarning[]): void {
+    const events: any[] = Array.isArray(it.event) ? it.event : []
+    if (events.some(e => [e?.script?.exec ?? []].flat().join('').trim())) {
+        warnings.push({ path, message: 'scripts are not imported' })
+    }
+}
+
+/** A form-data field; a file field can name several files, one field each here. */
+function mapPostmanFormField (p: any): FormDataField[] {
+    const field = { key: p.key ?? '', enabled: p.disabled !== true }
+    if (p.type !== 'file') {
+        return [{ ...field, value: p.value ?? '', kind: 'text' }]
+    }
+    const files: (string | undefined)[] = Array.isArray(p.src) && p.src.length ? p.src : [p.src]
+    return files.map(src => ({ ...field, value: '', filePath: typeof src === 'string' ? src : undefined, kind: 'file' }))
 }
 
 interface PostmanItemContext {
     folderId: string | null
     breadcrumb: string
+    /** The folder's or collection's auth, for requests without their own. */
+    auth: any
     warnings: ImportWarning[]
 }
 
@@ -94,7 +116,13 @@ function mapPostmanItem (it: any, ctx: PostmanItemContext): SavedRequest | null 
         enabled: h.disabled !== true,
     }))
 
-    const auth: AuthConfig = mapPostmanAuth(r.auth)
+    const path = ctx.breadcrumb + '/' + (it.name ?? '?')
+    const postmanAuth = r.auth ?? ctx.auth
+    const auth = mapPostmanAuth(postmanAuth)
+    if (!auth) {
+        ctx.warnings.push({ path, message: `unsupported auth: ${postmanAuth.type}` })
+    }
+    warnAboutScripts(it, path, ctx.warnings)
 
     let body = ''
     let bodyType: APIClientOptions['bodyType'] = 'none'
@@ -116,20 +144,14 @@ function mapPostmanItem (it: any, ctx: PostmanItemContext): SavedRequest | null 
                 break
             case 'formdata':
                 bodyType = 'form-data'
-                formData = (r.body.formdata ?? []).map((p: any) => ({
-                    key: p.key ?? '',
-                    value: p.type === 'file' ? '' : (p.value ?? ''),
-                    filePath: p.type === 'file' ? p.src : undefined,
-                    kind: p.type === 'file' ? 'file' : 'text',
-                    enabled: p.disabled !== true,
-                }))
+                formData = (r.body.formdata ?? []).flatMap(mapPostmanFormField)
                 break
             case 'graphql':
                 bodyType = 'graphql'
                 body = ''
                 break
             default:
-                ctx.warnings.push({ path: ctx.breadcrumb + '/' + (it.name ?? '?'), message: `unsupported body mode: ${r.body.mode}` })
+                ctx.warnings.push({ path, message: `unsupported body mode: ${r.body.mode}` })
         }
     }
 
@@ -140,7 +162,7 @@ function mapPostmanItem (it: any, ctx: PostmanItemContext): SavedRequest | null 
         body,
         bodyType,
         timeout: 30000,
-        auth,
+        auth: auth ?? { type: 'none' },
         formData,
         graphql: r.body?.mode === 'graphql' ? {
             query: r.body.graphql?.query ?? '',
@@ -318,7 +340,9 @@ export function importPostman (json: unknown): FullImportResult {
     }
     const colVars = j.variable ?? []
 
-    const walk = (items: any[], folderId: string | null, breadcrumb: string): void => {
+    // `inherited`: the auth of requests and folders without their own.
+    const walk = (items: any[], parent: { folderId: string | null, breadcrumb: string, inherited: any }): void => {
+        const { folderId, breadcrumb, inherited } = parent
         for (const it of items) {
             if (Array.isArray(it.item)) {
                 const folder: APIFolder = {
@@ -326,18 +350,21 @@ export function importPostman (json: unknown): FullImportResult {
                     name: it.name ?? 'Folder',
                 }
                 collection.folders!.push(folder)
-                walk(it.item, folder.id, `${breadcrumb}/${it.name}`)
+                const path = `${breadcrumb}/${it.name}`
+                warnAboutScripts(it, path, warnings)
+                walk(it.item, { folderId: folder.id, breadcrumb: path, inherited: it.auth ?? inherited })
                 continue
             }
             try {
-                const req = mapPostmanItem(it, { folderId, breadcrumb, warnings })
+                const req = mapPostmanItem(it, { folderId, breadcrumb, auth: inherited, warnings })
                 if (req) {collection.requests.push(req)}
             } catch (e: any) {
                 warnings.push({ path: breadcrumb + '/' + (it.name ?? '?'), message: e?.message ?? String(e) })
             }
         }
     }
-    walk(j.item, null, '')
+    warnAboutScripts(j, collection.name, warnings)
+    walk(j.item, { folderId: null, breadcrumb: '', inherited: j.auth })
 
     let environment: APIEnvironment | undefined = undefined
     if (Array.isArray(colVars) && colVars.length) {

@@ -1,4 +1,6 @@
 import { TLSConfig } from '../api/interfaces'
+import { bareHost, proxyAddress } from './proxy'
+import { MAX_RESPONSE_BYTES } from './responseView'
 
 /**
  * Node-side fetch shim — same call signature shape as the browser's
@@ -11,9 +13,8 @@ import { TLSConfig } from '../api/interfaces'
  * out of the box).
  *
  * Limitations:
- *   - No streaming response — we collect the full body into memory.
- *     Fine for the API-client use case (responses are usually small);
- *     would need rework for large file downloads.
+ *   - No streaming response — we collect the full body into memory, up
+ *     to MAX_RESPONSE_BYTES.
  *   - HTTP proxy: CONNECT for HTTPS, plain forward for HTTP. Supports
  *     basic auth in the proxy URL (http://user:pass@host:port).
  *   - Cancellation: honored via the supplied AbortSignal.
@@ -34,6 +35,8 @@ export interface NodeFetchResponse {
     headers: Record<string, string>
     /** Raw response bytes — caller decodes as needed. */
     body: Uint8Array
+    /** The body was over MAX_RESPONSE_BYTES and wasn't kept. */
+    tooLarge?: boolean
 }
 
 /**
@@ -52,55 +55,49 @@ export function needsNodeFetch (init: NodeFetchInit): boolean {
     return false
 }
 
-/**
- * Build an https.Agent that tunnels through an HTTP proxy via CONNECT.
- * We open a raw TCP connection to the proxy, send `CONNECT host:port
- * HTTP/1.1`, and once we get a 2xx, hand the resulting socket to
- * https.Agent so it can do the TLS handshake on top.
- */
-async function connectTunnelAgent (proxyUrlString: string, targetHost: string, tlsOpts: any): Promise<any> {
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    const net = require('net')
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    const https = require('https')
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    const { URL: NodeURL } = require('url')
+/** Calls `cancel` when the request is cancelled or times out, or right away if it already was. */
+function whenAborted (signal: AbortSignal | undefined, cancel: () => void): void {
+    if (signal?.aborted) {
+        cancel()
+    } else {
+        signal?.addEventListener('abort', cancel, { once: true })
+    }
+}
 
-    const proxy = new NodeURL(proxyUrlString)
-    const proxyHost = proxy.hostname
-    const proxyPort = parseInt(proxy.port?.length ? proxy.port : '8080', 10)
+/**
+ * Asks an HTTP proxy for a tunnel (CONNECT) to `target` ("host:port") and
+ * returns the socket; TLS with the server itself runs inside it.
+ */
+async function openTunnel (proxyUrl: string, target: string, signal?: AbortSignal): Promise<any> {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const http = require('http')
+    const proxy = proxyAddress(proxyUrl)
 
     return new Promise<any>((resolve, reject) => {
-        const socket = net.createConnection({ host: proxyHost, port: proxyPort })
-        let connected = false
-
-        socket.once('error', (err: Error) => {
-            if (!connected) {reject(err)}
+        const req = http.request({
+            method: 'CONNECT',
+            host: proxy.host,
+            port: proxy.port,
+            path: target,
+            headers: { Host: target, ...proxy.headers },
+            agent: false,
         })
-
-        const auth = proxy.username
-            ? `\r\nProxy-Authorization: Basic ${Buffer.from(`${proxy.username}:${proxy.password}`).toString('base64')}`
-            : ''
-        socket.on('connect', () => {
-            socket.write(`CONNECT ${targetHost} HTTP/1.1\r\nHost: ${targetHost}${auth}\r\n\r\n`)
-        })
-
-        socket.once('data', (chunk: Buffer) => {
-            const head = chunk.toString('utf8')
-            if (!/^HTTP\/1\.[01] 2\d\d/.test(head)) {
+        req.on('connect', (res: any, socket: any, head: Buffer) => {
+            if (res.statusCode < 200 || res.statusCode > 299) {
                 socket.destroy()
-                reject(new Error(`Proxy CONNECT failed: ${head.split('\r\n')[0]}`))
+                reject(new Error(`Proxy CONNECT failed: ${res.statusCode} ${res.statusMessage}`))
                 return
             }
-            connected = true
-            // Hand the now-tunneled socket to an https.Agent — it'll do
-            // the TLS handshake on the next request.
-            const agent = new https.Agent({
-                ...tlsOpts,
-                createConnection: () => socket,
-            })
-            resolve(agent)
+            if (head.length) {
+                socket.unshift(head)
+            }
+            resolve(socket)
         })
+        req.on('error', (err: Error) => {
+            reject(signal?.aborted ? err : new Error(`Proxy ${proxy.host}:${proxy.port}: ${err.message}`))
+        })
+        whenAborted(signal, () => req.destroy(new Error('Request cancelled')))
+        req.end()
     })
 }
 
@@ -112,9 +109,12 @@ export async function nodeFetch (urlString: string, init: NodeFetchInit): Promis
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     const fs = require('fs')
     // eslint-disable-next-line @typescript-eslint/no-require-imports
-    const { URL: NodeURL } = require('url')
+    const net = require('net')
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const tls = require('tls')
 
-    const target = new NodeURL(urlString)
+    const target = new URL(urlString)
+    const targetHost = bareHost(target)
     const isHttps = target.protocol === 'https:'
 
     // Resolve TLS config — read cert/key/ca from disk if paths are set.
@@ -141,34 +141,36 @@ export async function nodeFetch (urlString: string, init: NodeFetchInit): Promis
         ...tlsOpts,
     }
 
-    let agent: any = undefined
-    if (init.proxy?.trim()) {
-        // Two flavors:
-        //   - HTTPS via CONNECT tunnel (most corp proxies)
-        //   - HTTP forward (proxy receives the full URL)
-        if (isHttps) {
-            agent = await connectTunnelAgent(init.proxy, target.host, tlsOpts)
-            reqOpts.agent = agent
-            reqOpts.host = target.hostname
-            reqOpts.port = target.port || '443'
-            reqOpts.path = target.pathname + (target.search || '')
-        } else {
-            // Plain HTTP through proxy: use the proxy as the destination
-            // and emit the full URL in the request line. Node's http
-            // does this when path is the absolute URL.
-            const proxyUrl = new NodeURL(init.proxy)
-            reqOpts.host = proxyUrl.hostname
-            reqOpts.port = proxyUrl.port || '80'
-            reqOpts.path = urlString
-            if (proxyUrl.username) {
-                reqOpts.headers['Proxy-Authorization'] = 'Basic '
-                    + Buffer.from(`${proxyUrl.username}:${proxyUrl.password}`).toString('base64')
-            }
-        }
+    if (init.proxy?.trim() && isHttps) {
+        // HTTPS via CONNECT tunnel (most corp proxies)
+        const port = target.port || '443'
+        const socket = await openTunnel(init.proxy, `${target.hostname}:${port}`, init.signal)
+        reqOpts.host = targetHost
+        reqOpts.port = port
+        reqOpts.path = target.pathname + target.search
+        // A request option: https.Agent ignores a createConnection given to
+        // its constructor and connects directly, past the proxy.
+        reqOpts.createConnection = () => tls.connect({
+            ...tlsOpts,
+            socket,
+            host: targetHost,
+            // Server names in TLS can't be IP addresses.
+            servername: net.isIP(targetHost) ? '' : targetHost,
+            ALPNProtocols: ['http/1.1'],
+        })
+    } else if (init.proxy?.trim()) {
+        // Plain HTTP through proxy: use the proxy as the destination
+        // and emit the full URL in the request line. Node's http
+        // does this when path is the absolute URL.
+        const proxy = proxyAddress(init.proxy)
+        reqOpts.host = proxy.host
+        reqOpts.port = proxy.port
+        reqOpts.path = urlString
+        Object.assign(reqOpts.headers, proxy.headers)
     } else {
-        reqOpts.host = target.hostname
+        reqOpts.host = targetHost
         reqOpts.port = target.port || (isHttps ? '443' : '80')
-        reqOpts.path = target.pathname + (target.search || '')
+        reqOpts.path = target.pathname + target.search
     }
 
     // Ensure Host is set for the *destination*, not the proxy.
@@ -180,9 +182,8 @@ export async function nodeFetch (urlString: string, init: NodeFetchInit): Promis
         const lib = isHttps ? https : http
         const req = lib.request(reqOpts, (res: any) => {
             const chunks: Buffer[] = []
-            res.on('data', (c: Buffer) => chunks.push(c))
-            res.on('end', () => {
-                const body = Buffer.concat(chunks)
+            let size = 0
+            const finish = (body: Uint8Array, tooLarge: boolean) => {
                 const headers: Record<string, string> = {}
                 for (const [k, v] of Object.entries<any>(res.headers)) {
                     headers[k.toLowerCase()] = Array.isArray(v) ? v.join(', ') : String(v)
@@ -191,29 +192,28 @@ export async function nodeFetch (urlString: string, init: NodeFetchInit): Promis
                     status: res.statusCode ?? 0,
                     statusText: res.statusMessage ?? '',
                     headers,
-                    body: new Uint8Array(body),
+                    body,
+                    tooLarge,
                 })
+            }
+            res.on('data', (c: Buffer) => {
+                size += c.length
+                if (size > MAX_RESPONSE_BYTES) {
+                    finish(new Uint8Array(0), true)
+                    req.destroy()
+                    return
+                }
+                chunks.push(c)
             })
+            res.on('end', () => finish(new Uint8Array(Buffer.concat(chunks)), false))
             res.on('error', (err: Error) => reject(err))
         })
         req.on('error', (err: Error) => reject(err))
 
         // Bridge AbortSignal into the Node request.
-        if (init.signal) {
-            const onAbort = () => {
-                try { req.destroy(new Error('Request cancelled')) } catch { /* already destroyed */ }
-            }
-            if (init.signal.aborted) {
-                onAbort()
-            } else {
-                init.signal.addEventListener('abort', onAbort, { once: true })
-            }
-        }
+        whenAborted(init.signal, () => req.destroy(new Error('Request cancelled')))
 
-        if (init.body !== undefined) {
-            const buf = typeof init.body === 'string' ? Buffer.from(init.body) : Buffer.from(init.body)
-            req.write(buf)
-        }
-        req.end()
+        // In one go, so that Node sends a Content-Length.
+        req.end(init.body === undefined ? undefined : Buffer.from(init.body as any))
     })
 }

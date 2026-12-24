@@ -20,6 +20,7 @@ import { AssertionsService } from './services/assertions.service'
 import { ScriptService } from './services/script.service'
 import { OAuth2Service } from './services/oauth2.service'
 import { CookiesService } from './services/cookies.service'
+import { LocalFilesService } from './services/localFiles.service'
 
 @NgModule({
     imports: [
@@ -42,6 +43,7 @@ import { CookiesService } from './services/cookies.service'
         ScriptService,
         OAuth2Service,
         CookiesService,
+        LocalFilesService,
     ],
     declarations: [
         APIClientTabComponent,
