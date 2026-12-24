@@ -271,7 +271,7 @@ export function eosStageCommands (session: string, lines: string[]): string[] {
 
 /** The diff of `show session-config diffs`, without its `---` / `+++` file lines. */
 export function extractUnifiedDiff (output: string): string {
-    const lines = output.split(/\r?\n/).map(line => line.replace(/\s+$/, ''))
+    const lines = output.split(/\r?\n/).map(line => line.trimEnd())
     const start = lines.findIndex(line => line.startsWith('@@'))
     if (start < 0) {
         return ''
@@ -334,7 +334,7 @@ const VOLATILE = /^(Building configuration|Current configuration\s*:|ntp clock-p
  */
 export function runningConfigLines (output: string): string[] {
     return output.split(/\r?\n/)
-        .map(line => line.replace(/\s+$/, ''))
+        .map(line => line.trimEnd())
         .filter(line => line.trim() && !line.trim().startsWith('!') && !VOLATILE.test(line.trim()) && !/^[\w.-]+(\([^)]*\))?[#>]$/.test(line.trim()))
 }
 
@@ -499,7 +499,7 @@ export function trialConfirmed (output: string): boolean {
 export function iosxrDiff (output: string): string {
     const lines: string[] = []
     for (const raw of output.split(/\r?\n/)) {
-        const line = raw.replace(/\s+$/, '')
+        const line = raw.trimEnd()
         const mark = /^(\+>|<-|[+#-])\s?(.*)$/.exec(line)
         if (mark) {
             if (mark[2].trim() && !mark[2].trim().startsWith('!')) {

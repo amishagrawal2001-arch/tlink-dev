@@ -222,7 +222,7 @@ export function loadSection (output: string): string {
 
 /** The errors from loading the lines (`load set` or typed statements), if any. */
 export function loadErrors (output: string): string[] {
-    const lines = output.split(/\r?\n/).map(line => line.replace(/\s+$/, ''))
+    const lines = output.split(/\r?\n/).map(line => line.trimEnd())
     const errors: string[] = []
     for (let i = 0; i < lines.length; i++) {
         const line = lines[i].trim()
@@ -242,7 +242,7 @@ const DIFF_LINE = /^(\[edit.*\]|[-+!] .*|[-+!]$|\s+\S.*)$/
 
 /** The `show | compare` block: from its first `[edit …]` header to the first line that isn't part of a diff. */
 export function extractCompare (output: string): string {
-    const lines = output.split(/\r?\n/).map(line => line.replace(/\s+$/, ''))
+    const lines = output.split(/\r?\n/).map(line => line.trimEnd())
     let start = -1
     for (let i = 0; i < lines.length && start < 0; i++) {
         // A header followed by changed lines; a bare `[edit]` right before
@@ -273,7 +273,7 @@ export function extractCompare (output: string): string {
 
 /** Junos's error block from a failed commit: from the first non-diff line before `error:` to the error. */
 function commitMessages (output: string): string {
-    const lines = output.split(/\r?\n/).map(line => line.replace(/\s+$/, '')).filter(line => line.trim() && !NOISE.test(line.trim()))
+    const lines = output.split(/\r?\n/).map(line => line.trimEnd()).filter(line => line.trim() && !NOISE.test(line.trim()))
     const errorAt = lines.findIndex(line => line.trim().startsWith('error:'))
     if (errorAt < 0) {
         return lines.slice(-6).join('\n')
