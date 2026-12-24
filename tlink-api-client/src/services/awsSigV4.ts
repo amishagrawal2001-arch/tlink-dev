@@ -102,12 +102,15 @@ function canonicalQuery (search: string): string {
     return pairs.map(([k, v]) => `${k}=${v}`).join('&')
 }
 
-function canonicalPath (pathname: string): string {
-    if (!pathname) {return '/'}
-    // S3 needs literal-encoded paths; other services accept once-encoded.
-    // We do a single normalization pass that handles both correctly for
-    // typical inputs (tested against API Gateway + S3 paths).
-    return pathname.split('/').map(seg => encodeRFC3986(seg, false)).join('/')
+/** The path as AWS signs it: encoded once for S3, and once more for every other service. */
+export function canonicalPath (pathname: string, service: string): string {
+    return (pathname || '/').split('/').map(segment => {
+        let plain = segment
+        if (service === 's3') {
+            try { plain = decodeURIComponent(segment) } catch { /* a % on its own */ }
+        }
+        return encodeRFC3986(plain)
+    }).join('/')
 }
 
 export async function signRequest (args: SigV4SignArgs): Promise<SigV4SignResult> {
@@ -128,7 +131,10 @@ export async function signRequest (args: SigV4SignArgs): Promise<SigV4SignResult
     // x-amz-security-token + content sha256.
     const canonicalHeaders = new Map<string, string>()
     for (const [k, v] of Object.entries(headers)) {
-        canonicalHeaders.set(k.toLowerCase(), v.trim().replace(/\s+/g, ' '))
+        // The ones AWS asks for. Others may change on the way: cookies are added later.
+        if (/^(content-type|x-amz-.*)$/i.test(k)) {
+            canonicalHeaders.set(k.toLowerCase(), v.trim().replace(/\s+/g, ' '))
+        }
     }
     canonicalHeaders.set('host', u.host)
     canonicalHeaders.set('x-amz-date', isoDate)
@@ -145,7 +151,7 @@ export async function signRequest (args: SigV4SignArgs): Promise<SigV4SignResult
 
     const canonicalRequest = [
         method.toUpperCase(),
-        canonicalPath(u.pathname),
+        canonicalPath(u.pathname, cfg.service),
         canonicalQuery(u.search),
         canonicalHeadersBlock,
         signedHeaders,

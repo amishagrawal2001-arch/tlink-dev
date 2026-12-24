@@ -3,7 +3,7 @@ import * as os from 'os'
 import * as path from 'path'
 import { FakeWindow, request, startServer, TestServer } from './fakes'
 
-/** Sends a request over Node's http instead of the browser's fetch. */
+/** Sends a request over Node's http instead of the app's main process. */
 const NODE_PATH = { tls: { rejectUnauthorized: false } }
 
 describe('sending', () => {
@@ -28,7 +28,7 @@ describe('sending', () => {
         fs.rmSync(folder, { recursive: true })
     })
 
-    for (const [name, extra] of [['fetch', {}], ['Node', NODE_PATH]] as const) {
+    for (const [name, extra] of [['main process', {}], ['Node', NODE_PATH]] as const) {
         it(`sends the form data (${name})`, async () => {
             const answer = await new FakeWindow().http.execute(request({
                 url: server.url,

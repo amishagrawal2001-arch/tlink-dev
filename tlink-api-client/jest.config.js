@@ -11,6 +11,7 @@ module.exports = {
     moduleNameMapper: {
         // The services and the tab are plain classes once their decorators do nothing.
         '^tlink-core$': '<rootDir>/tests/stubs/tlink-core.ts',
+        '^electron$': '<rootDir>/tests/stubs/electron.ts',
         '^@angular/core$': '<rootDir>/tests/stubs/angular-core.ts',
         '^@ng-bootstrap/ng-bootstrap$': '<rootDir>/tests/stubs/ng-bootstrap.ts',
     },

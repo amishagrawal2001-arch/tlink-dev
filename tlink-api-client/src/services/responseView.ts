@@ -50,29 +50,3 @@ export function rememberLast<A extends unknown[], R> (fn: (...args: A) => R): (.
         return last.result
     }
 }
-
-/** Reads a fetch response's body, or gives null (and stops the download) once it is over the limit. */
-export async function readBody (response: Response, limit = MAX_RESPONSE_BYTES): Promise<Uint8Array | null> {
-    const chunks: Uint8Array[] = []
-    let size = 0
-    const reader = response.body?.getReader()
-    while (reader) {
-        const { done, value } = await reader.read()
-        if (done) {
-            break
-        }
-        size += value.byteLength
-        if (size > limit) {
-            void reader.cancel().catch(() => null)
-            return null
-        }
-        chunks.push(value)
-    }
-    const all = new Uint8Array(size)
-    let offset = 0
-    for (const chunk of chunks) {
-        all.set(chunk, offset)
-        offset += chunk.byteLength
-    }
-    return all
-}

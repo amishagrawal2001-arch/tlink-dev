@@ -14,10 +14,10 @@ describe('what another window saved', () => {
             c.history.push({ id: 'h1', timestamp: 1, method: 'GET', url: 'https://a.test', status: 200, statusText: '', time: 1, size: 1, options: request() })
         })
         expect(env.environments.map(e => e.name)).toEqual(['dev', 'prod'])
-        expect(cookies.buildCookieHeader('a.test')).toBe('sid=1')
+        expect(cookies.headerFor(new URL('https://a.test/'))).toBe('sid=1')
 
         env.update({ ...env.environments[1], name: 'live' })
-        cookies.ingestSetCookie('b.test', 'x=2')
+        cookies.received(new URL('https://b.test/'), ['x=2'])
         history.record(request({ url: 'https://b.test' }), response)
         expect(config.store.apiClient.environments).toMatchObject([
             { id: 'dev', variables: [{ value: '2' }] }, { id: 'prod', name: 'live' },

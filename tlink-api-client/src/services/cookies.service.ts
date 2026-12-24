@@ -12,8 +12,8 @@ import { CookieEntry } from '../api/interfaces'
  * `Set-Cookie` from the response and add/update entries. The user can
  * view + edit + delete via the Cookies tab.
  *
- * We intentionally don't honor Path / Same-Site / HttpOnly / strict
- * expiry — full-fat jars belong in server-side libs. What we do here
+ * We intentionally don't honor Path / Same-Site / HttpOnly, and a cookie
+ * isn't dropped when its time is up later — full-fat jars belong in server-side libs. What we do here
  * is enough for the dev workflow (poke an API, see what cookies it
  * sets, replay them).
  */
@@ -34,24 +34,21 @@ export class CookiesService {
         return this.cookiesSubject.value
     }
 
-    /** Build the `Cookie: a=1; b=2` header value for an outgoing host. */
-    buildCookieHeader (host: string): string | null {
-        // A value encrypted on another computer can't be sent.
-        const matches = this.cookies.filter(c => c.enabled && !isEncryptedSecret(c.value) && this.domainMatches(c.domain, host))
-        if (!matches.length) {return null}
-        return matches.map(c => `${c.name}=${c.value}`).join('; ')
+    /** Build the `Cookie: a=1; b=2` header value for an outgoing request. */
+    headerFor (url: URL): string | null {
+        // As in browsers, a server on this computer counts as secure.
+        const secure = url.protocol === 'https:' || /^(localhost|127\.[\d.]+|\[::1\])$/.test(url.hostname)
+        const matches = this.cookies.filter(c =>
+            // A value encrypted on another computer can't be sent.
+            c.enabled && !isEncryptedSecret(c.value) && (secure || !c.secure) && this.domainMatches(c.domain, url.host),
+        )
+        return matches.length ? matches.map(c => `${c.name}=${c.value}`).join('; ') : null
     }
 
-    /**
-     * Parse one or more `Set-Cookie` headers (comma-joined or newline-
-     * separated, since fetch's headers.get returns them concatenated)
-     * and merge into the jar.
-     */
-    ingestSetCookie (host: string, raw: string | undefined): void {
-        if (!raw) {return}
-        const lines = this.splitSetCookie(raw)
-        for (const line of lines) {
-            this.parseAndStore(host, line)
+    /** Merges the `Set-Cookie` headers of an answer into the jar. */
+    received (url: URL, setCookies: string[]): void {
+        for (const line of setCookies) {
+            this.parseAndStore(url.host, line)
         }
     }
 
@@ -98,36 +95,6 @@ export class CookiesService {
         return own || domain.includes('.') && this.domainMatches(domain, host)
     }
 
-    /**
-     * Split a `Set-Cookie` blob. Browsers concatenate multiple Set-
-     * Cookie response headers into a single comma-separated value
-     * (when read via fetch's headers.get). The catch is that an
-     * `Expires=...` attribute itself contains a comma in the date,
-     * so we split on commas not preceded by an attribute value.
-     *
-     * Heuristic: split on `, ` only when the next token has the shape
-     * `name=value`. Falls back to single-cookie if we can't tell.
-     */
-    private splitSetCookie (raw: string): string[] {
-        const out: string[] = []
-        let start = 0
-        for (let i = 0; i < raw.length; i++) {
-            if (raw[i] === ',' && raw[i + 1] === ' ') {
-                // Peek ahead: a new cookie starts with `name=…`. If we
-                // see another `=` before a `;`, it's a new cookie.
-                const rest = raw.slice(i + 2)
-                const semi = rest.indexOf(';')
-                const eq = rest.indexOf('=')
-                if (eq > 0 && (semi < 0 || eq < semi)) {
-                    out.push(raw.slice(start, i))
-                    start = i + 2
-                }
-            }
-        }
-        out.push(raw.slice(start))
-        return out.map(s => s.trim()).filter(Boolean)
-    }
-
     /** Parse a single `name=value; Domain=...; Path=/; Secure; …` line. */
     private parseAndStore (host: string, line: string): void {
         const semi = line.split(';').map(s => s.trim())
@@ -139,10 +106,12 @@ export class CookiesService {
 
         let domain = host
         let secure = false
+        let expires: number | null = null
+        let maxAge: number | null = null
         for (const attr of semi) {
             const [k, v] = attr.split('=', 2)
             const kk = k.toLowerCase()
-            if (kk === 'domain' && v) {domain = v.replace(/^\./, '')} else if (kk === 'secure') {secure = true}
+            if (kk === 'domain' && v) {domain = v.replace(/^\./, '')} else if (kk === 'secure') {secure = true} else if (kk === 'expires' && v) {expires = Date.parse(v)} else if (kk === 'max-age' && v) {maxAge = Number(v)}
         }
 
         // Browsers refuse these too: any site could plant a cookie for another.
@@ -151,7 +120,15 @@ export class CookiesService {
         const existing = this.cookies.find(c =>
             c.name === name && this.domainMatches(c.domain, host),
         )
-        if (existing) {
+        // This is how a server takes a cookie back, on signing out for example.
+        const expired = maxAge !== null && !isNaN(maxAge) ? maxAge <= 0 : expires !== null && expires <= Date.now()
+        if (expired) {
+            if (existing) {
+                this.delete(existing.id)
+            }
+        } else if (existing && existing.value === value && existing.secure === secure) {
+            // Nothing new to save.
+        } else if (existing) {
             this.update({ ...existing, value, secure })
         } else {
             this.create({ domain, name, value, enabled: true, secure })
