@@ -1,9 +1,11 @@
+/* eslint-disable @typescript-eslint/no-unnecessary-condition -- the buttons come from the config file, where any of these can be missing */
 import { Component, Input } from '@angular/core'
 import { NgbModal } from '@ng-bootstrap/ng-bootstrap'
 import { firstValueFrom } from 'rxjs'
 import { ConfigService, NotificationsService, PlatformService, MenuItemOptions, ProfilesService } from 'tlink-core'
 import { BaseTerminalTabComponent } from '../api/baseTerminalTab.component'
 import type { TerminalButtonBarButton, TerminalButtonBarAction } from '../api/interfaces'
+import { scriptCommand, ScriptType } from '../scriptCommand'
 import { MapButtonModalComponent } from './mapButtonModal.component'
 
 type ButtonToken = { type: 'text', value: string } | { type: 'pause', ms: number }
@@ -17,6 +19,7 @@ type ButtonToken = { type: 'text', value: string } | { type: 'pause', ms: number
 export class TerminalButtonBarComponent {
     @Input() tab: BaseTerminalTabComponent<any>
 
+    // eslint-disable-next-line @typescript-eslint/max-params
     constructor (
         public config: ConfigService,
         private notifications: NotificationsService,
@@ -62,7 +65,7 @@ export class TerminalButtonBarComponent {
     }
 
     getButtonClass (button: TerminalButtonBarButton): string {
-        const color = button.color || 'default'
+        const color = button.color?.trim() ? button.color : 'default'
         if (color === 'default') {
             return 'btn-outline-secondary'
         }
@@ -70,7 +73,7 @@ export class TerminalButtonBarComponent {
     }
 
     getDotClass (button: TerminalButtonBarButton): string {
-        const color = button.color || 'default'
+        const color = button.color?.trim() ? button.color : 'default'
         return `dot-${color}`
     }
 
@@ -340,8 +343,7 @@ export class TerminalButtonBarComponent {
     ): Promise<void> {
         const scriptType = this.detectScriptType(script, button.sourceFileName ?? '')
         if (scriptType !== 'raw') {
-            const payload = this.wrapScript(script, scriptType, button.scriptArgs ?? '')
-            await this.sendRawToTab(tab, payload)
+            tab.runCommand(scriptCommand(script, scriptType, button.scriptArgs))
             return
         }
 
@@ -362,7 +364,7 @@ export class TerminalButtonBarComponent {
         return script.replace(/\r\n/g, '\n').replace(/\r/g, '\n')
     }
 
-    private detectScriptType (script: string, fileName: string): 'python' | 'bash' | 'sh' | 'raw' {
+    private detectScriptType (script: string, fileName: string): ScriptType | 'raw' {
         const loweredName = fileName.trim().toLowerCase()
         if (loweredName.endsWith('.py')) {
             return 'python'
@@ -373,7 +375,7 @@ export class TerminalButtonBarComponent {
         if (loweredName.endsWith('.sh')) {
             return 'sh'
         }
-        const shebangMatch = script.match(/^[ \t]*#!.*$/m)
+        const shebangMatch = /^[ \t]*#!.*$/m.exec(script)
         if (shebangMatch) {
             const shebang = shebangMatch[0].trimStart().toLowerCase()
             if (shebang.includes('python')) {
@@ -412,39 +414,5 @@ export class TerminalButtonBarComponent {
             }
         }
         return 'raw'
-    }
-
-    private wrapScript (script: string, scriptType: 'python' | 'bash' | 'sh', scriptArgs: string): string {
-        const delimiter = this.getHeredocDelimiter(script)
-        const trimmed = script.endsWith('\n') ? script.slice(0, -1) : script
-        const interpreter = this.buildInterpreterCommand(scriptType, scriptArgs)
-        return `${interpreter} <<'${delimiter}'\n${trimmed}\n${delimiter}\n`
-    }
-
-    private buildInterpreterCommand (
-        scriptType: 'python' | 'bash' | 'sh',
-        scriptArgs: string,
-    ): string {
-        const args = scriptArgs.trim()
-        if (scriptType === 'python') {
-            return args ? `python3 - ${args}` : 'python3 -'
-        }
-        if (scriptType === 'bash') {
-            return args ? `bash -s -- ${args}` : 'bash -s'
-        }
-        return args ? `sh -s -- ${args}` : 'sh -s'
-    }
-
-    private getHeredocDelimiter (script: string): string {
-        let delimiter = 'TLINK_EOF'
-        while (script.includes(delimiter)) {
-            delimiter = `${delimiter}_X`
-        }
-        return delimiter
-    }
-
-    private async sendRawToTab (tab: BaseTerminalTabComponent<any>, payload: string): Promise<void> {
-        const normalized = payload.replace(/\r\n/g, '\n').replace(/\n/g, '\r')
-        tab.sendInput(normalized)
     }
 }

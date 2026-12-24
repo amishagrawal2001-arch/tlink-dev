@@ -144,7 +144,15 @@ export class PTYManager {
         ipcMain.on('pty:spawn', (event, ...options) => {
             const id = uuidv4().toString()
             event.returnValue = id
-            this.ptys[id] = new PTY(id, app, ...options)
+            try {
+                this.ptys[id] = new PTY(id, app, ...options)
+            } catch (error) {
+                // On Windows, this is how a missing program shows. Its tab gets the reason as output.
+                console.error('Could not start', options[0], error)
+                app.broadcast(`pty:${id}:data`, Buffer.from(String(error?.message ?? error)))
+                app.broadcast(`pty:${id}:exit`, 1, 0)
+                app.broadcast(`pty:${id}:close`)
+            }
         })
 
         ipcMain.on('pty:exists', (event, id) => {
