@@ -1,10 +1,21 @@
-// A prompt line: `root@qfx-01:~#`, `[vrf:none] root@host:~#`, `admin@r1>`,
-// or a bare CLI prompt `router1#` / `sw1>`. Must end with the prompt character,
-// so "Last login: …", "Warning: …" and "Password:" never match.
-const USER_HOST_PROMPT = /[\w.-]+@([a-z0-9][\w.-]*?)(?::\S*)?\s?[>#$%]$/i
-// It can follow output that has no newline at its end, such as a JSON file on
-// one line. Only the end is searched: the time grows with the length squared.
-const userHostPrompt = (line: string): RegExpExecArray | null => USER_HOST_PROMPT.exec(line.slice(-500))
+/**
+ * The host in a prompt such as `root@qfx-01:~#`, `[vrf:none] root@host:~#` or
+ * `admin@r1>`. It must end with the prompt character, so "Last login: …",
+ * "Warning: …" and "Password:" never count.
+ *
+ * It can follow output without a newline at its end, such as a JSON file on
+ * one line, so this reads the last word: a pattern for the whole line takes
+ * minutes on a very long one.
+ */
+function userHostPrompt (line: string): string | undefined {
+    if (!/[>#$%]$/.test(line)) {
+        return undefined
+    }
+    const words = line.slice(0, -1).replace(/\s$/, '').split(/\s/)
+    return /[\w.-]@([a-z0-9][\w.-]*)(?::|$)/i.exec(words[words.length - 1])?.[1]
+}
+
+// A bare CLI prompt: `router1#`, `sw1>`.
 // IOS XR puts the node in front of the hostname: `RP/0/RP0/CPU0:router#`.
 const XR_NODE = String.raw`(?:(?:RP|RSP|LC)/\d+/\w+/CPU\d+:)?`
 const BARE_PROMPT = new RegExp(String.raw`^${XR_NODE}([a-z][\w.-]{2,})[>#]$`, 'i')
@@ -54,7 +65,7 @@ export function detectDeviceInfo (output: string): DetectedDeviceInfo {
     for (let i = lines.length - 1; i >= 0 && !(found.hostname && found.junosVersion); i--) {
         const line = lines[i].trim()
         if (!found.hostname) {
-            const host = userHostPrompt(line)?.[1] ?? BARE_PROMPT.exec(line)?.[1]
+            const host = userHostPrompt(line) ?? BARE_PROMPT.exec(line)?.[1]
             if (host) {
                 found.hostname = host
             }
