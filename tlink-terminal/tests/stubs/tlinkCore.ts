@@ -17,3 +17,4 @@ export class NotificationsService {}
 export class CommandProvider {}
 export class SplitTabComponent {}
 export class ProfileProvider {}
+export class TabContextMenuItemProvider {}

@@ -7,11 +7,13 @@ import { MultifocusService } from './services/multifocus.service'
 import { ConnectableTerminalTabComponent } from './api/connectableTerminalTab.component'
 import { v4 as uuidv4 } from 'uuid'
 import slugify from 'slugify'
+import { resolveLogDirectory } from './logDirectory'
 import { SessionLogSettingsModalComponent } from './components/sessionLogSettingsModal.component'
 import { SharedSessionTabComponent } from './components/sharedSessionTab.component'
 
 // Fallback base classes to avoid runtime crashes if core exports are undefined
-const TabContextMenuItemProviderRuntime = (CoreTabContextMenuItemProvider ?? class {}) as typeof CoreTabContextMenuItemProvider
+// eslint-disable-next-line @typescript-eslint/no-unnecessary-condition, @typescript-eslint/no-extraneous-class -- see above
+const TabContextMenuItemProviderRuntime: typeof CoreTabContextMenuItemProvider = CoreTabContextMenuItemProvider ?? class {}
 
 /** @hidden */
 @Injectable()
@@ -180,6 +182,7 @@ export class SessionSharingContextMenu extends TabContextMenuItemProviderRuntime
     weight = 0
     private logger: Logger
 
+    // eslint-disable-next-line @typescript-eslint/max-params -- Angular DI constructor
     constructor (
         private app: AppService,
         private platform: PlatformService,
@@ -304,14 +307,14 @@ export class SessionSharingContextMenu extends TabContextMenuItemProviderRuntime
             if (shareUrl) {
                 // Copy URL to clipboard
                 await this.sessionSharing.copyShareableLink(tab)
-                
+
                 const modal = this.ngbModal.open(ShareSessionModalComponent, {
                     backdrop: 'static',
                 })
                 modal.componentInstance.shareUrl = shareUrl
                 modal.componentInstance.mode = mode
                 modal.componentInstance.viewers = 0
-                
+
                 this.notifications.notice(this.translate.instant('Session shared! Share URL copied to clipboard.'))
             } else {
                 this.notifications.error(this.translate.instant('Failed to share session. Please check console for details.'))
@@ -404,6 +407,7 @@ export class SessionSharingContextMenu extends TabContextMenuItemProviderRuntime
 /** @hidden */
 @Injectable()
 export class SaveAsProfileContextMenu extends TabContextMenuItemProviderRuntime {
+    // eslint-disable-next-line @typescript-eslint/max-params -- Angular DI constructor
     constructor (
         private app: AppService,
         private config: ConfigService,
@@ -463,7 +467,7 @@ export class SaveAsProfileContextMenu extends TabContextMenuItemProviderRuntime 
                                 // eslint-disable-next-line @typescript-eslint/no-dynamic-delete
                                 delete storedProfile.sessionLog
                                 // eslint-disable-next-line @typescript-eslint/no-dynamic-delete
-                                delete (tab.profile as any).sessionLog
+                                delete tab.profile.sessionLog
                             }
                             await this.config.save()
                         } catch (error) {
@@ -473,17 +477,23 @@ export class SaveAsProfileContextMenu extends TabContextMenuItemProviderRuntime 
                 })
                 items.push({
                     label: this.translate.instant('Use current working directory for logs'),
-                    enabled: !!tab.session?.supportsWorkingDirectory(),
+                    // The directory of a remote session is on the other computer
+                    enabled: tab.profile.type === 'local' && !!tab.session?.supportsWorkingDirectory(),
                     click: async () => {
                         const cwd = await tab.session?.getWorkingDirectory() ?? tab.profile.options.cwd
                         if (!cwd) {
                             this.notifications.error(this.translate.instant('Shell does not support current path detection'))
                             return
                         }
+                        const directory = await resolveLogDirectory(cwd)
+                        if (!directory) {
+                            this.notifications.error(this.translate.instant('This directory does not exist on this computer'), cwd)
+                            return
+                        }
 
                         const nextSettings = {
                             enabled: storedProfile.sessionLog?.enabled ?? true,
-                            directory: cwd,
+                            directory: directory.path,
                             filenameTemplate: storedProfile.sessionLog?.filenameTemplate,
                             append: storedProfile.sessionLog?.append,
                         }
@@ -492,8 +502,10 @@ export class SaveAsProfileContextMenu extends TabContextMenuItemProviderRuntime 
                         tab.profile.sessionLog = nextSettings
                         await this.config.save()
 
-                        if (this.hostApp.platform !== Platform.Web) {
-                            this.platform.openPath(cwd)
+                        if (directory.canOpen) {
+                            this.platform.openPath(directory.path)
+                        } else {
+                            this.platform.showItemInFolder(directory.path)
                         }
                         this.notifications.info(this.translate.instant('Session log directory set to current working directory'))
                     },
@@ -554,7 +566,7 @@ export class SaveAsProfileContextMenu extends TabContextMenuItemProviderRuntime 
     }
 
     private getActiveTerminalTab (): BaseTerminalTabComponent<any>|null {
-        const activeTab = this.app.activeTab
+        const { activeTab } = this.app
         if (!activeTab) {
             return null
         }
