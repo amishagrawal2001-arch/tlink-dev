@@ -6,12 +6,16 @@ import { OutputAnalyzerPattern } from './outputAnalyzerPatterns'
 
 const ANSI_SEQUENCE_REGEX = /(?:\x1b\[[0-?]*[ -/]*[@-~])|(?:\x1b\][^\x07\x1b]*(?:\x07|\x1b\\))|(?:\x9b[0-?]*[ -/]*[@-~])/g
 
+/** How much of a line without an end is kept. Some programs never print a line break. */
+const MAX_LINE_LENGTH = 10000
+
 @Injectable()
 export class OutputAnalyzerDecorator extends TerminalDecorator {
     private logger: Logger
     private lastNotificationTime = new Map<string, number>()
     private lineBuffer = new Map<BaseTerminalTabComponent<any>, string>()
 
+    // eslint-disable-next-line @typescript-eslint/max-params -- Angular DI constructor
     constructor (
         log: LogService,
         private config: ConfigService,
@@ -69,11 +73,11 @@ export class OutputAnalyzerDecorator extends TerminalDecorator {
         }
 
         // Accumulate text and process complete lines
-        const current = (this.lineBuffer.get(terminal) || '') + text
+        const current = (this.lineBuffer.get(terminal) ?? '') + text
         const lines = current.split('\n')
 
         // Keep the last incomplete line in the buffer
-        this.lineBuffer.set(terminal, lines.pop() || '')
+        this.lineBuffer.set(terminal, (lines.pop() ?? '').slice(-MAX_LINE_LENGTH))
 
         const patterns: OutputAnalyzerPattern[] = analyzerConfig.patterns ?? []
         const throttleMs: number = analyzerConfig.throttleMs ?? 5000
