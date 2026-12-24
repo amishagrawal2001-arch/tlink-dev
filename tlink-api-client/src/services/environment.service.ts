@@ -24,7 +24,11 @@ export class EnvironmentService {
     private activeIdSubject = new BehaviorSubject<string | null>(null)
 
     constructor (private config: ConfigService) {
-        this.load()
+        this.reload()
+        // Another window's choice of environment isn't taken over: this one's
+        // requests would silently go to other servers.
+        this.activeIdSubject.next(this.config.store.apiClient?.activeEnvironmentId ?? null)
+        this.config.changed$.subscribe(() => this.reload())
     }
 
     get environments$ (): Observable<APIEnvironment[]> {
@@ -71,9 +75,7 @@ export class EnvironmentService {
             name: name.trim() || 'Untitled',
             variables: [],
         }
-        const next = [...this.environments, env]
-        this.environmentsSubject.next(next)
-        this.persist(next)
+        this.persist([...this.environments, env])
         return env
     }
 
@@ -84,25 +86,19 @@ export class EnvironmentService {
             return g
         }
         g = { id: 'global', name: 'Global', variables: [] }
-        const next = [g, ...this.environments]
-        this.environmentsSubject.next(next)
-        this.persist(next)
+        this.persist([g, ...this.environments])
         return g
     }
 
     update (env: APIEnvironment): void {
-        const next = this.environments.map(e => e.id === env.id ? { ...env } : e)
-        this.environmentsSubject.next(next)
-        this.persist(next)
+        this.persist(this.environments.map(e => e.id === env.id ? { ...env } : e))
     }
 
     delete (id: string): void {
-        const next = this.environments.filter(e => e.id !== id)
-        this.environmentsSubject.next(next)
         if (this.activeId === id) {
             this.setActive(null)
         }
-        this.persist(next)
+        this.persist(this.environments.filter(e => e.id !== id))
     }
 
     /**
@@ -139,11 +135,13 @@ export class EnvironmentService {
         return out as T
     }
 
-    /** Set a single variable — used by post-response extractors. Creates
-     *  the global env if no active env exists, so chained extractors
-     *  always have somewhere to land their result. */
+    /** Set a single variable — used by post-response extractors and
+     *  scripts. Creates the global env if no active env exists, so
+     *  chained extractors always have somewhere to land their result.
+     *  A new variable is marked secret: what they store is mostly
+     *  tokens, and only secrets are encrypted in the config file. */
     setVariable (key: string, value: string, envId?: string): void {
-        const targetId = envId ?? this.activeId ?? this.ensureGlobal().id
+        const targetId = envId ?? this.active?.id ?? this.ensureGlobal().id
         const target = this.environments.find(e => e.id === targetId)
         if (!target) {
             return
@@ -153,7 +151,7 @@ export class EnvironmentService {
             existing.value = value
             existing.enabled = true
         } else {
-            target.variables.push({ key, value, enabled: true, secret: false })
+            target.variables.push({ key, value, enabled: true, secret: true })
         }
         this.update(target)
     }
@@ -178,22 +176,21 @@ export class EnvironmentService {
         return m
     }
 
-    private load (): void {
+    /** Shows what the config holds now (see storedList.ts). */
+    private reload (): void {
         const stored = this.config.store.apiClient?.environments
-        if (Array.isArray(stored)) {
+        if (Array.isArray(stored) && stored !== this.environments) {
             this.environmentsSubject.next(stored)
         }
-        const activeId = this.config.store.apiClient?.activeEnvironmentId ?? null
-        this.activeIdSubject.next(activeId)
     }
 
     private persist (envs: APIEnvironment[]): void {
         if (!this.config.store.apiClient) {
             (this.config.store).apiClient = { collections: [], environments: [] }
         }
-        // Deep clone to satisfy ConfigProxy nested-write requirements.
-        this.config.store.apiClient.environments = JSON.parse(JSON.stringify(envs))
+        this.config.store.apiClient.environments = envs
         this.config.save()
+        this.reload()
     }
 
     /** Convenience: same shape as a variable but used by the picker UI

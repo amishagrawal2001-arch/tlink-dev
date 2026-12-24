@@ -36,6 +36,12 @@ Standard Postman-style fields. Body type picker covers `none`, `json`,
 **OAuth 2.0** (auth-code+PKCE / client-credentials / password grants),
 **AWS SigV4**.
 
+An OAuth 2.0 token is used until it expires (an hour when the server
+doesn't say) and then renewed on the next send.
+
+The first time a saved or imported request uploads a file you didn't pick
+in that tab, NexTerm shows the file and the server and asks.
+
 ### Tests
 Quick assertions on the response — `status eq 200`, `header X-Foo
 exists`, `body-contains "ok"`, `json-path data.id eq 42`. Pass/fail
@@ -71,6 +77,9 @@ Auto-extract a value from the response into an env var. Pick a source
 `items[0].token`), and a target var name. The next request can
 reference it as `{{name}}`.
 
+Variables created by extractors and scripts are marked `secret`, so
+they are encrypted in the config file.
+
 This is the **chaining workflow** without writing a script — login →
 extract `data.access_token` to `token` → next request uses
 `Authorization: Bearer {{token}}`.
@@ -80,7 +89,7 @@ Per-request network overrides:
 - **Send + receive cookies** toggle (cookies are persisted in the jar
   by default)
 - **HTTP proxy URL** — `http://corp:3128` or
-  `http://user:pass@corp:3128`
+  `http://user:pass@corp:3128` (port 80 when there is none)
 - **Ignore TLS errors** — for self-signed dev targets (red-flagged)
 - **Client cert / private key / CA** PEM file paths for mTLS
 
@@ -106,7 +115,8 @@ opt-out lives on the **Net** tab.
 
 ### Hist (History)
 Every send is auto-logged (capped at 100 entries; bodies trimmed to
-2 KB previews). Click any row to reload the request and re-send.
+2 KB previews). Addresses, bodies and previews are encrypted for this
+computer. Click any row to reload the request and re-send.
 Trash icon per row, "clear all" on the header.
 
 ### Env (Environments)
@@ -134,15 +144,17 @@ continuations, and the common flags:
 `-X / --request`, `-H / --header`, `-d / --data / --data-raw /
 --data-binary / --data-urlencode`, `-F / --form`, `-u / --user`,
 `-A / --user-agent`, `-e / --referer`, `-b / --cookie`, `-G`,
-`-I / --head`, `-k / --insecure`, `-L / --location`, etc.
+`-I / --head`, `-k / --insecure`, `--json`, `-x / --proxy`,
+`--cert / --key / --cacert`, etc.
 
 A standalone `Authorization: Bearer …` header gets promoted to the
 auth tab automatically.
 
 ### Postman v2.1
-Paste a Postman collection JSON. Folders + variables come along. Items
-that use Postman features we don't implement (auth helpers, runtime
-events, runs) are collected as `warnings[]` and shown in DevTools
+Paste a Postman collection JSON. Folders + variables come along, and
+requests without their own auth get the one of their folder or
+collection. Items that use Postman features we don't implement (other
+kinds of auth, scripts) are collected as `warnings[]` and shown in DevTools
 console; the rest still imports cleanly.
 
 ### OpenAPI 3.x

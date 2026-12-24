@@ -7,6 +7,13 @@ import { CookiesService } from './cookies.service'
 import { getByPath } from './jsonPath'
 import { signRequest as awsSign } from './awsSigV4'
 import { needsNodeFetch, nodeFetch } from './nodeFetch'
+import { copyToken } from './oauth2Tokens'
+import { joinProxy } from './proxy'
+import { defaultContentType, sendsBody, textBody, withQueryParam } from './requestBody'
+import { formatJson, MAX_RESPONSE_BYTES, readBody } from './responseView'
+
+/** The abort reason when the time is up; cancelling has another. */
+const TIMED_OUT = 'timed out'
 
 /**
  * HTTP execution layer. Owns the wire format — env-var substitution,
@@ -69,21 +76,14 @@ export class HttpClientService {
             if (loc === 'header') {
                 headers[options.auth.apiKeyName] = options.auth.apiKeyValue
             } else {
-                // append as query param — preserve any existing string.
-                try {
-                    const u = new URL(options.url)
-                    u.searchParams.set(options.auth.apiKeyName, options.auth.apiKeyValue)
-                    options.url = u.toString()
-                } catch {
-                    // URL not parseable yet (e.g. partially-typed); fall back to manual.
-                    options.url += (options.url.includes('?') ? '&' : '?')
-                        + encodeURIComponent(options.auth.apiKeyName)
-                        + '=' + encodeURIComponent(options.auth.apiKeyValue)
-                }
+                options.url = withQueryParam(options.url, options.auth.apiKeyName, options.auth.apiKeyValue)
             }
         } else if (options.auth.type === 'oauth2' && options.auth.oauth2) {
             try {
                 const token = await this.oauth2.acquireToken(options.auth.oauth2)
+                // `options` is a copy: keep the token on the request itself,
+                // or every send asks for a new one.
+                copyToken(options.auth.oauth2, rawOptions.auth.oauth2!)
                 headers['Authorization'] = `${options.auth.oauth2.tokenType ?? 'Bearer'} ${token}`
             } catch (e: any) {
                 return this.errorResponse(startTime, e?.message ?? 'OAuth2 token acquisition failed')
@@ -110,87 +110,40 @@ export class HttpClientService {
 
         // ---- Body -------------------------------------------------
         let body: any = undefined
-        if (options.method !== 'GET' && options.method !== 'HEAD') {
-            switch (options.bodyType) {
-                case 'json':
-                    ({ body } = options)
-                    if (!Object.keys(headers).some(k => k.toLowerCase() === 'content-type')) {
-                        headers['Content-Type'] = 'application/json'
-                    }
-                    break
-                case 'text':
-                    ({ body } = options)
-                    break
-                case 'urlencoded': {
-                    // Parse the textarea contents as `key=value` pairs,
-                    // one per line or `&`-joined, and re-encode.
-                    const params = new URLSearchParams()
-                    const raw = options.body.split(/\r?\n|&/).map(s => s.trim()).filter(Boolean)
-                    for (const p of raw) {
-                        const idx = p.indexOf('=')
-                        if (idx > 0) {
-                            params.append(p.slice(0, idx), p.slice(idx + 1))
-                        } else {
-                            params.append(p, '')
-                        }
-                    }
-                    body = params.toString()
-                    if (!Object.keys(headers).some(k => k.toLowerCase() === 'content-type')) {
-                        headers['Content-Type'] = 'application/x-www-form-urlencoded'
-                    }
-                    break
-                }
-                case 'form-data': {
-                    const fd = new FormData()
-                    for (const f of options.formData ?? []) {
-                        if (!f.enabled || !f.key) {continue}
-                        if (f.kind === 'file' && f.filePath) {
-                            try {
-                                const buf = await fs.promises.readFile(f.filePath)
-                                const blob = new Blob([buf])
-                                const name = f.filePath.split(/[\\/]/).pop() ?? 'upload.bin'
-                                fd.append(f.key, blob, name)
-                            } catch (e: any) {
-                                return this.errorResponse(startTime, `Failed to read ${f.filePath}: ${e?.message ?? e}`)
-                            }
-                        } else {
-                            fd.append(f.key, f.value)
-                        }
-                    }
-                    body = fd
-                    // Don't set Content-Type — fetch picks the boundary itself.
-                    delete headers['Content-Type']
-                    break
-                }
-                case 'graphql': {
-                    const gql = options.graphql ?? { query: '', variables: '{}' }
-                    let vars: any = {}
-                    if (gql.variables.trim()) {
-                        try { vars = JSON.parse(gql.variables) } catch { /* leave as {} */ }
-                    }
-                    body = JSON.stringify({
-                        query: gql.query,
-                        variables: vars,
-                        operationName: gql.operationName ?? null,
-                    })
-                    if (!Object.keys(headers).some(k => k.toLowerCase() === 'content-type')) {
-                        headers['Content-Type'] = 'application/json'
-                    }
-                    break
-                }
-                case 'binary': {
-                    if (options.binaryPath) {
+        if (sendsBody(options.method)) {
+            body = textBody(options) ?? undefined
+            const contentType = defaultContentType(options.bodyType)
+            if (contentType && !Object.keys(headers).some(k => k.toLowerCase() === 'content-type')) {
+                headers['Content-Type'] = contentType
+            }
+            if (options.bodyType === 'form-data') {
+                const fd = new FormData()
+                for (const f of options.formData ?? []) {
+                    if (!f.enabled || !f.key) {continue}
+                    if (f.kind === 'file' && f.filePath) {
                         try {
-                            body = await fs.promises.readFile(options.binaryPath)
+                            const buf = await fs.promises.readFile(f.filePath)
+                            const blob = new Blob([buf])
+                            const name = f.filePath.split(/[\\/]/).pop() ?? 'upload.bin'
+                            fd.append(f.key, blob, name)
                         } catch (e: any) {
-                            return this.errorResponse(startTime, `Failed to read ${options.binaryPath}: ${e?.message ?? e}`)
+                            return this.errorResponse(startTime, `Failed to read ${f.filePath}: ${e?.message ?? e}`)
                         }
+                    } else {
+                        fd.append(f.key, f.value)
                     }
-                    break
                 }
-                case 'none':
-                default:
-                    break
+                body = fd
+                // Don't set Content-Type — fetch picks the boundary itself.
+                for (const name of Object.keys(headers).filter(k => k.toLowerCase() === 'content-type')) {
+                    Reflect.deleteProperty(headers, name)
+                }
+            } else if (options.bodyType === 'binary' && options.binaryPath) {
+                try {
+                    body = await fs.promises.readFile(options.binaryPath)
+                } catch (e: any) {
+                    return this.errorResponse(startTime, `Failed to read ${options.binaryPath}: ${e?.message ?? e}`)
+                }
             }
         }
 
@@ -226,38 +179,48 @@ export class HttpClientService {
             }
         }
 
-        const timeoutId = setTimeout(() => controller.abort(), options.timeout || 30000)
+        const timeout = options.timeout || 30000
+        const timeoutId = setTimeout(() => controller.abort(TIMED_OUT), timeout)
 
         try {
             // Decide between renderer fetch and Node-side fetch. The
             // Node path handles mTLS, custom CAs, ignore-TLS, and
             // HTTP proxies — features fetch doesn't expose.
+            const proxy = joinProxy(options)
             const useNode = needsNodeFetch({
                 method: options.method,
                 headers,
                 body,
                 tls: options.tls,
-                proxy: options.proxy,
+                proxy,
             })
 
             let responseStatus = 0
             let responseStatusText = ''
             let responseHeaders: Record<string, string> = {}
             let bodyBytes: Uint8Array = new Uint8Array(0)
+            let tooLarge = false
 
             if (useNode) {
+                if (body instanceof FormData) {
+                    // Node's http takes bytes: let fetch's Response encode the form.
+                    const encoded = new Response(body)
+                    headers['Content-Type'] = encoded.headers.get('content-type') ?? 'multipart/form-data'
+                    body = new Uint8Array(await encoded.arrayBuffer())
+                }
                 const r = await nodeFetch(options.url, {
                     method: options.method,
                     headers,
-                    body: typeof body === 'string' || body instanceof Uint8Array ? body : undefined,
+                    body,
                     signal: controller.signal,
                     tls: options.tls,
-                    proxy: options.proxy,
+                    proxy,
                 })
                 responseStatus = r.status
                 responseStatusText = r.statusText
                 responseHeaders = r.headers
                 bodyBytes = r.body
+                tooLarge = !!r.tooLarge
             } else {
                 const response = await fetch(options.url, {
                     method: options.method,
@@ -272,8 +235,9 @@ export class HttpClientService {
                 response.headers.forEach((value, key) => {
                     responseHeaders[key.toLowerCase()] = value
                 })
-                const buf = await response.arrayBuffer()
-                bodyBytes = new Uint8Array(buf)
+                const read = await readBody(response)
+                bodyBytes = read ?? bodyBytes
+                tooLarge = !read
             }
 
             clearTimeout(timeoutId)
@@ -290,6 +254,9 @@ export class HttpClientService {
                 contentType,
                 size: bodyBytes.byteLength,
                 time: Math.round(elapsed),
+            }
+            if (tooLarge) {
+                apiResponse.error = `The response is larger than ${this.formatSize(MAX_RESPONSE_BYTES)}, so it wasn't loaded`
             }
 
             // Cookie ingest — Set-Cookie response header(s).
@@ -317,17 +284,16 @@ export class HttpClientService {
             clearTimeout(timeoutId)
             const elapsed = performance.now() - startTime
 
-            if (error.name === 'AbortError') {
+            if (controller.signal.aborted) {
+                const timedOut = controller.signal.reason === TIMED_OUT
                 return {
                     status: 0,
-                    statusText: 'Cancelled',
+                    statusText: timedOut ? 'Timed out' : 'Cancelled',
                     headers: {},
                     body: '',
                     size: 0,
                     time: Math.round(elapsed),
-                    error: controller.signal.reason instanceof Error
-                        ? controller.signal.reason.message
-                        : 'Request cancelled',
+                    error: timedOut ? `No complete answer within ${timeout / 1000} s` : 'Request cancelled',
                 }
             }
 
@@ -378,11 +344,7 @@ export class HttpClientService {
     }
 
     formatJson (body: string): string {
-        try {
-            return JSON.stringify(JSON.parse(body), null, 2)
-        } catch {
-            return body
-        }
+        return formatJson(body)
     }
 
     formatSize (bytes: number): string {

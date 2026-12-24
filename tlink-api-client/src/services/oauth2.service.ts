@@ -1,5 +1,6 @@
 import { Injectable } from '@angular/core'
 import { OAuth2Config } from '../api/interfaces'
+import { clearToken, dropForeignToken, hasFreshToken, readRedirect, storeToken } from './oauth2Tokens'
 
 /**
  * OAuth2 token acquisition.
@@ -17,7 +18,8 @@ import { OAuth2Config } from '../api/interfaces'
  *
  * Tokens (and their refresh cousins, when present) are cached on the
  * OAuth2Config in-memory; the caller persists them as part of the
- * profile/saved-request to survive a relaunch.
+ * profile/saved-request to survive a relaunch, and copies them back to the
+ * request (`copyToken`) when it passed one with its variables filled in.
  */
 @Injectable({ providedIn: 'root' })
 export class OAuth2Service {
@@ -25,11 +27,13 @@ export class OAuth2Service {
      * Returns a usable access token. If we already have a fresh one
      * cached on the config, we return that directly; otherwise we run
      * the configured grant. On expiry + a refresh token, we refresh
-     * silently. On failure to refresh, we re-run the grant.
+     * silently. On failure to refresh, we re-run the grant. `renew` gets
+     * a new one even if the cached token is still fresh.
      */
-    async acquireToken (cfg: OAuth2Config): Promise<string> {
-        if (cfg.accessToken && cfg.expiresAt && cfg.expiresAt > Date.now() + 30_000) {
-            return cfg.accessToken
+    async acquireToken (cfg: OAuth2Config, renew = false): Promise<string> {
+        dropForeignToken(cfg)
+        if (!renew && hasFreshToken(cfg)) {
+            return cfg.accessToken!
         }
         if (cfg.refreshToken) {
             try {
@@ -65,9 +69,7 @@ export class OAuth2Service {
      * button. Doesn't touch the rest of the config.
      */
     clear (cfg: OAuth2Config): void {
-        cfg.accessToken = undefined
-        cfg.refreshToken = undefined
-        cfg.expiresAt = undefined
+        clearToken(cfg)
     }
 
     private async runAuthCodeFlow (cfg: OAuth2Config): Promise<void> {
@@ -174,16 +176,7 @@ export class OAuth2Service {
         if (!json.access_token) {
             throw new Error('Token response missing access_token')
         }
-        cfg.accessToken = json.access_token
-        cfg.tokenType = json.token_type ?? 'Bearer'
-        if (json.refresh_token) {
-            cfg.refreshToken = json.refresh_token
-        }
-        if (typeof json.expires_in === 'number') {
-            cfg.expiresAt = Date.now() + json.expires_in * 1000
-        } else {
-            cfg.expiresAt = undefined
-        }
+        storeToken(cfg, json)
     }
 
     /**
@@ -217,7 +210,14 @@ export class OAuth2Service {
                 width: 520,
                 height: 720,
                 title: 'Sign in',
-                webPreferences: { nodeIntegration: false, contextIsolation: true },
+                webPreferences: {
+                    nodeIntegration: false,
+                    contextIsolation: true,
+                    // Its own cookies (kept, so the next sign-in is quick). In the app's
+                    // session the sign-in page would also get the app's
+                    // Content-Security-Policy and its permissions.
+                    partition: 'persist:api-client-sign-in',
+                },
                 autoHideMenuBar: true,
             })
             let resolved = false
@@ -228,24 +228,12 @@ export class OAuth2Service {
                 if (err) {reject(new Error(err))} else {resolve(code)}
             }
             const inspect = (urlString: string) => {
-                if (!urlString.startsWith(redirectUri.split('?')[0])) {
-                    return
+                const result = readRedirect(urlString, redirectUri, state)
+                if (result && 'error' in result) {
+                    finish(null, result.error)
+                } else if (result) {
+                    finish(result.code)
                 }
-                try {
-                    const u = new URL(urlString)
-                    const code = u.searchParams.get('code')
-                    const errParam = u.searchParams.get('error')
-                    const stateBack = u.searchParams.get('state')
-                    if (errParam) {
-                        finish(null, `${errParam}: ${u.searchParams.get('error_description') ?? ''}`)
-                        return
-                    }
-                    if (stateBack && stateBack !== state) {
-                        finish(null, 'OAuth2 state mismatch — possible CSRF; aborting')
-                        return
-                    }
-                    if (code) {finish(code)}
-                } catch { /* not a URL we care about */ }
             }
             win.webContents.on('will-redirect', (_e: any, urlString: string) => inspect(urlString))
             win.webContents.on('will-navigate', (_e: any, urlString: string) => inspect(urlString))

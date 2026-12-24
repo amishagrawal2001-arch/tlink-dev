@@ -22,19 +22,30 @@ function requestSecretPaths (prefix: string): string[] {
     return [
         ...AUTH_SECRET_FIELDS.map(field => at(`auth.${field}`)),
         at(`headers.*[key=${CREDENTIAL_HEADERS.join('|')}].value`),
+        at('proxyPassword'),
     ]
 }
 
 /**
+ * More of the options in a history entry: an address can have a key in it,
+ * and a login's body has the password. Saved requests keep these readable,
+ * they're meant to be used on another computer too.
+ */
+const HISTORY_OPTION_FIELDS = ['url', 'body', 'formData.*.value', 'graphql.variables']
+
+/**
  * What the API client keeps encrypted in the config (`ConfigProvider.secretPaths`):
  * request credentials in API Client profiles, saved requests and history,
- * response previews in history (a login call's response holds its token),
+ * addresses, bodies and response previews in history (a login call's
+ * request holds the password, its response the token),
  * environment variables marked secret, and cookies.
  */
 export const API_CLIENT_SECRET_PATHS = [
     ...requestSecretPaths('profiles.*[type=api-client].options'),
     ...requestSecretPaths('apiClient.collections.*.requests.*.options'),
     ...requestSecretPaths('apiClient.history.*.options'),
+    ...HISTORY_OPTION_FIELDS.map(field => `apiClient.history.*.options.${field}`),
+    'apiClient.history.*.url',
     'apiClient.history.*.responseSnippet',
     'apiClient.environments.*.variables.*[secret].value',
     'apiClient.cookies.*.value',
@@ -82,7 +93,7 @@ export function readableRequestOptions<T> (options: T): { options: T, unreadable
     }
     const copy: T = JSON.parse(JSON.stringify(options))
     let unreadable = false
-    mapSecretPathsUnfiltered(copy, requestSecretPaths(''), value => {
+    mapSecretPathsUnfiltered(copy, [...requestSecretPaths(''), ...HISTORY_OPTION_FIELDS], value => {
         if (isEncryptedSecret(value)) {
             unreadable = true
             return ''
@@ -93,3 +104,6 @@ export function readableRequestOptions<T> (options: T): { options: T, unreadable
 }
 
 export const UNREADABLE_CREDENTIALS_MESSAGE = 'Some of this request\'s saved credentials were encrypted on another computer and can\'t be read here. Enter them again.'
+
+/** Shown instead of a history entry's address when it can't be read here. */
+export const UNREADABLE_ADDRESS = '(sent on another computer)'

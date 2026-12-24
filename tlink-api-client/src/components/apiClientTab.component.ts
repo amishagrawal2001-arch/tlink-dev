@@ -1,7 +1,7 @@
 import { Component, Injector, HostBinding, HostListener, ViewChild, ElementRef, OnDestroy } from '@angular/core'
 import { NgbModal } from '@ng-bootstrap/ng-bootstrap'
 import { Subscription } from 'rxjs'
-import { BaseTabComponent, ConfigService, NotificationsService, HotkeysService, PlatformService } from 'tlink-core'
+import { BaseTabComponent, ConfigService, isEncryptedSecret, NotificationsService, HotkeysService, PlatformService, PromptModalComponent } from 'tlink-core'
 import { HttpClientService } from '../services/httpClient.service'
 import { EnvironmentService } from '../services/environment.service'
 import { HistoryService } from '../services/history.service'
@@ -9,17 +9,23 @@ import { AssertionsService } from '../services/assertions.service'
 import { ScriptService } from '../services/script.service'
 import { OAuth2Service } from '../services/oauth2.service'
 import { CookiesService } from '../services/cookies.service'
+import { LocalFilesService } from '../services/localFiles.service'
 import { WebSocketService, RealtimeKind } from '../services/websocket.service'
 import { exportCurl, exportCode, CodeTarget } from '../services/curl'
+import { copyToken } from '../services/oauth2Tokens'
+import { splitProxy } from '../services/proxy'
+import { highlightedHtml, MAX_SHOWN_CHARS, rememberLast } from '../services/responseView'
 import {
     APIClientProfile, APIResponse, HttpMethod, BodyType, AuthType, RequestHeader,
     SavedRequest, APICollection, APIEnvironment, EnvironmentVariable,
-    FormDataField, ResponseExtractor, ResponseAssertion, GraphQLPayload, OAuth2Config,
-    APIKeyLocation, OAuth2GrantType, AwsSigV4Config, TLSConfig, CookieEntry, APIFolder, APIClientOptions,
+    FormDataField, ResponseExtractor, ResponseAssertion, GraphQLPayload,
+    OAuth2GrantType, TLSConfig, CookieEntry, APIFolder, APIClientOptions, RequestHistoryEntry,
 } from '../api/interfaces'
 import { ImportModalComponent, ImportCollectionResult, ImportModalResult } from './importModal.component'
 import { HelpModalComponent } from './helpModal.component'
-import { platformCipher, readableRequestOptions, sealRecoveryState, UNREADABLE_CREDENTIALS_MESSAGE } from '../secretFields'
+import { requestForm, RequestForm } from '../requestForm'
+import { platformCipher, readableRequestOptions, sealRecoveryState, UNREADABLE_ADDRESS, UNREADABLE_CREDENTIALS_MESSAGE } from '../secretFields'
+import { findEntry } from '../storedList'
 
 /**
  * The big API-client tab. Hosts:
@@ -48,6 +54,10 @@ export class APIClientTabComponent extends BaseTabComponent implements OnDestroy
     @HostBinding('class.api-client-tab') hostClass = true
 
     profile: APIClientProfile
+    /** The form when this tab was saved (tab restore, duplicating): what was typed since it opened is only here. */
+    savedState?: Partial<APIClientOptions>
+    /** Until ngOnInit the form has the defaults, not this tab's request. */
+    private formReady = false
     methods: HttpMethod[] = ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'HEAD', 'OPTIONS']
     bodyTypes: BodyType[] = ['none', 'json', 'text', 'urlencoded', 'form-data', 'graphql', 'binary']
     authTypes: AuthType[] = ['none', 'bearer', 'basic', 'apikey', 'oauth2', 'awsSigV4']
@@ -115,18 +125,7 @@ export class APIClientTabComponent extends BaseTabComponent implements OnDestroy
         '#1f2937', '#111827', '#0f172a', '#0c0c0c',
     ]
 
-    auth: { type: AuthType, token: string, username: string, password: string,
-        apiKeyName: string, apiKeyValue: string, apiKeyLocation: APIKeyLocation,
-        oauth2: OAuth2Config, awsSigV4: AwsSigV4Config } = {
-            type: 'none', token: '', username: '', password: '',
-            apiKeyName: '', apiKeyValue: '', apiKeyLocation: 'header',
-            oauth2: {
-                grantType: 'authorization_code', tokenUrl: '', clientId: '', usePkce: true,
-            },
-            awsSigV4: {
-                accessKeyId: '', secretAccessKey: '', service: 'execute-api', region: 'us-east-1',
-            },
-        }
+    auth: RequestForm['auth'] = requestForm(null).auth
 
     timeout = 30000
 
@@ -142,6 +141,9 @@ export class APIClientTabComponent extends BaseTabComponent implements OnDestroy
     proxy = ''
     /** Whether to attach + ingest cookies for this request. */
     sendCookies = true
+
+    /** Files the user picked for the open request: sent without asking. */
+    private pickedFiles = new Set<string>()
 
     response: APIResponse | null = null
     sending = false
@@ -183,6 +185,7 @@ export class APIClientTabComponent extends BaseTabComponent implements OnDestroy
     private scriptService: ScriptService
     private oauth2: OAuth2Service
     cookiesService: CookiesService
+    private localFiles: LocalFilesService
     ws: WebSocketService
     private hotkeys: HotkeysService
     private ngbModal: NgbModal
@@ -201,6 +204,7 @@ export class APIClientTabComponent extends BaseTabComponent implements OnDestroy
         this.scriptService = injector.get(ScriptService)
         this.oauth2 = injector.get(OAuth2Service)
         this.cookiesService = injector.get(CookiesService)
+        this.localFiles = injector.get(LocalFilesService)
         this.ws = injector.get(WebSocketService)
         this.hotkeys = injector.get(HotkeysService)
         this.ngbModal = injector.get(NgbModal)
@@ -211,56 +215,23 @@ export class APIClientTabComponent extends BaseTabComponent implements OnDestroy
 
     ngOnInit (): void {
         // Recovered profiles can ship with options shaped differently
-        // than the current type (older saves), so the guards below
-        // remain defensive even when the static type says otherwise.
+        // than the current type (older saves); requestForm fills in
+        // what's missing.
         // Credentials saved on another computer can't be decrypted here: empty.
-        const readable = readableRequestOptions(this.profile.options as Partial<APIClientOptions> | undefined)
+        const options = this.savedState ?? this.profile.options as Partial<APIClientOptions> | undefined
+        const readable = readableRequestOptions(options)
         if (readable.unreadable) {
             this.notifications.info(UNREADABLE_CREDENTIALS_MESSAGE)
         }
-        const opts = readable.options
-        if (opts) {
-            /* eslint-disable @typescript-eslint/prefer-nullish-coalescing -- empty-string saved values should fall back to defaults */
-            this.url = opts.url || this.url
-            this.method = opts.method || this.method
-            this.headers = opts.headers?.length ? opts.headers : this.headers
-            this.body = opts.body || this.body
-            this.bodyType = opts.bodyType || this.bodyType
-            this.bodyColor = opts.bodyColor || this.bodyColor
-            this.bodyBgColor = opts.bodyBgColor || this.bodyBgColor
-            /* eslint-enable @typescript-eslint/prefer-nullish-coalescing */
-            this.formData = opts.formData ? JSON.parse(JSON.stringify(opts.formData)) : []
-            this.binaryPath = opts.binaryPath ?? ''
-            if (opts.graphql) {
-                this.graphql = JSON.parse(JSON.stringify(opts.graphql))
-            }
-            this.extractors = opts.extractors ? JSON.parse(JSON.stringify(opts.extractors)) : []
-            this.assertions = opts.assertions ? JSON.parse(JSON.stringify(opts.assertions)) : []
-            this.preScript = opts.preScript ?? ''
-            this.postScript = opts.postScript ?? ''
-            if (opts.auth) {
-                const a = opts.auth
-                this.auth = {
-                    type: a.type,
-                    token: a.token ?? '',
-                    username: a.username ?? '',
-                    password: a.password ?? '',
-                    apiKeyName: a.apiKeyName ?? '',
-                    apiKeyValue: a.apiKeyValue ?? '',
-                    apiKeyLocation: a.apiKeyLocation ?? 'header',
-                    oauth2: a.oauth2 ? JSON.parse(JSON.stringify(a.oauth2)) : this.auth.oauth2,
-                    awsSigV4: a.awsSigV4 ? JSON.parse(JSON.stringify(a.awsSigV4)) : this.auth.awsSigV4,
-                }
-            }
-            this.timeout = opts.timeout ?? this.timeout
-            if (opts.tls) {
-                this.tls = { ...this.tls, ...opts.tls }
-            }
-            this.proxy = opts.proxy ?? ''
-            this.sendCookies = opts.sendCookies !== false
+        const form = requestForm(readable.options)
+        if (!form.url && !this.savedState) {
+            form.url = this.url
         }
-        this.validateBody()
+        this.fillForm(form)
+        this.formReady = true
         this.loadCollections()
+        // Another tab or window can change them too.
+        this.subs.push(this.configService.changed$.subscribe(() => this.loadCollections()))
 
         // React to env changes elsewhere (other tab edits) so this
         // tab's URL-bar token highlighter stays current.
@@ -330,7 +301,11 @@ export class APIClientTabComponent extends BaseTabComponent implements OnDestroy
         this.setTitle(`API: ${this.method} ${this.getShortUrl()}`)
 
         // Snapshot the current form into options for this run.
-        let options = this.snapshotOptions()
+        const typed = this.snapshotOptions()
+        let options = typed
+        // Another request can be opened in this tab before the answer is there.
+        const formOAuth2 = this.auth.oauth2
+        const oldToken = formOAuth2.accessToken
 
         if (!await this.scriptService.confirmSynced(options, `The request "${this.method} ${this.getShortUrl()}"`)) {
             this.notifications.info('Not sent: its scripts came from config sync and you chose not to run them.')
@@ -351,6 +326,12 @@ export class APIClientTabComponent extends BaseTabComponent implements OnDestroy
             }
         }
 
+        if (!await this.localFiles.confirmUpload(this.envService.substituteAll<APIClientOptions>(options), this.pickedFiles)) {
+            this.notifications.info('Not sent: you chose not to upload the file.')
+            this.sending = false
+            return
+        }
+
         const controller = new AbortController()
         this.currentController = controller
 
@@ -358,6 +339,11 @@ export class APIClientTabComponent extends BaseTabComponent implements OnDestroy
             const result = this.httpClient.executeWithSignal(options, controller)
             const response = await result.promise
             this.response = response
+            if (options.auth.oauth2 && options.auth.oauth2.accessToken !== oldToken) {
+                // Sending got a new token: the next send uses it too.
+                copyToken(options.auth.oauth2, formOAuth2)
+                copyToken(options.auth.oauth2, typed.auth.oauth2!)
+            }
 
             // Post-script — runs even on non-2xx so users can branch
             // on it. Result + errors land in the dev console.
@@ -384,7 +370,7 @@ export class APIClientTabComponent extends BaseTabComponent implements OnDestroy
             }
 
             // History.
-            this.historyService.record(options, response)
+            this.historyService.record(options, response, typed)
         } catch (e: any) {
             this.notifications.error(e.message || 'Request failed')
         } finally {
@@ -422,13 +408,13 @@ export class APIClientTabComponent extends BaseTabComponent implements OnDestroy
             },
             formData: this.formData.map(f => ({ ...f })),
             binaryPath: this.binaryPath || undefined,
-            graphql: this.bodyType === 'graphql' ? { ...this.graphql } : undefined,
+            graphql: this.bodyType === 'graphql' || this.graphql.query ? { ...this.graphql } : undefined,
             extractors: this.extractors.map(e => ({ ...e })),
             assertions: this.assertions.map(a => ({ ...a })),
             preScript: this.preScript,
             postScript: this.postScript,
             tls: { ...this.tls },
-            proxy: this.proxy.trim() || undefined,
+            ...splitProxy(this.proxy),
             sendCookies: this.sendCookies,
         }
     }
@@ -550,27 +536,37 @@ export class APIClientTabComponent extends BaseTabComponent implements OnDestroy
 
     // ----- response helpers --------------------------------------------
 
+    // Asked for on every screen update, and slow for a large response.
+    private formattedBody = rememberLast((body: string) => this.httpClient.formatJson(body))
+    private shownBody = rememberLast(highlightedHtml)
+    private imageDataUrl = rememberLast((bytes: Uint8Array, contentType: string) => {
+        // Convert to base64 in one pass — small enough for reasonable
+        // image responses (sub-10MB), and keeps the template pure.
+        let binary = ''
+        for (let i = 0; i < bytes.byteLength; i++) {
+            binary += String.fromCharCode(bytes[i])
+        }
+        return `data:${contentType};base64,${btoa(binary)}`
+    })
+
     getFormattedBody (): string {
         if (!this.response?.body) {return ''}
-        return this.httpClient.formatJson(this.response.body)
+        return this.formattedBody(this.response.body)
+    }
+
+    private shownText (): string {
+        return this.activeResponseTab === 'raw' ? this.response?.body ?? '' : this.getFormattedBody()
+    }
+
+    /** Only the start of a very long response is shown. */
+    isResponseCut (): boolean {
+        return this.shownText().length > MAX_SHOWN_CHARS
     }
 
     /** Returns the rendered body with <mark>…</mark> spans around
-     *  search matches. We keep this as plain text + replacement
-     *  markers so Angular's change detection only re-renders on
-     *  search input. */
+     *  search matches. */
     getSearchHighlightedBody (): string {
-        const text = this.activeResponseTab === 'raw' ? (this.response?.body ?? '') : this.getFormattedBody()
-        if (!this.responseSearchOpen || !this.responseSearchQuery) {
-            return this.escape(text)
-        }
-        const escaped = this.escape(text)
-        const q = this.responseSearchQuery.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-        return escaped.replace(new RegExp(q, 'gi'), m => `<mark>${m}</mark>`)
-    }
-
-    private escape (s: string): string {
-        return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+        return this.shownBody(this.shownText(), this.responseSearchOpen ? this.responseSearchQuery : '')
     }
 
     isImageResponse (): boolean {
@@ -579,14 +575,7 @@ export class APIClientTabComponent extends BaseTabComponent implements OnDestroy
 
     getImageDataUrl (): string | null {
         if (!this.response?.bodyBytes || !this.isImageResponse()) {return null}
-        // Convert to base64 in one pass — small enough for reasonable
-        // image responses (sub-10MB), and keeps the template pure.
-        let binary = ''
-        const bytes = this.response.bodyBytes
-        for (let i = 0; i < bytes.byteLength; i++) {
-            binary += String.fromCharCode(bytes[i])
-        }
-        return `data:${this.response.contentType};base64,${btoa(binary)}`
+        return this.imageDataUrl(this.response.bodyBytes, this.response.contentType ?? '')
     }
 
     getStatusClass (): string {
@@ -692,8 +681,10 @@ export class APIClientTabComponent extends BaseTabComponent implements OnDestroy
             (res: ImportModalResult | ImportCollectionResult | null) => {
                 if (!res) {return}
                 if (res.kind === 'curl') {
-                    this.applyImportedRequest(res.options)
-                    this.notifications.info('cURL imported')
+                    this.openRequest(res.options)
+                    this.notifications.info(res.options.tls?.rejectUnauthorized === false
+                        ? 'cURL imported. As in the command (-k), certificate errors are ignored: see the Net tab.'
+                        : 'cURL imported')
                 } else {
                     this.applyImportedCollection(res)
                 }
@@ -702,27 +693,15 @@ export class APIClientTabComponent extends BaseTabComponent implements OnDestroy
         )
     }
 
-    private applyImportedRequest (options: any): void {
-        this.url = options.url
-        this.method = options.method
-        this.headers = options.headers?.length ? options.headers : [{ key: '', value: '', enabled: true }]
-        this.body = options.body ?? ''
-        this.bodyType = options.bodyType ?? 'none'
-        this.formData = options.formData ?? []
-        this.auth = {
-            type: options.auth?.type ?? 'none',
-            token: options.auth?.token ?? '',
-            username: options.auth?.username ?? '',
-            password: options.auth?.password ?? '',
-            apiKeyName: options.auth?.apiKeyName ?? '',
-            apiKeyValue: options.auth?.apiKeyValue ?? '',
-            apiKeyLocation: options.auth?.apiKeyLocation ?? 'header',
-            oauth2: options.auth?.oauth2 ?? this.auth.oauth2,
-            awsSigV4: options.auth?.awsSigV4 ?? this.auth.awsSigV4,
-        }
-        this.tls = { ...this.tls, ...(options.tls ?? {}) }
-        this.proxy = options.proxy ?? ''
-        this.sendCookies = options.sendCookies !== false
+    /** Puts a request in the form, in place of the one that's open. */
+    private openRequest (options: Partial<APIClientOptions>): void {
+        this.fillForm(requestForm(options))
+        this.recoveryStateChangedHint.next()
+    }
+
+    private fillForm (form: RequestForm): void {
+        Object.assign(this, form)
+        this.pickedFiles.clear()
         this.validateBody()
     }
 
@@ -730,10 +709,8 @@ export class APIClientTabComponent extends BaseTabComponent implements OnDestroy
         this.collections.push(res.result.collection)
         this.saveCollections()
         if (res.result.environment) {
-            this.envService.create(res.result.environment.name)
-            const created = this.envService.environments[this.envService.environments.length - 1]
-            created.variables = res.result.environment.variables
-            this.envService.update(created)
+            const created = this.envService.create(res.result.environment.name)
+            this.envService.update({ ...created, variables: res.result.environment.variables })
         }
         const w = res.result.warnings
         const noun = res.source === 'postman' ? 'Postman' : 'OpenAPI'
@@ -777,21 +754,25 @@ export class APIClientTabComponent extends BaseTabComponent implements OnDestroy
 
     // ----- collections -------------------------------------------------
 
+    /** Takes the collections from the config as they are now (see storedList.ts). */
     loadCollections (): void {
         this.collections = this.configService.store.apiClient?.collections ?? []
+        this.savingToCollection = this.savingToCollection && findEntry(this.collections, this.savingToCollection)
+        this.renamingRequest = this.renamingRequest && findEntry(this.collections.flatMap(c => c.requests), this.renamingRequest)
+        // The grouping may have changed — flush the memoized groups so
+        // the next *ngFor pass rebuilds them. Without this, the WeakMap
+        // cache would keep stale references and the UI wouldn't reflect
+        // adds/moves/deletes.
+        this.invalidateFoldered()
     }
 
     saveCollections (): void {
         if (!this.configService.store.apiClient) {
             (this.configService.store).apiClient = { collections: [] }
         }
-        this.configService.store.apiClient.collections = JSON.parse(JSON.stringify(this.collections))
+        this.configService.store.apiClient.collections = this.collections
         this.configService.save()
-        // Any save means the grouping may have changed — flush the
-        // memoized groups so the next *ngFor pass rebuilds them.
-        // Without this, the WeakMap cache would keep stale references
-        // and the UI wouldn't reflect adds/moves/deletes.
-        this.invalidateFoldered()
+        this.loadCollections()
     }
 
     createCollection (): void {
@@ -910,16 +891,7 @@ export class APIClientTabComponent extends BaseTabComponent implements OnDestroy
         if (readable.unreadable) {
             this.notifications.info(UNREADABLE_CREDENTIALS_MESSAGE)
         }
-        this.applyImportedRequest(readable.options)
-        this.preScript = req.options.preScript ?? ''
-        this.postScript = req.options.postScript ?? ''
-        this.extractors = req.options.extractors ? JSON.parse(JSON.stringify(req.options.extractors)) : []
-        this.assertions = req.options.assertions ? JSON.parse(JSON.stringify(req.options.assertions)) : []
-        if (req.options.graphql) {
-            this.graphql = JSON.parse(JSON.stringify(req.options.graphql))
-        }
-        this.binaryPath = req.options.binaryPath ?? ''
-        this.timeout = req.options.timeout
+        this.openRequest(readable.options)
         this.response = null
         this.activeRequestTab = 'headers'
     }
@@ -1038,14 +1010,17 @@ export class APIClientTabComponent extends BaseTabComponent implements OnDestroy
 
     // ----- folders + drag-reorder -------------------------------------
 
-    addFolder (col: APICollection): void {
-        if (!col.folders) {col.folders = []}
-        const name = prompt('Folder name')?.trim()
-        if (!name) {return}
-        col.folders.push({
+    async addFolder (col: APICollection): Promise<void> {
+        const modal = this.ngbModal.open(PromptModalComponent)
+        modal.componentInstance.prompt = 'Folder name'
+        const name = (await modal.result.catch(() => null))?.value?.trim()
+        const target = findEntry(this.collections, col)
+        if (!name || !target) {return}
+        target.folders ??= []
+        target.folders.push({
             id: `f-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
             name,
-            order: col.folders.length,
+            order: target.folders.length,
         })
         this.saveCollections()
     }
@@ -1142,8 +1117,12 @@ export class APIClientTabComponent extends BaseTabComponent implements OnDestroy
     rerunHistory (id: string): void {
         const e = this.historyService.entries.find(h => h.id === id)
         if (!e) {return}
+        if (isEncryptedSecret(e.options.url)) {
+            this.notifications.info('This request was sent on another computer: its address and body can\'t be read here.')
+            return
+        }
         const readable = readableRequestOptions(e.options)
-        this.applyImportedRequest(readable.options)
+        this.openRequest(readable.options)
         this.activeRequestTab = 'headers'
         if (readable.unreadable) {
             // Not sent without its credentials.
@@ -1159,6 +1138,10 @@ export class APIClientTabComponent extends BaseTabComponent implements OnDestroy
 
     clearHistory (): void {
         this.historyService.clear()
+    }
+
+    historyUrl (entry: RequestHistoryEntry): string {
+        return isEncryptedSecret(entry.url) ? UNREADABLE_ADDRESS : entry.url
     }
 
     formatHistoryTime (ts: number): string {
@@ -1177,13 +1160,20 @@ export class APIClientTabComponent extends BaseTabComponent implements OnDestroy
     }
 
     async pickFormDataFile (i: number): Promise<void> {
+        const field = this.formData[i]
         const path = await this.pickOpenPath()
-        if (path) {this.formData[i].filePath = path}
+        if (path) {
+            field.filePath = path
+            this.pickedFiles.add(path)
+        }
     }
 
     async pickBinaryFile (): Promise<void> {
         const path = await this.pickOpenPath()
-        if (path) {this.binaryPath = path}
+        if (path) {
+            this.binaryPath = path
+            this.pickedFiles.add(path)
+        }
     }
 
     private async pickOpenPath (): Promise<string | null> {
@@ -1204,8 +1194,11 @@ export class APIClientTabComponent extends BaseTabComponent implements OnDestroy
     // ----- OAuth2 ------------------------------------------------------
 
     async refreshOAuthToken (): Promise<void> {
+        const form = this.auth.oauth2
         try {
-            await this.oauth2.acquireToken(this.auth.oauth2)
+            const resolved = this.envService.substituteAll({ ...form })
+            await this.oauth2.acquireToken(resolved, true)
+            copyToken(resolved, form)
             this.notifications.info('OAuth2 token refreshed')
         } catch (e: any) {
             this.notifications.error(e?.message ?? 'OAuth2 failed')
@@ -1220,12 +1213,36 @@ export class APIClientTabComponent extends BaseTabComponent implements OnDestroy
     // ----- recovery ----------------------------------------------------
 
     async getRecoveryToken (): Promise<any> {
+        const state = this.formReady ? this.snapshotOptions() : this.savedState
         // Saved tab state isn't encrypted on its own (localStorage, workspaces):
         // credentials in it are, for this computer.
         return sealRecoveryState({
             type: 'app:api-client-tab',
             profile: JSON.parse(JSON.stringify(this.profile)),
-            savedState: JSON.parse(JSON.stringify(this.snapshotOptions())),
+            savedState: state && JSON.parse(JSON.stringify(state)),
         }, platformCipher(this.platform))
+    }
+
+    /** A field was changed: have the tab saved soon, not only every 30 seconds. */
+    @HostListener('change')
+    onFormChange (): void {
+        this.recoveryStateChangedHint.next()
+    }
+
+    // ----- *ngFor identities -------------------------------------------
+
+    // Saving gives the lists new objects. Without these every keystroke in
+    // the environment and cookie editors made new inputs and lost the focus.
+
+    trackById (_index: number, entry: { id: string }): string {
+        return entry.id
+    }
+
+    trackByIndex (index: number): number {
+        return index
+    }
+
+    trackByFolder (_index: number, group: { folder: APIFolder | null }): string {
+        return group.folder?.id ?? ''
     }
 }

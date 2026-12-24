@@ -21,10 +21,8 @@ export class HistoryService {
     private entriesSubject = new BehaviorSubject<RequestHistoryEntry[]>([])
 
     constructor (private config: ConfigService) {
-        const stored = this.config.store.apiClient?.history
-        if (Array.isArray(stored)) {
-            this.entriesSubject.next(stored)
-        }
+        this.reload()
+        this.config.changed$.subscribe(() => this.reload())
     }
 
     get entries$ (): Observable<RequestHistoryEntry[]> {
@@ -37,8 +35,9 @@ export class HistoryService {
 
     /** Append a new entry and trim the tail. The options snapshot is
      *  deep-cloned so subsequent edits to the open tab don't mutate
-     *  history. */
-    record (options: APIClientOptions, response: APIResponse): void {
+     *  history. `asTyped` is the request before its pre-script changed
+     *  it: re-running the entry runs the script again. */
+    record (options: APIClientOptions, response: APIResponse, asTyped = options): void {
         const trim = (s: string) =>
             s.length > this.PREVIEW_LIMIT ? s.slice(0, this.PREVIEW_LIMIT) + '…' : s
         const entry: RequestHistoryEntry = {
@@ -50,23 +49,18 @@ export class HistoryService {
             statusText: response.statusText,
             time: response.time,
             size: response.size,
-            options: JSON.parse(JSON.stringify(options)),
+            options: JSON.parse(JSON.stringify(asTyped)),
             responseSnippet: response.body ? trim(response.body) : undefined,
         }
-        const next = [entry, ...this.entries].slice(0, this.MAX_HISTORY)
-        this.entriesSubject.next(next)
-        this.persist(next)
+        this.persist([entry, ...this.entries].slice(0, this.MAX_HISTORY))
     }
 
     clear (): void {
-        this.entriesSubject.next([])
         this.persist([])
     }
 
     delete (id: string): void {
-        const next = this.entries.filter(e => e.id !== id)
-        this.entriesSubject.next(next)
-        this.persist(next)
+        this.persist(this.entries.filter(e => e.id !== id))
     }
 
     /** Lightweight filter helper for the UI search box. */
@@ -85,11 +79,20 @@ export class HistoryService {
         })
     }
 
+    /** Shows what the config holds now (see storedList.ts). */
+    private reload (): void {
+        const stored = this.config.store.apiClient?.history
+        if (Array.isArray(stored) && stored !== this.entries) {
+            this.entriesSubject.next(stored)
+        }
+    }
+
     private persist (next: RequestHistoryEntry[]): void {
         if (!this.config.store.apiClient) {
             (this.config.store).apiClient = { collections: [], history: [] }
         }
-        this.config.store.apiClient.history = JSON.parse(JSON.stringify(next))
+        this.config.store.apiClient.history = next
         this.config.save()
+        this.reload()
     }
 }
