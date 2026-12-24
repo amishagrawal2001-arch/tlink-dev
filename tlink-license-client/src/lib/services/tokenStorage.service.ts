@@ -123,6 +123,7 @@ export class LicenseTokenStorageService {
         localStorage.setItem(LICENSE_KEYTAR_SERVICE + ':' + LICENSE_KEYTAR_ACCOUNT, payload)
     }
 
+    /** The saved session, or null when there is none. Throws when the keychain can't be read. */
     async load (): Promise<StoredLicenseBundle | null> {
         let raw: string | null = null
         if (this.vault?.isEnabled?.()) {
@@ -174,9 +175,8 @@ export class LicenseTokenStorageService {
             const key = await this.ensureHmacKey()
             expected = this.computeMac(key, JSON.stringify(env.bundle))
         } catch (err) {
-            // eslint-disable-next-line no-console
-            console.warn('[license] could not compute bundle HMAC for verify:', (err as Error).message)
-            return null
+            // Not the same as a bad tag: the sign-in is there, its key can't be read.
+            throw new Error(`could not read the key of the saved license: ${(err as Error).message}`)
         }
         if (!this.timingSafeEqualStr(env.mac, expected)) {
             // eslint-disable-next-line no-console
@@ -310,48 +310,61 @@ export class LicenseTokenStorageService {
     // Stored as an integer timestamp (ms since epoch). First launch without a
     // license bundle writes this value once; we only clear it on successful
     // sign-in (trial → real license conversion).
+    //
+    // Kept in localStorage too: without a keychain (some Linux desktops, or
+    // access denied on macOS) the trial still has one start date.
 
     async saveTrialStart (startMs: number): Promise<void> {
         const value = String(startMs)
-        if (this.vault?.isEnabled?.()) {
-            await this.vault.addSecret({
-                type: VAULT_SECRET_TYPE_LICENSE,
-                key: { account: LICENSE_TRIAL_ACCOUNT },
-                value,
-            })
-            return
-        }
-        if (this.keytar) {
-            await this.keytar.setPassword(LICENSE_KEYTAR_SERVICE, LICENSE_TRIAL_ACCOUNT, value)
-            return
-        }
         localStorage.setItem(LICENSE_KEYTAR_SERVICE + ':' + LICENSE_TRIAL_ACCOUNT, value)
+        try {
+            if (this.vault?.isEnabled?.()) {
+                await this.vault.addSecret({
+                    type: VAULT_SECRET_TYPE_LICENSE,
+                    key: { account: LICENSE_TRIAL_ACCOUNT },
+                    value,
+                })
+            } else if (this.keytar) {
+                await this.keytar.setPassword(LICENSE_KEYTAR_SERVICE, LICENSE_TRIAL_ACCOUNT, value)
+            }
+        } catch (err) {
+            // eslint-disable-next-line no-console
+            console.warn('[license] trial start not saved in the keychain:', (err as Error).message)
+        }
     }
 
     async loadTrialStart (): Promise<number | null> {
+        const copy = localStorage.getItem(LICENSE_KEYTAR_SERVICE + ':' + LICENSE_TRIAL_ACCOUNT)
         let raw: string | null = null
-        if (this.vault?.isEnabled?.()) {
-            const secret = await this.vault.getSecret(VAULT_SECRET_TYPE_LICENSE, { account: LICENSE_TRIAL_ACCOUNT })
-            raw = secret?.value ?? null
-        } else if (this.keytar) {
-            raw = await this.keytar.getPassword(LICENSE_KEYTAR_SERVICE, LICENSE_TRIAL_ACCOUNT)
-        } else {
-            raw = localStorage.getItem(LICENSE_KEYTAR_SERVICE + ':' + LICENSE_TRIAL_ACCOUNT)
+        try {
+            if (this.vault?.isEnabled?.()) {
+                const secret = await this.vault.getSecret(VAULT_SECRET_TYPE_LICENSE, { account: LICENSE_TRIAL_ACCOUNT })
+                raw = secret?.value ?? null
+            } else if (this.keytar) {
+                raw = await this.keytar.getPassword(LICENSE_KEYTAR_SERVICE, LICENSE_TRIAL_ACCOUNT)
+            }
+        } catch (err) {
+            // eslint-disable-next-line no-console
+            console.warn('[license] trial start not read from the keychain:', (err as Error).message)
         }
-        const n = raw ? Number(raw) : NaN
-        return Number.isFinite(n) ? n : null
+        const starts = [raw, copy].map(x => x ? Number(x) : NaN).filter(x => Number.isFinite(x))
+        if (!starts.length) {return null}
+        const start = Math.min(...starts)
+        if (copy !== String(start)) {
+            localStorage.setItem(LICENSE_KEYTAR_SERVICE + ':' + LICENSE_TRIAL_ACCOUNT, String(start))
+        }
+        return start
     }
 
     async clearTrial (): Promise<void> {
+        localStorage.removeItem(LICENSE_KEYTAR_SERVICE + ':' + LICENSE_TRIAL_ACCOUNT)
         if (this.vault?.isEnabled?.()) {
             await this.vault.removeSecret(VAULT_SECRET_TYPE_LICENSE, { account: LICENSE_TRIAL_ACCOUNT })
             return
         }
         if (this.keytar) {
             await this.keytar.deletePassword(LICENSE_KEYTAR_SERVICE, LICENSE_TRIAL_ACCOUNT)
-            return
         }
-        localStorage.removeItem(LICENSE_KEYTAR_SERVICE + ':' + LICENSE_TRIAL_ACCOUNT)
     }
 
     // ─── Clock high-water-mark (audit #1 — clock rollback) ────────────────

@@ -368,7 +368,7 @@ title-bar(
                             [class.dock-pro]='licenseSvc.licenseType === "INDIVIDUAL" && licenseSvc.billingType === "PAID"',
                             [class.dock-enterprise]='licenseSvc.licenseType === "TEAM"'
                         )
-                            ng-container(*ngIf='licenseSvc.isLocalTrial') Trial: {{ licenseSvc.trialDaysRemaining }}d
+                            ng-container(*ngIf='licenseSvc.isLocalTrial') Trial: {{ licenseSvc.trialDaysRemaining ? licenseSvc.trialDaysRemaining + 'd' : licenseSvc.trialHoursRemaining + 'h' }}
                             ng-container(*ngIf='!licenseSvc.isLocalTrial && licenseSvc.billingType === "TRIAL"') Trial
                             ng-container(*ngIf='!licenseSvc.isLocalTrial && licenseSvc.licenseType === "TEAM"') Team
                             ng-container(*ngIf='!licenseSvc.isLocalTrial && licenseSvc.licenseType === "INDIVIDUAL" && licenseSvc.billingType === "PAID"') Individual
@@ -380,7 +380,7 @@ title-bar(
                             .text-truncate(style='font-weight:600;font-size:12px') {{ licenseSvc.userEmail }}
                         .px-3.py-2(*ngIf='!licenseSvc.userEmail && licenseSvc.isLocalTrial', style='border-bottom:1px solid var(--theme-bg-more-2)')
                             .small.text-muted Local trial
-                            .small(style='font-size:11px') {{ licenseSvc.trialDaysRemaining }} days remaining
+                            .small(style='font-size:11px') {{ licenseSvc.trialLeft }} left
                         .px-3.py-2(*ngIf='!licenseSvc.userEmail && !licenseSvc.isLocalTrial', style='border-bottom:1px solid var(--theme-bg-more-2)')
                             .small.text-muted Active session
 
@@ -391,6 +391,15 @@ title-bar(
                         )
                             i.fas.fa-fw.fa-sign-in-alt.me-2
                             | Sign in to activate
+
+                        //- The license still works, but the saved sign-in has expired.
+                        button.dropdown-item(
+                            *ngIf='licenseSvc.signInNeeded',
+                            (click)='showLicenseActivation = true',
+                            title='Your sign-in has expired. Sign in again to keep your license up to date.'
+                        )
+                            i.fas.fa-fw.fa-sign-in-alt.me-2
+                            | Sign in again
 
                         //- Sign out — frees the seat server-side
                         button.dropdown-item.text-danger(

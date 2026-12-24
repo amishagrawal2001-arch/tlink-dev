@@ -553,7 +553,7 @@ export class SettingsTabComponent extends BaseTabComponent {
     formatExpiry (): string {
         const iso = this.licenseSvc.endDate
         if (!iso) {return '—'}
-        const d = new Date(iso)
+        const d = this.endDay(iso)
         if (Number.isNaN(d.getTime())) {return iso}
         const pretty = d.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })
         const days = this.daysUntilEndDate()
@@ -572,7 +572,7 @@ export class SettingsTabComponent extends BaseTabComponent {
     formatExpiryDateOnly (): string {
         const iso = this.licenseSvc.endDate
         if (!iso) {return '—'}
-        const d = new Date(iso)
+        const d = this.endDay(iso)
         if (Number.isNaN(d.getTime())) {return iso}
         return d.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })
     }
@@ -584,9 +584,15 @@ export class SettingsTabComponent extends BaseTabComponent {
     daysUntilEndDate (): number | null {
         const iso = this.licenseSvc.endDate
         if (!iso) {return null}
-        const d = new Date(iso)
-        if (Number.isNaN(d.getTime())) {return null}
-        return Math.floor((d.getTime() - Date.now()) / (1000 * 60 * 60 * 24))
+        // The license is valid through the end of that day (UTC).
+        const end = Date.parse(`${iso.slice(0, 10)}T23:59:59Z`)
+        if (Number.isNaN(end)) {return null}
+        return Math.floor((end - Date.now()) / (1000 * 60 * 60 * 24))
+    }
+
+    /** "2027-05-02" as that day here: as a UTC time it shows the day before west of London. */
+    private endDay (iso: string): Date {
+        return new Date(`${iso.slice(0, 10)}T00:00:00`)
     }
 
     /**

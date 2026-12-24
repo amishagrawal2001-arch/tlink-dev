@@ -23,6 +23,8 @@ export type ReasonCode =
     | 'APP_VERSION_BLOCKED'
     | 'TOO_MANY_ATTEMPTS'
     | 'INVALID_REQUEST'
+    /** The saved sign-in is too old for the server; the license itself may be fine. */
+    | 'SESSION_EXPIRED'
 
 /** Compact view of current state, emitted on `licenseInfo$`. */
 export interface LicenseInfo {
@@ -54,6 +56,8 @@ export interface LicenseInfo {
      * back" banner.
      */
     clockRollbackDetected: boolean
+    /** Why the last sign-in could not be used at start, for the user; null when it could. */
+    problem: string | null
 }
 
 // ─── Server envelopes ───────────────────────────────────────────────────────
