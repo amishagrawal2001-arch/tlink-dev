@@ -4,7 +4,7 @@ import { TabRecoveryProvider, RecoveryToken } from '../api/tabRecovery'
 import { BaseTabComponent, GetRecoveryTokenOptions } from '../components/baseTab.component'
 import { Logger, LogService } from './log.service'
 import { ConfigService } from './config.service'
-import { restoreProfileSecrets, withoutProfileSecrets } from '../secrets'
+import { restoreProfileSecrets, stripProfileSecrets, withoutProfileSecrets } from '../secrets'
 import { NewTabParameters } from './tabs.service'
 import { SyncedCodeService } from './syncedCode.service'
 
@@ -96,7 +96,9 @@ export class TabRecoveryService {
         try {
             const saved = window.localStorage.tabsRecovery
             if (saved) {
-                window.localStorage.tabsRecovery = JSON.stringify(withoutProfileSecrets(JSON.parse(saved), this.config.secretProfileOptionKeys))
+                const tabs = JSON.parse(saved)
+                stripProfileSecrets(tabs, this.config.secretProfileOptionKeys)
+                window.localStorage.tabsRecovery = JSON.stringify(tabs)
             }
         } catch (error) {
             this.logger.error('Could not clean the saved tabs:', error)
