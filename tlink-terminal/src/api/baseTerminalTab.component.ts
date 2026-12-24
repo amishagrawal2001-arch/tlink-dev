@@ -226,7 +226,7 @@ export class BaseTerminalTabComponent<P extends BaseTerminalProfile> extends Bas
     private pendingOutputMax = 1024 * 256
     private outputHighlightingKey: string|null = null
     private outputHighlightingRules: OutputHighlightRule[] = []
-    private isDestroyed = false
+    protected isDestroyed = false
     /** "Allow for this tab" answer for server clipboard writes (OSC 52). Never saved. */
     private serverClipboardAllowed = false
     /** A clipboard question is on screen: drop further requests instead of stacking dialogs. */

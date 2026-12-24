@@ -107,6 +107,8 @@ export class TelnetSession extends BaseSession {
             })
             this.socket.on('close', () => {
                 this.emitServiceMessage('Connection closed')
+                // Only counts while connecting (Disconnect in the middle of it)
+                reject(new Error('Connection closed'))
                 this.destroy()
             })
             this.socket.on('data', data => this.onData(data))

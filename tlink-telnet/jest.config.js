@@ -9,6 +9,7 @@ module.exports = {
         '^.+\\.tsx?$': ['<rootDir>/../tlink-core/node_modules/ts-jest', { tsconfig: '<rootDir>/tsconfig.test.json' }],
     },
     moduleNameMapper: {
+        '\\.(pug|scss)$': '<rootDir>/../tlink-terminal/tests/stubs/asset.ts',
         // The parts of these the tested files need, without the app around them.
         '^@angular/core$': '<rootDir>/../tlink-terminal/tests/stubs/angularCore.ts',
         '^tlink-core$': '<rootDir>/../tlink-terminal/tests/stubs/tlinkCore.ts',
