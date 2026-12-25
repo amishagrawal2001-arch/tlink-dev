@@ -19,7 +19,7 @@
   "license": "SEE LICENSE IN ../LICENSE",
   "devDependencies": {
     "@types/marked": "^5.0.1",
-    "marked": "^5.1.2",
+    "marked": "^18.4.2",
     "ngx-infinite-scroll": "^16"
   },
   "peerDependencies": {
