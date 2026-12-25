@@ -8,7 +8,7 @@ import { NgbModal } from '@ng-bootstrap/ng-bootstrap'
 import { Platform, ProfilesService, NotificationsService, HostAppService, SyncedCodeService } from 'tlink-core'
 import { BaseTerminalTabComponent, ConnectableTerminalTabComponent } from 'tlink-terminal'
 import { SSHService } from '../services/ssh.service'
-import { KeyboardInteractivePrompt, SSHSession } from '../session/ssh'
+import { KeyboardInteractivePrompt, SSHLoginError, SSHSession } from '../session/ssh'
 import { SSHPortForwardingModalComponent } from './sshPortForwardingModal.component'
 import { NetworkSnippetsModalComponent } from './networkSnippetsModal.component'
 import { HelpModalComponent } from './helpModal.component'
@@ -435,6 +435,27 @@ export class SSHTabComponent extends ConnectableTerminalTabComponent<SSHProfile>
         await this.openSFTP()
     }
 
+    private showConnectionError (error: Error): void {
+        if (this.frontendIsReady) {
+            this.write(colors.black.bgRed(' X ') + ' ' + colors.red(error.message) + '\r\n')
+        }
+    }
+
+    /**
+     * A failed connection is tried once more without a shared session. Not
+     * after a refused login: that would send every refused password and key
+     * again (switches lock accounts for that), or ask again after a cancel.
+     */
+    private stopAfterRefusedLogin (error: unknown): boolean {
+        if (!(error instanceof SSHLoginError)) {
+            return false
+        }
+        if (!error.cancelled) {
+            this.showConnectionError(error)
+        }
+        return true
+    }
+
     async initializeSession (): Promise<void> {
         if (this.initializationPromise) {
             return this.initializationPromise
@@ -448,8 +469,8 @@ export class SSHTabComponent extends ConnectableTerminalTabComponent<SSHProfile>
             if (this.startInSFTP) {
                 try {
                     await this.initializeSftpOnlySession(true)
-                } catch {
-                    if (this.sshSession?.wasPasswordPromptDismissed()) {
+                } catch (error) {
+                    if (this.stopAfterRefusedLogin(error)) {
                         return
                     }
                     try {
@@ -462,17 +483,15 @@ export class SSHTabComponent extends ConnectableTerminalTabComponent<SSHProfile>
             }
             try {
                 await this.initializeSessionMaybeMultiplex(true)
-            } catch {
-                if (this.sshSession?.wasPasswordPromptDismissed()) {
+            } catch (error) {
+                if (this.stopAfterRefusedLogin(error)) {
                     return
                 }
                 try {
                     await this.initializeSessionMaybeMultiplex(false)
                 } catch (e) {
                     console.error('SSH session initialization failed', e)
-                    if (this.frontendIsReady) {
-                        this.write(colors.black.bgRed(' X ') + ' ' + colors.red(e.message) + '\r\n')
-                    }
+                    this.showConnectionError(e)
                 }
             }
         })().finally(() => {

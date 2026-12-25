@@ -10,6 +10,8 @@ import { SSHSession } from '../session/ssh'
 import { ForwardedPortConfig, SSHAlgorithmType, SSHProfile } from '../api'
 import { algorithmChoices, selectedAlgorithms, supportedAlgorithms } from '../algorithms'
 import { jumpHostChoices } from '../settingsChecks'
+import { authOrder } from '../authOrder'
+import { ConnectionTestResult, ConnectionTestResults } from '../connectionTest'
 
 function trimmedOrNull (value: string | null | undefined): string | null {
     return (value ?? '').trim() || null
@@ -25,7 +27,6 @@ export class SSHProfileSettingsComponent {
     profile: SSHProfile
     hasSavedPassword: boolean
     testingConnection = false
-    testResult: { success: boolean, message: string } | null = null
     availableGroups: { id: string, name: string }[] = []
     authMethodLabels: Record<string, string> = {
         publicKey: 'Public Key',
@@ -46,6 +47,7 @@ export class SSHProfileSettingsComponent {
     ]
 
     private originalUsername: string|null = null
+    private testResults = new ConnectionTestResults()
 
     connectionMode: 'direct'|'proxyCommand'|'jumpHost'|'socksProxy'|'httpProxy' = 'direct'
 
@@ -129,12 +131,17 @@ export class SSHProfileSettingsComponent {
         })
     }
 
+    /** The result for the login method and settings the form shows now. */
+    get testResult (): ConnectionTestResult|null {
+        return this.testResults.get(this.profile.options, this.hasSavedPassword)
+    }
+
     async testConnection () {
-        this.testResult = null
+        const finish = this.testResults.start(this.profile.options, this.hasSavedPassword)
         if (this.profile.options.jumpHost) {
             // A direct test would offer this profile's password and keys to
             // whatever answers at that address from here, not via the jump host.
-            this.testResult = { success: false, message: 'Test doesn\'t go through a jump host. Open the profile to check the connection.' }
+            finish({ success: false, message: 'Test doesn\'t go through a jump host. Open the profile to check the connection.' })
             return
         }
         this.testingConnection = true
@@ -143,6 +150,7 @@ export class SSHProfileSettingsComponent {
         try {
             // No port forwards: a test only checks that the login works.
             session = new SSHSession(this.injector, { ...this.profile, options: { ...this.profile.options, forwardedPorts: [] } })
+            session.testOnly = true
             const asking = session.keyboardInteractivePrompt$
             const needsAnswers = new Promise<never>((_, reject) => {
                 asking.subscribe(() => reject(new Error('The server asks questions to log in. Open the profile to answer them')))
@@ -151,11 +159,11 @@ export class SSHProfileSettingsComponent {
             started.catch(() => undefined) // reported through the race below
             await Promise.race([started, needsAnswers])
             const elapsed = Date.now() - t0
-            this.testResult = { success: true, message: `Connected in ${elapsed}ms` }
+            finish({ success: true, message: `Connected in ${elapsed}ms` })
         } catch (e) {
             const elapsed = Date.now() - t0
             const msg = e?.message ?? e?.toString() ?? 'Unknown error'
-            this.testResult = { success: false, message: `${msg} (${elapsed}ms)` }
+            finish({ success: false, message: `${msg} (${elapsed}ms)`, details: session?.authDiagnostics.join('; ') })
         } finally {
             if (session) {
                 await session.destroy()
@@ -165,14 +173,18 @@ export class SSHProfileSettingsComponent {
     }
 
     moveAuthMethod (index: number, direction: number): void {
-        const order = this.profile.options.authMethodOrder
-        if (!order) { return }
+        const order = [...this.authOrder]
         const newIndex = index + direction
         if (newIndex < 0 || newIndex >= order.length) { return }
         const temp = order[index]
         order[index] = order[newIndex]
         order[newIndex] = temp
-        this.profile.options.authMethodOrder = [...order]
+        this.profile.options.authOrder = order
+    }
+
+    /** The order Auto uses, the user's own or the usual one. */
+    get authOrder (): string[] {
+        return authOrder(this.profile.options)
     }
 
     async addPrivateKey () {

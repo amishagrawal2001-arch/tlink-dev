@@ -17,6 +17,7 @@ import { ForwardedPort } from './forwards'
 import { X11Socket } from './x11'
 import { orderAlgorithms, preferKnownHostKeyTypes, supportedAlgorithms } from '../algorithms'
 import { sftpNoReplyMessage } from '../sftpErrors'
+import { authOrder, sortAuthMethods, wasRefused } from '../authOrder'
 import * as russh from 'russh'
 
 const WINDOWS_OPENSSH_AGENT_PIPE = '\\\\.\\pipe\\openssh-ssh-agent'
@@ -63,6 +64,13 @@ function sshAuthTypeForMethod (m: AuthMethod): string {
     }
 }
 
+/** The server refused every login method, or the user cancelled. */
+export class SSHLoginError extends Error {
+    constructor (public readonly cancelled: boolean) {
+        super('Authentication rejected')
+    }
+}
+
 export class KeyboardInteractivePrompt {
     readonly responses: string[] = []
 
@@ -101,6 +109,10 @@ export class SSHSession {
     forwardedPorts: ForwardedPort[] = []
     jumpChannel: russh.NewChannel|null = null
     savedPassword?: string
+    /** A connection test: nothing about the connection is changed or saved. */
+    testOnly = false
+    /** What was tried to log in and how it went, for the message when it fails. */
+    authDiagnostics: string[] = []
     get serviceMessage$ (): Observable<string> { return this.serviceMessage }
     get keyboardInteractivePrompt$ (): Observable<KeyboardInteractivePrompt> { return this.keyboardInteractivePrompt }
     get willDestroy$ (): Observable<void> { return this.willDestroy }
@@ -143,6 +155,8 @@ export class SSHSession {
     private shouldRememberProfile = false
     private authAborted = false
     private passwordPromptDismissed = false
+    /** The server refused the saved password, rather than something else going wrong. */
+    private savedPasswordRejected = false
     private activePasswordModal: any|null = null
 
     constructor (
@@ -195,6 +209,7 @@ export class SSHSession {
         const savedPassword = await this.passwordStorage.loadPassword(this.profile)
 
         this.allAuthMethods = [{ type: 'none' }]
+        this.authDiagnostics = []
         if (!this.profile.options.auth || this.profile.options.auth === 'publicKey') {
             if (this.profile.options.privateKeys?.length) {
                 for (let pk of this.profile.options.privateKeys) {
@@ -218,12 +233,19 @@ export class SSHSession {
                     }
                 }
             }
+            if (this.profile.options.auth && !this.allAuthMethods.some(x => x.type === 'publickey')) {
+                this.authDiagnostics.push('publickey: no private key to try')
+            }
         }
 
         if (!this.profile.options.auth || this.profile.options.auth === 'agent') {
             const spec = await this.getAgentConnectionSpec()
             if (!spec) {
-                this.emitServiceMessage(colors.bgYellow.yellow.black(' ! ') + ` Agent auth selected, but no running Agent process is found`)
+                // With Auto, a computer without an agent is nothing to report.
+                if (this.profile.options.auth) {
+                    this.emitServiceMessage(colors.bgYellow.yellow.black(' ! ') + ` Agent auth selected, but no running Agent process is found`)
+                    this.authDiagnostics.push('agent: none is running on this computer')
+                }
             } else {
                 this.allAuthMethods.push({
                     type: 'agent',
@@ -247,32 +269,7 @@ export class SSHSession {
         }
         this.allAuthMethods.push({ type: 'hostbased' })
 
-        // Sort auth methods by user-configured order
-        const authOrder = this.profile.options.authMethodOrder
-        if (authOrder?.length) {
-            const orderMap: Record<string, string> = {
-                'publicKey': 'publickey',
-                'agent': 'agent',
-                'password': 'saved-password',
-                'keyboardInteractive': 'keyboard-interactive',
-            }
-            this.allAuthMethods.sort((a, b) => {
-                // 'none' always first, 'hostbased' always last
-                if (a.type === 'none') { return -1 }
-                if (b.type === 'none') { return 1 }
-                if (a.type === 'hostbased') { return 1 }
-                if (b.type === 'hostbased') { return -1 }
-                // 'prompt-password' stays after 'saved-password'
-                if (a.type === 'prompt-password' && b.type === 'saved-password') { return 1 }
-                if (a.type === 'saved-password' && b.type === 'prompt-password') { return -1 }
-
-                const aKey = Object.entries(orderMap).find(([_, v]) => v === a.type)?.[0] ?? a.type
-                const bKey = Object.entries(orderMap).find(([_, v]) => v === b.type)?.[0] ?? b.type
-                const aIdx = authOrder.indexOf(aKey)
-                const bIdx = authOrder.indexOf(bKey)
-                return (aIdx === -1 ? 999 : aIdx) - (bIdx === -1 ? 999 : bIdx)
-            })
-        }
+        this.allAuthMethods = sortAuthMethods(this.allAuthMethods, authOrder(this.profile.options))
     }
 
     private async populateStoredPasswordsForResolvedUsername (): Promise<void> {
@@ -292,9 +289,7 @@ export class SSHSession {
         if (!this.profile.options.auth || this.profile.options.auth === 'password') {
             const hasSavedPassword = this.allAuthMethods.some(method => method.type === 'saved-password' && method.password === storedPassword)
             if (!hasSavedPassword) {
-                const promptIndex = this.allAuthMethods.findIndex(method => method.type === 'prompt-password')
-                const insertIndex = promptIndex >= 0 ? promptIndex : this.allAuthMethods.length
-                this.allAuthMethods.splice(insertIndex, 0, { type: 'saved-password', password: storedPassword })
+                this.allAuthMethods.push({ type: 'saved-password', password: storedPassword })
             }
         }
 
@@ -309,6 +304,7 @@ export class SSHSession {
                 }
             }
         }
+        this.allAuthMethods = sortAuthMethods(this.allAuthMethods, authOrder(this.profile.options))
     }
 
     private async getAgentConnectionSpec (): Promise<russh.AgentConnectionSpec|null> {
@@ -323,8 +319,6 @@ export class SSHSession {
                     return {
                         kind: 'pageant',
                     }
-                } else {
-                    this.emitServiceMessage(colors.bgYellow.yellow.black(' ! ') + ` Agent auth selected, but no running Agent process is found`)
                 }
             } else if (this.config.store.ssh.agentType === 'pageant') {
                 return {
@@ -336,10 +330,10 @@ export class SSHSession {
                     path: this.config.store.ssh.agentPath || WINDOWS_OPENSSH_AGENT_PIPE,
                 }
             }
-        } else {
+        } else if (process.env.SSH_AUTH_SOCK) {
             return {
                 kind: 'unix-socket',
-                path: process.env.SSH_AUTH_SOCK!,
+                path: process.env.SSH_AUTH_SOCK,
             }
         }
         return null
@@ -421,7 +415,7 @@ export class SSHSession {
     }
 
     private async saveEphemeralProfileIfNeeded (): Promise<void> {
-        if (!this.shouldRememberProfile || this.profile.id) {
+        if (!this.shouldRememberProfile || this.profile.id || this.testOnly) {
             return
         }
         // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- quick-connect profiles may lack fields
@@ -738,9 +732,13 @@ export class SSHSession {
             this.emitServiceMessage(colors.bgBlue.black(' 3/4 ') + ` Authenticated (${Date.now() - t2}ms)`)
         } else {
             this.safeDisconnect()
-            await this.passwordStorage.deletePassword(this.profile, this.authUsername ?? undefined)
-            // eslint-disable-next-line @typescript-eslint/no-base-to-string
-            throw new Error('Authentication rejected')
+            // Only a password that was tried and refused: a closed tab, another
+            // method or a connection test says nothing about it.
+            if (this.savedPasswordRejected && !this.testOnly) {
+                this.emitServiceMessage(this.translate.instant('The server rejected the saved password, so it was removed'))
+                await this.passwordStorage.deletePassword(this.profile, this.authUsername ?? undefined)
+            }
+            throw new SSHLoginError(this.isAuthAborted())
         }
 
         // auth success
@@ -945,7 +943,7 @@ export class SSHSession {
 
     private async _handleAuth (): Promise<russh.AuthenticatedSSHClient|null> {
         this.activePrivateKey = null
-        const authDiagnostics: string[] = []
+        const { authDiagnostics } = this
 
         if (!(this.ssh instanceof russh.SSHClient)) {
             throw new Error('Wrong state for auth handling')
@@ -955,7 +953,8 @@ export class SSHSession {
             throw new Error('No username')
         }
 
-        let remainingMethods = [...this.allAuthMethods]
+        // 'none' is tried below, and hostbased logins aren't supported.
+        let remainingMethods = this.allAuthMethods.filter(x => x.type !== 'none' && x.type !== 'hostbased')
         let methodsLeft: string[] = []
 
         function maybeSetRemainingMethods (r: russh.AuthFailure) {
@@ -986,7 +985,6 @@ export class SSHSession {
             if (noneResult instanceof russh.AuthenticatedSSHClient) {
                 return noneResult
             }
-            authDiagnostics.push('none: server requires authentication')
             maybeSetRemainingMethods(noneResult)
         }
 
@@ -1032,6 +1030,7 @@ export class SSHSession {
                 if (result instanceof russh.AuthenticatedSSHClient) {
                     return result
                 }
+                this.savedPasswordRejected ||= wasRefused(result.remainingMethods, 'password')
                 authDiagnostics.push('password (saved): server rejected')
                 maybeSetRemainingMethods(result)
             }
@@ -1113,11 +1112,13 @@ export class SSHSession {
                     continue
                 }
                 let kiAuthFailed = false
+                let answeredWithSavedPassword = false
                 let state: russh.AuthenticatedSSHClient|russh.KeyboardInteractiveAuthenticationState = await this.ssh.startKeyboardInteractiveAuthentication(this.authUsername)
 
                 while (true) {
                     if (state.state === 'failure') {
                         kiAuthFailed = true
+                        this.savedPasswordRejected ||= answeredWithSavedPassword && wasRefused(state.remainingMethods, 'keyboard-interactive')
                         maybeSetRemainingMethods(state)
                         break
                     }
@@ -1154,6 +1155,8 @@ export class SSHSession {
                             this.emitKeyboardInteractivePrompt(prompt)
                         } else {
                             ({ responses } = prompt)
+                            answeredWithSavedPassword = true
+                            this.emitServiceMessage(this.translate.instant('Using saved password'))
                         }
 
                         try {
@@ -1185,7 +1188,7 @@ export class SSHSession {
                     }
                 }
                 if (kiAuthFailed) {
-                    authDiagnostics.push('keyboard-interactive: server rejected')
+                    authDiagnostics.push(`keyboard-interactive${answeredWithSavedPassword ? ' (saved password)' : ''}: server rejected`)
                 }
             }
             if (method.type === 'agent') {
@@ -1200,7 +1203,7 @@ export class SSHSession {
                     if (result instanceof russh.AuthenticatedSSHClient) {
                         return result
                     }
-                    authDiagnostics.push('agent: server rejected')
+                    authDiagnostics.push('agent: server accepted none of its keys (the agent may have none)')
                     maybeSetRemainingMethods(result)
                 } catch (e) {
                     if (this.isAuthAborted()) {
