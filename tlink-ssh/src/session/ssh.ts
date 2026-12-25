@@ -18,6 +18,7 @@ import { X11Socket } from './x11'
 import { orderAlgorithms, preferKnownHostKeyTypes, supportedAlgorithms } from '../algorithms'
 import { sftpNoReplyMessage } from '../sftpErrors'
 import { authOrder, sortAuthMethods, wasRefused } from '../authOrder'
+import { keepaliveSeconds } from '../connectionForm'
 import * as russh from 'russh'
 
 const WINDOWS_OPENSSH_AGENT_PIPE = '\\\\.\\pipe\\openssh-ssh-agent'
@@ -111,6 +112,8 @@ export class SSHSession {
     savedPassword?: string
     /** A connection test: nothing about the connection is changed or saved. */
     testOnly = false
+    /** For a test after "Forget", before the form is saved. */
+    ignoreSavedPassword = false
     /** What was tried to log in and how it went, for the message when it fails. */
     authDiagnostics: string[] = []
     get serviceMessage$ (): Observable<string> { return this.serviceMessage }
@@ -206,7 +209,7 @@ export class SSHSession {
 
     async init (): Promise<void> {
         // Load saved password from config store (handles stale profile objects from tab recovery)
-        const savedPassword = await this.passwordStorage.loadPassword(this.profile)
+        const savedPassword = this.ignoreSavedPassword ? null : await this.passwordStorage.loadPassword(this.profile)
 
         this.allAuthMethods = [{ type: 'none' }]
         this.authDiagnostics = []
@@ -273,7 +276,7 @@ export class SSHSession {
     }
 
     private async populateStoredPasswordsForResolvedUsername (): Promise<void> {
-        if (!this.authUsername) {
+        if (!this.authUsername || this.ignoreSavedPassword) {
             return
         }
 
@@ -620,7 +623,7 @@ export class SSHSession {
                     key: preferredList(SSHAlgorithmType.HOSTKEY),
                     compression: preferredList(SSHAlgorithmType.COMPRESSION),
                 },
-                keepaliveIntervalSeconds: Math.round((this.profile.options.keepaliveInterval ?? 15000) / 1000),
+                keepaliveIntervalSeconds: keepaliveSeconds(this.profile.options.keepaliveInterval),
                 keepaliveCountMax: this.profile.options.keepaliveCountMax,
                 // Default to 30s so a stalled handshake (algo negotiation hung on a
                 // legacy sshd, dead peer mid-kex) fails with a visible error instead

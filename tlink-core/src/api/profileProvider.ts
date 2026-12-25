@@ -61,7 +61,9 @@ export type PartialProfileGroup<T extends ProfileGroup> = Omit<Omit<{
 
 export interface ProfileSettingsComponent<P extends Profile> {
     profile: P
-    save?: () => void
+    /** Why the settings can't be saved as they are, or null. */
+    problem?: () => string|null
+    save?: () => void|Promise<void>
 }
 
 export abstract class ProfileProvider<P extends Profile> {

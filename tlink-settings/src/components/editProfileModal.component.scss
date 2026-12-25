@@ -30,3 +30,33 @@
         color: var(--theme-fg-more-2);
     }
 }
+
+.session-end.form-control {
+    flex: none;
+    width: auto;
+}
+
+.swatches {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin: 2px 0 8px;
+}
+
+.swatch {
+    width: 20px;
+    height: 20px;
+    padding: 0;
+    border: none;
+    border-radius: 50%;
+
+    &.none {
+        background: transparent;
+        border: 2px dashed var(--theme-fg-more-2);
+    }
+
+    &.selected {
+        outline: 2px solid var(--theme-fg);
+        outline-offset: 1px;
+    }
+}

@@ -10,6 +10,7 @@ _('Filter')
 _('Ungrouped')
 
 // Fallback base class to avoid runtime crashes if the core export is undefined
+// eslint-disable-next-line @typescript-eslint/no-extraneous-class
 const BaseComponent: any = CoreBaseComponent ?? class {}
 
 interface CollapsableProfileGroup extends ProfileGroup {
@@ -30,6 +31,7 @@ export class ProfilesSettingsTabComponent extends BaseComponent {
     filter = ''
     Platform = Platform
 
+    // eslint-disable-next-line @typescript-eslint/max-params -- Angular dependency injection
     constructor (
         public config: ConfigService,
         public hostApp: HostAppService,
@@ -117,7 +119,7 @@ export class ProfilesSettingsTabComponent extends BaseComponent {
     async showProfileEditModal (profile: PartialProfile<Profile>): Promise<PartialProfile<Profile>|null> {
         const modal = this.ngbModal.open(
             EditProfileModalComponent,
-            { size: 'lg' },
+            { size: 'lg', backdrop: 'static' },
         )
         const provider = this.profilesService.providerForProfile(profile)
         if (!provider) {
@@ -223,7 +225,7 @@ export class ProfilesSettingsTabComponent extends BaseComponent {
     private async editProfileGroupDefaults (group: PartialProfileGroup<CollapsableProfileGroup>, provider: ProfileProvider<Profile>): Promise<PartialProfileGroup<CollapsableProfileGroup>|null> {
         const modal = this.ngbModal.open(
             EditProfileModalComponent,
-            { size: 'lg' },
+            { size: 'lg', backdrop: 'static' },
         )
         const model = group.defaults?.[provider.id] ?? {}
         model.type = provider.id
@@ -287,6 +289,7 @@ export class ProfilesSettingsTabComponent extends BaseComponent {
         groups.sort((a, b) => a.name.localeCompare(b.name))
         groups.sort((a, b) => (a.id === 'built-in' || !a.editable ? 1 : 0) - (b.id === 'built-in' || !b.editable ? 1 : 0))
         groups.sort((a, b) => (a.id === 'ungrouped' ? 0 : 1) - (b.id === 'ungrouped' ? 0 : 1))
+        // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- only collapsed groups are listed
         this.profileGroups = groups.map(g => ProfilesSettingsTabComponent.intoPartialCollapsableProfileGroup(g, profileGroupCollapsed[g.id] ?? false))
     }
 
@@ -330,7 +333,7 @@ export class ProfilesSettingsTabComponent extends BaseComponent {
     async editDefaults (provider: ProfileProvider<Profile>): Promise<void> {
         const modal = this.ngbModal.open(
             EditProfileModalComponent,
-            { size: 'lg' },
+            { size: 'lg', backdrop: 'static' },
         )
         const model = this.profilesService.getProviderDefaults(provider)
         model.type = provider.id

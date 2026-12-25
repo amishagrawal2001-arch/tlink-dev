@@ -22,7 +22,11 @@ export class EditProfileModalComponent<P extends Profile> {
     @Input() settingsComponent: new () => ProfileSettingsComponent<P>
     @Input() defaultsMode: 'enabled'|'group'|'disabled' = 'disabled'
     @Input() profileGroup: PartialProfileGroup<ProfileGroup> | undefined
-    groups: PartialProfileGroup<ProfileGroup>[]
+    groups?: PartialProfileGroup<ProfileGroup>[]
+    tabColors = TAB_COLORS
+    /** Why the profile can't be saved as it is. */
+    problem: string|null = null
+    saving = false
     @ViewChild('placeholder', { read: ViewContainerRef }) placeholder: ViewContainerRef
 
     private _profile: Profile
@@ -34,6 +38,7 @@ export class EditProfileModalComponent<P extends Profile> {
         append: false,
     }
 
+    // eslint-disable-next-line @typescript-eslint/max-params -- Angular dependency injection
     constructor (
         private injector: Injector,
         private componentFactoryResolver: ComponentFactoryResolver,
@@ -69,7 +74,7 @@ export class EditProfileModalComponent<P extends Profile> {
     ngOnInit () {
         this._profile = this.profile
         this.profile = this.profilesService.getConfigProxyForProfile(this.profile, { skipGlobalDefaults: this.defaultsMode === 'enabled', skipGroupDefaults: this.defaultsMode === 'group' })
-        const sessionLog = this.profile.sessionLog
+        const { sessionLog } = this.profile
         this.sessionLog = {
             enabled: sessionLog?.enabled ?? false,
             directory: sessionLog?.directory ?? '',
@@ -90,15 +95,6 @@ export class EditProfileModalComponent<P extends Profile> {
             })
         }
     }
-
-    groupTypeahead: OperatorFunction<string, readonly PartialProfileGroup<ProfileGroup>[]> = (text$: Observable<string>) =>
-        text$.pipe(
-            debounceTime(200),
-            distinctUntilChanged(),
-            map(q => this.groups.filter(g => !q || g.name.toLowerCase().includes(q.toLowerCase()))),
-        )
-
-    groupFormatter = (g: PartialProfileGroup<ProfileGroup>) => g.name
 
     iconSearch: OperatorFunction<string, string[]> = (text$: Observable<string>) =>
         text$.pipe(
@@ -121,11 +117,16 @@ export class EditProfileModalComponent<P extends Profile> {
         }
     }
 
-    save () {
-        if (!this.profileGroup) {
-            this.profile.group = undefined
-        } else {
-            this.profile.group = this.profileGroup.id
+    async save (): Promise<void> {
+        // Defaults can be incomplete: they have no host, for example.
+        this.problem = this.defaultsMode === 'disabled' ? this.settingsComponentInstance?.problem?.() ?? null : null
+        if (this.problem) {
+            return
+        }
+        this.saving = true
+
+        if (this.groups) {
+            this.profile.group = this.profileGroup?.id
         }
 
         const sessionLog = {
@@ -134,10 +135,14 @@ export class EditProfileModalComponent<P extends Profile> {
             directory: this.sessionLog.directory.trim() || undefined,
             filenameTemplate: this.sessionLog.filenameTemplate.trim() || undefined,
         }
+        // eslint-disable-next-line @typescript-eslint/prefer-nullish-coalescing -- false is "not set" too
         const hasSessionLogSettings = sessionLog.enabled || sessionLog.append || sessionLog.directory || sessionLog.filenameTemplate
         this.profile.sessionLog = hasSessionLogSettings ? sessionLog : undefined
 
-        this.settingsComponentInstance?.save?.()
+        await this.settingsComponentInstance?.save?.()
+        if (this.defaultsMode === 'disabled' && !this.profile.name.trim()) {
+            this.profile.name = this.profileProvider.getSuggestedName(this.profile) ?? ''
+        }
         this.profile.__cleanup()
         this.modalInstance.close(this._profile)
     }

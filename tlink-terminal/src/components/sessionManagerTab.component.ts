@@ -846,7 +846,7 @@ export class SessionManagerTabComponent extends BaseTabComponentRuntime {
     }
 
     private buildConnection (tab: BaseTerminalTabComponent<any>): SessionConnection {
-        const profile = (tab.profile ?? null) as PartialProfile<Profile> | null
+        const profile: PartialProfile<Profile>|null = tab.profile ?? null
         // eslint-disable-next-line @typescript-eslint/prefer-nullish-coalescing -- an empty title or name is none
         const title = tab.title || profile?.name || 'Terminal'
         const host = profile?.options?.host ?? ''
@@ -1069,7 +1069,7 @@ export class SessionManagerTabComponent extends BaseTabComponentRuntime {
             this.notifications.error('Cannot edit a profile without a provider')
             return null
         }
-        const modal = this.ngbModal.open(EditProfileModalComponent, { size: 'lg' })
+        const modal = this.ngbModal.open(EditProfileModalComponent, { size: 'lg', backdrop: 'static' })
         modal.componentInstance.profile = deepClone(profile)
         modal.componentInstance.profileProvider = provider
 
@@ -1101,7 +1101,7 @@ export class SessionManagerTabComponent extends BaseTabComponentRuntime {
     }
 
     private async editProfileGroupDefaults (group: SessionProfileGroup, provider: ProfileProvider<Profile>): Promise<SessionProfileGroup | null> {
-        const modal = this.ngbModal.open(EditProfileModalComponent, { size: 'lg' })
+        const modal = this.ngbModal.open(EditProfileModalComponent, { size: 'lg', backdrop: 'static' })
         const model = group.defaults?.[provider.id] ?? {}
         model.type = provider.id
         modal.componentInstance.profile = Object.assign({}, model)

@@ -144,6 +144,11 @@ export function orderAlgorithms (type: SSHAlgorithmType, list: readonly string[]
 
 /** What the profile editor stores for the ticked algorithms of one type. */
 export function selectedAlgorithms (type: SSHAlgorithmType, ticked: readonly string[]): string[] {
+    if (type === SSHAlgorithmType.COMPRESSION) {
+        // Every server accepts "none": listed first, a ticked one was never used.
+        const compressed = ticked.filter(name => name !== 'none')
+        return ticked.includes('none') || !compressed.length ? [...compressed, 'none'] : compressed
+    }
     return orderAlgorithms(type, type === SSHAlgorithmType.KEX ? [...ticked, ...STRICT_KEX_MARKERS] : ticked)
 }
 

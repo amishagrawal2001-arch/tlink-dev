@@ -58,7 +58,7 @@ export class ButtonProvider extends ToolbarButtonProvider {
             await this.profiles.openNewTabForProfile(profile)
             return
         }
-        const modal = this.ngbModal.open(EditProfileModalComponent, { size: 'lg' })
+        const modal = this.ngbModal.open(EditProfileModalComponent, { size: 'lg', backdrop: 'static' })
         modal.componentInstance.profile = JSON.parse(JSON.stringify(profile))
         modal.componentInstance.profileProvider = provider
         const result = await modal.result.catch(() => null)
@@ -94,6 +94,7 @@ export class ButtonProvider extends ToolbarButtonProvider {
                     const allProfiles = await this.profiles.getProfiles({ includeBuiltin: true })
                     const launcherProfiles = allProfiles.filter(p => p.isBuiltin && LAUNCHER_PROFILE_TYPES.has(p.type))
                     const options = launcherProfiles.map(p => {
+                        // eslint-disable-next-line @typescript-eslint/no-unused-vars -- left out of the option
                         const { result, ...opt } = this.profiles.selectorOptionForProfile(p)
                         return {
                             ...opt,
@@ -119,6 +120,7 @@ export class ButtonProvider extends ToolbarButtonProvider {
                         providerNameById.has(p.type),
                     )
                     userProfiles.forEach(p => {
+                        // eslint-disable-next-line @typescript-eslint/no-unused-vars -- left out of the option
                         const { result, ...opt } = this.profiles.selectorOptionForProfile(p)
                         options.push({
                             ...opt,
@@ -134,7 +136,7 @@ export class ButtonProvider extends ToolbarButtonProvider {
 
                     // Add quick connect options for each protocol provider
                     this.profiles.getProviders().forEach(provider => {
-                        const quickConnectProvider = provider as any
+                        const quickConnectProvider: any = provider
                         if (typeof quickConnectProvider.quickConnect === 'function') {
                             options.push({
                                 name: this.translate.instant('Quick connect'),
@@ -159,7 +161,7 @@ export class ButtonProvider extends ToolbarButtonProvider {
                         }
                     })
 
-                    await this.selector.show<void>(this.translate.instant('New connection'), options).catch(() => null)
+                    await this.selector.show(this.translate.instant('New connection'), options).catch(() => null)
                 },
             },
             {
@@ -178,10 +180,11 @@ export class ButtonProvider extends ToolbarButtonProvider {
                         void this.terminal.openTab()
                         return
                     }
-                    await this.selector.show<void>(this.translate.instant('New terminal'), profiles.map(p => ({
+                    await this.selector.show(this.translate.instant('New terminal'), profiles.map(p => ({
                         name: p.name,
                         icon: p.icon,
                         group: p.group,
+                        // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- a stored profile can lack options
                         description: p.options?.command,
                         callback: () => {
                             void this.terminal.openTab(p)
