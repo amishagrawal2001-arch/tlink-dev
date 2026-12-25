@@ -1,4 +1,4 @@
-# NexTerm (formerly Tabby/Terminus) - AI Coding Assistant Instructions
+# NexTerm - AI Coding Assistant Instructions
 
 ## Project Overview
 NexTerm is an Electron-based terminal emulator and SSH/serial client built with Angular and TypeScript. It features a plugin-based architecture where functionality is provided through modular plugins that extend the core application.
