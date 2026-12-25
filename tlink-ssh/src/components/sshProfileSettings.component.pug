@@ -218,6 +218,7 @@ ul.nav-tabs(ngbNav, #nav='ngbNav')
                 small.ms-3.text-danger(*ngIf='testResult && !testResult.success')
                     i.fas.fa-times.me-1
                     | {{testResult.message}}
+            .mb-3.small.text-muted.test-details(*ngIf='testResult?.details') {{testResult.details}}
 
             .mb-3(*ngIf='!profile.options.auth || profile.options.auth === "publicKey"')
                 label(translate) Private keys
@@ -300,7 +301,7 @@ ul.nav-tabs(ngbNav, #nav='ngbNav')
                     .description(translate) Priority order when auto-detecting auth method
                 .w-75
                     .list-group
-                        .list-group-item.d-flex.align-items-center.py-1(*ngFor='let method of profile.options.authMethodOrder; let i = index')
+                        .list-group-item.d-flex.align-items-center.py-1(*ngFor='let method of authOrder; let i = index')
                             span.me-auto {{authMethodLabels[method] || method}}
                             button.btn.btn-sm.btn-link(
                                 (click)='moveAuthMethod(i, -1)',
@@ -309,7 +310,7 @@ ul.nav-tabs(ngbNav, #nav='ngbNav')
                                 i.fas.fa-arrow-up
                             button.btn.btn-sm.btn-link(
                                 (click)='moveAuthMethod(i, 1)',
-                                [disabled]='i === profile.options.authMethodOrder.length - 1'
+                                [disabled]='i === authOrder.length - 1'
                             )
                                 i.fas.fa-arrow-down
 

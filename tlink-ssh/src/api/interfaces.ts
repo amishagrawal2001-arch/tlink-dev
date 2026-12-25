@@ -37,6 +37,9 @@ export interface SSHProfileOptions extends LoginScriptsOptions {
     httpProxyHost?: string
     httpProxyPort?: number
     reuseSession?: boolean
+    /** The user's own order for Auto; not set: see authOrder.ts. */
+    authOrder?: string[]|null
+    /** From before `authOrder`. */
     authMethodOrder?: string[]
     sftpBookmarks?: string[]
     input: InputProcessingOptions,
