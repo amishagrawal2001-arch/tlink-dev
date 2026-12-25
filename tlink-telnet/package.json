@@ -17,7 +17,7 @@
     "typings"
   ],
   "author": "NexTerm Developers",
-  "license": "MIT",
+  "license": "SEE LICENSE IN ../LICENSE",
   "devDependencies": {
     "ansi-colors": "^4.1.1",
     "@types/node": "14.14.31"

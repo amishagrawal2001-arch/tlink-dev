@@ -3,7 +3,7 @@
   "version": "1.1.0",
   "description": "Reusable Angular license management UI components for NexTerm apps",
   "author": "Tlink Technologies",
-  "license": "SEE LICENSE IN LICENSE",
+  "license": "UNLICENSED",
   "private": true,
   "peerDependencies": {
     "@angular/common": "^15.0.0",

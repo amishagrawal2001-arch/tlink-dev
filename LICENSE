@@ -1,6 +1,37 @@
+NexTerm
+Copyright (c) 2026 NexTerm Developers. All rights reserved.
+
+
+1. NexTerm's own code
+
+The code written for NexTerm, including the changes made to the code named in
+part 2, is not offered for use by others. Nobody may use, copy, change,
+publish, distribute, sublicense or sell it, as source code or as a built
+program, without written permission from the copyright holder. That this
+repository can be seen on GitHub gives no rights beyond those that GitHub's
+Terms of Service give to its users.
+
+This applies to everything added from 25 December 2026. What was published
+before that date, up to and including version 2.1.41, was published under the
+MIT License and stays under it.
+
+If another file in this repository says something else about the license of
+NexTerm's own code, this file applies.
+
+
+2. Code from other projects
+
+NexTerm contains code from other projects. It stays under its own license:
+
+- The terminal that NexTerm was built from: the MIT License below.
+- tlink-ai-assistant, originally by Mr.zhang: the MIT License.
+- The programs in "extras" and the libraries that come with NexTerm: their own
+  licenses.
+
+
 The MIT License (MIT)
 
-Copyright (c) 2017 Tlink Developers
+Copyright (c) 2017 Tabby Developers
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

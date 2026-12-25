@@ -33,7 +33,7 @@
         "model-context-protocol"
     ],
     "author": "Mr.zhang",
-    "license": "MIT",
+    "license": "SEE LICENSE IN ../LICENSE",
     "repository": "https://github.com/zhangyang-crazy-one/tlink-ai-assistant",
     "homepage": "https://github.com/zhangyang-crazy-one/tlink-ai-assistant",
     "dependencies": {
