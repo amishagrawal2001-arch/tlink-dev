@@ -65,6 +65,10 @@ export class ProfilesSettingsTabComponent extends BaseComponent {
         this.profilesService.openNewTabForProfile(profile)
     }
 
+    launchProfileSFTP (profile: PartialProfile<Profile>): void {
+        void this.profilesService.openNewTabForProfile(profile, 'r', { startInSFTP: true })
+    }
+
     async newProfile (base?: PartialProfile<Profile>): Promise<void> {
         if (!base) {
             let profiles = await this.profilesService.getProfiles()

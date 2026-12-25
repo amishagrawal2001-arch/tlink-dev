@@ -166,7 +166,7 @@ export class Window {
                 this.setVibrancy(true)
             }
 
-            this.setDarkMode(this.configStore.appearance?.colorSchemeMode ?? 'dark')
+            this.setDarkMode(this.configStore.appearance?.colorSchemeMode ?? 'auto')
 
             if (!options.hidden) {
                 if (maximized) {
