@@ -43,6 +43,8 @@ h5(translate) Add a port forward
         [(ngModel)]='newForward.description'
     )
 
+.text-danger.mb-2(*ngIf='problem') {{problem|translate}}
+
 .d-flex
     .btn-group.me-auto
         input.btn-check(

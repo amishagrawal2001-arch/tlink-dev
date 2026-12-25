@@ -57,6 +57,12 @@ describe('profile editor', () => {
             .toEqual(['hmac-sha2-512-etm@openssh.com', 'hmac-sha1'])
     })
 
+    test('a ticked compression is used: "none", which every server accepts, goes last', () => {
+        expect(selectedAlgorithms(SSHAlgorithmType.COMPRESSION, ['none', 'zlib@openssh.com', 'zlib'])).toEqual(['zlib@openssh.com', 'zlib', 'none'])
+        expect(selectedAlgorithms(SSHAlgorithmType.COMPRESSION, ['zlib'])).toEqual(['zlib'])
+        expect(selectedAlgorithms(SSHAlgorithmType.COMPRESSION, [])).toEqual(['none'])
+    })
+
     test('strict kex is always kept, even when missing from what was ticked', () => {
         const ticked = defaultAlgorithms.kex.filter(name => !STRICT_KEX_MARKERS.includes(name)).reverse()
         expect(selectedAlgorithms(SSHAlgorithmType.KEX, ticked)).toEqual(defaultAlgorithms.kex)

@@ -14,7 +14,7 @@ export interface ConnectionTestResult {
 function testedSettings (options: SSHProfileOptions, hasSavedPassword: boolean): string {
     return JSON.stringify([
         options.host, options.port, options.user, options.privateKeys, options.authOrder, hasSavedPassword,
-        options.jumpHost, options.proxyCommand, options.socksProxyHost, options.socksProxyPort, options.httpProxyHost, options.httpProxyPort,
+        options.algorithms, options.jumpHost, options.proxyCommand, options.socksProxyHost, options.socksProxyPort, options.httpProxyHost, options.httpProxyPort,
     ])
 }
 

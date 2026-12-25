@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/explicit-module-boundary-types */
 import { Component, Input, Output, EventEmitter } from '@angular/core'
 import { ForwardedPortConfig, PortForwardType } from '../api'
-import { isLoopbackAddress } from '../settingsChecks'
+import { forwardProblem, isLoopbackAddress } from '../settingsChecks'
 
 /** @hidden */
 @Component({
@@ -14,6 +14,7 @@ export class SSHPortForwardingConfigComponent {
     @Output() forwardRemoved = new EventEmitter<ForwardedPortConfig>()
     newForward: ForwardedPortConfig
     PortForwardType = PortForwardType
+    problem: string|null = null
 
     constructor (
     ) {
@@ -32,6 +33,10 @@ export class SSHPortForwardingConfigComponent {
     }
 
     async addForward () {
+        this.problem = forwardProblem(this.newForward)
+        if (this.problem) {
+            return
+        }
         try {
             this.forwardAdded.emit(this.newForward)
             this.reset()

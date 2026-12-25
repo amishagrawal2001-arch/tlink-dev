@@ -20,16 +20,9 @@
 
             .mb-3(*ngIf='defaultsMode === "disabled"')
                 label(translate) Group
-                input.form-control(
-                    type='text',
-                    alwaysVisibleTypeahead,
-                    placeholder='Ungrouped',
-                    [(ngModel)]='profileGroup',
-                    [ngbTypeahead]='groupTypeahead',
-                    [inputFormatter]="groupFormatter",
-			        [resultFormatter]="groupFormatter",
-			        [editable]="false"
-                )
+                select.form-control([(ngModel)]='profileGroup')
+                    option([ngValue]='undefined', translate) Ungrouped
+                    option(*ngFor='let group of groups', [ngValue]='group') {{group.name}}
 
             .mb-3(*ngIf='defaultsMode === "disabled"')
                 label(translate) Icon
@@ -61,6 +54,16 @@
                     [ngbTypeahead]='colorsAutocomplete',
                     [resultFormatter]='colorsFormatter'
                 )
+            .swatches
+                button.swatch(
+                    *ngFor='let color of tabColors',
+                    type='button',
+                    [class.none]='!color.value',
+                    [class.selected]='(profile.color || null) === color.value',
+                    [style.background-color]='color.value',
+                    [title]='color.name|translate',
+                    (click)='profile.color = color.value ?? ""'
+                )
 
             .form-line
                 .header
@@ -72,7 +75,7 @@
                 .header
                     .title(translate) When a session ends
                     .description(*ngIf='profile.behaviorOnSessionEnd == "auto"', translate) Only close the tab when session is explicitly terminated
-                select.form-control(
+                select.form-control.session-end(
                     [(ngModel)]='profile.behaviorOnSessionEnd',
                 )
                     option(ngValue='auto', translate) Auto
@@ -132,5 +135,6 @@
             ng-template(#placeholder)
 
 .modal-footer
-    button.btn.btn-primary((click)='save()', translate) Save
+    .text-danger.me-auto(*ngIf='problem') {{problem}}
+    button.btn.btn-primary((click)='save()', [disabled]='saving', translate) Save
     button.btn.btn-danger((click)='cancel()', translate) Cancel

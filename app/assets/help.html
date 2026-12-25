@@ -279,13 +279,13 @@ mark.current { background: #facc15; color: #1a1a2e; }
 <p><b>Settings &rarr; Profiles &amp; connections &rarr; New &rarr; New profile &rarr; SSH connection</b>. Enter the <b>Host</b>, the <b>Port</b> (22) and the <b>Username</b> (leave it empty to be asked each time), then pick the <b>Authentication method</b>:</p>
 <table>
 <tr><td><b>Auto</b></td><td>Tries the methods in turn: first the keys you added to the connection, then its saved password, then the <code>id_&hellip;</code> keys in your <code>.ssh</code> folder, your SSH agent and the server's questions. You can change the order on the profile's <b>Advanced</b> tab, under <b>Authentication Order</b> (shown only with Auto).</td></tr>
-<tr><td><b>Password</b></td><td><b>Set password</b> saves it, encrypted. Otherwise you're asked when connecting, with a box to remember it. A saved password is removed if the server refuses it and the login fails; a connection test never removes it.</td></tr>
+<tr><td><b>Password</b></td><td><b>Set password</b> saves it, encrypted. Otherwise you're asked when connecting, with a box to remember it. A saved password is removed if the server refuses it and the login fails; a connection test never removes it. <b>Set password</b> and <b>Forget</b> take effect when you save the profile.</td></tr>
 <tr><td><b>Key</b></td><td>The private keys you add with <b>Add a private key</b>.</td></tr>
 <tr><td><b>Agent</b></td><td>The keys in your running SSH agent.</td></tr>
 <tr><td><b>Interactive</b></td><td>You answer the server's own questions, such as a one-time code.</td></tr>
 </table>
 <p><b>Connection</b> on the General tab sets how the host is reached: <b>Direct</b>, <b>Proxy command</b>, <b>Jump host</b> (through another saved SSH profile), <b>SOCKS proxy</b> or <b>HTTP proxy</b>.</p>
-<p><b>Test Connection</b> appears once the host is filled in. It checks the connection and the login method you picked without opening a tab; each method keeps its own result, and a failed test says what was tried. It can't test through a jump host, or a login that asks you questions.</p>
+<p><b>Test Connection</b> appears once the host or the proxy command is filled in. It checks what the form shows, saved or not, without opening a tab; each method keeps its own result, and a failed test says what was tried. It can't test through a jump host, or a login that asks you questions.</p>
 
 <h3>Connection progress</h3>
 <p>While connecting, the terminal shows each step:</p>
@@ -311,7 +311,7 @@ mark.current { background: #facc15; color: #1a1a2e; }
 <p>Connecting to a host whose key isn't known yet shows <b>Host key verification</b>: <b>Accept and remember key</b>, <b>Accept just this once</b>, or <b>Disconnect</b>. <b>Settings &rarr; SSH</b> has <b>Verify host keys when connecting</b> and the <b>Known hosts</b> list, where you can remove a key.</p>
 
 <h3>More settings</h3>
-<p>The profile's <b>Advanced</b> tab has X11 and agent forwarding, <b>Skip MoTD/banner</b>, <b>Reuse session for multiple tabs</b>, and the keep-alive and timeout values. The <b>Ciphers</b> tab picks the algorithms, for older devices. <b>Settings &rarr; SSH &rarr; Auto-import from ~/.ssh/config</b> adds the hosts from your SSH config; they're listed under <b>Built-in Connections</b> in the right panel.</p>
+<p>The profile's <b>Advanced</b> tab has X11 and agent forwarding, <b>Skip MoTD/banner</b>, <b>Reuse session for multiple tabs</b>, and the keep-alive (0 turns it off) and timeout values. The <b>Ciphers</b> tab picks the algorithms, for older devices, and compression. <b>Settings &rarr; SSH &rarr; Auto-import from ~/.ssh/config</b> adds the hosts from your SSH config; they're listed under <b>Built-in Connections</b> in the right panel.</p>
 </div>
 <a href="#" class="back-top">&uarr; Back to top</a>
 

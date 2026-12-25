@@ -1,3 +1,5 @@
+import { isPort } from './connectionForm'
+
 /** The parts of a profile the jump host check reads. */
 export interface JumpHostCandidate {
     id?: string
@@ -52,4 +54,13 @@ export function isLoopbackAddress (host: string | null | undefined): boolean {
 /** A known host's key fingerprint as OpenSSH shows it: `SHA256:` and unpadded base64. */
 export function knownHostFingerprint (digest: string): string {
     return `SHA256:${digest.replace(/=+$/, '')}`
+}
+
+/** Why a port forward can't work, or null. An empty listen address means every address. */
+export function forwardProblem (fw: { type: string, port: number, targetAddress: string, targetPort: number }): string|null {
+    const hasTarget = fw.type !== 'Dynamic'
+    if (!isPort(fw.port) || hasTarget && !isPort(fw.targetPort)) {
+        return 'A port has to be a number from 1 to 65535.'
+    }
+    return hasTarget && !fw.targetAddress.trim() ? 'Enter the address to forward to.' : null
 }

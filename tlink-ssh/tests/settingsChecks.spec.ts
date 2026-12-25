@@ -1,4 +1,4 @@
-import { isLoopbackAddress, jumpHostChoices, JumpHostCandidate, knownHostFingerprint } from '../src/settingsChecks'
+import { forwardProblem, isLoopbackAddress, jumpHostChoices, JumpHostCandidate, knownHostFingerprint } from '../src/settingsChecks'
 
 describe('jumpHostChoices', () => {
     const profile = (id: string, jumpHost?: string, type = 'ssh'): JumpHostCandidate => ({ id, type, options: { jumpHost } })
@@ -42,4 +42,13 @@ describe('isLoopbackAddress', () => {
 
 test('knownHostFingerprint shows the digest as OpenSSH does', () => {
     expect(knownHostFingerprint('n9nGFnEjQ+V0j2Ky7eOTm0P2ZQGkJ7gBbbe0j4OvHeA=')).toBe('SHA256:n9nGFnEjQ+V0j2Ky7eOTm0P2ZQGkJ7gBbbe0j4OvHeA')
+})
+
+test('forwardProblem', () => {
+    const forward = (changes = {}) => ({ type: 'Local', port: 8000, targetAddress: '127.0.0.1', targetPort: 80, ...changes })
+    expect(forwardProblem(forward())).toBeNull()
+    expect(forwardProblem(forward({ port: 70000 }))).toMatch(/1 to 65535/)
+    expect(forwardProblem(forward({ targetPort: null }))).toMatch(/1 to 65535/)
+    expect(forwardProblem(forward({ targetAddress: ' ' }))).toMatch(/address/)
+    expect(forwardProblem(forward({ type: 'Dynamic', targetAddress: '', targetPort: null }))).toBeNull()
 })

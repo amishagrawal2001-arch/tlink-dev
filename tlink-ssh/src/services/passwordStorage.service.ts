@@ -127,7 +127,23 @@ export class PasswordStorageService {
             }
         }
 
-        // Clear from vault if enabled
+        await this.removeFromVault(profile, account)
+    }
+
+    /**
+     * Keep the saved password of a profile whose user name changed. Only the
+     * vault stores it per user name; the profile itself has one password.
+     */
+    async movePassword (profile: SSHProfile, from: string, to: string): Promise<void> {
+        const password = await this.loadPassword(profile, from)
+        if (!password) {
+            return
+        }
+        await this.savePassword(profile, password, to)
+        await this.removeFromVault(profile, this.normalizeAccount(from))
+    }
+
+    private async removeFromVault (profile: SSHProfile, account?: string): Promise<void> {
         if (this.vault.isEnabled()) {
             for (const key of this.getVaultKeysForConnection(profile, account)) {
                 await this.vault.removeSecret(VAULT_SECRET_TYPE_PASSWORD, key)

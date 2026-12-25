@@ -76,7 +76,7 @@ ul.nav-tabs(ngbNav, #nav='ngbNav')
                     label(translate) SOCKS proxy port
                     input.form-control(
                         type='number',
-                        placeholder='5000',
+                        placeholder='1080',
                         [(ngModel)]='profile.options.socksProxyPort',
                     )
 
@@ -92,7 +92,7 @@ ul.nav-tabs(ngbNav, #nav='ngbNav')
                     label(translate) HTTP proxy port
                     input.form-control(
                         type='number',
-                        placeholder='5000',
+                        placeholder='8080',
                         [(ngModel)]='profile.options.httpProxyPort',
                     )
 
@@ -103,26 +103,6 @@ ul.nav-tabs(ngbNav, #nav='ngbNav')
                     placeholder='Ask every time',
                     [(ngModel)]='profile.options.user',
                 )
-
-            .mb-3(*ngIf='availableGroups.length > 0')
-                label(translate) Group
-                select.form-control(
-                    [(ngModel)]='profile.group',
-                )
-                    option([ngValue]='undefined', translate) Ungrouped
-                    option(*ngFor='let g of availableGroups', [ngValue]='g.id') {{g.name}}
-
-            .mb-3
-                label(translate) Tab color
-                .d-flex.gap-2.mt-1
-                    span.d-inline-block(
-                        *ngFor='let c of tabColors',
-                        [style.background-color]='c.value || "transparent"',
-                        [style.border]='profile.color === c.value ? "2px solid white" : (c.value ? "2px solid transparent" : "2px dashed #666")',
-                        [title]='c.name',
-                        (click)='profile.color = c.value',
-                        style='width: 24px; height: 24px; border-radius: 50%; cursor: pointer;'
-                    )
 
             .mb-3
                 label(translate) Authentication method
@@ -189,7 +169,7 @@ ul.nav-tabs(ngbNav, #nav='ngbNav')
                         i.far.fa-keyboard
                         .m-0(translate) Interactive
 
-            .form-line(*ngIf='profile.options.user && (!profile.options.auth || profile.options.auth === "password")')
+            .form-line(*ngIf='(profile.options.user || hasSavedPassword) && (!profile.options.auth || profile.options.auth === "password")')
                 .header
                     .title(translate) Password
                     .description(*ngIf='!hasSavedPassword', translate) Save a password (stored encrypted on this computer)
@@ -201,7 +181,7 @@ ul.nav-tabs(ngbNav, #nav='ngbNav')
                     i.fas.fa-trash-alt
                     span(translate) Forget
 
-            .form-line(*ngIf='profile.options.host')
+            .form-line(*ngIf='canTest')
                 .header
                     .title(translate) Test Connection
                     .description(translate) Verify connection and authentication without opening a tab
@@ -317,9 +297,10 @@ ul.nav-tabs(ngbNav, #nav='ngbNav')
             .form-line
                 .header
                     .title(translate) Keep Alive Interval (Milliseconds)
+                    .description(translate) 0 turns keep alive off
                 input.form-control(
                     type='number',
-                    placeholder='0',
+                    placeholder='5000',
                     [(ngModel)]='profile.options.keepaliveInterval',
                 )
 
@@ -328,7 +309,7 @@ ul.nav-tabs(ngbNav, #nav='ngbNav')
                     .title(translate) Max Keep Alive Count
                 input.form-control(
                     type='number',
-                    placeholder='3',
+                    placeholder='10',
                     [(ngModel)]='profile.options.keepaliveCountMax',
                 )
 
@@ -337,7 +318,7 @@ ul.nav-tabs(ngbNav, #nav='ngbNav')
                     .title(translate) Ready Timeout (Milliseconds)
                 input.form-control(
                     type='number',
-                    placeholder='20000',
+                    placeholder='30000',
                     [(ngModel)]='profile.options.readyTimeout',
                 )
 

@@ -486,7 +486,7 @@ export class AppRootComponent implements OnInit {
             this.notifications.error(`No provider registered for "${template.type}"`)
             return
         }
-        const modal = this.ngbModal.open(EditProfileModalComponent, { size: 'lg' })
+        const modal = this.ngbModal.open(EditProfileModalComponent, { size: 'lg', backdrop: 'static' })
         modal.componentInstance.profile = JSON.parse(JSON.stringify(template))
         modal.componentInstance.profileProvider = provider
         const result = await modal.result.catch(() => null)

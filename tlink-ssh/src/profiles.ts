@@ -154,8 +154,10 @@ export class SSHProfilesService extends QuickConnectProfileProvider<SSHProfile> 
         }
     }
 
-    getSuggestedName (profile: SSHProfile): string {
-        return `${profile.options.user}@${profile.options.host}:${profile.options.port}`
+    getSuggestedName (profile: SSHProfile): string|null {
+        const { host, user, port } = profile.options
+        // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- a proxy command needs no host
+        return host ? `${user ? user + '@' : ''}${host}:${port ?? 22}` : null
     }
 
     getDescription (profile: PartialProfile<SSHProfile>): string {
@@ -261,7 +263,7 @@ export class SSHProfilesService extends QuickConnectProfileProvider<SSHProfile> 
         if (profile.options.user !== 'root') {
             s = `${profile.options.user}@${s}`
         }
-        if (profile.options.port !== 22) {
+        if ((profile.options.port ?? 22) !== 22) {
             s = `${s}:${profile.options.port}`
         }
         return s
