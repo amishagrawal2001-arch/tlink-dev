@@ -15,7 +15,7 @@
     "dist"
   ],
   "author": "NexTerm Developers",
-  "license": "MIT",
+  "license": "SEE LICENSE IN ../LICENSE",
   "peerDependencies": {
     "@angular/core": "^15",
     "tlink-core": "*",
