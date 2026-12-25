@@ -3,6 +3,7 @@ import * as path from 'path'
 import wp from 'webpack'
 import { BundleAnalyzerPlugin } from 'webpack-bundle-analyzer'
 import { AngularWebpackPlugin } from '@ngtools/webpack'
+import { compress } from './webpack.compress.mjs'
 
 const bundleAnalyzer = new BundleAnalyzerPlugin({
     analyzerPort: 0,
@@ -28,8 +29,9 @@ export default options => {
     }
     let devtoolPlugin = wp.SourceMapDevToolPlugin
 
-    if (process.env.CI) {
-        sourceMapOptions.append = '\n//# sourceMappingURL=../../../app.asar.unpacked/assets/webpack/[url]'
+    if (!process.env.TLINK_DEV) {
+        // The source maps aren't packaged, so the code doesn't point at them.
+        sourceMapOptions.append = false
     }
 
     if ((process.platform === 'win32' || process.platform === 'linux') && process.env.TLINK_DEV) {
@@ -37,6 +39,8 @@ export default options => {
     }
 
     const isDev = !!process.env.TLINK_DEV
+    // With source maps it puts the text of the style sheets into the code.
+    const cssLoader = { loader: 'css-loader', options: { sourceMap: isDev } }
     const config = {
         target: 'node',
         entry: 'src/index.ts',
@@ -45,14 +49,13 @@ export default options => {
         output: {
             path: path.resolve(options.dirname, 'dist'),
             filename: 'index.js',
-            pathinfo: true,
+            // Comments naming the source files, which would end up in the license text.
+            pathinfo: isDev,
             libraryTarget: 'umd',
             publicPath: '',
         },
         mode: isDev ? 'development' : 'production',
-        optimization:{
-            minimize: false,
-        },
+        optimization: compress(isDev),
         cache: !isDev ? false : {
             type: 'filesystem',
             cacheDirectory: path.resolve(options.dirname, 'node_modules', '.webpack-cache'),
@@ -115,10 +118,10 @@ export default options => {
                         },
                     ],
                 },
-                { test: /\.scss$/, use: ['@tabby-gang/to-string-loader', 'css-loader', 'sass-loader'], include: /(theme.*|component)\.scss/ },
-                { test: /\.scss$/, use: ['style-loader', 'css-loader', 'sass-loader'], exclude: /(theme.*|component)\.scss/ },
-                { test: /\.css$/, use: ['@tabby-gang/to-string-loader', 'css-loader'], include: /component\.css/ },
-                { test: /\.css$/, use: ['style-loader', 'css-loader'], exclude: /component\.css/ },
+                { test: /\.scss$/, use: ['@tabby-gang/to-string-loader', cssLoader, 'sass-loader'], include: /(theme.*|component)\.scss/ },
+                { test: /\.scss$/, use: ['style-loader', cssLoader, 'sass-loader'], exclude: /(theme.*|component)\.scss/ },
+                { test: /\.css$/, use: ['@tabby-gang/to-string-loader', cssLoader], include: /component\.css/ },
+                { test: /\.css$/, use: ['style-loader', cssLoader], exclude: /component\.css/ },
                 { test: /\.yaml$/, use: ['yaml-loader'] },
                 { test: /\.svg/, use: ['svg-inline-loader'] },
                 {

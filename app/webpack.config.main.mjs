@@ -12,10 +12,12 @@ const config = {
     },
     mode: process.env.TLINK_DEV ? 'development' : 'production',
     context: __dirname,
-    devtool: 'source-map',
+    // The source maps aren't packaged, so the code doesn't point at them.
+    devtool: process.env.TLINK_DEV ? 'source-map' : 'hidden-source-map',
     output: {
         path: path.join(__dirname, 'dist'),
-        pathinfo: true,
+        // Comments naming the source files, which would end up in the license text.
+        pathinfo: !!process.env.TLINK_DEV,
         filename: '[name].js',
     },
     resolve: {

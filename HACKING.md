@@ -53,6 +53,10 @@ node scripts/build-macos.mjs
 
 The artifacts will be produced in the `dist` folder.
 
+The installers don't contain the source code. A normal build compresses the code (`webpack.compress.mjs`), `prepackage-plugins.mjs` leaves only the built files in each plugin, and every build stops if its package still has source files, source maps or readable code in it (`check-package-contents.mjs`). A file that a plugin reads while it runs has to be in its `dist` folder.
+
+An error from an installed copy names a line and column of compressed code. To find the place, build the same version and look it up in the `.map` file next to the built one.
+
 # Project layout
 ```
 tlink
