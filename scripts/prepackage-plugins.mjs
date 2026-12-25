@@ -5,6 +5,7 @@ import fs from 'node:fs'
 import { execFileSync } from 'node:child_process'
 import * as vars from './vars.mjs'
 import { passthroughBuiltinPlugins } from './builtin-plugin-layout.mjs'
+import { trimPlugin } from './check-package-contents.mjs'
 import log from 'npmlog'
 
 import * as url from 'url'
@@ -174,6 +175,13 @@ try {
     for (const plugin of passthroughBuiltinPlugins) {
         log.info('install', plugin)
         stagePlugin(plugin)
+    }
+
+    // The app needs only the built files; the source code stays here.
+    for (const plugin of fs.readdirSync(target, { withFileTypes: true })) {
+        if (plugin.isDirectory()) {
+            trimPlugin(path.join(target, plugin.name))
+        }
     }
 
     fs.writeFileSync(stageMetadataPath, `${JSON.stringify(stageMetadata, null, 2)}\n`)

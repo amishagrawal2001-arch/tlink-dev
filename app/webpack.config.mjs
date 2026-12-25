@@ -8,6 +8,7 @@ const __dirname = url.fileURLToPath(new URL('.', import.meta.url))
 const require = createRequire(import.meta.url)
 
 import { AngularWebpackPlugin } from '@ngtools/webpack'
+import { compress } from '../webpack.compress.mjs'
 import { createEs2015LinkerPlugin } from '@angular/compiler-cli/linker/babel'
 const linkerPlugin = createEs2015LinkerPlugin({
     linkerJitMode: true,
@@ -46,6 +47,9 @@ const indexPagePlugin = {
     },
 }
 
+// With source maps it puts the text of the style sheets into the code.
+const cssLoader = { loader: 'css-loader', options: { sourceMap: !!process.env.TLINK_DEV } }
+
 export default () => ({
     name: 'tlink',
     target: 'node',
@@ -54,14 +58,14 @@ export default () => ({
         bundle: path.resolve(__dirname, 'src/entry.ts'),
     },
     mode: process.env.TLINK_DEV ? 'development' : 'production',
-    optimization:{
-        minimize: false,
-    },
+    optimization: compress(!!process.env.TLINK_DEV),
     context: __dirname,
-    devtool: 'source-map',
+    // The source maps aren't packaged, so the code doesn't point at them.
+    devtool: process.env.TLINK_DEV ? 'source-map' : 'hidden-source-map',
     output: {
         path: path.join(__dirname, 'dist'),
-        pathinfo: true,
+        // Comments naming the source files, which would end up in the license text.
+        pathinfo: !!process.env.TLINK_DEV,
         filename: '[name].js',
         publicPath: 'auto',
     },
@@ -93,8 +97,8 @@ export default () => ({
                 test: /monaco-editor[\\/].*\\.ttf$/,
                 type: 'asset/resource',
             },
-            { test: /\.scss$/, use: ['style-loader', 'css-loader', 'sass-loader'] },
-            { test: /\.css$/, use: ['style-loader', 'css-loader', 'sass-loader'] },
+            { test: /\.scss$/, use: ['style-loader', cssLoader, 'sass-loader'] },
+            { test: /\.css$/, use: ['style-loader', cssLoader, 'sass-loader'] },
             {
                 test: /\.(png|svg|ttf|eot|otf|woff|woff2)(\?v=[0-9]\.[0-9]\.[0-9])?$/,
                 type: 'asset',

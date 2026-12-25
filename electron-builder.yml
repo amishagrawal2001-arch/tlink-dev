@@ -6,12 +6,17 @@ directories:
 compression: normal
 npmRebuild: false
 electronDist: node_modules/electron/dist
-afterPack: scripts/adhoc-sign-macos.mjs
+afterPack: scripts/after-pack.mjs
 files:
 - '**/*'
 - dist
 - '!lib'
 - '!src'
+# No source code or build files: scripts/check-package-contents.mjs fails the
+# build if any are left.
+- '!dist/**/*.map'
+- '!patches'
+- '!{*.pug,*.mjs,tsconfig*.json,dev-app-update.yml}'
 - '!**/node_modules/*/{CHANGELOG.md,README.md,README,readme.md,readme,node.lib}'
 - '!**/node_modules/*/{test,__tests__,tests,powered-test,example,examples,docs}'
 - '!**/node_modules/@angular/common/locales'
@@ -31,6 +36,8 @@ files:
 - '!**/{npm-debug.log,yarn.lock,.yarn-integrity,.yarn-metadata.json}'
 - '!**/deps/cpu_features/build'
 extraResources:
+- from: LICENSE
+  to: LICENSE.txt
 - from: build/builtin-plugins
   to: builtin-plugins
 - from: app/dist/assets/monaco
@@ -51,7 +58,6 @@ extraResources:
 - from: app/node_modules
   to: node_modules
 asarUnpack:
-- 'dist/*.map'
 - node_modules/keytar/build/Release/*.node
 - node_modules/**/*.node
 win:

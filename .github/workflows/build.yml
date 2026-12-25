@@ -88,6 +88,11 @@ jobs:
     - name: Update feed check
       run: node --test scripts/update-feed.test.mjs scripts/check-windows-installer.test.mjs scripts/release-files.test.mjs
 
+    # No source code in the installers: every build checks its package with
+    # this (scripts/after-pack.mjs).
+    - name: Package contents check
+      run: node --test scripts/check-package-contents.test.mjs
+
     # macOS updater (app/lib/macUpdate.ts, macPatch.ts): which dmg or
     # changed files to take and checking the download. Its install tests
     # need hdiutil, plutil and ditto, so they skip here. Also the log file
