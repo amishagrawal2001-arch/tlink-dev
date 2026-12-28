@@ -337,12 +337,12 @@
                 .catalog-group(*ngFor='let group of catalogGroups; trackBy: trackCatalogGroup')
                     .catalog-group-head(
                         (click)='toggleCatalogGroup(group.category)',
-                        [class.expanded]='catalogExpanded === group.category'
+                        [class.expanded]='catalogGroupOpen(group.category)'
                     )
                         i.fas.fa-chevron-right.chevron
                         span.category {{ group.category }}
                         span.count {{ group.entries.length }}
-                    .catalog-entries(*ngIf='catalogExpanded === group.category')
+                    .catalog-entries(*ngIf='catalogGroupOpen(group.category)')
                         .catalog-entry(
                             *ngFor='let entry of group.entries; trackBy: trackCatalogEntry',
                             (click)='pickCatalogEntry(entry)',

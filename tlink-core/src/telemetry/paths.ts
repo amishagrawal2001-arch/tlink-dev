@@ -61,6 +61,15 @@ export function pathKeys (path: string): PathKey[] {
     return keys
 }
 
+/** What a path is of: `et-0/0/1`. A bare number says little, so it comes with the key before it: `et-0/0/1 · 3`. */
+export function lastKeyLabel (path: string): string | null {
+    const values = pathKeys(path).map(k => k.value)
+    const last = values.pop()
+    if (last === undefined) { return null }
+    const before = values.pop()
+    return before && /^\d+$/.test(last) ? `${before} · ${last}` : last
+}
+
 /** The last segment without its keys: `in-octets`. */
 export function leafName (path: string): string {
     const segments = pathSegments(path)

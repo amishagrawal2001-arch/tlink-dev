@@ -254,9 +254,10 @@ tab-body {
     }
 
     .alert-#{$color} {
-        --bs-alert-bg: var(--theme-#{$color}-fg);
-        --bs-alert-border-color: var(--theme-#{$color}-more);
-        --bs-alert-color: var(--theme-#{$color});
+        // A tint of the window's own background, readable in light and dark.
+        --bs-alert-bg: color-mix(in srgb, var(--theme-#{$color}) 14%, var(--theme-bg));
+        --bs-alert-border-color: color-mix(in srgb, var(--theme-#{$color}) 50%, var(--theme-bg));
+        --bs-alert-color: var(--theme-fg);
     }
 }
 

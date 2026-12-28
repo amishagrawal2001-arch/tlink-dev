@@ -1,4 +1,4 @@
-import { componentLabels, leafName, metricLabels, metricOf, naturalCompare, parentPath, pathKeys, pathSegments, pathUnder } from './paths'
+import { componentLabels, lastKeyLabel, leafName, metricLabels, metricOf, naturalCompare, parentPath, pathKeys, pathSegments, pathUnder, shortName } from './paths'
 import { FormattedValue, ValueScale, durationChange, formatNumber, formatTelemetryValue, isCounterPath, isTimeValue, rateScale, rateSeries, telemetryNumber, valueScale } from './values'
 
 /** One value from a source, with its full path. */
@@ -516,8 +516,7 @@ export class TelemetryViews {
                 const id = own.length ? `${parent} ${own.map(k => `${k.name}=${k.value}`).join(' ')}` : parent
                 let group = groups.get(id)
                 if (!group) {
-                    const inherited = pathKeys(parent)
-                    group = { id, path: parent, label: own.length ? this.keyLabel(own) : inherited[inherited.length - 1]?.value ?? null, series: [] }
+                    group = { id, path: parent, label: own.length ? this.keyLabel(own) : lastKeyLabel(parent), series: [] }
                     groups.set(id, group)
                 }
                 group.series.push(s)
@@ -536,11 +535,18 @@ export class TelemetryViews {
         }).join(' · ')
     }
 
-    private latestRow (s: Series, wholePath: boolean): LatestRow {
+    /** `et-0/0/1 · in-octets`: a starred value stands without its group's heading. */
+    private starredName (path: string): string {
+        const own = pathKeys(pathSegments(path).pop() ?? '')
+        const of = own.length ? this.keyLabel(own) : lastKeyLabel(path)
+        return of ? `${of} · ${shortName(path)}` : shortName(path)
+    }
+
+    private latestRow (s: Series, starred: boolean): LatestRow {
         const line = this.lineOf(s, 0)
         return {
             path: s.path,
-            name: wholePath ? s.path : leafName(s.path),
+            name: starred ? this.starredName(s.path) : leafName(s.path),
             value: formatTelemetryValue(s.value, s.path, this.now),
             // A counter's change is its rate.
             delta: line.rate ? this.rateNow(line) : this.deltaOf(s),

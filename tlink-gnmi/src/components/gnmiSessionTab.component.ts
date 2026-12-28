@@ -661,6 +661,11 @@ export class GnmiSessionTabComponent extends BaseTabComponent implements OnInit,
         }
     }
 
+    /** A search shows what it found, not only in which groups. */
+    catalogGroupOpen (category: string): boolean {
+        return !!this.catalogQuery.trim() || this.catalogExpanded === category
+    }
+
     toggleCatalogGroup (category: string): void {
         this.catalogExpanded = this.catalogExpanded === category ? null : category
     }

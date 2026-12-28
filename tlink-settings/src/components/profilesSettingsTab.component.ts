@@ -303,7 +303,9 @@ export class ProfilesSettingsTabComponent extends BaseComponent {
     }
 
     isGroupVisible (group: PartialProfileGroup<ProfileGroup>): boolean {
-        return !this.filter || (group.profiles ?? []).some(x => this.isProfileVisible(x))
+        const inside = group.profiles ?? []
+        // "Ungrouped" without profiles is only a heading; the user's own empty groups can be renamed or deleted.
+        return this.filter ? inside.some(x => this.isProfileVisible(x)) : !!group.editable || inside.length > 0
     }
 
     isProfileVisible (profile: PartialProfile<Profile>): boolean {
