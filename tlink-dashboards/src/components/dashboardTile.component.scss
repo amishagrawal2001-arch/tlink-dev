@@ -29,6 +29,8 @@
     align-items: center;
     gap: 8px;
     min-width: 0;
+    // Titles are at one height, with and without the button for a chart.
+    min-height: 22px;
 }
 
 .title {
@@ -150,9 +152,27 @@
         color: var(--theme-fg);
     }
 
-    .choices { flex: 1; min-height: 0; overflow-y: auto; }
+    .choices { flex: 1; min-height: 0; padding-right: 8px; overflow-y: auto; }
 
-    button {
+    .link {
+        padding: 0;
+        border: 0;
+        background: none;
+        color: var(--theme-fg);
+        text-decoration: underline;
+    }
+
+    .item {
+        display: flex;
+        justify-content: space-between;
+        gap: 10px;
+        padding: 2px 0;
+
+        .num { color: var(--theme-fg); }
+        &.over .num { color: var(--alert); font-weight: 600; }
+    }
+
+    .choices button {
         display: flex;
         justify-content: space-between;
         gap: 10px;
@@ -181,5 +201,6 @@
     color: var(--theme-fg-more-2);
     white-space: nowrap;
 
+    .picked { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
     .age { margin-left: auto; }
 }

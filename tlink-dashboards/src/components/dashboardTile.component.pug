@@ -22,13 +22,25 @@
             .message(*ngIf='!card.line.values.length') {{ card.note }}
     .chart(*ngIf='data.series.length')
         telemetry-chart([series]='data.series', size='card')
+    .choose(*ngIf='data.list.length')
+        input(*ngIf='data.list.length > 20 && tile.h && tile.h > 1', type='text', [(ngModel)]='filter', [placeholder]="'Filter…' | translate")
+        .choices
+            .item(*ngFor='let c of list; trackBy: trackPath', [title]='c.path', [class.over]='data.over.has(c.path)')
+                span.name {{ c.label }}
+                span.num {{ c.value.value }} {{ c.value.unit }}
     .choose(*ngIf='data.choices.length')
-        .message {{ '{n} values here. Choose one:' | translate:{ n: data.total } }}
+        .message
+            | {{ '{n} values here. Choose one' | translate:{ n: data.total } }}
+            ng-container(*ngIf='data.comparable')
+                |  {{ 'or' | translate }} 
+                button.link(type='button', (click)='pickHighest.emit()') {{ 'show the highest' | translate }}
+            | :
         input(*ngIf='data.choices.length > 8', type='text', [(ngModel)]='filter', [placeholder]="'Filter…' | translate")
         .choices
             button(*ngFor='let c of choices; trackBy: trackPath', type='button', (click)='choose.emit(c.path)', [title]='c.path')
                 span.name {{ c.label }}
                 span.num {{ c.value.value }} {{ c.value.unit }}
     .foot
-        span(*ngIf='tile.type !== "value" && data.card?.line?.values?.length') {{ data.card.note }}
+        span.picked(*ngIf='data.picked', [title]='data.picked') {{ data.picked }}
+        span(*ngIf='!data.picked && tile.type !== "value" && data.card?.line?.values?.length') {{ data.card.note }}
         span.age(*ngIf='data.age', [title]="'Time since the last value' | translate") {{ data.age }}

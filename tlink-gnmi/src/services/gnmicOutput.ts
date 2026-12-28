@@ -24,6 +24,60 @@ export function joinGnmiPath (prefix: string, rel: string): string {
     return `${p}/${r}`
 }
 
+/** What OpenConfig sends as the 4 bytes of a float (`ieeefloat32`) instead of a number. */
+const FLOAT_PATH = /\/power-supply\/state\/(capacity|(input|output)-(current|voltage)|output-power)$/
+
+/**
+ * The number in the 4 bytes of a float, which arrive as base64 or, from
+ * Junos, as if they were text: up to the first zero, sometimes with a rest
+ * of something else behind them, and with a replacement character for each
+ * byte that isn't text. Null when what is lost matters.
+ */
+export function floatOf (text: string): number | null {
+    const bytes = Buffer.alloc(4)
+    if (/^([a-z\d+/]{4})?[a-z\d+/]{2}[a-z\d+/=]=$/i.test(text)) {
+        Buffer.from(text, 'base64').copy(bytes)
+        return bytes.readFloatBE()
+    }
+    let at = 0
+    let lost = -1
+    for (const char of text) {
+        if (at > 3) { break }
+        if (char === '\ufffd') {
+            if (lost < 0) { lost = at }
+            // The middle of what it can have been.
+            bytes[at++] = 0xc0
+        } else {
+            at += Buffer.from(char).copy(bytes, at)
+        }
+    }
+    if (lost < 0) { return bytes.readFloatBE() }
+    // The first two hold the sign, the size and the first digits.
+    return lost < 2 ? null : Number(bytes.readFloatBE().toPrecision(lost === 2 ? 3 : 5))
+}
+
+/** The value of a path as a number where the device sent the bytes of one. */
+function readable (path: string, value: unknown): unknown {
+    // Four zeros are a text without anything in it.
+    return typeof value === 'string' && FLOAT_PATH.test(path) && (!value || !Number.isFinite(Number(value))) ? floatOf(value) : value
+}
+
+/**
+ * A device may send a group as one JSON object, `{"in-octets": "5", …}` at
+ * `…/counters`: that as its single values. Lists stay as they are, since
+ * nothing in them tells what their keys are.
+ */
+export function leavesOf (n: GnmiNotification): GnmiNotification[] {
+    const { value } = n
+    if (n.kind !== 'update' || typeof value !== 'object' || value === null || Array.isArray(value)) { return [n] }
+    const inside = Object.entries(value)
+    // `openconfig-interfaces:state`: the name of the model isn't part of a path.
+    return inside.length ? inside.flatMap(([name, v]) => {
+        const path = joinGnmiPath(n.path, name.replace(/^[A-Za-z][\w.-]*:/, ''))
+        return leavesOf({ ...n, path, value: readable(path, v) })
+    }) : [n]
+}
+
 /**
  * One gnmic event (`--format json` or `--format event`): its updates and
  * deletes as notifications, or `sync` for a sync_response.
@@ -55,7 +109,7 @@ export function notificationsFromEvent (event: any, targetName: string): { sync:
             if (!valueEntries.length && upd?.val !== undefined) {
                 // Some gnmic versions emit `val` directly on the update.
                 const path = joinGnmiPath(prefix, upd.Path ?? upd.path ?? '')
-                notifications.push({ timestampNs: ts, path, value: upd.val, kind: 'update', target: targetName })
+                notifications.push({ timestampNs: ts, path, value: readable(path, upd.val), kind: 'update', target: targetName })
                 continue
             }
             for (const [key, value] of valueEntries) {
@@ -63,14 +117,14 @@ export function notificationsFromEvent (event: any, targetName: string): { sync:
                 // upd.Path, or (rarely) a different sub-leaf. Trust upd.Path
                 // as the canonical path when present.
                 const path = joinGnmiPath(prefix, upd.Path ?? upd.path ?? key)
-                notifications.push({ timestampNs: ts, path, value, kind: 'update', target: targetName })
+                notifications.push({ timestampNs: ts, path, value: readable(path, value), kind: 'update', target: targetName })
             }
         }
     } else if (event.values && typeof event.values === 'object') {
         // Shape B — `--format event` with a flat values map keyed by the
         // fully-resolved path.
         for (const [path, value] of Object.entries(event.values)) {
-            notifications.push({ timestampNs: ts, path, value, kind: 'update', target: targetName })
+            notifications.push({ timestampNs: ts, path, value: readable(path, value), kind: 'update', target: targetName })
         }
     }
 

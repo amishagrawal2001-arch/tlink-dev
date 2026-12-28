@@ -16,6 +16,8 @@ export class DashboardTileComponent {
     @Output() retry = new EventEmitter<void>()
     /** The path of the one series to show from now on. */
     @Output() choose = new EventEmitter<string>()
+    /** Not one of them, but always the highest. */
+    @Output() pickHighest = new EventEmitter<void>()
     @Output() enlarge = new EventEmitter<void>()
 
     filter = ''
@@ -29,8 +31,16 @@ export class DashboardTileComponent {
     }
 
     get choices (): GraphCard[] {
+        return this.filtered(this.data.choices)
+    }
+
+    get list (): GraphCard[] {
+        return this.filtered(this.data.list)
+    }
+
+    private filtered (cards: GraphCard[]): GraphCard[] {
         const wanted = this.filter.trim().toLowerCase()
-        return wanted ? this.data.choices.filter(c => c.label.toLowerCase().includes(wanted) || c.path.toLowerCase().includes(wanted)) : this.data.choices
+        return wanted ? cards.filter(c => `${c.label} ${c.path} ${c.value.value}`.toLowerCase().includes(wanted)) : cards
     }
 
     trackPath (_: number, card: GraphCard): string {

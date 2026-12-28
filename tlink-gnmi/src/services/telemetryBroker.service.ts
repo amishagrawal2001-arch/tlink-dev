@@ -3,6 +3,7 @@ import { EMPTY, Observable, Subject } from 'rxjs'
 import { ConfigService, parentPath, PartialProfile, pathSegments, pathUnder, ProfilesService, TelemetryBroker, TelemetrySample, TelemetrySourceRef } from 'tlink-core'
 import { GnmiNotification, GnmiProfile } from '../api'
 import { GnmiService, GnmiStreamError, GnmiSubscribeHandle } from './gnmi.service'
+import { leavesOf } from './gnmicOutput'
 import { GnmiLoginService } from './login.service'
 
 /** Closing a tab and opening it again shouldn't log in twice. */
@@ -201,8 +202,12 @@ export class GnmiTelemetryBroker implements TelemetryBroker {
         return true
     }
 
-    /** Gives a value to who watches this path. */
-    private deliver (entry: StreamEntry, n: GnmiNotification): void {
+    /** Gives a value, or the values of a group, to who watches this path. */
+    private deliver (entry: StreamEntry, sent: GnmiNotification): void {
+        for (const n of leavesOf(sent)) { this.deliverOne(entry, n) }
+    }
+
+    private deliverOne (entry: StreamEntry, n: GnmiNotification): void {
         this.remember(entry.id.profileId, n.path)
         if (entry.asked !== entry.id.path) {
             if (!pathUnder(entry.id.path, n.path)) {

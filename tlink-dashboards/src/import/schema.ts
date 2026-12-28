@@ -11,8 +11,9 @@ export type ValidationResult<T> =
     | { ok: true; value: T }
     | { ok: false, path: string; reason: string }
 
-const TILE_TYPES = new Set(['value', 'sparkline', 'chart'])
+const TILE_TYPES = new Set(['value', 'sparkline', 'chart', 'list'])
 const TILE_DISPLAYS = new Set(['auto', 'value', 'rate'])
+const TILE_PICKS = new Set(['highest', 'lowest'])
 const SOURCE_KINDS = new Set(['gnmi', 'collector'])
 const THRESHOLD_OPS = new Set(['>', '>=', '<', '<=', '=='])
 const THRESHOLD_SEVERITIES = new Set(['info', 'warning', 'critical'])
@@ -84,7 +85,7 @@ function validateTile (x: unknown, path: string): ValidationResult<DashboardTile
     const t = x
     if (typeof t.id !== 'string' || !t.id) { return fail(`${path}.id`, 'must be a non-empty string') }
     if (typeof t.type !== 'string' || !TILE_TYPES.has(t.type)) {
-        return fail(`${path}.type`, `must be one of value|sparkline|chart, got ${JSON.stringify(t.type)}`)
+        return fail(`${path}.type`, `must be one of value|sparkline|chart|list, got ${JSON.stringify(t.type)}`)
     }
     if (t.title !== undefined && typeof t.title !== 'string') {
         return fail(`${path}.title`, 'must be a string when present')
@@ -104,6 +105,12 @@ function validateTile (x: unknown, path: string): ValidationResult<DashboardTile
             return fail(`${path}.display`, `must be auto|value|rate, got ${JSON.stringify(t.display)}`)
         }
         tile.display = t.display as DashboardTile['display']
+    }
+    if (t.pick !== undefined) {
+        if (typeof t.pick !== 'string' || !TILE_PICKS.has(t.pick)) {
+            return fail(`${path}.pick`, `must be highest|lowest, got ${JSON.stringify(t.pick)}`)
+        }
+        tile.pick = t.pick as DashboardTile['pick']
     }
     if (t.averageSec !== undefined) {
         if (!isFiniteNonNegativeInt(t.averageSec)) { return fail(`${path}.averageSec`, 'must be a finite non-negative integer when present') }

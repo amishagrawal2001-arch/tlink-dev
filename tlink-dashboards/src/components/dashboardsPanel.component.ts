@@ -11,6 +11,8 @@ import { cloneDashboard } from '../util/layout'
 import { DashboardsImportExportService } from '../services/dashboardsImportExport.service'
 import { ImportDashboardModalComponent } from './importDashboardModal.component'
 import { readHelpOpen, writeHelpOpen } from '../util/panelHelp'
+import { ReadyDashboardsService } from '../services/readyDashboards.service'
+import type { ReadyDashboard } from '../ready/readyDashboards'
 
 /** The side panel with all dashboards: open, add, edit, copy, rename and delete them. */
 @Component({
@@ -36,6 +38,14 @@ export class DashboardsPanelComponent implements OnInit, OnDestroy {
         this.cdr.markForCheck()
     }
 
+    /** The ready-made ones are listed until the user closes them. */
+    readyOpen = readHelpOpen('ready-dashboards') ?? true
+
+    toggleReady (): void {
+        this.readyOpen = !this.readyOpen
+        writeHelpOpen('ready-dashboards', this.readyOpen)
+    }
+
     private readonly destroy$ = new Subject<void>()
 
     // eslint-disable-next-line @typescript-eslint/max-params -- Angular dependency injection
@@ -49,6 +59,7 @@ export class DashboardsPanelComponent implements OnInit, OnDestroy {
         private readonly ngbModal: NgbModal,
         private readonly editor: DashboardsEditorService,
         private readonly importExport: DashboardsImportExportService,
+        public readonly ready: ReadyDashboardsService,
         private readonly cdr: ChangeDetectorRef,
     ) { }
 
@@ -67,7 +78,7 @@ export class DashboardsPanelComponent implements OnInit, OnDestroy {
         this.destroy$.complete()
     }
 
-    trackById (_i: number, d: Dashboard): string {
+    trackById (_i: number, d: { id: string }): string {
         return d.id
     }
 
@@ -77,11 +88,18 @@ export class DashboardsPanelComponent implements OnInit, OnDestroy {
     }
 
     async addDashboard (): Promise<void> {
-        const draft = await this.editor.openForNewDashboard()
-        if (draft) {
-            this.commit(draft)
-            this.opener.open(draft.id)
-        }
+        this.addAndOpen(await this.editor.openForNewDashboard())
+    }
+
+    async addReady (ready: ReadyDashboard): Promise<void> {
+        this.menuOpenFor = null
+        this.addAndOpen(await this.ready.create(ready))
+    }
+
+    private addAndOpen (dashboard: Dashboard | null): void {
+        if (!dashboard) { return }
+        this.commit(dashboard)
+        this.opener.open(dashboard.id)
     }
 
     async importDashboard (): Promise<void> {

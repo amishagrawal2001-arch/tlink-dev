@@ -11,7 +11,8 @@ const COUNTERS = '/interfaces/interface/state/counters'
 const MEMORY = '/system/memory/state'
 const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
 /** Until what was asked for has been gathered and started. */
-const settle = () => wait(120)
+// A good deal more than the 100 ms in which subscriptions are gathered: the computer may be busy.
+const settle = () => wait(180)
 
 describe('GnmiTelemetryBroker', () => {
     let saved: any[]

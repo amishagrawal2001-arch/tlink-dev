@@ -8,7 +8,7 @@
 
     // They keep their height and the body scrolls.
     > * { flex: none; }
-    > .name, > .tile, > .no-profiles { width: 100%; }
+    > .name, > .tile, > .no-profiles, > .shared { width: 100%; }
 }
 
 label {
@@ -39,6 +39,8 @@ label {
     p, ul { margin: 0; }
     button i { margin-right: 6px; }
 }
+
+.ready-made { display: flex; flex-wrap: wrap; gap: 6px; }
 
 .no-profiles, .note { color: var(--theme-fg-more-2); font-size: 12px; }
 

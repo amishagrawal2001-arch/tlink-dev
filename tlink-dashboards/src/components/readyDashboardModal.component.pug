@@ -1,0 +1,25 @@
+.modal-header
+    h4.modal-title
+        i.fa-fw([class]='ready.icon')
+        span {{ ready.name | translate }}
+    button.btn-close(type='button', [attr.aria-label]="'Close' | translate", (click)='cancel()')
+.modal-body(*ngIf='loaded')
+    p {{ 'Shows: {tiles}.' | translate:{ tiles: contents } }}
+    label(*ngIf='devices.length')
+        span {{ 'Device' | translate }}
+        select.form-select([(ngModel)]='device')
+            option([ngValue]='null') {{ '(select)' | translate }}
+            option(*ngFor='let d of devices; trackBy: trackIndex', [ngValue]='d') {{ d.name }}
+    .new-device
+        .question {{ (devices.length ? 'Or add another one:' : 'Which device should it show? Add one:') | translate }}
+        .templates
+            button.btn.btn-sm.btn-secondary(*ngFor='let t of templates; trackBy: trackIndex', type='button', [disabled]='adding', (click)='add(t)')
+                i.fas.fa-plus
+                span {{ t.name }}
+    label(*ngIf='device')
+        span {{ 'Name' | translate }}
+        input.form-control(type='text', [(ngModel)]='name', (keydown.enter)='create()')
+    p.note {{ 'It becomes a dashboard of your own: change, add or remove any tile with Edit.' | translate }}
+.modal-footer
+    button.btn.btn-secondary(type='button', (click)='cancel()') {{ 'Cancel' | translate }}
+    button.btn.btn-primary(type='button', [disabled]='!device || !name.trim()', (click)='create()') {{ 'Create' | translate }}

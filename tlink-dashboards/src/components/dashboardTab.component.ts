@@ -176,6 +176,10 @@ export class DashboardTabComponent extends BaseTabComponent implements OnInit, O
         this.change(() => { tile.path = path })
     }
 
+    showHighest (tile: DashboardTile): void {
+        this.change(() => { tile.pick = 'highest' })
+    }
+
     retryTile (tile: DashboardTile): void {
         this.streams.restart(tile.id)
         this.scheduleCheck()

@@ -35,6 +35,7 @@
                     [data]='item.data',
                     (retry)='retryTile(item.tile)',
                     (choose)='chooseSeries(item.tile, $event)',
+                    (pickHighest)='showHighest(item.tile)',
                     (enlarge)='enlargedId = item.tile.id',
                 )
                 .edit-chrome(*ngIf='isEditing')

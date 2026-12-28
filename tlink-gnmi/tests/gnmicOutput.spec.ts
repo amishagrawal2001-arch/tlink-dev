@@ -1,4 +1,4 @@
-import { getArgs, joinGnmiPath, notificationsFromEvent, parseGetResponse, streamsConfig } from '../src/services/gnmicOutput'
+import { floatOf, getArgs, joinGnmiPath, leavesOf, notificationsFromEvent, parseGetResponse, streamsConfig } from '../src/services/gnmicOutput'
 
 describe('joinGnmiPath', () => {
     it('puts exactly one slash between prefix and path', () => {
@@ -134,4 +134,50 @@ test('streamsConfig: each path of a connection has its own mode and interval', (
         s2: { paths: ['/system/state'], mode: 'stream', 'stream-mode': 'on-change' },
         s3: { paths: ['/lldp'], mode: 'stream', 'stream-mode': 'target-defined' },
     } })
+})
+
+describe('values that are the bytes of a float', () => {
+    const bytes = (n: number) => { const b = Buffer.alloc(4); b.writeFloatBE(n); return b }
+    // How Junos and then gnmic pass them on: up to the first zero, and what isn't text replaced.
+    const asText = (n: number, rest = '') => { const b = bytes(n); return (b.includes(0) ? b.subarray(0, b.indexOf(0)) : Buffer.concat([b, Buffer.from(rest)])).toString('utf8') }
+
+    test('are numbers when they come as base64', () => {
+        for (const n of [3000, 236, 235.6, 1.05, 0, -4.5]) { expect(floatOf(bytes(n).toString('base64'))).toBeCloseTo(n, 4) }
+        // Junos in bytes_val: without the zeros at the end.
+        expect(floatOf('Q2w=')).toBe(236)
+        expect(floatOf('RTuA')).not.toBeNull()
+    })
+
+    test('are numbers when they come as text, as far as the bytes are still there', () => {
+        expect(floatOf(asText(236))).toBe(236)
+        expect(floatOf(asText(545))).toBe(545)
+        expect(floatOf(asText(0))).toBe(0)
+        expect(floatOf(asText(3000))).toBe(3000)
+        // Within half a watt when the third byte is lost, closer with the fourth.
+        expect(floatOf(asText(235.5625))).toBe(236)
+        expect(floatOf(asText(235.0645))).toBeCloseTo(235.065, 2)
+        // What is behind the four bytes isn't part of the number.
+        expect(floatOf(asText(235.6, 'ame'))).toBeCloseTo(236, 0)
+        // Here the second byte is lost: anything from 16 to 32.
+        expect(floatOf(asText(20.4))).toBeNull()
+    })
+
+    test('only on the paths that have them', () => {
+        const values = (path: string, value: unknown) => notificationsFromEvent({ prefix: '/components/component[name=PSM1]', updates: [{ Path: path, values: { [path]: value } }] }, 't').notifications[0].value
+        expect(values('power-supply/state/output-power', 'Q2wAAA==')).toBe(236)
+        expect(values('power-supply/state/output-power', '236.5')).toBe('236.5')
+        expect(values('power-supply/state/output-power', 236.5)).toBe(236.5)
+        expect(values('power-supply/state/output-power', '')).toBe(0)
+        expect(values('state/description', 'Q2wAAA==')).toBe('Q2wAAA==')
+    })
+})
+
+test('a group sent as one object is its single values', () => {
+    const sent = { timestampNs: 1, target: 't', kind: 'update' as const, path: '/interfaces/interface[name=et-1]' }
+    const values = (value: unknown) => leavesOf({ ...sent, value }).map(n => [n.path, n.value])
+    expect(values({ 'openconfig-interfaces:state': { mtu: 9000, counters: { 'in-octets': '5' } } })).toEqual([
+        ['/interfaces/interface[name=et-1]/state/mtu', 9000], ['/interfaces/interface[name=et-1]/state/counters/in-octets', '5'],
+    ])
+    for (const whole of [5, 'UP', null, [{ a: 1 }], {}]) { expect(values(whole)).toEqual([[sent.path, whole]]) }
+    expect(leavesOf({ ...sent, kind: 'delete', value: null })).toHaveLength(1)
 })

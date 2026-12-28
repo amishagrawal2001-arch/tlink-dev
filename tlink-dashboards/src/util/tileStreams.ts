@@ -17,6 +17,8 @@ export interface TileRuntime {
     ended: boolean
     /** The paths beyond the threshold, and whether the user has been told. */
     alerts: Map<string, boolean>
+    /** The paths of the lines in a chart of the highest, each in its place: a line keeps its color while others come and go. */
+    lines: string[]
 }
 
 interface Entry { runtime: TileRuntime, key: string, settings: string, subs: Subscription }
@@ -117,7 +119,7 @@ export class TileStreams {
         views.setDisplay(tile.display ?? 'auto')
         views.average = tile.averageSec ?? 0
         views.windowSec = this.windowSec
-        const r: TileRuntime = { tile, views, startedAt: Date.now(), lastAt: null, error: null, ended: false, alerts: new Map() }
+        const r: TileRuntime = { tile, views, startedAt: Date.now(), lastAt: null, error: null, ended: false, alerts: new Map(), lines: [] }
         const subs = new Subscription()
         this.entries.set(tile.id, { runtime: r, key: streamKey(tile), settings: this.host.settingsOf(tile.source), subs })
         const fail = (err: unknown) => {

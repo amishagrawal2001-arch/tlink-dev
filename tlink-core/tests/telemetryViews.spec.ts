@@ -575,6 +575,23 @@ describe('for a tile', () => {
         expect(views.allCards(9).cards.map(c => c.label)).toContain('et-0/0/2 · mtu')
     })
 
+    test('the highest or lowest come first, by their mean in the time shown', () => {
+        const temperature = (name: string) => `/components/component[name=${name}]/state/temperature/instant`
+        for (const [name, ...values] of [['A', 30, 90, 30], ['B', 60, 60, 60], ['C', 20, 21, 22], ['D', 60, 60, 60]] as [string, ...number[]][]) {
+            for (const v of values) { add(temperature(name), v) }
+        }
+        add('/components/component[name=E]/state/temperature/instant', 'unknown')
+        const names = (first?: 'highest' | 'lowest') => views.allCards(9, first).cards.map(c => c.label).join('')
+        expect([names(), names('highest'), names('lowest')]).toEqual(['ABCDE', 'BDACE', 'CABDE'])
+        expect(views.allCards(2, 'highest')).toMatchObject({ total: 5, metrics: 1, cards: [{ label: 'B' }, { label: 'D' }] })
+    })
+
+    test('values without keys are named by what they are', () => {
+        add('/system/memory/state/used', 5)
+        add('/system/memory/state/free', 5)
+        expect(views.allCards(9).cards.map(c => c.label)).toEqual(['memory free', 'memory used'])
+    })
+
     test('a level is in the unit without a prefix', () => {
         const path = counter('et-0/0/2')
         expect(views.level(path)).toBeNull()
