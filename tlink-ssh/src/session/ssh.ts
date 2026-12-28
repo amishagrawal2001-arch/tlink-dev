@@ -641,6 +641,7 @@ export class SSHSession {
         }
 
         if (this.isAuthAborted()) {
+            void transport.close()
             return
         }
 
@@ -806,6 +807,11 @@ export class SSHSession {
             }
         }
         await this.saveEphemeralProfileIfNeeded()
+
+        if (this.isAuthAborted()) {
+            this.safeDisconnect()
+            return
+        }
 
         for (const fw of this.profile.options.forwardedPorts ?? []) {
             this.addPortForward(Object.assign(new ForwardedPort(), fw))

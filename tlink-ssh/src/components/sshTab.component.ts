@@ -50,6 +50,8 @@ export class SSHTabComponent extends ConnectableTerminalTabComponent<SSHProfile>
     private sftpOnlySession: SSHSession|null = null
     /** While reconnecting: the connection to get away from, which other tabs may still use. */
     private leftSession: SSHSession|null = null
+    /** Sessions still logging in: only this tab knows them, so it has to end them when it closes. */
+    private startingSessions = new Set<SSHSession>()
     private initializationPromise: Promise<void>|null = null
     sessionStartTime: Date | null = null
     private durationTimer: ReturnType<typeof setInterval> | null = null
@@ -310,13 +312,17 @@ export class SSHTabComponent extends ConnectableTerminalTabComponent<SSHProfile>
                 this.startSpinner(this.translate.instant(_('Connecting')))
             }
 
+            this.startingSessions.add(session)
             try {
+                this.throwIfClosed()
                 await session.start()
+                this.throwIfClosed()
             } catch (error) {
                 this.networkFailed = !session.pastNetwork
                 void session.destroy() // Lets go of its jump host
                 throw error
             } finally {
+                this.startingSessions.delete(session)
                 if (this.frontendIsReady) {
                     this.stopSpinner()
                 }
@@ -345,7 +351,17 @@ export class SSHTabComponent extends ConnectableTerminalTabComponent<SSHProfile>
     async destroy (): Promise<void> {
         this.isDisconnectedByHand = true
         this.releaseSftpOnlySession()
+        for (const session of this.startingSessions) {
+            void session.destroy()
+        }
         await super.destroy()
+    }
+
+    /** The tab can close at any time while it connects, and must not leave a connection behind. */
+    private throwIfClosed (): void {
+        if (this.isDestroyed) {
+            throw new Error('The tab was closed')
+        }
     }
 
     protected onSessionDestroyed (): void {
@@ -435,6 +451,7 @@ export class SSHTabComponent extends ConnectableTerminalTabComponent<SSHProfile>
 
         try {
             await session.start()
+            this.throwIfClosed()
         } catch (error) {
             await session.destroy() // Lets go of the connection
             throw error
@@ -453,6 +470,10 @@ export class SSHTabComponent extends ConnectableTerminalTabComponent<SSHProfile>
         }
         this.sftpAutostarted = true
         this.holdSftpOnlySession(this.sshSession)
+        if (this.isDestroyed) {
+            this.releaseSftpOnlySession()
+            return
+        }
         await this.openSFTP()
     }
 
@@ -504,6 +525,9 @@ export class SSHTabComponent extends ConnectableTerminalTabComponent<SSHProfile>
 
     /** After a failed connection: again later when only the network failed, else when the user says so. */
     private afterFailedConnection (error: Error): void {
+        if (this.isDestroyed) {
+            return
+        }
         this.showConnectionError(error)
         if (this.networkFailed) {
             this.onConnectionFailed()
@@ -521,9 +545,13 @@ export class SSHTabComponent extends ConnectableTerminalTabComponent<SSHProfile>
     /**
      * A failed connection is tried once more without a shared session. Not
      * after a refused login: that would send every refused password and key
-     * again (switches lock accounts for that), or ask again after a cancel.
+     * again (switches lock accounts for that), or ask again after a cancel,
+     * and not once the tab is closed.
      */
-    private stopAfterRefusedLogin (error: unknown): boolean {
+    private stopAfterFailedLogin (error: unknown): boolean {
+        if (this.isDestroyed) {
+            return true
+        }
         if (!(error instanceof SSHLoginError)) {
             return false
         }
@@ -547,7 +575,7 @@ export class SSHTabComponent extends ConnectableTerminalTabComponent<SSHProfile>
                 try {
                     await this.initializeSftpOnlySession(true)
                 } catch (error) {
-                    if (this.stopAfterRefusedLogin(error)) {
+                    if (this.stopAfterFailedLogin(error)) {
                         return
                     }
                     try {
@@ -562,7 +590,7 @@ export class SSHTabComponent extends ConnectableTerminalTabComponent<SSHProfile>
             try {
                 await this.initializeSessionMaybeMultiplex(true)
             } catch (error) {
-                if (this.stopAfterRefusedLogin(error)) {
+                if (this.stopAfterFailedLogin(error)) {
                     return
                 }
                 try {

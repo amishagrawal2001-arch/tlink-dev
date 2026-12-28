@@ -29,6 +29,7 @@ jest.mock('../src/session/shell', () => {
                 this.ssh.ref()
                 this.ssh.willDestroy$.subscribe(() => this.destroy())
                 if (this.ssh.dead) { throw new Error('Channel send error') }
+                await this.ssh.shellOpens
                 this.open = true
             }
             async destroy () {
@@ -49,11 +50,13 @@ jest.mock('../src/session/ssh', () => {
         /** What the next connections do; "ok" when empty. */
         static plan: string[] = []
         static made: SSHSession[] = []
+        static slowShell = false
         open = false
         pastNetwork = false
         refs = 0
         /** The link is gone, but nothing noticed. */
         dead = false
+        shellOpens = SSHSession.slowShell ? new Promise(resolve => setTimeout(resolve, 5000)) : null
         serviceMessage$ = new Subject()
         banner$ = new Subject()
         willDestroy$ = new Subject()
@@ -62,6 +65,7 @@ jest.mock('../src/session/ssh', () => {
         async start () {
             const step = SSHSession.plan.shift() ?? 'ok'
             this.pastNetwork = step !== 'unreachable'
+            if (step === 'slow') { await new Promise(resolve => setTimeout(resolve, 5000)); this.open = !this.destroyed; return }
             if (step === 'refused login') { throw new SSHLoginError(step) }
             if (step !== 'ok') { throw new Error(step) }
             this.open = true
@@ -122,6 +126,7 @@ beforeEach(() => {
     jest.useFakeTimers()
     jest.spyOn(console, 'error').mockImplementation(() => undefined)
     plan.length = made.length = 0
+    ;(FakeSession as any).slowShell = false
 })
 afterEach(() => { jest.useRealTimers(); jest.restoreAllMocks() })
 
@@ -171,6 +176,57 @@ describe.each([false, true])('a dropped connection (SFTP only: %s)', sftpOnly =>
         await pass(60_000)
         expect(made).toHaveLength(1)
     })
+})
+
+describe.each([false, true])('a tab closed while it connects (SFTP only: %s)', sftpOnly => {
+    it('ends the login at once, and leaves no connection behind', async () => {
+        plan.push('slow')
+        const tab = openTab({ sftpOnly })
+        await pass(1000)
+        expect(made).toHaveLength(1)
+        await tab.destroy()
+        expect(made[0].destroyed).toBe(true)
+        await pass(60_000)
+        // Nor was another one made
+        expect(made.map(s => s.open)).toEqual([false])
+        expect(tab.session?.open ?? false).toBe(false)
+    })
+
+    it('ends the login on the jump host, or the one behind it', async () => {
+        for (const steps of [['slow'], ['ok', 'slow']]) {
+            plan.length = made.length = 0
+            plan.push(...steps)
+            const tab = openTab({ sftpOnly, viaJumpHost: true })
+            await pass(1000)
+            await tab.destroy()
+            await pass(60_000)
+            expect(made).toHaveLength(2)
+            expect(made.filter(s => s.open)).toEqual([])
+        }
+    })
+})
+
+it('leaves nothing behind when closed while its shell opens, and a shared connection to the other tab', async () => {
+    (FakeSession as any).slowShell = true
+    const alone = openTab()
+    await pass(1000)
+    await alone.destroy()
+    await pass(60_000)
+    expect(made.map(s => s.open)).toEqual([false])
+
+    const shared = multiplexer()
+    made.length = 0
+    const first = openTab({ shared })
+    await pass(6000)
+    made[0].shellOpens = new Promise(resolve => setTimeout(resolve, 5000))
+    const second = openTab({ shared })
+    await pass(1000)
+    await second.destroy()
+    await pass(60_000)
+    expect(made.map(s => s.open)).toEqual([true])
+    expect(first.session.open).toBe(true)
+    await first.destroy()
+    expect(made.map(s => s.open)).toEqual([false])
 })
 
 it('closes the connection to the jump host after every try that failed behind it', async () => {
