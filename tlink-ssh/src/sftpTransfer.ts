@@ -62,10 +62,14 @@ function plainRustError (text: string): string {
     return match ? match[2] || match[1] : text
 }
 
-/** What a dropped link looks like from here (a pulled cable, a VPN that went away, a server restart). */
+/**
+ * What a dropped link looks like from here (a pulled cable, a VPN that went
+ * away, a server restart). Which name the SSH library gives it depends on what
+ * was going on at that moment: a new channel, for one, fails with "Disconnect".
+ */
 const KNOWN_ERRORS: [RegExp, string][] = [
-    [/^(timeout|timedout)$|timed out/i, 'no answer from the server (timed out)'],
-    [/^(connectionreset|connectionaborted|brokenpipe|unexpectedeof|notconnected)$|disconnected|connection (was )?(reset|lost|closed)|(channel|session) closed/i, 'the connection was lost'],
+    [/^(timeout|timedout|connectiontimeout|keepalivetimeout|inactivitytimeout|elapsed\(.*\))$|timed out/i, 'no answer from the server (timed out)'],
+    [/^(connectionreset|connectionaborted|brokenpipe|unexpectedeof|notconnected|disconnect|hup|senderror|recverror|channelclosed)$|disconnected|broken pipe|connection (was )?(reset|lost|closed)|(channel|session) closed|network is (down|unreachable)|host is down|no route to host/i, 'the connection was lost'],
 ]
 
 /** Whether a transfer stopped because the link did (or the server went quiet), not because the server or the disk refused. */
