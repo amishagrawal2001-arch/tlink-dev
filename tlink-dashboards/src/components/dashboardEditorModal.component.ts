@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/no-unnecessary-condition -- a dashboard edited by hand in the config can lack any field */
 import { Component, ElementRef, Input, OnInit } from '@angular/core'
 import { NgbActiveModal } from '@ng-bootstrap/ng-bootstrap'
-import { ConfigService, ProfilesService, RATE_AVERAGES, TranslateService, isCounterPath, naturalCompare, rateScale, valueScale } from 'tlink-core'
+import { AppService, ConfigService, ProfilesService, RATE_AVERAGES, TranslateService, isCounterPath, naturalCompare, rateScale, valueScale } from 'tlink-core'
 import { GnmiPathCatalogService, GnmiProfile, GnmiTelemetryBroker } from 'tlink-gnmi'
 import { CollectorPathCatalogService } from 'tlink-collector'
 import { Dashboard, DashboardTile, DashboardSourceRef, TileThreshold } from '../api'
@@ -86,6 +86,7 @@ export class DashboardEditorModalComponent implements OnInit {
         private readonly gnmiBroker: GnmiTelemetryBroker,
         private readonly importExport: DashboardsImportExportService,
         private readonly element: ElementRef<HTMLElement>,
+        private readonly app: AppService,
     ) { }
 
     async ngOnInit (): Promise<void> {
@@ -99,6 +100,24 @@ export class DashboardEditorModalComponent implements OnInit {
         this.profilesLoaded = true
         for (const tile of this.draft.tiles) { this.chooseOnly(tile) }
         this.original = JSON.stringify(this.draft)
+    }
+
+    /** A new dashboard, and no device whose values it could show. */
+    get needsProfile (): boolean {
+        return this.isNew && this.profilesLoaded && !this.profilesByKind.gnmi.length && !this.profilesByKind.collector.length
+    }
+
+    openProfiles (): void {
+        this.modal.dismiss()
+        // At runtime, like elsewhere: the settings plugin may load after this one.
+        const { SettingsTabComponent } = window['nodeRequire']('tlink-settings')
+        const open = this.app.tabs.find(tab => tab instanceof SettingsTabComponent)
+        if (open) {
+            Object.assign(open, { activeTab: 'profiles' })
+            this.app.selectTab(open)
+        } else {
+            this.app.openNewTabRaw({ type: SettingsTabComponent, inputs: { activeTab: 'profiles' } })
+        }
     }
 
     /** Whether closing would lose something. */

@@ -516,7 +516,7 @@ mark.current { background: #facc15; color: #1a1a2e; }
 <h3>Dashboards</h3>
 <p>A dashboard shows live values of several devices as tiles. The quickest way to one: open a gNMI or Collector connection, go to <b>Graphical</b>, and use <b>Add to dashboard</b> on a chart. Your dashboards are in the <b>Telemetry</b> panel on the right; there's also a <b>Telemetry</b> button in the bottom bar.</p>
 <ul>
-<li><b>Add</b> in the panel starts a dashboard from scratch. For each tile, choose the source (gNMI or Collector), the profile and the path. <b>Suggest</b> lists the paths it knows and those the device has sent; type in its filter to find one, such as <code>octets et-0/0/1</code>.</li>
+<li><b>Add</b> in the panel starts a dashboard from scratch. It needs a gNMI target or a Collector profile first; without one, <b>Add a device</b> takes you to the profile settings. For each tile, choose the source (gNMI or Collector), the profile and the path. <b>Suggest</b> lists the paths it knows and those the device has sent; type in its filter to find one, such as <code>octets et-0/0/1</code>.</li>
 <li>Counters are shown as rates (bits per second for octets). <b>Numbers as</b> changes that.</li>
 <li>A path that leaves out which interface shows up to six of them in one chart, or a list to choose from.</li>
 <li><b>Add an alert</b> compares the value as shown with a limit such as <code>&gt; 8G</code> or <code>&gt; 80</code>. The tile lights up, and NexTerm notifies you.</li>

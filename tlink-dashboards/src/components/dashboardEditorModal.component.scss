@@ -33,6 +33,13 @@ label {
     text-decoration: underline;
 }
 
+.first-device {
+    gap: 10px;
+
+    p, ul { margin: 0; }
+    button i { margin-right: 6px; }
+}
+
 .no-profiles, .note { color: var(--theme-fg-more-2); font-size: 12px; }
 
 .tile {
