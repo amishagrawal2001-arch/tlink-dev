@@ -77,7 +77,7 @@ ul.nav-tabs(ngbNav, #nav='ngbNav')
 
                                     .me-auto
 
-                                    button.btn.btn-link.hover-reveal.ms-1(*ngIf='!profile.isTemplate', (click)='$event.stopPropagation(); launchProfile(profile)', [ngbTooltip]='"Open terminal"|translate')
+                                    button.btn.btn-link.hover-reveal.ms-1(*ngIf='!profile.isTemplate', (click)='$event.stopPropagation(); launchProfile(profile)', [ngbTooltip]='(opensTerminal(profile) ? "Open terminal" : "Open")|translate')
                                         i.fas.fa-play
 
                                     button.btn.btn-link.hover-reveal.ms-1(*ngIf='profile.type === "ssh" && !profile.isTemplate', (click)='$event.stopPropagation(); launchProfileSFTP(profile)', [ngbTooltip]='"Open SFTP"|translate')
@@ -99,7 +99,7 @@ ul.nav-tabs(ngbNav, #nav='ngbNav')
 
                                             button.dropdown-item(
                                                 ngbDropdownItem,
-                                                *ngIf='!profile.isBuiltin && canPickLogDirectory',
+                                                *ngIf='!profile.isBuiltin && canPickLogDirectory && opensTerminal(profile)',
                                                 (click)='$event.stopPropagation(); setProfileLogDirectory(profile)'
                                             )
                                                 i.fas.fa-fw.fa-folder-open

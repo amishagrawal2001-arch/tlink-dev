@@ -9,6 +9,8 @@ export interface TelemetryEvent {
     kind: 'update' | 'delete'
     /** Whether it only grows, when the source knows; else its name tells. */
     counter?: boolean
+    /** The subscription it came through, when the same path can come through several. */
+    source?: string
 }
 
 export type TelemetryViewMode = 'wire' | 'latest' | 'graphical'
@@ -65,6 +67,11 @@ export interface MetricChoice {
     count: number
 }
 
+interface MetricStat extends MetricChoice {
+    varying: number
+    clock: boolean
+}
+
 export interface GraphCard {
     path: string
     label: string
@@ -89,6 +96,11 @@ interface Series {
     values: number[]
     times: number[]
     round: Round
+    /** The subscription a counter follows, and how often others brought it since that one last did. */
+    source?: string
+    elsewhere: Map<string, number>
+    /** Whether the last sample took the place of the one before, see `early`. */
+    replaced: boolean
     /** The last line made of it. The same object again tells the chart that nothing changed. */
     drawn?: { key: string, line: TelemetryLine }
 }
@@ -107,8 +119,11 @@ interface Round {
 /** Values of one round come within this time (ms). */
 const ROUND_MS = 500
 
+/** The shortest interval one can ask for. */
+const MIN_INTERVAL_MS = 1000
+
 /** Rows kept in the log, and samples kept per path (at 10 s: 83 minutes). */
-const MAX_ROWS = 1000
+const MAX_ROWS = 5000
 const MAX_HISTORY = 500
 const PREVIEW_LENGTH = 240
 /** What is drawn at once; "Show more" adds as much again. */
@@ -161,6 +176,9 @@ export class TelemetryViews {
     metric: string | null = null
     /** Seconds of history in the charts; 0 is everything kept. */
     windowSec = 0
+
+    /** Seconds a rate is the average of; 0 takes it from sample to sample. */
+    private averageSec = 0
     display: TelemetryDisplay = 'auto'
     /** The charts by name, or those with the highest values first. */
     order: TelemetryOrder = 'name'
@@ -192,15 +210,17 @@ export class TelemetryViews {
 
     // ─── Input ──────────────────────────────────────────────────────
 
-    add (event: TelemetryEvent): void {
+    /** Returns whether it is news, and not what another subscription already brought. */
+    add (event: TelemetryEvent): boolean {
         this.received++
-        this.update(event, Date.now())
-        if (!this.keepLog) { return }
+        const news = this.update(event, Date.now())
+        if (!this.keepLog) { return news }
         const row: StreamRow = { id: ++this.lastId, ...event, valuePreview: preview(event.value, event.kind) }
         const target = this.paused ? this.held : this.rows
         target.unshift(row)
         if (target.length > MAX_ROWS) { target.length = MAX_ROWS }
         if (this.paused) { this.pending++ }
+        return news
     }
 
     /** A value kept on disk from an earlier session: history, not news. */
@@ -208,41 +228,54 @@ export class TelemetryViews {
         this.update({ path, timestampNs, value, kind: 'update' }, Math.floor(timestampNs / 1e6))
     }
 
-    private update (event: TelemetryEvent, seenAt: number): void {
+    private update (event: TelemetryEvent, seenAt: number): boolean {
         this.version++
         if (event.kind === 'delete') {
             for (const path of [...this.series.keys()]) {
                 if (pathUnder(event.path, path)) { this.series.delete(path) }
             }
-            return
+            return true
         }
-        const { path, value } = event
+        const { path, value, source } = event
         let s = this.series.get(path)
         if (!s) {
-            s = { path, metric: metricOf(path), counter: isCounterPath(path), value, previous: value, seenAt, updates: 0, varies: false, values: [], times: [], round: this.roundOf(path) }
+            s = { path, metric: metricOf(path), counter: isCounterPath(path), value, previous: value, seenAt, updates: 0, varies: false, values: [], times: [], round: this.roundOf(path, source), source, elsewhere: new Map(), replaced: false }
             this.series.set(path, s)
         }
+        s.counter = event.counter ?? s.counter
+        const followed = !s.counter || this.follows(s, source)
         const time = Math.floor(event.timestampNs / 1e6)
-        const { round } = s
+        const round = followed ? s.round : this.roundOf(path, source)
         if (time > round.newest + ROUND_MS) { round.before = round.newest }
         round.newest = Math.max(round.newest, time)
         round.seenAt = Math.max(round.seenAt, seenAt)
-        s.counter = event.counter ?? s.counter
+        if (!followed) { return false }
         s.previous = s.updates ? s.value : value
         s.value = value
         s.seenAt = seenAt
         s.updates++
         this.learnName(path, value)
         const number = telemetryNumber(value)
-        if (number === null) { return }
+        if (number === null) { return true }
         const last = s.times.length - 1
         if (last >= 0 && time <= s.times[last]) {
             // The same reading through another subscription.
             if (time === s.times[last]) { s.values[last] = number }
-            return
+            return true
         }
         s.varies ||= s.values.length > 0 && number !== s.values[0]
-        if (s.counter && s.values[last] === 0 && number > 0 && round.before > s.times[last] + ROUND_MS && round.before < time) {
+        s.replaced = this.early(s, number, time)
+        if (s.replaced) {
+            s.values[last] = number
+            s.times[last] = time
+            return true
+        }
+        if (s.counter && s.times.length === 2 && time - s.times[1] > 2 * (s.times[1] - s.times[0])) {
+            // The stream started twice; the first interval was too short to tell a rate.
+            s.values.shift()
+            s.times.shift()
+        }
+        if (s.counter && s.values[s.values.length - 1] === 0 && number > 0 && round.before > s.times[s.times.length - 1] + ROUND_MS && round.before < time) {
             // It was 0 all the time until now, so it didn't grow slowly since it was last sent.
             s.values.push(0)
             s.times.push(round.before)
@@ -253,10 +286,48 @@ export class TelemetryViews {
             s.values.shift()
             s.times.shift()
         }
+        return true
     }
 
-    private roundOf (path: string): Round {
-        const container = metricOf(parentPath(path))
+    /**
+     * Whether a counter came far sooner than usual. A stream that starts again
+     * (another path was added) sends everything at once, but the device may have
+     * read the counter only once in the meantime: a rate of so short a time
+     * would be 0, or far too high. Never twice in a row, so that a shorter
+     * interval is soon the usual one.
+     */
+    private early (s: Series, value: number, time: number): boolean {
+        const { times, values } = s
+        const n = times.length
+        if (!s.counter || !n || s.replaced || value < values[n - 1]) { return false }
+        if (n === 1) { return time - times[0] < MIN_INTERVAL_MS }
+        const usual = Math.min(times[n - 1] - times[n - 2], n > 2 ? times[n - 2] - times[n - 3] : Infinity)
+        return time - times[n - 1] < usual / 2
+    }
+
+    /**
+     * Whether a counter takes a value that came through `source`. "One counter"
+     * and "all counters" both bring it, a moment apart, but the device read it
+     * once: as a second reading it would say that nothing was counted since.
+     * Another subscription takes over when it brought the counter twice while
+     * the followed one was silent: that one was paused, or is slower.
+     */
+    private follows (s: Series, source?: string): boolean {
+        if (source && s.source && source !== s.source) {
+            const times = (s.elsewhere.get(source) ?? 0) + 1
+            s.elsewhere.set(source, times)
+            if (times < 2) { return false }
+        }
+        if (source && source !== s.source) {
+            s.source = source
+            s.round = this.roundOf(s.path, source)
+        }
+        s.elsewhere.clear()
+        return true
+    }
+
+    private roundOf (path: string, source = ''): Round {
+        const container = `${source} ${metricOf(parentPath(path))}`
         let round = this.rounds.get(container)
         if (!round) {
             round = { newest: 0, before: 0, seenAt: 0 }
@@ -340,6 +411,13 @@ export class TelemetryViews {
 
     setDisplay (display: TelemetryDisplay): void {
         this.display = display
+        this.version++
+    }
+
+    get average (): number { return this.averageSec }
+
+    set average (seconds: number) {
+        this.averageSec = seconds
         this.version++
     }
 
@@ -478,32 +556,47 @@ export class TelemetryViews {
         return this.metricStats.map(({ metric, label, count }) => ({ metric, label, count }))
     }
 
-    private get metricStats (): (MetricChoice & { varying: number, clock: boolean })[] {
-        return this.memo('metrics', [], () => {
-            const stats = new Map<string, { count: number, varying: number, clock: boolean }>()
-            for (const s of this.scoped) {
-                if (!s.values.length) { continue }
-                const stat = stats.get(s.metric) ?? { count: 0, varying: 0, clock: isTimeValue(s.values[s.values.length - 1], s.path) }
-                stat.count++
-                if (s.varies) { stat.varying++ }
-                stats.set(s.metric, stat)
-            }
-            const labels = metricLabels([...stats.keys()])
-            return [...stats].map(([metric, stat]) => ({ metric, label: labels.get(metric) ?? metric, ...stat }))
-                .sort((a, b) => b.count - a.count || naturalCompare(a.label, b.label))
-        })
+    private get metricStats (): MetricStat[] {
+        return this.memo('metrics', [], () => this.statsOf(this.scoped))
     }
 
-    /** The user's choice while there is data for it, else one whose values change; it stays until it stops changing. */
+    /** The metrics of what the filter leaves. */
+    private get matchingStats (): MetricStat[] {
+        const wanted = this.filter.trim().toLowerCase()
+        return !wanted ? this.metricStats : this.memo('matching', [wanted], () => this.statsOf(this.scoped.filter(s => this.matches(s, wanted))))
+    }
+
+    private matches (s: Series, wanted: string, label = this.interfaceName(s.path) ?? ''): boolean {
+        return s.path.toLowerCase().includes(wanted) || label.toLowerCase().includes(wanted)
+    }
+
+    private statsOf (series: Series[]): MetricStat[] {
+        const stats = new Map<string, { count: number, varying: number, clock: boolean }>()
+        for (const s of series) {
+            if (!s.values.length) { continue }
+            const stat = stats.get(s.metric) ?? { count: 0, varying: 0, clock: isTimeValue(s.values[s.values.length - 1], s.path) }
+            stat.count++
+            if (s.varies) { stat.varying++ }
+            stats.set(s.metric, stat)
+        }
+        const labels = metricLabels([...stats.keys()])
+        return [...stats].map(([metric, stat]) => ({ metric, label: labels.get(metric) ?? metric, ...stat }))
+            .sort((x, y) => y.count - x.count || naturalCompare(x.label, y.label))
+    }
+
+    /** The user's choice while there is data for it, else one that the filter leaves and whose values change; it stays until it stops changing. */
     get currentMetric (): string | null {
-        const stats = this.metricStats
-        if (this.metric && stats.some(m => m.metric === this.metric)) { return this.metric }
+        if (this.metric && this.metricStats.some(m => m.metric === this.metric)) { return this.metric }
+        const stats = this.matchingStats.length ? this.matchingStats : this.metricStats
         if (stats.some(m => m.metric === this.autoMetric && m.varying && !m.clock)) { return this.autoMetric }
         const telling = (m: string) => /octets$|utilization|\/instant$/i.test(m) ? 1 : 0
         const [best] = [...stats].sort((a, b) => Number(a.clock) - Number(b.clock) || b.varying - a.varying || telling(b.metric) - telling(a.metric))
-        this.autoMetric = (best as MetricChoice | undefined)?.metric ?? null
+        this.autoMetric = (best as MetricStat | undefined)?.metric ?? null
         return this.autoMetric
     }
+
+    /** Whether the filter leaves values of other metrics than the chosen one. */
+    get filterFitsOthers (): boolean { return this.matchingStats.length > 0 }
 
     metricLabel (metric: string | null): string {
         return this.metricStats.find(m => m.metric === metric)?.label ?? (metric ? leafName(metric) : '—')
@@ -516,7 +609,7 @@ export class TelemetryViews {
             const labels = this.componentNames(series.map(s => s.path))
             const wanted = this.filter.trim().toLowerCase()
             const all = series.map(s => ({ s, label: labels.get(s.path) ?? s.path }))
-                .filter(c => !wanted || c.label.toLowerCase().includes(wanted) || c.s.path.toLowerCase().includes(wanted))
+                .filter(c => !wanted || this.matches(c.s, wanted, c.label))
                 .sort((a, b) => naturalCompare(a.label, b.label))
             if (this.order === 'peak') {
                 const peak = new Map(all.map(({ s }) => [s, this.lineOf(s, this.windowSec).values.reduce((max, v) => Math.max(max, Math.abs(v)), -1)]))
@@ -551,12 +644,23 @@ export class TelemetryViews {
         if (!s) { return null }
         const rate = this.display === 'rate' || this.display === 'auto' && s.counter
         const number = !rate ? telemetryNumber(s.value)
-            : s.counter && s.values[s.values.length - 1] === 0 ? 0
-                : rateSeries(s.values.slice(-2), s.times.slice(-2))[0][0] as number | undefined
+            : s.counter && s.values[s.values.length - 1] === 0 ? 0 : this.latestRate(s)
         if (number === null || number === undefined) { return null }
         const base = (rate ? rateScale : valueScale)(path, 0)
         const { value, unit } = formatNumber(number, path, rate)
         return { value: number * base.factor, text: `${value} ${unit}`.trim() }
+    }
+
+    private latestRate (s: Series): number | undefined {
+        const n = this.averageSec ? s.values.length : 2
+        const [rates, ends] = rateSeries(s.values.slice(-n), s.times.slice(-n), this.averageSec)
+        // Not an older one after a reset.
+        return ends[ends.length - 1] === s.times[s.times.length - 1] ? rates[rates.length - 1] : undefined
+    }
+
+    /** Whether the charts on screen are rates. */
+    get showsRates (): boolean {
+        return this.expandedPath ? !!this.expanded?.line.rate : this.display === 'rate' || this.cards.cards.some(c => c.line.rate)
     }
 
     /** The card shown large, also when its metric isn't the chosen one any more. */
@@ -570,11 +674,17 @@ export class TelemetryViews {
     private componentNames (paths: string[]): Map<string, string> {
         const labels = componentLabels(paths)
         for (const path of paths) {
-            const keys = pathKeys(path)
-            const name = keys.length === 1 && keys[0].name === 'ifIndex' ? this.names.get(keys[0].value) : undefined
+            const name = this.interfaceName(path)
             if (name) { labels.set(path, name) }
         }
         return labels
+    }
+
+    /** What SNMP calls the interface of a path that only has its index. */
+    private interfaceName (path: string): string | undefined {
+        if (!this.names.size) { return undefined }
+        const keys = pathKeys(path)
+        return keys.length === 1 && keys[0].name === 'ifIndex' ? this.names.get(keys[0].value) : undefined
     }
 
     private card (s: Series, label: string): GraphCard {
@@ -601,7 +711,7 @@ export class TelemetryViews {
     /** What to draw for a series: its values, or its rates for a counter. */
     private lineOf (s: Series, windowSec: number): TelemetryLine {
         const rate = this.display === 'rate' || this.display === 'auto' && s.counter
-        const key = `${s.updates} ${rate} ${windowSec ? `${windowSec} ${this.now}` : ''} ${rate && this.restsAtZero(s) ? s.round.newest : ''}`
+        const key = `${s.updates} ${rate} ${this.averageSec} ${windowSec ? `${windowSec} ${this.now}` : ''} ${rate && this.restsAtZero(s) ? s.round.newest : ''}`
         if (s.drawn?.key !== key) { s.drawn = { key, line: this.makeLine(s, rate, windowSec) } }
         return s.drawn.line
     }
@@ -619,14 +729,19 @@ export class TelemetryViews {
         if (windowSec && times.length) {
             let first = times.length
             while (first > 0 && times[first - 1] >= from) { first-- }
-            // A rate needs the sample before the window's first one.
-            if (rate && first > 0 && first < times.length) { first-- }
+            // A rate needs the sample before the window's first one, an average those of its time.
+            if (rate && first > 0 && first < times.length) {
+                first--
+                while (first > 0 && times[first] > from - this.averageSec * 1000) { first-- }
+            }
             values = values.slice(first)
             times = times.slice(first)
         }
         if (rate) {
             const [start] = times
-            ;[values, times] = rateSeries(values, times)
+            ;[values, times] = rateSeries(values, times, this.averageSec)
+            const shown = times.findIndex(t => t >= from)
+            if (shown > 0) { [values, times] = [values.slice(shown), times.slice(shown)] }
             if (rests && values.length === 1) {
                 // A line, not a dot: a counter at 0 hasn't counted before either.
                 values.unshift(0)

@@ -47,22 +47,42 @@ export function isCounterPath (path: string): boolean {
         /(^|-)(octets|pkts|packets|frames|errors|discards|count)$/.test(lower)
 }
 
+/** What a rate can be the average of. */
+export const RATE_AVERAGES: { sec: number, label: string }[] = [
+    { sec: 0, label: 'Each sample' }, { sec: 30, label: '30 seconds' }, { sec: 60, label: '1 minute' }, { sec: 300, label: '5 minutes' },
+]
+
 /**
  * Per-second rates between consecutive samples. Each belongs to the end of
  * its interval. A counter that went down was reset: that interval is left out.
+ *
+ * With `averageSec`, each is the average of the intervals of that time. A
+ * device that refreshes its counters every 2.05 s has counted five times in
+ * one sample of 10 s and four times in another: steady traffic then seems to
+ * drop by a fifth now and then.
  */
-export function rateSeries (values: number[], times: number[]): [number[], number[]] {
-    const rates: number[] = []
-    const ends: number[] = []
+export function rateSeries (values: number[], times: number[], averageSec = 0): [number[], number[]] {
+    const intervals: { change: number, ms: number, end: number }[] = []
     for (let i = 1; i < values.length; i++) {
-        const seconds = (times[i] - times[i - 1]) / 1000
+        const ms = times[i] - times[i - 1]
         const change = values[i] - values[i - 1]
-        if (seconds > 0 && change >= 0) {
-            rates.push(change / seconds)
-            ends.push(times[i])
-        }
+        if (ms > 0 && change >= 0) { intervals.push({ change, ms, end: times[i] }) }
     }
-    return [rates, ends]
+    let first = 0
+    let sum = 0
+    let ms = 0
+    const rates = intervals.map((x, i) => {
+        sum += x.change
+        ms += x.ms
+        // By the middle of an interval, so that one that is a little early or late doesn't matter.
+        while (first < i && intervals[first].end - intervals[first].ms / 2 <= x.end - averageSec * 1000) {
+            sum -= intervals[first].change
+            ms -= intervals[first].ms
+            first++
+        }
+        return sum / ms * 1000
+    })
+    return [rates, intervals.map(x => x.end)]
 }
 
 function digits (n: number): number {

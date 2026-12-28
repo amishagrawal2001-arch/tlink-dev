@@ -20,20 +20,21 @@ export class DashboardsPinProvider extends TelemetryPinProvider {
         super()
     }
 
-    pin (source: TelemetrySourceRef, path: string, name: string): void {
+    pin (source: TelemetrySourceRef, path: string, as: { name: string, averageSec: number }): void {
+        const what = { source, path, ...as }
         this.platform.popupContextMenu([
             { label: this.translate.instant('Add to dashboard'), enabled: false },
-            ...this.store.all.map(d => ({ label: d.name, click: () => this.add(d, { source, path, name }) })),
+            ...this.store.all.map(d => ({ label: d.name, click: () => this.add(d, what) })),
             { type: 'separator' as const },
-            { label: this.translate.instant('New dashboard'), click: () => this.add({ id: `dash-${Date.now().toString(36)}`, name: this.app.activeTab?.title ?? 'Dashboard', tiles: [] }, { source, path, name }) },
+            { label: this.translate.instant('New dashboard'), click: () => this.add({ id: `dash-${Date.now().toString(36)}`, name: this.app.activeTab?.title ?? 'Dashboard', tiles: [] }, what) },
         ])
     }
 
-    private add (to: Dashboard, { source, path, name }: { source: TelemetrySourceRef, path: string, name: string }): void {
+    private add (to: Dashboard, { source, path, name, averageSec }: { source: TelemetrySourceRef, path: string, name: string, averageSec: number }): void {
         const dashboard = cloneDashboard(to)
         dashboard.tiles.push({
             id: `tile-${Date.now().toString(36)}-${Math.floor(Math.random() * 1_000)}`, type: 'chart', title: name,
-            source: { kind: source.kind, profileId: source.profileId, ...source.sampleIntervalSec ? { sampleIntervalSec: source.sampleIntervalSec } : {} }, path, ...findFreeCell(dashboard.tiles), w: 1, h: 1,
+            source: { kind: source.kind, profileId: source.profileId, ...source.sampleIntervalSec ? { sampleIntervalSec: source.sampleIntervalSec } : {} }, path, ...averageSec ? { averageSec } : {}, ...findFreeCell(dashboard.tiles), w: 1, h: 1,
         })
         this.store.save(dashboard)
         this.notifications.actionable(this.translate.instant('Click to open it'), this.translate.instant('Added to "{name}"', { name: dashboard.name }), () => this.opener.open(dashboard.id))

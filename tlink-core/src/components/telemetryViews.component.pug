@@ -115,6 +115,10 @@ ng-container(*ngIf='views.mode === "graphical"')
                 span Show as
                 select([ngModel]='views.display', (ngModelChange)='views.setDisplay($event)')
                     option(*ngFor='let d of displays; trackBy: trackIndex', [ngValue]='d.value') {{ d.label }}
+            label(*ngIf='views.showsRates', title='A longer average evens out devices that refresh their counters only every few seconds')
+                span Average
+                select([(ngModel)]='views.average')
+                    option(*ngFor='let a of averages; trackBy: trackIndex', [ngValue]='a.sec') {{ a.label }}
             label
                 span Order
                 select([(ngModel)]='views.order')
@@ -125,7 +129,7 @@ ng-container(*ngIf='views.mode === "graphical"')
                     option(*ngFor='let s of cardSizes; trackBy: trackIndex', [ngValue]='s.px') {{ s.label }}
         .scroll(*ngIf='!views.expandedPath')
             ng-container(*ngIf='views.cards as cards')
-                .empty(*ngIf='!cards.total') Nothing matches the filter.
+                .empty(*ngIf='!cards.total') {{ views.filterFitsOthers ? 'Nothing of this metric matches the filter, but others do: choose Automatic under Metric.' : 'Nothing matches the filter.' }}
                 .cards([style.--card.px]='cardSize')
                     .card(
                         *ngFor='let card of cards.cards; trackBy: trackPath',
@@ -163,6 +167,8 @@ ng-container(*ngIf='views.mode === "graphical"')
                 button.toolbar-btn(*ngIf='views.expanded as e', type='button', (click)='pin(e, $event)', title='Show this value on a dashboard')
                     i.fas.fa-fw.fa-chart-line
                     span Add to dashboard
+            select(*ngIf='views.showsRates', [(ngModel)]='views.average', title='Average of the rates')
+                option(*ngFor='let a of averages; trackBy: trackIndex', [ngValue]='a.sec') {{ a.sec ? 'Average: ' + a.label : a.label }}
             select([(ngModel)]='views.windowSec', title='Time shown')
                 option(*ngFor='let w of windows; trackBy: trackIndex', [ngValue]='w.sec') {{ w.label }}
         ng-container(*ngIf='views.expanded as e')

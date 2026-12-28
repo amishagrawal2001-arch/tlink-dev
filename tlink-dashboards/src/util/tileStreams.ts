@@ -65,6 +65,7 @@ export class TileStreams {
             const r = entry.runtime
             r.tile = tile
             r.views.setDisplay(tile.display ?? 'auto')
+            r.views.average = tile.averageSec ?? 0
             r.alerts.clear()
             // The user is looking at the tile while editing it: no notification.
             for (const path of r.views.paths) {
@@ -114,6 +115,7 @@ export class TileStreams {
         this.stop(tile.id)
         const views = new TelemetryViews(false)
         views.setDisplay(tile.display ?? 'auto')
+        views.average = tile.averageSec ?? 0
         views.windowSec = this.windowSec
         const r: TileRuntime = { tile, views, startedAt: Date.now(), lastAt: null, error: null, ended: false, alerts: new Map() }
         const subs = new Subscription()

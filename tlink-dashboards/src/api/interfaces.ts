@@ -26,6 +26,8 @@ export interface DashboardTile {
     path: string
     /** Whether a counter is shown as its rate (`auto`), the default. */
     display?: 'auto' | 'value' | 'rate'
+    /** Seconds a rate is the average of; without it, from sample to sample. */
+    averageSec?: number
     /** 0-indexed column on the 3-column grid. */
     col?: number
     /** 0-indexed row. */

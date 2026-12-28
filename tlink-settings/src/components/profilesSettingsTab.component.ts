@@ -159,6 +159,11 @@ export class ProfilesSettingsTabComponent extends BaseComponent {
         }
     }
 
+    /** A log folder is for what a terminal prints; the others have none. */
+    opensTerminal (profile: PartialProfile<Profile>): boolean {
+        return this.profilesService.providerForProfile(profile)?.hasTerminal ?? true
+    }
+
     get canPickLogDirectory (): boolean {
         return this.hostApp.platform !== Platform.Web
     }

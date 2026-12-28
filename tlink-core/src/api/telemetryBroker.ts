@@ -101,8 +101,8 @@ export interface TelemetrySample {
 
 /** Puts a value that a telemetry tab shows somewhere it can be watched. The dashboards plugin does. */
 export abstract class TelemetryPinProvider {
-    /** `name` is what the tab calls it: "et-0/0/1 · in-octets". */
-    abstract pin (source: TelemetrySourceRef, path: string, name: string): void
+    /** `name` is what the tab calls it: "et-0/0/1 · in-octets". `averageSec` is what its rate is averaged over there. */
+    abstract pin (source: TelemetrySourceRef, path: string, as: { name: string, averageSec: number }): void
 }
 
 /** A `TelemetrySample` that always says which path it is of. */
