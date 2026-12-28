@@ -16,10 +16,14 @@ const PREFIXES = ['', 'k', 'M', 'G', 'T', 'P']
 
 /** The number in "8G", "1.5 Mbps", "80 %" or "2GiB"; null when it isn't one. */
 export function parseAmount (text: string): number | null {
-    const m = /^\s*(-?\d+(?:\.\d+)?(?:e[+-]?\d+)?)\s*(?:([kKMGTP])(i?))?\s*(?:bps|bit\/s|B\/s|B|pps|fps|\/s|%|°C)?\s*$/.exec(text.replace(/,/g, ''))
-    if (!m) { return null }
+    // First the number, then what is left of it: one pattern for both is slow on a text of many spaces.
+    const amount = text.replace(/,/g, '').trim()
+    const number = /^-?\d+(?:\.\d+)?(?:e[+-]?\d+)?/.exec(amount)?.[0]
+    if (!number) { return null }
+    const unit = /^(?:([kKMGTP])(i?))?\s?(?:bps|bit\/s|B\/s|B|pps|fps|\/s|%|°C)?$/.exec(amount.slice(number.length).trim())
+    if (!unit) { return null }
     // An unmatched group is undefined.
-    const [, number, prefix, binary] = m as unknown as [string, string, string | undefined, string | undefined]
+    const [, prefix, binary] = unit as unknown as [string, string | undefined, string | undefined]
     const power = prefix ? PREFIXES.indexOf(prefix === 'K' ? 'k' : prefix) : 0
     return Number(number) * (binary ? 1024 : 1000) ** power
 }

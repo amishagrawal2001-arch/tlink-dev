@@ -81,6 +81,12 @@ describe('limits', () => {
         for (const [text, n] of cases) { expect([text, parseAmount(text)]).toEqual([text, n]) }
     })
 
+    test('are read at once, however long the text is', () => {
+        const start = Date.now()
+        for (const text of [`0${' '.repeat(200_000)}x`, `${'0'.repeat(200_000)}\nx`, `0${'\t'.repeat(200_000)}k${' '.repeat(200_000)}x`]) { expect(parseAmount(text)).toBeNull() }
+        expect(Date.now() - start).toBeLessThan(500)
+    })
+
     test('are shown short only where that is the same number', () => {
         const cases: [number, string][] = [[8e9, '8G'], [1.5e6, '1.5M'], [80, '80'], [1500, '1500'], [12345678, '12345678'], [-2e6, '-2M'], [NaN, '']]
         for (const [n, text] of cases) { expect(amountText(n)).toBe(text) }
