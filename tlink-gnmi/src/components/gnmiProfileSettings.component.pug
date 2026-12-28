@@ -30,7 +30,7 @@ ul.nav-tabs(ngbNav, #nav='ngbNav')
                     option(value='nokia-srlinux') Nokia SR Linux
                     option(value='nokia-sros') Nokia SR OS
                     option(value='other') Other
-                small.form-text.text-muted(translate) Picking a vendor sets the standard port when the port field is empty.
+                small.form-text.text-muted(translate) Picking a vendor sets its standard port, unless you entered one of your own.
 
             .mb-3
                 label(translate) Encoding
@@ -81,43 +81,42 @@ ul.nav-tabs(ngbNav, #nav='ngbNav')
     li(ngbNavItem)
         a(ngbNavLink, translate) Auth
         ng-template(ngbNavContent)
-            .mb-3
-                label(translate) Username
-                input.form-control(
-                    type='text',
-                    autocomplete='username',
-                    [(ngModel)]='profile.options.username'
-                )
-                small.form-text.text-muted(translate) Leave blank when using client-certificate auth only.
+            .form-line
+                .header
+                    .title(translate) Use the SSH login of this device
+                    .description(*ngIf='sshLoginFrom') {{ 'Logs in with the username and password saved in the SSH profile' | translate }} "{{ sshLoginFrom }}".
+                    .description(*ngIf='!sshLoginFrom') {{ 'No SSH profile has this host yet.' | translate }}
+                toggle([(ngModel)]='profile.options.useSshLogin')
 
-            .mb-3
-                label(translate) Password
-                .input-group
+            ng-container(*ngIf='!profile.options.useSshLogin')
+                .mb-3.mt-3
+                    label(translate) Username
                     input.form-control(
-                        [type]='showPassword ? "text" : "password"',
-                        autocomplete='new-password',
-                        [(ngModel)]='profile.options.password'
+                        type='text',
+                        autocomplete='username',
+                        [(ngModel)]='profile.options.username'
                     )
-                    button.btn.btn-outline-secondary(
-                        type='button',
-                        (click)='showPassword = !showPassword'
-                    )
-                        i.fas([class.fa-eye]='!showPassword', [class.fa-eye-slash]='showPassword')
+                    small.form-text.text-muted(translate) Leave blank when using client-certificate auth only.
 
-                .mt-2.d-flex.gap-2
-                    button.btn.btn-outline-primary.btn-sm(
-                        type='button',
-                        (click)='saveToKeychain()',
-                        [disabled]='!profile.options.password || !profile.options.host'
-                    )
-                        i.fas.fa-key.me-1
-                        span(translate) Save to keychain
-                    button.btn.btn-outline-danger.btn-sm(
-                        type='button',
-                        (click)='clearFromKeychain()'
-                    )
-                        i.fas.fa-times.me-1
-                        span(translate) Clear
+                .mb-3
+                    label(translate) Password
+                    .input-group
+                        input.form-control(
+                            [type]='showPassword ? "text" : "password"',
+                            autocomplete='new-password',
+                            [(ngModel)]='profile.options.password'
+                        )
+                        button.btn.btn-outline-secondary(
+                            type='button',
+                            (click)='showPassword = !showPassword',
+                            [attr.aria-label]='showPassword ? "Hide the password" : "Show the password"'
+                        )
+                            i.fas([class.fa-eye]='!showPassword', [class.fa-eye-slash]='showPassword')
+                    small.form-text.text-muted(translate) Saved encrypted with this profile.
+
+            .alert.alert-warning.mt-3(*ngIf='passwordInClear')
+                i.fas.fa-exclamation-triangle.me-2
+                span(translate) This target's connection isn't encrypted (Security tab), so the password can be read on the network. Use it only in a lab.
 
     li(ngbNavItem)
         a(ngbNavLink, translate) Security
@@ -179,11 +178,7 @@ ul.nav-tabs(ngbNav, #nav='ngbNav')
                     placeholder='0 = disabled',
                     [(ngModel)]='profile.options.savedHistoryDays'
                 )
-                small.form-text.text-muted(translate)
-                    | When set, numeric samples are appended to
-                    | ~/Library/Application Support/tlink/gnmi-history/&lt;profile&gt;/YYYY-MM-DD.jsonl
-                    | and loaded back on tab open. Older files are pruned automatically.
-                    | Leave 0 for in-memory only.
+                small.form-text.text-muted(translate) Keeps what this target sends for this many days, and shows it again when you open the target. 0 keeps nothing after the tab is closed.
 
                 //- Current disk usage + Clear-all. Only rendered once
                 //- the initial size fetch completes. Two-step confirmation

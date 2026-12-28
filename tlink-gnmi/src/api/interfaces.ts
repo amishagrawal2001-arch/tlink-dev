@@ -62,8 +62,10 @@ export interface GnmiProfileOptions {
     port?: number
     /** Username for gNMI auth. Optional — some setups use cert-only auth. */
     username?: string
-    /** Password. Stored via keytar (RDPPasswordStorageService pattern). */
+    /** Encrypted in the config file, like every profile's password. */
     password?: string
+    /** Log in with what the SSH profile of the same host has saved, instead of the two above. */
+    useSshLogin?: boolean
 
     /** TLS / mTLS / insecure. See GnmiSecurity docstring. */
     security?: GnmiSecurity
@@ -91,6 +93,9 @@ export interface GnmiProfileOptions {
      * need migration on upgrade.
      */
     savedSubscriptions?: GnmiSavedSubscription[]
+
+    /** Paths kept at the top of the Latest view. */
+    starredPaths?: string[]
 
     /**
      * On-disk history retention window in days. 0 or undefined

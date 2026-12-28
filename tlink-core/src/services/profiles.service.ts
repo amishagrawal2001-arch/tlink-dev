@@ -11,6 +11,7 @@ import { NotificationsService } from './notifications.service'
 import { SelectorService } from './selector.service'
 import { SyncedCodeService } from './syncedCode.service'
 import { RecentProfiles } from '../recentProfiles'
+import { replaceSavedProfile } from '../savedProfile'
 import { TlinkLicenseService } from '../../../tlink-license-client/src/lib/tlink-license.service'
 import deepClone from 'clone-deep'
 import { v4 as uuidv4 } from 'uuid'
@@ -166,16 +167,25 @@ export class ProfilesService {
     async writeProfile (profile: PartialProfile<Profile>): Promise<void> {
         const cProfile = this.config.store.profiles.find(p => p.id === profile.id)
         if (cProfile) {
-            // Fully replace the config
-            for (const k in cProfile) {
-                // eslint-disable-next-line @typescript-eslint/no-dynamic-delete
-                delete cProfile[k]
-            }
-            Object.assign(cProfile, profile)
+            replaceSavedProfile(cProfile, profile)
         } else {
             // Allow persisting updates for built-in profiles by storing an override entry
             this.config.store.profiles.push(profile)
         }
+    }
+
+    /**
+    * Changes only these options of a saved Profile and saves the config.
+    * Returns false for a Profile that isn't saved (opened by quick connect).
+    */
+    async updateProfileOptions (id: string, options: Record<string, unknown>): Promise<boolean> {
+        const cProfile = this.config.store.profiles.find(p => p.id === id)
+        if (!cProfile) {
+            return false
+        }
+        cProfile.options = { ...cProfile.options, ...options }
+        await this.config.save()
+        return true
     }
 
     /**

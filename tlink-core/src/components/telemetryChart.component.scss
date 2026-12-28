@@ -1,0 +1,190 @@
+:host {
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    height: 100%;
+    min-width: 0;
+    min-height: 0;
+    font-size: 11px;
+    font-variant-numeric: tabular-nums;
+    color: var(--theme-fg-more-2);
+}
+
+.legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2px 12px;
+    padding-bottom: 6px;
+
+    .key {
+        display: flex;
+        align-items: center;
+        gap: 5px;
+        min-width: 0;
+    }
+
+    .name {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        max-width: 24ch;
+    }
+}
+
+.swatch {
+    flex: none;
+    width: 10px;
+    height: 3px;
+    border-radius: 2px;
+}
+
+.chart {
+    flex: 1;
+    display: flex;
+    min-height: 0;
+}
+
+.plot {
+    position: relative;
+    flex: 1;
+    min-width: 0;
+    // Room for the last point and its ring.
+    margin: 4px;
+
+    svg {
+        display: block;
+        position: absolute;
+        width: 100%;
+        height: 100%;
+        overflow: visible;
+    }
+}
+
+.grid {
+    stroke: var(--theme-fg-more-2);
+    stroke-opacity: 0.18;
+    stroke-width: 1;
+    vector-effect: non-scaling-stroke;
+}
+
+.area {
+    fill-opacity: 0.12;
+}
+
+.line {
+    fill: none;
+    stroke-width: 2;
+    stroke-linejoin: round;
+    vector-effect: non-scaling-stroke;
+}
+
+.dot {
+    position: absolute;
+    width: 8px;
+    height: 8px;
+    margin: -4px 0 0 -4px;
+    border-radius: 50%;
+    box-shadow: 0 0 0 2px var(--theme-bg-more);
+    pointer-events: none;
+}
+
+// Outside the lines it belongs to: it must not hide a part of the graph.
+.edge {
+    position: absolute;
+    left: 0;
+    font-size: 10px;
+    line-height: 12px;
+    white-space: nowrap;
+    pointer-events: none;
+
+    &.high { bottom: 100%; }
+    &.low { top: calc(100% + 1px); }
+}
+
+.crosshair {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: 1px;
+    background: var(--theme-fg-more-2);
+    opacity: 0.6;
+    pointer-events: none;
+}
+
+.tip {
+    position: absolute;
+    top: 0;
+    z-index: 2;
+    margin-left: 10px;
+    padding: 5px 8px;
+    border: 1px solid var(--theme-bg-less);
+    border-radius: 4px;
+    background: var(--theme-bg-more-2);
+    white-space: nowrap;
+    pointer-events: none;
+
+    &.left {
+        margin-left: -10px;
+        transform: translateX(-100%);
+    }
+
+    strong {
+        color: var(--theme-fg);
+        font-weight: 600;
+    }
+
+    .tip-row {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+    }
+
+    .tip-name {
+        flex: 1;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        max-width: 28ch;
+    }
+}
+
+.y-axis {
+    position: relative;
+    width: 58px;
+    margin: 4px 0 26px;
+
+    .y-label {
+        position: absolute;
+        right: 8px;
+        transform: translateY(-50%);
+        white-space: nowrap;
+    }
+
+    .y-unit {
+        position: absolute;
+        top: calc(100% + 8px);
+        right: 8px;
+    }
+}
+
+.x-axis {
+    position: absolute;
+    top: 100%;
+    left: 0;
+    right: 0;
+    height: 22px;
+
+    .x-label {
+        position: absolute;
+        top: 8px;
+        transform: translateX(-50%);
+        white-space: nowrap;
+    }
+}
+
+:host([data-size='card']) .plot { margin: 13px 5px 14px 1px; }
+:host([data-size='full']) .plot { margin: 4px 24px 26px 4px; }
+
+:host([data-size='spark']) {
+    .line { stroke-width: 1.5; }
+    .dot { width: 5px; height: 5px; margin: -2.5px 0 0 -2.5px; box-shadow: none; }
+}

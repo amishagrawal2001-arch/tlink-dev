@@ -1,0 +1,31 @@
+.legend(*ngIf='lines.length > 1')
+    span.key(*ngFor='let s of lines; index as i; trackBy: trackIndex')
+        span.swatch([style.background]='"var(--chart-" + (i + 1) + ")"')
+        span.name([title]='s.label') {{ s.label }}
+.chart(*ngIf='geometry as g')
+    .y-axis(*ngIf='size === "full"')
+        .y-label(*ngFor='let t of g.yTicks; trackBy: trackIndex', [style.top.%]='t.at') {{ t.label }}
+        .y-unit {{ unit }}
+    .plot
+        svg(viewBox='0 0 100 100', preserveAspectRatio='none', aria-hidden='true')
+            ng-container(*ngIf='size !== "spark"')
+                line.grid(*ngFor='let t of g.yTicks; trackBy: trackIndex', x1='0', x2='100', [attr.y1]='t.at', [attr.y2]='t.at')
+            ng-container(*ngFor='let s of g.shapes; index as i; trackBy: trackIndex')
+                path.area(*ngIf='g.shapes.length === 1', [attr.d]='s.area', [style.fill]='"var(--chart-1)"')
+                path.line([attr.d]='s.line', [style.stroke]='"var(--chart-" + (i + 1) + ")"')
+        ng-container(*ngFor='let s of g.shapes; index as i; trackBy: trackIndex')
+            .dot(*ngIf='s.end as end', [style.left.%]='end.x', [style.top.%]='end.y', [style.background]='"var(--chart-" + (i + 1) + ")"')
+        ng-container(*ngIf='size === "card"')
+            .edge.high {{ g.yTicks[g.yTicks.length - 1].label }} {{ unit }}
+            .edge.low {{ g.yTicks[0].label }}
+        ng-container(*ngIf='hover as h')
+            .crosshair([style.left.%]='h.x')
+            .dot.at(*ngFor='let p of h.points; trackBy: trackIndex', [style.left.%]='h.x', [style.top.%]='p.y', [style.background]='"var(--chart-" + (p.slot + 1) + ")"')
+            .tip([class.left]='h.x > 50', [style.left.%]='h.x')
+                .tip-row(*ngFor='let p of h.points; trackBy: trackIndex')
+                    span.swatch(*ngIf='lines.length > 1', [style.background]='"var(--chart-" + (p.slot + 1) + ")"')
+                    span.tip-name(*ngIf='p.label') {{ p.label }}
+                    strong {{ p.value }}
+                .tip-time {{ h.time }}
+        .x-axis(*ngIf='size === "full"')
+            .x-label(*ngFor='let t of g.xTicks; trackBy: trackIndex', [style.left.%]='t.at') {{ t.label }}

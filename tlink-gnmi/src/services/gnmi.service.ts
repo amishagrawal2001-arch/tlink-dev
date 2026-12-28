@@ -12,7 +12,9 @@ import {
 } from '../api/interfaces'
 import { GnmicDiscoveryService } from './gnmicDiscovery.service'
 import { gnmicEnv } from './gnmicCredentials'
+import { problemFromLog } from './problems'
 import { GnmiChangeLogService, GnmiValueBefore } from './changeLog.service'
+import { GnmiLoginService } from './login.service'
 import {
     describeSetError,
     GnmiGetDataType,
@@ -44,10 +46,12 @@ import {
 export class GnmiService {
     private logger: Logger
 
+    // eslint-disable-next-line @typescript-eslint/max-params
     constructor (
         log: LogService,
         private discovery: GnmicDiscoveryService,
         private changeLog: GnmiChangeLogService,
+        private login: GnmiLoginService,
     ) {
         this.logger = log.create('gnmi')
     }
@@ -64,6 +68,7 @@ export class GnmiService {
      */
     async capabilities (target: GnmiProfile): Promise<GnmiCapabilities> {
         this.assertGnmicAvailable()
+        target = await this.login.withLogin(target)
         const args = [
             ...this.commonArgs(target),
             'capabilities',
@@ -144,7 +149,8 @@ export class GnmiService {
                 proc.kill('SIGTERM')
                 reject(new Error(`gnmic timed out after ${timeoutMs}ms`))
             }, timeoutMs)
-            proc.on('exit', code => {
+            // Not 'exit': its last output may still be on the way then.
+            proc.on('close', code => {
                 clearTimeout(timer)
                 if (code === 0) {
                     resolve(stdout.trim())
@@ -196,7 +202,7 @@ export class GnmiService {
                     organization: m.organization ?? '',
                     version: m.version ?? '',
                 })),
-            supportedEncodings: pick(cap, 'supported-encodings', 'supported_encodings', 'supportedEncodings') ?? [],
+            supportedEncodings: pick(cap, 'encodings', 'supported-encodings', 'supported_encodings', 'supportedEncodings') ?? [],
         }
     }
 
@@ -212,6 +218,7 @@ export class GnmiService {
         if (!wanted.length) {
             throw new Error('Enter a path to get.')
         }
+        target = await this.login.withLogin(target)
         const timeout = Math.max(30_000, (target.options.timeoutMs ?? 10_000) * 3)
         const raw = await this.runOneShot([...this.commonArgs(target), ...getArgs(wanted, dataType)], timeout, gnmicEnv(target.options.password))
         return parseGetResponse(raw, target.name)
@@ -231,6 +238,7 @@ export class GnmiService {
         }
         this.assertGnmicAvailable()
         const wanted = validateSetChanges(changes)
+        target = await this.login.withLogin(target)
         const args = [...this.commonArgs(target, false), '-e', setEncoding(target.options.encoding), ...setArgs(wanted)]
         const timeout = Math.max(30_000, (target.options.timeoutMs ?? 10_000) * 3)
         const id = this.changeLog.begin(target, wanted, before)
@@ -253,11 +261,11 @@ export class GnmiService {
      *   - 'close' (code: number|null)        — subprocess exited
      *
      * Callers must retain the handle and call `.kill()` to tear the
-     * stream down. gnmic handles reconnect/backoff internally when the
-     * TCP connection drops — we surface those events through the
-     * subprocess's stderr, which we tag onto the 'error' events with
-     * a `transient:true` marker so the UI can distinguish "stream is
-     * flaky" from "stream is dead."
+     * stream down. gnmic connects again by itself when the connection
+     * drops. It says what is wrong only in its log (--log), which comes
+     * on stderr: those become 'error' events with `transient: true`. A
+     * refused login ends the subscription instead: trying it again every
+     * few seconds could lock the account.
      *
      * Uses `--format event` which gives us one JSON object per Update
      * — cleaner for a per-row stream table than raw gNMI Notifications
@@ -328,16 +336,15 @@ export class GnmiService {
                 for (const ch of line + '\n') { feedChar(ch) }
             },
             stderr: line => {
-                // gnmic writes progress + errors to stderr. Treat lines
-                // that look like errors as transient by default — the
-                // subprocess will retry until it exits.
-                if (line.trim()) {
-                    handle.emit('error', Object.assign(new Error(line), { 'transient': true }))
-                }
+                const problem = killed ? null : problemFromLog(line)
+                if (!problem) { return }
+                if (problem.final) { handle.kill() }
+                handle.emit('error', Object.assign(new Error(problem.message), { 'transient': !problem.final }))
             },
         }, gnmicEnv(target.options.password))
 
-        proc.on('exit', code => {
+        // Not 'exit': its last output (all of it, for ONCE) may still be on the way then.
+        proc.on('close', code => {
             if (killed) { return }
             handle.emit('close', code)
         })
@@ -369,6 +376,8 @@ export class GnmiService {
     private buildSubscribeArgs (target: GnmiProfile, request: GnmiSubscribeRequest): string[] {
         const args = [
             ...this.commonArgs(target, false),
+            '--log',
+            '--retry', '5s',
             'sub',
             // --format json emits one full JSON document per notification
             // (prefix + updates[] + optional deletes[]) — richer than
@@ -483,8 +492,10 @@ export class GnmiService {
     // eslint-disable-next-line no-undef
     private pipeLines (stream: NodeJS.ReadableStream, onLine: (line: string) => void): void {
         let buffer = ''
-        stream.on('data', (chunk: Buffer) => {
-            buffer += chunk.toString('utf8')
+        // A letter outside ASCII can be cut in two between chunks.
+        stream.setEncoding('utf8')
+        stream.on('data', (chunk: string) => {
+            buffer += chunk
             let idx = buffer.indexOf('\n')
             while (idx >= 0) {
                 onLine(buffer.slice(0, idx))

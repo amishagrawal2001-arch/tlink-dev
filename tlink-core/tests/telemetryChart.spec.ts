@@ -1,0 +1,56 @@
+import { chartGeometry, nearestSample } from '../src/telemetry/chart'
+import { rateScale, valueScale } from '../src/telemetry/values'
+
+const T0 = 1_800_000_000_000
+const line = (values: number[], stepSec = 10, path = '/a/in-octets', rate = true) => ({
+    values, rate, times: values.map((_, i) => T0 + i * stepSec * 1000), scale: (rate ? rateScale : valueScale)(path, Math.max(...values, 0)),
+})
+
+test('traffic starts at 0 and has round numbers in the unit shown', () => {
+    // 5 MB/s are 40 Mbps.
+    const g = chartGeometry([line([4_900_000, 5_000_000, 5_100_000])])!
+    expect(g.low).toBe(0)
+    expect(g.yTicks.map(t => t.label)).toEqual(['0', '20.0', '40.0', '60.0'])
+    expect(g.yTicks[0].at).toBe(100)
+    expect(g.yTicks[3].at).toBeCloseTo(0)
+})
+
+test('memory ticks are round in GiB', () => {
+    const g = chartGeometry([line([13.2 * 2 ** 30, 13.9 * 2 ** 30], 10, '/system/memory/state/used', false)])!
+    expect(g.yTicks.map(t => t.label)).toEqual(['13.2', '13.4', '13.6', '13.8', '14.0'])
+})
+
+test('a steady value is a flat line inside the plot', () => {
+    const { shapes, high, low } = chartGeometry([line([41, 41, 41], 10, '/x/temperature/instant', false)])!
+    expect(low).toBeLessThan(41)
+    expect(high).toBeGreaterThan(41)
+    expect(new Set(shapes[0].line.slice(1).split('L').map(p => p.split(',')[1])).size).toBe(1)
+    expect(chartGeometry([line([0, 0])])!.shapes[0].end!.y).toBe(100)
+})
+
+test('points stand where their time is, and a hole stays a hole', () => {
+    const l = { ...line([1, 1, 1, 1, 1, 1]), times: [0, 10, 20, 30, 90, 100].map(s => T0 + s * 1000) }
+    const { shapes } = chartGeometry([l])!
+    expect(shapes[0].line.match(/M/g)).toHaveLength(2)
+    expect(shapes[0].line).toContain('M90,')
+})
+
+test('several lines share both axes', () => {
+    const g = chartGeometry([line([10, 20]), line([1000, 2000], 20), line([])])!
+    expect(g.to).toBe(T0 + 20_000)
+    expect(g.shapes[0].end!.x).toBe(50)
+    expect(g.shapes[2]).toEqual({ line: '', area: '', end: null })
+})
+
+test('time ticks are round and few', () => {
+    const { xTicks } = chartGeometry([line(Array(361).fill(1))])!
+    expect(xTicks.length).toBeLessThanOrEqual(7)
+    expect(xTicks.every(t => /^\d\d:[0-5]0$/.test(t.label))).toBe(true)
+    expect(chartGeometry([line([])])).toBeNull()
+    expect(chartGeometry([line([5])])!.shapes[0].line).toBe('')
+})
+
+test('nearest sample', () => {
+    expect([0, 14, 16, 99].map(t => nearestSample([10, 20, 30], t))).toEqual([0, 0, 1, 2])
+    expect(nearestSample([10], 5)).toBe(0)
+})

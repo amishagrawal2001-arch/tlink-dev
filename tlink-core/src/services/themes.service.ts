@@ -78,6 +78,11 @@ export class ThemesService {
         const contrastPairs: string[][] = []
 
         vars['--body-bg'] = background.string()
+        // Chart lines: told apart also with colour blindness, in this order, on either background.
+        const chartColors = isDark
+            ? ['#338ced', '#e76624', '#00a888', '#d28e05', '#e24d8b', '#0aac23']
+            : ['#257de0', '#f47230', '#00b894', '#f2a600', '#ee7fac', '#008a17']
+        chartColors.forEach((color, i) => { vars[`--chart-${i + 1}`] = color })
         if (this.findCurrentTheme().followsColorScheme) {
             vars['--bs-body-bg'] = theme.background
             vars['--bs-body-color'] = theme.foreground
