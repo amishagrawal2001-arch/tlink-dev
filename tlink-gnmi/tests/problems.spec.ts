@@ -1,0 +1,34 @@
+import { hintFor, plainProblem, problemFromLog } from '../src/services/problems'
+
+// Lines of gnmic 0.46
+const line = (err: string) => `time=2026-12-28T16:58:29.992+05:30 level=INFO msg="subscription receive error" target=192.0.2.1:57400 subscription=default-1 err=${JSON.stringify(err)}`
+
+describe('what gnmic logs', () => {
+    test('a refused login is final: trying again could lock the account', () => {
+        expect(problemFromLog(line('rpc error: code = Unauthenticated desc = JGrpcServer: Session not authenticated/authorized')))
+            .toEqual({ message: 'The device refused the login. Check the username and password in the Auth settings.', final: true })
+    })
+
+    test('a lost connection isn\'t: gnmic connects again', () => {
+        expect(problemFromLog(line('rpc error: code = Unavailable desc = error reading from server: EOF'))).toEqual({ message: 'The connection was lost. Trying again.', final: false })
+        expect(problemFromLog(line('failed to create a subscribe client, target=\'192.0.2.1:57400\', retry in 10s. err=rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: dial tcp 192.0.2.1:57400: connect: connection refused"')))
+            .toMatchObject({ message: expect.stringMatching(/^Nothing listens on this port/), final: false })
+    })
+
+    test('a path the device doesn\'t have is named in its own words', () => {
+        expect(problemFromLog('rpc error: code = InvalidArgument desc = Subscription path not supported: /no/such/path'))
+            .toEqual({ message: 'Subscription path not supported: /no/such/path (InvalidArgument)', final: true })
+    })
+
+    test('everything else it logs is no problem', () => {
+        for (const text of [line('retrying in 5s'), 'Error: one or more requests failed', '', 'time=2026-12-28T16:58:29.990+05:30 level=INFO msg="queuing target" target=192.0.2.1:57400']) {
+            expect(problemFromLog(text)).toBeNull()
+        }
+    })
+
+    test('the device\'s own words, once', () => {
+        expect(plainProblem('target "192.0.2.1:57400", capabilities request failed: "192.0.2.1:57400" CapabilitiesRequest failed: rpc error: code = Unavailable desc = try later Error: one or more requests failed')).toBe('try later (Unavailable)')
+        expect(hintFor('tls: first record does not look like a TLS handshake')).toMatch(/Insecure/)
+        expect(hintFor('something else')).toBe('')
+    })
+})

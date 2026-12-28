@@ -1,0 +1,118 @@
+import { componentLabels, leafName, metricLabels, metricOf, naturalCompare, parentPath, pathKeys, pathSegments, pathUnder } from '../src/telemetry/paths'
+import { formatTelemetryValue, isCounterPath, rateScale, rateSeries, telemetryNumber, valueScale } from '../src/telemetry/values'
+
+const COUNTER = '/interfaces/interface[name=et-0/0/1:0]/state/counters/in-octets'
+const text = (value: unknown, path: string, now?: number) => {
+    const f = formatTelemetryValue(value, path, now)
+    return f.unit ? `${f.value} ${f.unit}` : f.value
+}
+
+describe('paths', () => {
+    test('a slash in a key does not split the path', () => {
+        expect(pathSegments(COUNTER)).toEqual(['interfaces', 'interface[name=et-0/0/1:0]', 'state', 'counters', 'in-octets'])
+        const prometheus = '/prometheus/if_octets_total[interface=et-0/0/1]'
+        expect(leafName(prometheus)).toBe('if_octets_total')
+        expect(parentPath(prometheus)).toBe('/prometheus')
+        expect(metricOf(COUNTER)).toBe('/interfaces/interface/state/counters/in-octets')
+        expect(pathKeys(prometheus)).toEqual([{ name: 'interface', value: 'et-0/0/1' }])
+    })
+
+    test('what belongs to a subscription', () => {
+        expect(pathUnder('/interfaces/interface/state/counters', COUNTER)).toBe(true)
+        expect(pathUnder('/interfaces/interface[name=et-0/0/1:0]', COUNTER)).toBe(true)
+        expect(pathUnder('/interfaces/interface[name=*]/state', COUNTER)).toBe(true)
+        expect(pathUnder('/openconfig-interfaces:interfaces/interface', COUNTER)).toBe(true)
+        expect(pathUnder('/interfaces/interface[name=et-0/0/1:1]', COUNTER)).toBe(false)
+        // A name that only starts the same is another one.
+        expect(pathUnder('/interfaces/interface/state/count', COUNTER)).toBe(false)
+        expect(pathUnder(COUNTER + '/more', COUNTER)).toBe(false)
+    })
+
+    test('metrics get the shortest name that tells them apart', () => {
+        const cpu = '/components/component/cpu/utilization/state/instant'
+        const heat = '/components/component/state/temperature/instant'
+        const pkts = '/interfaces/interface/state/counters/in-pkts'
+        const labels = metricLabels([cpu, heat, pkts])
+        expect([labels.get(cpu), labels.get(heat), labels.get(pkts)]).toEqual(['utilization/instant', 'temperature/instant', 'in-pkts'])
+        expect(metricLabels(['/a/config/mtu', '/a/state/mtu']).get('/a/state/mtu')).toBe('/a/state/mtu')
+    })
+
+    test('components are named by the keys that differ', () => {
+        expect([...componentLabels(['/x/cpu[host=a][cpu=0][mode=idle]', '/x/cpu[host=a][cpu=1][mode=idle]']).values()]).toEqual(['0', '1'])
+        expect([...componentLabels([COUNTER]).values()]).toEqual(['et-0/0/1:0'])
+        expect([...componentLabels(['/system/memory/state/used']).values()]).toEqual(['state/used'])
+    })
+
+    test('et-0/0/2 comes before et-0/0/10', () => {
+        expect(['et-0/0/10', 'et-0/0/2'].sort(naturalCompare)).toEqual(['et-0/0/2', 'et-0/0/10'])
+    })
+})
+
+describe('values', () => {
+    test('64-bit numbers sent as text count, labels do not', () => {
+        expect(telemetryNumber('4000000036862000')).toBe(4000000036862000)
+        expect(telemetryNumber('-1.5')).toBe(-1.5)
+        for (const label of ['UP', '', '007', '1.2.3', '0x1f', 'Infinity', true, null, {}]) { expect(telemetryNumber(label)).toBeNull() }
+    })
+
+    test('counters of gNMI, SNMP and Prometheus', () => {
+        for (const p of [COUNTER, '/snmp/ifHCInOctets[ifIndex=5]', '/snmp/ifInErrors[ifIndex=5]', '/prometheus/http_requests_total[path=/a/b]', '/x/state/in-pkts']) { expect(isCounterPath(p)).toBe(true) }
+        for (const p of ['/system/memory/state/used', '/snmp/ifHighSpeed[ifIndex=5]', '/snmp/ifIndex[ifIndex=5]', '/interfaces/interface[name=/counters/]/state/mtu', '/prometheus/node_load1']) { expect(isCounterPath(p)).toBe(false) }
+    })
+
+    test('a reset counter leaves a gap, not a negative rate', () => {
+        expect(rateSeries([100, 300, 10, 30], [0, 2000, 4000, 6000])).toEqual([[100, 10], [2000, 6000]])
+    })
+
+    test('interface traffic is in bits per second, as the switch shows it', () => {
+        const scale = rateScale(COUNTER, 5_000_000)
+        expect([scale.text(5_000_000), scale.unit]).toEqual(['40.0', 'Mbps'])
+        // One unit for the whole axis.
+        expect(scale.text(500)).toBe('0.004')
+        expect(rateScale('/snmp/ifHCInOctets[ifIndex=5]', 125_000_000_000).unit).toBe('Tbps')
+        expect(rateScale('/prometheus/node_network_receive_bytes_total[device=eth0]', 1_250_000).unit).toBe('MB/s')
+        expect(rateScale('/x/in-pkts', 5).unit).toBe('pps')
+        expect(rateScale(COUNTER, 0).text(0)).toBe('0')
+    })
+
+    test('units come from what a leaf is, not from its last word alone', () => {
+        expect(text(14_200_000_000, '/system/memory/state/used')).toBe('13.2 GiB')
+        expect(text(1800, '/telegraf/processes/total')).toBe('1800')
+        expect(text(41, '/components/component[name=FPC0]/state/temperature/instant')).toBe('41 °C')
+        expect(text(23, '/components/component[name=RE0:CPU0]/cpu/utilization/state/instant')).toBe('23 %')
+        expect(text(12, '/components/component[name=PSM0]/power-supply/state/output-current/instant')).toBe('12')
+        expect(text('9192', '/interfaces/interface[name=et-0/0/1]/state/mtu')).toBe('9192')
+        expect(text(1e-9, '/x/state/pre-fec-ber/instant')).toBe('1.00e-9')
+        expect(valueScale('/system/memory/state/used', 2 ** 34).text(2 ** 30)).toBe('1.00')
+    })
+
+    test('times and durations', () => {
+        const now = 1_800_000_000_000
+        expect(text((now - 34_000) * 1e6, '/interfaces/interface[name=a]/state/last-change', now)).toBe('34s ago')
+        expect(text(60_000_000_000, '/x/state/interval')).toBe('1m')
+        expect(text(10_000_000, '/telegraf/system/uptime')).toBe('116d')
+        expect(text(8_640_000, '/snmp/sysUpTime')).toBe('1d')
+    })
+
+    test('odd values', () => {
+        expect(text(NaN, '/x')).toBe('NaN')
+        expect(text(null, '/x')).toBe('—')
+        expect(text({ a: 1 }, '/x')).toBe('{"a":1}')
+        expect(text(false, '/x')).toBe('false')
+    })
+})
+
+describe('pathKeys', () => {
+    test('reads the keys of a path, also when a value has slashes or brackets', () => {
+        expect(pathKeys('/interfaces/interface[name=et-0/0/1]/subinterfaces/subinterface[index=0]')).toEqual([{ name: 'name', value: 'et-0/0/1' }, { name: 'index', value: '0' }])
+        expect(pathKeys('/prometheus/http_requests_total[code=200][route=/users/[id]]')).toEqual([{ name: 'code', value: '200' }, { name: 'route', value: '/users/[id]' }])
+        expect(pathKeys('/a[k=x[y]')).toEqual([{ name: 'k', value: 'x[y' }])
+        expect(pathKeys('/a[k=]/b[c]/d')).toEqual([{ name: 'k', value: '' }])
+    })
+
+    test('a path made to be slow isn\'t', () => {
+        const started = Date.now()
+        for (const part of ['[k=', '[k', '[k]', ']']) { expect(pathKeys('/a' + part.repeat(100_000))).toEqual([]) }
+        expect(Date.now() - started).toBeLessThan(200)
+    })
+})

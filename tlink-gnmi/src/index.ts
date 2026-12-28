@@ -7,8 +7,6 @@ import TlinkCoreModule, { ConfigProvider, ProfileProvider, TabRecoveryProvider }
 import { GnmiConfigProvider } from './config'
 import { GnmiService } from './services/gnmi.service'
 import { GnmicDiscoveryService } from './services/gnmicDiscovery.service'
-import { GnmiPasswordStorageService } from './services/passwordStorage.service'
-import { GnmiValueFormatterService } from './services/valueFormatter.service'
 import { GnmiPathCatalogService } from './services/pathCatalog.service'
 import { GnmiHistoryRetentionService } from './services/historyRetention.service'
 import { GnmiTelemetryBroker } from './services/telemetryBroker.service'
@@ -47,8 +45,6 @@ import { GnmiSessionTabComponent } from './components/gnmiSessionTab.component'
         { provide: TabRecoveryProvider, useClass: GnmiRecoveryProvider, multi: true },
         GnmiService,
         GnmicDiscoveryService,
-        GnmiPasswordStorageService,
-        GnmiValueFormatterService,
         GnmiPathCatalogService,
         GnmiHistoryRetentionService,
         GnmiTelemetryBroker,

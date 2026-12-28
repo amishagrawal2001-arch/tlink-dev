@@ -1,0 +1,532 @@
+import { componentLabels, leafName, metricLabels, metricOf, naturalCompare, parentPath, pathKeys, pathSegments, pathUnder } from './paths'
+import { FormattedValue, ValueScale, formatTelemetryValue, isCounterPath, rateScale, rateSeries, telemetryNumber, valueScale } from './values'
+
+/** One value from a source, with its full path. */
+export interface TelemetryEvent {
+    path: string
+    timestampNs: number
+    value: unknown
+    kind: 'update' | 'delete'
+}
+
+export type TelemetryViewMode = 'wire' | 'latest' | 'graphical'
+export type TelemetryDisplay = 'auto' | 'value' | 'rate'
+
+export interface StreamRow {
+    id: number
+    timestampNs: number
+    path: string
+    value: unknown
+    valuePreview: string
+    kind: 'update' | 'delete'
+}
+
+export interface TelemetryDelta {
+    kind: 'up' | 'down' | 'same' | 'changed'
+    label: string
+}
+
+/** A line to draw: values with their times (ms), in one unit. */
+export interface TelemetryLine {
+    times: number[]
+    values: number[]
+    scale: ValueScale
+    /** Whether the values are rates of a counter. */
+    rate: boolean
+}
+
+export interface LatestRow {
+    path: string
+    name: string
+    value: FormattedValue
+    delta: TelemetryDelta
+    line: TelemetryLine
+    age: string
+    fresh: boolean
+}
+
+export interface LatestGroup {
+    id: string
+    path: string
+    /** The component the group is about, e.g. an interface. */
+    label: string | null
+    rows: LatestRow[]
+}
+
+export interface MetricChoice {
+    metric: string
+    label: string
+    count: number
+}
+
+export interface GraphCard {
+    path: string
+    label: string
+    value: FormattedValue
+    delta: TelemetryDelta
+    line: TelemetryLine
+    note: string
+}
+
+/** One path's current value and recent history. */
+interface Series {
+    path: string
+    metric: string
+    value: unknown
+    previous: unknown
+    /** When the last value arrived here. The device's clock may be off. */
+    seenAt: number
+    updates: number
+    /** Whether the number ever changed. */
+    varies: boolean
+    values: number[]
+    times: number[]
+    /** The last line made of it. The same object again tells the chart that nothing changed. */
+    drawn?: { key: string, line: TelemetryLine }
+}
+
+/** Rows kept in the log, and samples kept per path (at 10 s: 83 minutes). */
+const MAX_ROWS = 1000
+const MAX_HISTORY = 500
+const PREVIEW_LENGTH = 240
+/** What is drawn at once; "Show more" adds as much again. */
+const LOG_PAGE = 300
+const LATEST_PAGE = 300
+const CARD_PAGE = 60
+
+/** The interface names SNMP gives apart from the index that every other column uses. */
+const SNMP_NAMES = ['/snmp/ifDescr', '/snmp/ifName']
+
+export function agoLabel (ms: number): string {
+    const s = Math.max(0, Math.round(ms / 1000))
+    if (s < 60) { return `${s}s` }
+    const m = Math.round(s / 60)
+    return m < 60 ? `${m}m` : m < 1440 ? `${Math.round(m / 60)}h` : `${Math.round(m / 1440)}d`
+}
+
+function preview (value: unknown, kind: 'update' | 'delete'): string {
+    if (kind === 'delete') { return '(deleted)' }
+    if (value === null || value === undefined) { return 'null' }
+    const text = typeof value === 'object' ? JSON.stringify(value) : String(value)
+    return text.length > PREVIEW_LENGTH ? text.slice(0, PREVIEW_LENGTH) + '…' : text
+}
+
+/**
+ * What a telemetry tab shows of a stream: a log, the latest value of each
+ * path, and charts. Shared by the gNMI and the collector tab; no Angular here.
+ */
+export class TelemetryViews {
+    mode: TelemetryViewMode = 'wire'
+    filter = ''
+    paused = false
+    /** Rows that came in while paused. */
+    pending = 0
+    received = 0
+    /** Values per second, over the last 10 s. */
+    receiveRate = 0
+    selectedRow: StreamRow | null = null
+    /** The metric to chart; null picks one. */
+    metric: string | null = null
+    /** Seconds of history in the charts; 0 is everything kept. */
+    windowSec = 0
+    display: TelemetryDisplay = 'auto'
+    expandedPath: string | null = null
+    /** Show only what a subscription to this path delivers. */
+    scope: string | null = null
+    now = Date.now()
+    starred = new Set<string>()
+
+    private rows: StreamRow[] = []
+    private held: StreamRow[] = []
+    private series = new Map<string, Series>()
+    private names = new Map<string, string>()
+    private lastId = 0
+    private version = 0
+    private autoMetric: string | null = null
+    private pages = 1
+    private pagesKey = ''
+    private ticks: number[] = []
+    private counted = 0
+    private readonly memos = new Map<string, { key: string, value: unknown }>()
+
+    get size (): number { return this.series.size }
+    get rowCount (): number { return this.rows.length }
+
+    // ─── Input ──────────────────────────────────────────────────────
+
+    add (event: TelemetryEvent): void {
+        this.received++
+        this.update(event, Date.now())
+        const row: StreamRow = { id: ++this.lastId, ...event, valuePreview: preview(event.value, event.kind) }
+        const target = this.paused ? this.held : this.rows
+        target.unshift(row)
+        if (target.length > MAX_ROWS) { target.length = MAX_ROWS }
+        if (this.paused) { this.pending++ }
+    }
+
+    /** A value kept on disk from an earlier session: history, not news. */
+    restore (path: string, timestampNs: number, value: unknown): void {
+        this.update({ path, timestampNs, value, kind: 'update' }, Math.floor(timestampNs / 1e6))
+    }
+
+    private update (event: TelemetryEvent, seenAt: number): void {
+        this.version++
+        if (event.kind === 'delete') {
+            for (const path of [...this.series.keys()]) {
+                if (pathUnder(event.path, path)) { this.series.delete(path) }
+            }
+            return
+        }
+        const { path, value } = event
+        let s = this.series.get(path)
+        if (!s) {
+            s = { path, metric: metricOf(path), value, previous: value, seenAt, updates: 0, varies: false, values: [], times: [] }
+            this.series.set(path, s)
+        }
+        s.previous = s.updates ? s.value : value
+        s.value = value
+        s.seenAt = seenAt
+        s.updates++
+        if (SNMP_NAMES.includes(s.metric) && typeof value === 'string' && value) {
+            const [key] = pathKeys(path)
+            // ifName is the short one ("et-0/0/1"); ifDescr serves until it comes.
+            if (s.metric === SNMP_NAMES[1] || !this.names.has(key.value)) { this.names.set(key.value, value) }
+        }
+        const number = telemetryNumber(value)
+        if (number === null) { return }
+        const time = Math.floor(event.timestampNs / 1e6)
+        const last = s.times.length - 1
+        if (last >= 0 && time <= s.times[last]) {
+            // The same reading through another subscription.
+            if (time === s.times[last]) { s.values[last] = number }
+            return
+        }
+        s.varies ||= s.values.length > 0 && number !== s.values[0]
+        s.values.push(number)
+        s.times.push(time)
+        if (s.values.length > MAX_HISTORY) {
+            s.values.shift()
+            s.times.shift()
+        }
+    }
+
+    /** Once a second. */
+    tick (now = Date.now()): void {
+        this.now = now
+        this.ticks.push(this.received - this.counted)
+        this.counted = this.received
+        if (this.ticks.length > 10) { this.ticks.shift() }
+        const sum = this.ticks.reduce((a, b) => a + b, 0)
+        this.receiveRate = sum ? Math.max(1, Math.round(sum / this.ticks.length)) : 0
+    }
+
+    // ─── Controls ───────────────────────────────────────────────────
+
+    togglePause (): void {
+        this.paused = !this.paused
+        if (!this.paused) {
+            this.rows = [...this.held, ...this.rows].slice(0, MAX_ROWS)
+            this.held = []
+            this.pending = 0
+        }
+    }
+
+    clear (): void {
+        this.rows = []
+        this.held = []
+        this.pending = 0
+        this.selectedRow = null
+        this.series.clear()
+        this.names.clear()
+        this.metric = null
+        this.autoMetric = null
+        this.expandedPath = null
+        this.version++
+    }
+
+    setMode (mode: TelemetryViewMode): void {
+        this.mode = mode
+        this.selectedRow = null
+        this.expandedPath = null
+    }
+
+    setScope (path: string | null): void {
+        this.scope = path
+        this.autoMetric = null
+        this.expandedPath = null
+    }
+
+    setDisplay (display: TelemetryDisplay): void {
+        this.display = display
+        this.version++
+    }
+
+    showMore (): void {
+        this.pages++
+    }
+
+    /** The log as text, newest first, as filtered on screen. */
+    exportRows (format: 'jsonl' | 'csv'): { count: number, text: string } {
+        const rows = this.matching([...this.held, ...this.rows])
+        if (format === 'jsonl') {
+            return { count: rows.length, text: rows.map(r => JSON.stringify({ timestamp_ns: r.timestampNs, path: r.path, kind: r.kind, value: r.value })).join('\n') }
+        }
+        const cell = (v: string) => `"${v.replace(/"/g, '""')}"`
+        return { count: rows.length, text: ['timestamp_iso,path,kind,value', ...rows.map(r => [
+            new Date(Math.floor(r.timestampNs / 1e6)).toISOString(), r.path, r.kind, typeof r.value === 'string' ? r.value : JSON.stringify(r.value),
+        ].map(cell).join(','))].join('\n') }
+    }
+
+    // ─── Log ────────────────────────────────────────────────────────
+
+    get log (): { rows: StreamRow[], hidden: number } {
+        const rows = this.matching(this.rows)
+        const shown = rows.slice(0, LOG_PAGE * this.pageCount('wire'))
+        return { rows: shown, hidden: rows.length - shown.length }
+    }
+
+    private matching (rows: StreamRow[]): StreamRow[] {
+        const wanted = this.filter.trim().toLowerCase()
+        return wanted ? rows.filter(r => r.path.toLowerCase().includes(wanted) || r.valuePreview.toLowerCase().includes(wanted)) : rows
+    }
+
+    /** "Show more" is for the list on screen; another view, filter or metric starts at the top again. */
+    private pageCount (...key: unknown[]): number {
+        const text = JSON.stringify([...key, this.filter, this.scope])
+        if (this.pagesKey !== text) {
+            this.pagesKey = text
+            this.pages = 1
+        }
+        return this.pages
+    }
+
+    private memo<T> (name: string, key: unknown[], make: () => T): T {
+        const text = JSON.stringify([this.version, this.scope, ...key])
+        const known = this.memos.get(name)
+        if (known?.key === text) { return known.value as T }
+        const value = make()
+        this.memos.set(name, { key: text, value })
+        return value
+    }
+
+    private get scoped (): Series[] {
+        return this.memo('scoped', [], () => {
+            const { scope } = this
+            const all = [...this.series.values()]
+            return scope ? all.filter(s => pathUnder(scope, s.path)) : all
+        })
+    }
+
+    // ─── Latest values ──────────────────────────────────────────────
+
+    get latest (): { groups: LatestGroup[], hidden: number, total: number } {
+        const room = LATEST_PAGE * this.pageCount('latest')
+        return this.memo('latest', [this.filter, this.display, this.now, room, [...this.starred]], () => this.latestRows(room))
+    }
+
+    /** The latest values with at most `max` rows, for a report. */
+    latestRows (max: number): { groups: LatestGroup[], hidden: number, total: number } {
+        const wanted = this.filter.trim().toLowerCase()
+        const groups = !wanted ? this.sortedGroups : this.sortedGroups.map(g => ({ ...g, series: g.series.filter(s => {
+            const f = formatTelemetryValue(s.value, s.path, this.now)
+            return s.path.toLowerCase().includes(wanted) || f.value.toLowerCase().includes(wanted) || (g.label ?? '').toLowerCase().includes(wanted)
+        }) })).filter(g => g.series.length)
+        const starred = groups.flatMap(g => g.series.filter(s => this.starred.has(s.path)))
+        const total = groups.reduce((sum, g) => sum + g.series.length, 0)
+        let room = max
+        const out: LatestGroup[] = []
+        for (const group of [...starred.length ? [{ id: '__starred__', path: '★ Starred', label: null, series: starred }] : [], ...groups]) {
+            if (room <= 0) { break }
+            const own = group.id === '__starred__'
+            const shown = own ? group.series : group.series.slice(0, room)
+            if (!own) { room -= shown.length }
+            out.push({ id: group.id, path: group.path, label: group.label, rows: shown.map(s => this.latestRow(s, own)) })
+        }
+        return { groups: out, hidden: Math.max(0, total - max), total }
+    }
+
+    private get sortedGroups (): { id: string, path: string, label: string | null, series: Series[] }[] {
+        return this.memo('groups', [], () => {
+            const groups = new Map<string, { id: string, path: string, label: string | null, series: Series[] }>()
+            for (const s of this.scoped) {
+                const segments = pathSegments(s.path)
+                const parent = parentPath(s.path)
+                // SNMP and Prometheus have their keys on the leaf itself.
+                const own = pathKeys(segments[segments.length - 1] ?? '')
+                const id = own.length ? `${parent} ${own.map(k => `${k.name}=${k.value}`).join(' ')}` : parent
+                let group = groups.get(id)
+                if (!group) {
+                    const inherited = pathKeys(parent)
+                    group = { id, path: parent, label: own.length ? this.keyLabel(own) : inherited[inherited.length - 1]?.value ?? null, series: [] }
+                    groups.set(id, group)
+                }
+                group.series.push(s)
+            }
+            const out = [...groups.values()]
+            for (const g of out) { g.series.sort((a, b) => naturalCompare(leafName(a.path), leafName(b.path))) }
+            return out.sort((a, b) => naturalCompare(a.label ?? '', b.label ?? '') || naturalCompare(a.path, b.path))
+        })
+    }
+
+    /** `et-0/0/1 (ifIndex 513)` when SNMP gave the interface's name, else `ifIndex=513`. */
+    private keyLabel (keys: { name: string, value: string }[]): string {
+        return keys.map(k => {
+            const name = k.name === 'ifIndex' ? this.names.get(k.value) : undefined
+            return name ? `${name} (ifIndex ${k.value})` : `${k.name}=${k.value}`
+        }).join(' · ')
+    }
+
+    private latestRow (s: Series, wholePath: boolean): LatestRow {
+        const line = this.lineOf(s, 0)
+        return {
+            path: s.path,
+            name: wholePath ? s.path : leafName(s.path),
+            value: formatTelemetryValue(s.value, s.path, this.now),
+            // A counter's change is its rate.
+            delta: line.rate ? this.rateNow(line) : this.deltaOf(s),
+            line,
+            age: agoLabel(this.now - s.seenAt),
+            fresh: this.now - s.seenAt < 5000,
+        }
+    }
+
+    // ─── Charts ─────────────────────────────────────────────────────
+
+    get metrics (): MetricChoice[] {
+        return this.metricStats.map(({ metric, label, count }) => ({ metric, label, count }))
+    }
+
+    private get metricStats (): (MetricChoice & { varying: number })[] {
+        return this.memo('metrics', [], () => {
+            const stats = new Map<string, { count: number, varying: number }>()
+            for (const s of this.scoped) {
+                if (!s.values.length) { continue }
+                const stat = stats.get(s.metric) ?? { count: 0, varying: 0 }
+                stat.count++
+                if (s.varies) { stat.varying++ }
+                stats.set(s.metric, stat)
+            }
+            const labels = metricLabels([...stats.keys()])
+            return [...stats].map(([metric, stat]) => ({ metric, label: labels.get(metric) ?? metric, ...stat }))
+                .sort((a, b) => b.count - a.count || naturalCompare(a.label, b.label))
+        })
+    }
+
+    /** The user's choice while there is data for it, else one whose values change; it stays until it stops changing. */
+    get currentMetric (): string | null {
+        const stats = this.metricStats
+        if (this.metric && stats.some(m => m.metric === this.metric)) { return this.metric }
+        if (stats.some(m => m.metric === this.autoMetric && m.varying)) { return this.autoMetric }
+        const telling = (m: string) => /octets$|utilization/i.test(m) ? 1 : 0
+        const [best] = [...stats].sort((a, b) => b.varying - a.varying || telling(b.metric) - telling(a.metric))
+        this.autoMetric = (best as MetricChoice | undefined)?.metric ?? null
+        return this.autoMetric
+    }
+
+    metricLabel (metric: string | null): string {
+        return this.metricStats.find(m => m.metric === metric)?.label ?? (metric ? leafName(metric) : '—')
+    }
+
+    get cards (): { cards: GraphCard[], hidden: number, total: number } {
+        const metric = this.currentMetric
+        return this.memo('cards', [metric, this.filter, this.display, this.windowSec, this.now, this.pageCount('graphical', metric)], () => {
+            const series = this.scoped.filter(s => s.metric === metric && s.values.length)
+            const labels = this.componentNames(series.map(s => s.path))
+            const wanted = this.filter.trim().toLowerCase()
+            const all = series.map(s => ({ s, label: labels.get(s.path) ?? s.path }))
+                .filter(c => !wanted || c.label.toLowerCase().includes(wanted) || c.s.path.toLowerCase().includes(wanted))
+                .sort((a, b) => naturalCompare(a.label, b.label))
+            const shown = all.slice(0, CARD_PAGE * this.pages)
+            return { cards: shown.map(({ s, label }) => this.card(s, label)), hidden: all.length - shown.length, total: all.length }
+        })
+    }
+
+    /** The card shown large, also when its metric isn't the chosen one any more. */
+    get expanded (): GraphCard & { metricLabel: string } | null {
+        const s = this.expandedPath ? this.series.get(this.expandedPath) : undefined
+        if (!s) { return null }
+        const labels = this.componentNames(this.scoped.filter(x => x.metric === s.metric).map(x => x.path))
+        return { ...this.card(s, labels.get(s.path) ?? s.path), metricLabel: this.metricLabel(s.metric) }
+    }
+
+    private componentNames (paths: string[]): Map<string, string> {
+        const labels = componentLabels(paths)
+        for (const path of paths) {
+            const keys = pathKeys(path)
+            const name = keys.length === 1 && keys[0].name === 'ifIndex' ? this.names.get(keys[0].value) : undefined
+            if (name) { labels.set(path, name) }
+        }
+        return labels
+    }
+
+    private card (s: Series, label: string): GraphCard {
+        const line = this.lineOf(s, this.windowSec)
+        const n = line.values.length
+        const last = n ? line.values[n - 1] : null
+        const span = n > 1 ? line.times[n - 1] - line.times[0] : 0
+        const formatted = formatTelemetryValue(s.value, s.path, this.now)
+        return {
+            path: s.path,
+            label,
+            value: !line.rate ? formatted : last === null ? { value: '—', unit: line.scale.unit } : { value: line.scale.text(last), unit: line.scale.unit },
+            delta: line.rate ? this.changeOf(line) : this.deltaOf(s),
+            line,
+            note: n > 1 ? `${n} ${line.rate ? 'rates' : 'samples'} · ${agoLabel(span)}`
+                : s.values.length < 2 ? 'draws on the next sample'
+                    : n ? '1 sample in this window' : 'nothing in this window',
+        }
+    }
+
+    /** What to draw for a series: its values, or its rates for a counter. */
+    private lineOf (s: Series, windowSec: number): TelemetryLine {
+        const rate = this.display === 'rate' || this.display === 'auto' && isCounterPath(s.path)
+        const key = `${s.updates} ${rate} ${windowSec ? `${windowSec} ${this.now}` : ''}`
+        if (s.drawn?.key !== key) { s.drawn = { key, line: this.makeLine(s, rate, windowSec) } }
+        return s.drawn.line
+    }
+
+    private makeLine (s: Series, rate: boolean, windowSec: number): TelemetryLine {
+        let { values, times } = s
+        if (windowSec && times.length) {
+            // Counted back from now on the device's own clock.
+            const from = times[times.length - 1] + (this.now - s.seenAt) - windowSec * 1000
+            let first = times.length
+            while (first > 0 && times[first - 1] >= from) { first-- }
+            // A rate needs the sample before the window's first one.
+            if (rate && first > 0 && first < times.length) { first-- }
+            values = values.slice(first)
+            times = times.slice(first)
+        }
+        if (rate) { [values, times] = rateSeries(values, times) } else if (!windowSec) { [values, times] = [[...values], [...times]] }
+        const top = values.reduce((max, v) => Math.max(max, Math.abs(v)), 0)
+        return { values, times, rate, scale: rate ? rateScale(s.path, top) : valueScale(s.path, top) }
+    }
+
+    private rateNow (line: TelemetryLine): TelemetryDelta {
+        const last = line.values.length ? line.values[line.values.length - 1] : 0
+        return last > 0 ? { kind: 'up', label: `${line.scale.text(last)} ${line.scale.unit}` } : { kind: 'same', label: '·' }
+    }
+
+    private changeOf (line: TelemetryLine): TelemetryDelta {
+        const n = line.values.length
+        return n < 2 ? { kind: 'same', label: '·' } : this.arrow(line.values[n - 1] - line.values[n - 2], line.scale)
+    }
+
+    private deltaOf (s: Series): TelemetryDelta {
+        const a = telemetryNumber(s.value)
+        const b = telemetryNumber(s.previous)
+        const { unit } = formatTelemetryValue(s.value, s.path, this.now)
+        if (a === null || b === null || unit === 'ago' || unit === 'UTC') {
+            return s.value === s.previous || JSON.stringify(s.value) === JSON.stringify(s.previous) ? { kind: 'same', label: '·' } : { kind: 'changed', label: '≠' }
+        }
+        const scale = valueScale(s.path, Math.abs(a - b))
+        // 14 → 13 GiB is a change of "1 GiB"; a unit that only fits the value (%) stays.
+        return this.arrow(a - b, { ...scale, unit: scale.unit || unit })
+    }
+
+    private arrow (change: number, scale: ValueScale): TelemetryDelta {
+        if (!change) { return { kind: 'same', label: '·' } }
+        const text = `${scale.text(Math.abs(change))} ${scale.unit}`.trim()
+        return change > 0 ? { kind: 'up', label: `▲ ${text}` } : { kind: 'down', label: `▼ ${text}` }
+    }
+}

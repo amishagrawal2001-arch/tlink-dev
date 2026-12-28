@@ -1,0 +1,168 @@
+.toolbar
+    .mode-tabs(role='tablist')
+        button.mode-tab(
+            *ngFor='let m of modes; trackBy: trackIndex',
+            type='button', role='tab',
+            (click)='views.setMode(m.mode)',
+            [class.active]='views.mode === m.mode',
+            [attr.aria-selected]='views.mode === m.mode',
+            [title]='m.title'
+        ) {{ m.label }}
+    input.filter(type='text', placeholder='Filter by path or value…', [(ngModel)]='views.filter')
+    button.toolbar-btn(*ngIf='views.mode === "wire"', type='button', (click)='views.togglePause()', [class.active]='views.paused', title='Hold the list still. Nothing is lost: new rows are added when you resume.')
+        i.fas.fa-fw([class.fa-pause]='!views.paused', [class.fa-play]='views.paused')
+        span {{ views.paused ? 'Resume (' + views.pending + ')' : 'Pause' }}
+    button.toolbar-btn(type='button', (click)='clear()', title='Forget everything received so far')
+        i.fas.fa-fw.fa-trash-alt
+        span Clear
+    ng-container(*ngIf='views.mode === "wire"')
+        button.toolbar-btn(type='button', (click)='copy("jsonl")', title='Copy the rows shown as JSON, one per line')
+            i.fas.fa-fw.fa-copy
+            span JSONL
+        button.toolbar-btn(type='button', (click)='copy("csv")', title='Copy the rows shown for a spreadsheet')
+            i.fas.fa-fw.fa-file-csv
+            span CSV
+
+.scope(*ngIf='views.scope && views.mode !== "wire"')
+    span Only
+    code {{ views.scope }}
+    button(type='button', (click)='views.setScope(null)') Show all
+
+ng-container(*ngIf='views.mode === "wire"')
+    .panel.stream(*ngIf='views.log as log')
+        .stream-row.head
+            span Time
+            span Path
+            span.right Value
+            span.right Kind
+        .scroll
+            .empty(*ngIf='!views.rowCount')
+                ng-container(*ngTemplateOutlet='waiting')
+            .empty(*ngIf='views.rowCount && !log.rows.length') No rows match the filter.
+            .stream-row(
+                *ngFor='let row of log.rows; trackBy: trackRow',
+                [class.deleted]='row.kind === "delete"',
+                [class.selected]='row === views.selectedRow',
+                (click)='select(row)'
+            )
+                span.dim {{ time(row) }}
+                telemetry-path.path([path]='row.path')
+                span.value.right([title]='row.valuePreview') {{ row.valuePreview }}
+                span.dim.right {{ row.kind }}
+            button.more(*ngIf='log.hidden', type='button', (click)='views.showMore()') Show more ({{ log.hidden }} older rows)
+    .panel.detail(*ngIf='views.selectedRow as row')
+        .detail-head
+            telemetry-path.path([path]='row.path')
+            button(type='button', (click)='views.selectedRow = null', title='Close', aria-label='Close')
+                i.fas.fa-times
+        pre {{ selectedJson }}
+
+.panel.scroll.latest(*ngIf='views.mode === "latest"')
+    ng-container(*ngIf='views.latest as latest')
+        .empty(*ngIf='!views.size')
+            ng-container(*ngTemplateOutlet='waiting')
+        .empty(*ngIf='views.size && !latest.total') Nothing matches the filter.
+        .latest-row.head(*ngIf='latest.total')
+            span
+            span Name
+            span History
+            span.right Value
+            span.right Change
+            span.right Age
+        .group(*ngFor='let group of latest.groups; trackBy: trackGroup', [class.starred]='group.id === "__starred__"')
+            .group-head
+                strong(*ngIf='group.label') {{ group.label }}
+                telemetry-path.path([path]='group.path')
+            .latest-row(*ngFor='let row of group.rows; trackBy: trackPath')
+                button.star(
+                    type='button',
+                    (click)='starToggle.emit(row.path)',
+                    [class.on]='views.starred.has(row.path)',
+                    [title]='views.starred.has(row.path) ? "Remove from the starred ones" : "Keep at the top (saved in the profile)"',
+                    [attr.aria-pressed]='views.starred.has(row.path)'
+                )
+                    i.fa-star([class.fas]='views.starred.has(row.path)', [class.far]='!views.starred.has(row.path)')
+                span.path([title]='row.path') {{ row.name }}
+                span.spark
+                    telemetry-chart(*ngIf='row.line.values.length > 1', [line]='row.line', size='spark')
+                span.value.right([title]='row.value.value') {{ row.value.value }}
+                    |
+                    small(*ngIf='row.value.unit')  {{ row.value.unit }}
+                span.right([class.dim]='row.delta.kind === "same"') {{ row.delta.label }}
+                span.dim.right
+                    span.fresh(*ngIf='row.fresh')
+                    | {{ row.age }}
+        button.more(*ngIf='latest.hidden', type='button', (click)='views.showMore()') Show more ({{ latest.hidden }} more of {{ latest.total }}, or use the filter)
+
+ng-container(*ngIf='views.mode === "graphical"')
+    .panel.empty(*ngIf='!views.size')
+        ng-container(*ngTemplateOutlet='waiting')
+    .panel.empty(*ngIf='views.size && !views.currentMetric')
+        | Only text has come so far (names, states). Charts need numbers: subscribe to counters,
+        | CPU or memory, for example.
+    ng-container(*ngIf='views.currentMetric as current')
+        .strip(*ngIf='!views.expandedPath')
+            label
+                span Metric
+                select([(ngModel)]='views.metric')
+                    option([ngValue]='null') Automatic ({{ views.metricLabel(current) }})
+                    option(*ngFor='let m of views.metrics; trackBy: trackMetric', [ngValue]='m.metric') {{ m.label }} ({{ m.count }})
+            label
+                span Time
+                select([(ngModel)]='views.windowSec')
+                    option(*ngFor='let w of windows; trackBy: trackIndex', [ngValue]='w.sec') {{ w.label }}
+            label
+                span Show as
+                select([ngModel]='views.display', (ngModelChange)='views.setDisplay($event)')
+                    option(*ngFor='let d of displays; trackBy: trackIndex', [ngValue]='d.value') {{ d.label }}
+            label
+                span Size
+                select([(ngModel)]='cardSize')
+                    option(*ngFor='let s of cardSizes; trackBy: trackIndex', [ngValue]='s.px') {{ s.label }}
+        .scroll(*ngIf='!views.expandedPath')
+            ng-container(*ngIf='views.cards as cards')
+                .empty(*ngIf='!cards.total') Nothing matches the filter.
+                .cards([style.--card.px]='cardSize')
+                    .card(
+                        *ngFor='let card of cards.cards; trackBy: trackPath',
+                        role='button', tabindex='0',
+                        (click)='views.expandedPath = card.path',
+                        (keydown.enter)='views.expandedPath = card.path',
+                        [title]='card.path'
+                    )
+                        .card-head
+                            span.name {{ card.label }}
+                            span.dim(*ngIf='card.line.rate') rate
+                        .card-value
+                            | {{ card.value.value }}
+                            small {{ card.value.unit }}
+                        .card-chart
+                            telemetry-chart(*ngIf='card.line.values.length', [line]='card.line', size='card')
+                        .card-foot
+                            span {{ card.note }}
+                            span(*ngIf='card.delta.kind !== "same"') {{ card.delta.label }}
+                button.more(*ngIf='cards.hidden', type='button', (click)='views.showMore()') Show more ({{ cards.hidden }} more of {{ cards.total }}, or use the filter)
+    .panel.expanded(*ngIf='views.expandedPath')
+        .expanded-head
+            button.toolbar-btn(type='button', (click)='views.expandedPath = null', title='Back to all charts (Esc)')
+                i.fas.fa-fw.fa-arrow-left
+                span Back
+            ng-container(*ngIf='views.expanded as e')
+                strong {{ e.label }}
+                span {{ e.metricLabel }}
+                    ng-container(*ngIf='e.line.rate')  (rate)
+            span.push
+            select([(ngModel)]='views.windowSec', title='Time shown')
+                option(*ngFor='let w of windows; trackBy: trackIndex', [ngValue]='w.sec') {{ w.label }}
+        ng-container(*ngIf='views.expanded as e')
+            .expanded-value
+                | {{ e.value.value }}
+                small {{ e.value.unit }}
+                span.dim {{ e.note }}
+            .expanded-chart
+                telemetry-chart(*ngIf='e.line.values.length > 1', [line]='e.line', size='full')
+                .empty(*ngIf='e.line.values.length < 2') {{ e.note }}
+        .empty(*ngIf='!views.expanded') This is no longer sent by the device.
+
+ng-template(#waiting)
+    ng-content

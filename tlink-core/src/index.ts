@@ -30,6 +30,9 @@ import { UnlockVaultModalComponent } from './components/unlockVaultModal.compone
 import { WelcomeTabComponent } from './components/welcomeTab.component'
 import { TransfersMenuComponent } from './components/transfersMenu.component'
 import { ProfileIconComponent } from './components/profileIcon.component'
+import { TelemetryChartComponent } from './components/telemetryChart.component'
+import { TelemetryViewsComponent } from './components/telemetryViews.component'
+import { TelemetryPathComponent } from './components/telemetryPath.component'
 import { ShareSessionModalComponent } from './components/shareSessionModal.component'
 import { ReportProblemModalComponent } from './components/reportProblemModal.component'
 import { installRecentErrorCapture, recentErrors } from './utils/problemReport'
@@ -233,6 +236,9 @@ const PROVIDERS = [
         ProfileIconComponent,
         TlinkFormatedDatePipe,
         FilesizePipe,
+        TelemetryChartComponent,
+        TelemetryViewsComponent,
+        TelemetryPathComponent,
     ],
     exports: [
         AppRootComponent,
@@ -251,6 +257,9 @@ const PROVIDERS = [
         TlinkFormatedDatePipe,
         FilesizePipe,
         CodeEditorTabComponent,
+        TelemetryChartComponent,
+        TelemetryViewsComponent,
+        TelemetryPathComponent,
     ],
 })
 export default class AppModule { // eslint-disable-line @typescript-eslint/no-extraneous-class

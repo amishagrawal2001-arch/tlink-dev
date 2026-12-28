@@ -12,3 +12,5 @@ export class Logger {
 export class LogService {
     create (_name: string): Logger { return new Logger() }
 }
+export class ProfilesService { }
+export class ConfigService { }

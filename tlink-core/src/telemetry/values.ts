@@ -1,0 +1,172 @@
+import { leafName, metricOf } from './paths'
+
+/**
+ * What telemetry values mean and how to show them. Neither gNMI nor SNMP
+ * nor Prometheus says which unit a value has, so it is read from the names
+ * their models use.
+ */
+
+/** A value to show, its unit apart so that it can be styled. */
+export interface FormattedValue {
+    value: string
+    unit: string
+}
+
+/** One unit for a whole axis: `text(n)` is n in that unit, `n * factor` the same as a number. */
+export interface ValueScale {
+    unit: string
+    factor: number
+    text: (n: number) => string
+}
+
+/** The number in a sample, or null. 64-bit counters may come as text (JSON_IETF, RFC 7951). */
+export function telemetryNumber (value: unknown): number | null {
+    if (typeof value === 'number') {
+        return Number.isFinite(value) ? value : null
+    }
+    if (typeof value === 'string' && /^-?(0|[1-9]\d*)(\.\d+)?$/.test(value)) {
+        return Number(value)
+    }
+    return null
+}
+
+/** SNMP's columns of type Counter that are worth a rate. */
+const SNMP_COUNTER = /^(if(HC)?(In|Out)(Octets|\w*Pkts|Errors|Discards|UnknownProtos)|(ip|tcp|udp|icmp|snmp|dot3|ether)\w*(Octets|Pkts|Datagrams|Segs|Errors|Msgs|Requests|Discards|InDelivers))$/
+
+/** Whether a path is a counter: it only grows, so its rate is what matters. */
+export function isCounterPath (path: string): boolean {
+    const leaf = leafName(path)
+    const lower = leaf.toLowerCase()
+    return metricOf(path).toLowerCase().includes('/counters/') ||
+        SNMP_COUNTER.test(leaf) ||
+        // Prometheus: a counter's name ends in _total.
+        lower.endsWith('_total') ||
+        /(^|-)(octets|pkts|packets|frames|errors|discards|count)$/.test(lower)
+}
+
+/**
+ * Per-second rates between consecutive samples. Each belongs to the end of
+ * its interval. A counter that went down was reset: that interval is left out.
+ */
+export function rateSeries (values: number[], times: number[]): [number[], number[]] {
+    const rates: number[] = []
+    const ends: number[] = []
+    for (let i = 1; i < values.length; i++) {
+        const seconds = (times[i] - times[i - 1]) / 1000
+        const change = values[i] - values[i - 1]
+        if (seconds > 0 && change >= 0) {
+            rates.push(change / seconds)
+            ends.push(times[i])
+        }
+    }
+    return [rates, ends]
+}
+
+function digits (n: number): number {
+    const abs = Math.abs(n)
+    return abs >= 100 ? 0 : abs >= 10 ? 1 : 2
+}
+
+/** Few digits, but never "0" for a small value that isn't. */
+export function plainNumber (n: number): string {
+    if (Number.isInteger(n)) { return String(n) }
+    return Math.abs(n) >= 0.001 ? String(Number(n.toFixed(3))) : n.toPrecision(3)
+}
+
+function scaled (units: string[], max: number, { factor = 1, step = 1000 } = {}): ValueScale {
+    let divisor = 1
+    let unit = 0
+    while (Math.abs(max) * factor / divisor >= step && unit < units.length - 1) {
+        divisor *= step
+        unit++
+    }
+    return { unit: units[unit], factor: factor / divisor, text: n => {
+        const v = n * factor / divisor
+        return v === 0 ? '0' : Math.abs(v) < 0.01 ? plainNumber(v) : v.toFixed(unit || !Number.isInteger(v) ? digits(v) : 0)
+    } }
+}
+
+const grouped = (n: number) => Math.abs(n) >= 1000 ? Math.round(n).toLocaleString('en-US') : n === 0 ? '0' : Math.abs(n) >= 1 ? n.toFixed(1) : plainNumber(Number(n.toPrecision(2)))
+
+/** How to show rates of this path up to `max`. Interface octets are in bits per second, as in "show interfaces". */
+export function rateScale (path: string, max: number): ValueScale {
+    const leaf = leafName(path)
+    if (/octets$/i.test(leaf)) {
+        return scaled(['bps', 'Kbps', 'Mbps', 'Gbps', 'Tbps'], max, { factor: 8 })
+    }
+    if (/bytes(_total)?$/i.test(leaf)) {
+        return scaled(['B/s', 'kB/s', 'MB/s', 'GB/s', 'TB/s'], max)
+    }
+    if (/(pkts|packets)(_total)?$/i.test(leaf)) {
+        return { unit: 'pps', factor: 1, text: grouped }
+    }
+    if (/frames$/i.test(leaf)) {
+        return { unit: 'fps', factor: 1, text: grouped }
+    }
+    return { unit: '/s', factor: 1, text: grouped }
+}
+
+const MEMORY = /(^|[/_-])(mem|memory|storage|filesystem|disk|swap|buffers?|partition)/i
+const MEMORY_LEAF = /(^|[_-])(used|free|available|physical|reserved|capacity|size|total|active|buffered|cached|committed|utilized)$/
+
+/** How to show values of this path up to `max`. */
+export function valueScale (path: string, max: number): ValueScale {
+    const metric = metricOf(path).toLowerCase()
+    const leaf = leafName(path).toLowerCase()
+    if (Math.abs(max) >= 1024 && (/[_-]bytes$/.test(leaf) || leaf === 'bytes' || MEMORY.test(metric) && MEMORY_LEAF.test(leaf))) {
+        return scaled(['B', 'KiB', 'MiB', 'GiB', 'TiB', 'PiB'], max, { step: 1024 })
+    }
+    if (metric.includes('temperature')) {
+        return { unit: '°C', factor: 1, text: plainNumber }
+    }
+    const statistic = /^(instant|avg|min|max)$/.test(leaf)
+    if (max >= 0 && max <= 100 && (
+        /(^|[_-])(utilization|percent|usage)$/.test(leaf) || leaf.startsWith('percent-') ||
+        statistic && metric.includes('utilization'))) {
+        return { unit: '%', factor: 1, text: plainNumber }
+    }
+    return { unit: '', factor: 1, text: isCounterPath(path) ? n => Math.abs(n) >= 1000 ? n.toLocaleString('en-US') : plainNumber(n) : plainNumber }
+}
+
+function age (ms: number): string {
+    const s = Math.max(0, Math.round(ms / 1000))
+    if (s < 60) { return `${s}s` }
+    if (s < 3600) { return `${Math.round(s / 60)}m` }
+    return s < 86_400 ? `${Math.round(s / 3600)}h` : `${Math.round(s / 86_400)}d`
+}
+
+function duration (seconds: number): string {
+    if (seconds < 1) { return `${plainNumber(Math.round(seconds * 1e6) / 1000)}ms` }
+    return seconds < 10 ? `${plainNumber(seconds)}s` : age(seconds * 1000)
+}
+
+/** Durations by name: how many of its units make a second. */
+function perSecond (leaf: string, n: number): number | null {
+    if (leaf === 'sysuptime' || leaf === 'hrsystemuptime' || leaf === 'iflastchange') { return 100 }
+    if (/^(uptime|up-time|age|elapsed)$/.test(leaf)) {
+        // Nanoseconds in OpenConfig, seconds elsewhere (Telegraf). 1e11 is 100 s or 3,000 years.
+        return n > 1e11 ? 1e9 : 1
+    }
+    return /(^|-)(interval|duration|timeout)$/.test(leaf) && n > 1e7 ? 1e9 : null
+}
+
+/** A sample's value as shown in tables and tiles. `now` (ms) is for "34s ago". */
+export function formatTelemetryValue (value: unknown, path: string, now = Date.now()): FormattedValue {
+    if (value === null || value === undefined) { return { value: '—', unit: '' } }
+    if (typeof value === 'number' && !Number.isFinite(value)) { return { value: String(value), unit: '' } }
+    const n = telemetryNumber(value)
+    if (n === null) {
+        return { value: typeof value === 'object' ? JSON.stringify(value) : String(value), unit: '' }
+    }
+    const leaf = leafName(path).toLowerCase()
+    if (n > 1e15 && (/([-_]time|timestamp|^time|^when)$/.test(leaf) || leaf.startsWith('last-') || leaf.includes('timestamp'))) {
+        const ms = n / 1e6
+        return Math.abs(now - ms) < 86_400_000
+            ? { value: age(now - ms), unit: 'ago' }
+            : { value: new Date(ms).toISOString().slice(0, 19).replace('T', ' '), unit: 'UTC' }
+    }
+    const units = perSecond(leaf, n)
+    if (units !== null) { return { value: duration(n / units), unit: '' } }
+    const scale = valueScale(path, n)
+    return { value: scale.text(n), unit: scale.unit }
+}

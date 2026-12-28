@@ -23,7 +23,7 @@ export interface TelemetryBroker {
      * If `ref.profileId` doesn't resolve to a known profile, the
      * Observable errors synchronously on subscribe.
      */
-    observe(ref: TelemetrySourceRef, path: string): Observable<TelemetrySample>
+    observe: (ref: TelemetrySourceRef, path: string) => Observable<TelemetrySample>
 
     /**
      * Subscribe to every sample from the source identified by `ref`,
@@ -34,7 +34,7 @@ export interface TelemetryBroker {
      * subscriptions are inherently per-path. Optional on the
      * interface so a broker can refuse.
      */
-    observeAll?(ref: TelemetrySourceRef): Observable<PathedSample>
+    observeAll?: (ref: TelemetrySourceRef) => Observable<PathedSample>
 
     /**
      * Error channel for the subscription identified by (ref, path).
@@ -50,7 +50,7 @@ export interface TelemetryBroker {
      * per-path (collector), `path` is ignored — every observer of
      * that profile's errors sees the same stream.
      */
-    observeErrors?(ref: TelemetrySourceRef, path: string): Observable<Error>
+    observeErrors?: (ref: TelemetrySourceRef, path: string) => Observable<Error>
 }
 
 /**
@@ -85,15 +85,15 @@ export interface TelemetrySample {
     value: unknown
     /** 'update' for new/changed values; 'delete' for dropped series. */
     kind: 'update' | 'delete'
+    /**
+     * The full path of the value. A subscription to a container
+     * (`/interfaces/interface/state/counters`) delivers the values of
+     * everything below it, one sample each.
+     */
+    path?: string
 }
 
-/**
- * Sibling of `TelemetrySample` carrying the path. Emitted only by
- * `observeAll()`, which exposes the full profile-level stream to
- * consumers that need the path per sample (session tab Wire log).
- * `observe(ref, path)` keeps emitting `TelemetrySample` because its
- * caller already knows the path it subscribed for.
- */
+/** A `TelemetrySample` that always says which path it is of. */
 export interface PathedSample extends TelemetrySample {
     path: string
 }

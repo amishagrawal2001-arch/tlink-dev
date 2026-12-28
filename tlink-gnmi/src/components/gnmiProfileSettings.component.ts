@@ -3,8 +3,9 @@ import { Component, OnInit } from '@angular/core'
 import { ProfileSettingsComponent, NotificationsService } from 'tlink-core'
 import { GnmiProfile } from '../api'
 import { GnmiService } from '../services/gnmi.service'
-import { GnmiPasswordStorageService } from '../services/passwordStorage.service'
+import { GnmiLoginService } from '../services/login.service'
 import { GnmiHistoryRetentionService } from '../services/historyRetention.service'
+import { hintFor, plainProblem } from '../services/problems'
 
 /**
  * The New Target dialog body — rendered by the Profiles UI when the
@@ -48,8 +49,9 @@ export class GnmiProfileSettingsComponent implements ProfileSettingsComponent<Gn
 
     /**
      * Vendor-labeled default ports so a user picking "arista" gets 6030
-     * without having to remember. Only prefills when the port is empty
-     * — never overwrites an intentional user choice.
+     * without having to remember. Another vendor's default is replaced
+     * too (a new target starts with Arista's); any other port is the
+     * user's own choice and stays.
      */
     private static readonly VENDOR_DEFAULT_PORTS: Record<string, number> = {
         arista: 6030,
@@ -62,7 +64,7 @@ export class GnmiProfileSettingsComponent implements ProfileSettingsComponent<Gn
     // eslint-disable-next-line @typescript-eslint/max-params
     constructor (
         private gnmi: GnmiService,
-        private passwordStorage: GnmiPasswordStorageService,
+        private login: GnmiLoginService,
         private notifications: NotificationsService,
         private retention: GnmiHistoryRetentionService,
     ) { }
@@ -71,13 +73,24 @@ export class GnmiProfileSettingsComponent implements ProfileSettingsComponent<Gn
         this.refreshHistorySize()
     }
 
-    /** Fill an empty port field from the vendor default when the user picks a vendor. */
     onVendorChange (): void {
-        if (this.profile.options.port) { return }
-        const defaultPort = GnmiProfileSettingsComponent.VENDOR_DEFAULT_PORTS[this.profile.options.vendor ?? '']
-        if (defaultPort) {
-            this.profile.options.port = defaultPort
+        const { port, vendor } = this.profile.options
+        const defaults = GnmiProfileSettingsComponent.VENDOR_DEFAULT_PORTS
+        const usual = defaults[vendor ?? ''] as number | undefined
+        if (usual && (!port || Object.values(defaults).includes(port))) {
+            this.profile.options.port = usual
         }
+    }
+
+    /** The SSH profile whose login would be used, by name. */
+    get sshLoginFrom (): string | null {
+        return this.login.sshProfileFor(this.profile)?.name ?? null
+    }
+
+    /** Whether a password would cross the network readable by others. */
+    get passwordInClear (): boolean {
+        const o = this.profile.options
+        return o.security === 'insecure' && (o.useSshLogin === true || !!o.password)
     }
 
     async testConnection (): Promise<void> {
@@ -99,87 +112,12 @@ export class GnmiProfileSettingsComponent implements ProfileSettingsComponent<Gn
             const { message } = err as Error
             this.testResult = {
                 success: false,
-                message,
-                hint: this.diagnoseFailure(message),
+                message: plainProblem(message),
+                hint: hintFor(message),
                 latencyMs: Date.now() - startedAt,
             }
         } finally {
             this.testing = false
-        }
-    }
-
-    /**
-     * Turn common gnmic error shapes into a one-line human hint. Users
-     * hit "transport: authentication handshake failed … connection
-     * reset by peer" and don't know that means "the device isn't
-     * actually doing TLS on this port, flip Security → Insecure";
-     * similarly for cert-trust and timeout and auth failures. Returns
-     * empty string when nothing matches so the UI can conditionally
-     * render the hint row.
-     */
-    private diagnoseFailure (message: string): string {
-        const m = message.toLowerCase()
-        // Juniper Junos `grpc clear-text` / Arista `management api gnmi
-        // transport grpc INSECURE` both reset the TCP connection the
-        // moment a TLS ClientHello arrives. Classic symptom: handshake
-        // "read … connection reset by peer".
-        if (m.includes('handshake failed') && m.includes('reset by peer')) {
-            return 'Device may not be using TLS on this port. Try Security tab → Insecure (plain gRPC).'
-        }
-        if (m.includes('certificate signed by unknown authority') ||
-            m.includes('x509: ') ||
-            m.includes('certificate has expired')) {
-            return 'Server certificate isn\'t trusted. Try Security tab → "TLS · skip cert verification", or supply the device\'s CA cert.'
-        }
-        if (m.includes('tls: handshake failure') || m.includes('tls: no cipher suite supported')) {
-            return 'TLS version or cipher mismatch between client and device. Try Security tab → "TLS · skip cert verification" first; if that still fails, the device is using unsupported TLS settings.'
-        }
-        if (m.includes('context deadline exceeded') || m.includes('deadline exceeded') || m.includes('i/o timeout')) {
-            return 'Connection timed out. Check that the port is open end-to-end (firewall, ACLs, device reachability).'
-        }
-        if (m.includes('no such host') || m.includes('name resolution')) {
-            return 'Hostname didn\'t resolve. Check DNS or use the device IP.'
-        }
-        if (m.includes('connection refused')) {
-            return 'Device isn\'t listening on this port. Check the gNMI service config on the target (port + enabled state).'
-        }
-        if (m.includes('code = unauthenticated') || m.includes('invalid credentials') || m.includes('authentication failed')) {
-            return 'Credentials rejected. Check the Auth tab username/password.'
-        }
-        if (m.includes('code = unavailable') && m.includes('handshake')) {
-            // Falls through from other handshake cases — generic hint.
-            return 'Device didn\'t complete the gNMI handshake. If the target is in plaintext mode, flip Security → Insecure; otherwise check vendor + encoding on the Target tab.'
-        }
-        // HTTP/2 preface error: TCP connected but device reset before
-        // completing the HTTP/2 handshake. Service is listening but
-        // something about the request shape confuses it. Common on
-        // Junos when (a) skip-authentication is set and we send auth
-        // metadata, (b) the grpc service is configured for the wrong
-        // mode (request-response vs subscribe), or (c) ACL on the
-        // management plane drops gRPC frames from non-trusted hosts.
-        if (m.includes('error reading server preface') ||
-            (m.includes('reset by peer') && m.includes('server preface'))) {
-            return 'Device accepted the TCP connection but reset the gRPC handshake. On Junos: clear username/password in the Auth tab (skip-authentication rejects auth metadata). Also verify the device\'s grpc service is enabled and the management-plane ACL allows your source IP.'
-        }
-        return ''
-    }
-
-    async saveToKeychain (): Promise<void> {
-        if (!this.profile.options.password || !this.profile.options.host) { return }
-        try {
-            await this.passwordStorage.savePassword(this.profile, this.profile.options.password)
-            this.notifications.info('Password saved to keychain')
-        } catch (err) {
-            this.notifications.error('Failed to save password: ' + (err as Error).message)
-        }
-    }
-
-    async clearFromKeychain (): Promise<void> {
-        try {
-            await this.passwordStorage.deletePassword(this.profile)
-            this.notifications.info('Password removed from keychain')
-        } catch (err) {
-            this.notifications.error('Failed to remove password: ' + (err as Error).message)
         }
     }
 

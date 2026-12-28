@@ -36,6 +36,13 @@ export class GnmiProfilesService extends QuickConnectProfileProvider<GnmiProfile
             clientCertPath: null,
             clientKeyPath: null,
             tlsServerName: null,
+            useSshLogin: false,
+            // An option that isn't listed here can't be read or saved: the
+            // form and the tab see the profile through these defaults.
+            savedSubscriptions: [],
+            starredPaths: [],
+            savedHistoryDays: 0,
+            writesEnabled: false,
         },
     }
 

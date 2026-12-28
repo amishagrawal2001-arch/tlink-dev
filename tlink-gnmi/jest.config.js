@@ -7,6 +7,7 @@ module.exports = {
     moduleNameMapper: {
         // src/api imports a profile type from tlink-core; nothing at runtime.
         '^tlink-core$': '<rootDir>/tests/stubs/tlink-core.ts',
+        '^tlink-ssh$': '<rootDir>/tests/stubs/tlink-ssh.ts',
     },
     transform: {
         // Its own tsconfig: the package's typeRoots only cover the repo-root @types.

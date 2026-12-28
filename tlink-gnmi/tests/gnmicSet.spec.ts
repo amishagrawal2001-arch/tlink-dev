@@ -105,10 +105,15 @@ describe('GnmiService.set', () => {
         options: { host: '127.0.0.1', port: 57411, username: 'tester', password: 'pw-not-logged', security: 'insecure', writesEnabled },
     } as GnmiProfile)
     const service = (): any => {
-        const s = new GnmiService({ create: () => ({ debug () {}, info () {}, warn () {}, error () {} }) }, { getGnmicPath: () => '/fake/gnmic' }, changeLog)
+        const s = new GnmiService({ create: () => ({ debug () {}, info () {}, warn () {}, error () {} }) }, { getGnmicPath: () => '/fake/gnmic' }, changeLog, { withLogin: async (p: GnmiProfile) => p })
         return s
     }
     const change = { op: 'update' as const, path: '/interfaces/interface[name=Ethernet1]/config/description', value: 'to core' }
+
+    test('reads the encodings gnmic 0.46 prints', () => {
+        const raw = '{"version": "0.8.0", "supported-models": [{"name": "openconfig-system"}], "encodings": ["JSON", "JSON_IETF"]}'
+        expect(service().parseCapabilities(raw)).toMatchObject({ gnmiVersion: '0.8.0', supportedEncodings: ['JSON', 'JSON_IETF'] })
+    })
 
     beforeEach(() => {
         dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gnmi-changes-'))
