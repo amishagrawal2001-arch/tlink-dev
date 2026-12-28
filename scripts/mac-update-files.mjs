@@ -80,6 +80,26 @@ export async function buildUpdateFiles (appDir, outBase, version) {
     return list
 }
 
+/**
+ * Unmounts a disk image; false when it stays mounted. macOS may still be busy
+ * with a new image (it failed the v2.1.44 build), so there are a few goes. One
+ * that stays mounted isn't worth failing for: what was needed from it is done.
+ */
+export async function detach (mountPoint, { run = args => execFileSync('/usr/bin/hdiutil', args, { stdio: ['ignore', 'ignore', 'inherit'] }), goes = 5, pause = 3000 } = {}) {
+    for (let go = 1; go <= goes; go++) {
+        try {
+            run(['detach', mountPoint, '-force'])
+            return true
+        } catch (error) {
+            console.warn(`Could not unmount ${mountPoint} (${go} of ${goes}): ${error.message}`)
+            if (go < goes) {
+                await new Promise(resolve => setTimeout(resolve, pause))
+            }
+        }
+    }
+    return false
+}
+
 async function main (dmgDir, outDir) {
     fs.mkdirSync(outDir, { recursive: true })
     const dmgs = fs.readdirSync(dmgDir).filter(name => name.endsWith('.dmg'))
@@ -99,8 +119,9 @@ async function main (dmgDir, outDir) {
             const files = list.entries.filter(entry => entry.type === 'file').length
             console.log(`${name}: ${files} files, pack ${(list.packSize / 1e6).toFixed(1)} MB`)
         } finally {
-            execFileSync('/usr/bin/hdiutil', ['detach', mountPoint, '-force', '-quiet'])
-            fs.rmSync(mountPoint, { recursive: true, force: true })
+            if (await detach(mountPoint)) {
+                fs.rmSync(mountPoint, { recursive: true, force: true })
+            }
         }
     }
     if (!dmgs.length) {

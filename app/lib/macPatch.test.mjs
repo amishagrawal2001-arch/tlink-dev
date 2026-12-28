@@ -12,7 +12,7 @@ import './updaterTestHooks.mjs'
 const fs = await import('original-fs')
 const { downloadMacFiles, FilesUnusable, parseFileList, pickMacFiles, planFiles, prepareMacFilesInstall } = await import('./macPatch.ts')
 const { RELEASES_DOWNLOAD_PREFIX } = await import('./macUpdate.ts')
-const { buildUpdateFiles } = await import('../../scripts/mac-update-files.mjs')
+const { buildUpdateFiles, detach } = await import('../../scripts/mac-update-files.mjs')
 
 const onMac = process.platform === 'darwin' ? {} : { skip: 'macOS only (plutil, cp -c, ditto)' }
 const sha = data => crypto.createHash('sha256').update(data).digest('hex')
@@ -327,4 +327,26 @@ test('says so when the new version can\'t be put together', onMac, async () => {
     } finally {
         fs.rmSync(root, { recursive: true, force: true })
     }
+})
+
+test('a busy disk image gets more goes, and one that stays mounted fails nothing', async t => {
+    t.mock.method(console, 'warn', () => {})
+    const image = busyFor => {
+        const calls = []
+        return { calls, pause: 1, run: args => {
+            calls.push(args.join(' '))
+            if (calls.length <= busyFor) {
+                throw new Error('hdiutil: couldn\'t eject "disk4" - Resource busy')
+            }
+        } }
+    }
+    const free = image(0)
+    assert.equal(await detach('/mnt/a', free), true)
+    assert.deepEqual(free.calls, ['detach /mnt/a -force'])
+    const busy = image(2)
+    assert.equal(await detach('/mnt/a', busy), true)
+    assert.equal(busy.calls.length, 3)
+    const stuck = image(99)
+    assert.equal(await detach('/mnt/a', stuck), false)
+    assert.equal(stuck.calls.length, 5)
 })
