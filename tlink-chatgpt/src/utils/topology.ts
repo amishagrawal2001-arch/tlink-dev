@@ -616,10 +616,11 @@ export function planUnderlay (links: TopologyLink[], configs: Map<string, Device
 
 /** The topology as lines for the model and the user. */
 export function formatTopology (topology: Topology, devices: string[]): string {
-    // One device: what it is connected to, with its own port and the other end's.
+    // One device: a sentence per port. From "neighbor: port → port, port → port" gemma4
+    // once took a port of the neighbor for one of this device.
     const single = devices.length === 1 && !topology.links.length
     const out: string[] = single
-        ? [topology.unmatched.length ? `LLDP neighbors of ${devices[0]} (its port → theirs):` : `${devices[0]} has no LLDP neighbors.`]
+        ? [topology.unmatched.length ? `LLDP neighbors of ${devices[0]}:` : `${devices[0]} has no LLDP neighbors.`]
         : [`Topology of ${devices.length} open devices (${devices.join(', ')}): ${topology.links.length} link${topology.links.length === 1 ? '' : 's'} between them.`]
     for (const link of topology.links) {
         out.push(`- ${link.a} ${link.aPort} ↔ ${link.b} ${link.bPort}${link.bothEnds ? '' : ' (seen from one end only)'}`)
@@ -632,8 +633,12 @@ export function formatTopology (topology: Topology, devices: string[]): string {
     if (groups.size) {
         if (!single) { out.push('Neighbors without an open terminal:') }
         for (const [name, items] of groups) {
-            const management = items.every(item => item.management)
-            out.push(`- ${name}${management ? ' (management)' : ''}: ${items.map(item => `${single ? '' : `${item.from} `}${item.localPort} → ${item.remotePort}`).join(', ')}`)
+            const label = `${name}${items.every(item => item.management) ? ' (management)' : ''}`
+            if (single) {
+                out.push(...items.map(item => `- ${item.localPort} is connected to ${label}, at its port ${item.remotePort}`))
+            } else {
+                out.push(`- ${label}: ${items.map(item => `${item.from} ${item.localPort} → ${item.remotePort}`).join(', ')}`)
+            }
         }
     }
     for (const mismatch of topology.mismatches) {

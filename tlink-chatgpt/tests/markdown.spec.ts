@@ -199,3 +199,16 @@ describe('configChangesMarkdown', () => {
         expect(text).toContain('````diff\n+ set system login message "```"\n````')
     })
 })
+
+describe('symbols written as LaTeX', () => {
+    test('arrows and signs are shown as such', () => {
+        expect(renderChatMarkdown('`et-0/0/2:0` $\\leftrightarrow$ `et-0/0/6:0`, 4 $\\times$ 100G, $\\to$ up')).toContain('</code> ↔ <code>')
+        expect(renderChatMarkdown('4 $\\times$ 100G $\\rightarrow$ up')).toContain('4 × 100G → up')
+    })
+
+    test('code, prices and other LaTeX stay as they are', () => {
+        expect(renderChatMarkdown('`$\\times$`')).toContain('<code>$\\times$</code>')
+        expect(renderChatMarkdown('from $5 to $10')).toContain('from $5 to $10')
+        expect(renderChatMarkdown('$\\constructor$ $\\frac{1}{2}$')).toContain('$\\constructor$ $\\frac{1}{2}$')
+    })
+})

@@ -73,6 +73,26 @@ markedInstance.use({
     },
 })
 
+/** Models write arrows and the like as LaTeX (`A $\\leftrightarrow$ B`), which nothing here draws. */
+const MATH_SYMBOLS = new Map(Object.entries({
+    approx: '≈', checkmark: '✓', downarrow: '↓', geq: '≥', ge: '≥', leftarrow: '←', leftrightarrow: '↔', leq: '≤', le: '≤',
+    longleftrightarrow: '↔', longrightarrow: '→', neq: '≠', ne: '≠', pm: '±', rightarrow: '→', Rightarrow: '⇒', times: '×', to: '→', uparrow: '↑',
+}))
+
+markedInstance.use({
+    extensions: [{
+        name: 'mathSymbol',
+        level: 'inline',
+        start: text => text.indexOf('$\\'),
+        tokenizer: text => {
+            const match = /^\$\\([A-Za-z]{2,20})\$/.exec(text)
+            const symbol = match && MATH_SYMBOLS.get(match[1])
+            return symbol ? { type: 'mathSymbol', raw: match[0], text: symbol } : undefined
+        },
+        renderer: token => token.text,
+    }],
+})
+
 function wrapCodeBlocks (html: string): string {
     // Open: <pre><code[class="language-xxx"]>  ->
     //   <div class="code-block-wrapper" data-lang="xxx">
