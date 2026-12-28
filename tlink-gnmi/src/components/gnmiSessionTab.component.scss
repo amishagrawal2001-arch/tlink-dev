@@ -186,6 +186,13 @@ $border-radius: 5px;
     }
 }
 
+.sub-note {
+    font-size: 11px;
+    color: var(--theme-fg-more-2);
+    line-height: 1.4;
+    padding-top: 2px;
+}
+
 .sub-error {
     font-family: $mono-font;
     font-size: 10px;

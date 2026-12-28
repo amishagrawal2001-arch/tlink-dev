@@ -25,14 +25,14 @@ describe('log', () => {
     test('after a pause the newest row is on top, and the log stays bounded', () => {
         add('/a', 1)
         views.togglePause()
-        for (let i = 2; i <= 2500; i++) { add('/a', i) }
-        expect([views.log.rows.map(r => r.value), views.pending]).toEqual([[1], 2499])
-        expect(views.exportRows('jsonl').text.split('\n')[0]).toContain('"value":2500')
+        for (let i = 2; i <= 7500; i++) { add('/a', i) }
+        expect([views.log.rows.map(r => r.value), views.pending]).toEqual([[1], 7499])
+        expect(views.exportRows('jsonl').text.split('\n')[0]).toContain('"value":7500')
         // Exporting must not turn the held rows around.
-        expect(views.exportRows('jsonl').text.split('\n')[0]).toContain('"value":2500')
+        expect(views.exportRows('jsonl').text.split('\n')[0]).toContain('"value":7500')
         views.togglePause()
-        expect(views.log.rows.slice(0, 2).map(r => r.value)).toEqual([2500, 2499])
-        expect([views.rowCount, views.pending]).toEqual([1000, 0])
+        expect(views.log.rows.slice(0, 2).map(r => r.value)).toEqual([7500, 7499])
+        expect([views.rowCount, views.pending]).toEqual([5000, 0])
     })
 
     test('exports what the filter shows', () => {
@@ -258,15 +258,15 @@ test('the number on a card has its own unit, not that of the axis', () => {
 
 test('steady traffic has no change', () => {
     const path = counter('et-0/0/2')
-    for (const [octets, ms] of [[1e12, 3000], [1e12 + 3e6, 7000], [1e12 + 10e6, 3000], [1e12 + 13e6, 0]]) {
+    for (const [octets, ms] of [[1e12, 4000], [1e12 + 4e6, 7000], [1e12 + 11e6, 4000], [1e12 + 15e6, 0]]) {
         add(path, octets)
         later(ms)
     }
     const { line, delta } = views.cards.cards[0]
     expect(line.values.map(v => Math.round(v))).toEqual([1e6, 1e6, 1e6])
     expect(delta).toEqual({ kind: 'same', label: '·' })
-    later(1000)
-    add(path, 1e12 + 15e6)
+    later(4000)
+    add(path, 1e12 + 23e6)
     expect(views.cards.cards[0].delta).toEqual({ kind: 'up', label: '▲ 8.00 Mbps' })
 })
 
@@ -301,6 +301,218 @@ test('5,000 paths are quick to show', () => {
     const shown = [views.latest.groups.length, views.cards.cards.length, views.metrics.length]
     expect(performance.now() - start).toBeLessThan(400)
     expect(shown[2]).toBe(25)
+})
+
+describe('one counter through two subscriptions', () => {
+    const port = counter('et-0/0/2')
+    /** 1 Mbps, read by the device at `at` and brought by a subscription a moment later. */
+    const bring = (source: string, at = clock) => views.add({ path: port, value: 1e12 + (at - T0) * 125, kind: 'update', timestampNs: clock * 1e6, source })
+    const rates = () => views.cards.cards[0].line.values
+
+    test('steady traffic is a flat line, not a jump to 0 at each second copy', () => {
+        const news: boolean[] = []
+        for (let i = 0; i < 6; i++) {
+            const at = clock
+            news.push(bring('one', at))
+            later(800)
+            news.push(bring('all', at))
+            later(9200)
+        }
+        expect(rates()).toEqual([1e6, 1e6, 1e6, 1e6, 1e6].map(bps => bps / 8))
+        expect(views.latest.groups[0].rows[0].delta.label).toBe('1.00 Mbps')
+        // Only the first copy is kept on disk; the log shows both.
+        expect(news).toEqual(Array(6).fill([true, false]).flat())
+        expect(views.log.rows.length).toBe(12)
+    })
+
+    test('the other one takes over when the first stops, or is slower', () => {
+        for (let i = 0; i < 2; i++) {
+            bring('slow')
+            later(1000)
+            for (let k = 0; k < 5; k++) {
+                bring('fast')
+                later(10_000)
+            }
+        }
+        expect(rates().every(r => r === 125_000)).toBe(true)
+        expect(rates().length).toBeGreaterThan(7)
+        for (let k = 0; k < 3; k++) {
+            bring('slow')
+            later(60_000)
+        }
+        expect(rates().every(r => r === 125_000)).toBe(true)
+        expect(views.latest.groups[0].rows[0].age).toBe('1m')
+    })
+
+    test('first traffic after 0 is counted from the last round of the same subscription', () => {
+        const busy = counter('et-0/0/10')
+        const idle = counter('et-0/0/5')
+        const say = (path: string, value: number, source: string) => views.add({ path, value, kind: 'update', timestampNs: clock * 1e6, source })
+        for (const source of ['one', 'all']) { say(idle, 0, source) }
+        for (let i = 0; i < 6; i++) {
+            say(busy, 1e12 + i, 'one')
+            later(800)
+            say(busy, 1e12 + i, 'all')
+            later(9200)
+        }
+        say(busy, 1e12 + 7, 'one')
+        say(idle, 1_250_000, 'one')
+        // 10 s at 1 Mbps, not 9.2 s: the round of "all" says nothing about "one".
+        expect(views.cards.cards.find(c => c.label === 'et-0/0/5')!.value).toEqual({ value: '1.00', unit: 'Mbps' })
+    })
+
+    test('kept values of an earlier session go on with whatever comes first', () => {
+        views.restore(port, (T0 - 10_000) * 1e6, 1e12 - 1_250_000)
+        expect(bring('all')).toBe(true)
+        expect(rates()).toEqual([125_000])
+    })
+
+    test('states come from all of them: one may tell a change at once', () => {
+        const state = '/interfaces/interface[name=et-0/0/2]/state/oper-status'
+        const say = (value: string, source: string) => views.add({ path: state, value, kind: 'update', timestampNs: clock * 1e6, source })
+        say('UP', 'sample')
+        later(1000)
+        expect(say('DOWN', 'on change')).toBe(true)
+        expect(views.latest.groups[0].rows[0].value.value).toBe('DOWN')
+    })
+})
+
+describe('rates as an average', () => {
+    const port = counter('et-0/0/2')
+    beforeEach(() => {
+        // 1, 1, 1, 0, 1, 1, 1, 0, … MB/s
+        let octets = 1e12
+        for (let i = 0; i < 24; i++) {
+            add(port, octets)
+            octets += i % 4 === 3 ? 0 : 10e6
+            later(10_000)
+        }
+    })
+
+    test('charts, the number and the limit of an alert go by it', () => {
+        expect(views.average).toBe(0)
+        expect(views.cards.cards[0].line.values.slice(-5)).toEqual([1e6, 0, 1e6, 1e6, 1e6])
+        views.average = 60
+        const { line, value } = views.cards.cards[0]
+        expect(Math.min(...line.values.slice(5))).toBeGreaterThan(0.6e6)
+        expect(value).toEqual({ value: '6.67', unit: 'Mbps' })
+        expect(views.level(port)?.text).toBe('6.67 Mbps')
+        views.average = 0
+        expect(views.level(port)?.text).toBe('8.00 Mbps')
+    })
+
+    test('a window has the same values as everything has for that time', () => {
+        views.average = 60
+        const all = views.cards.cards[0].line
+        views.windowSec = 60
+        const { line } = views.cards.cards[0]
+        expect(line.times.length).toBeGreaterThan(3)
+        expect(line.values).toEqual(all.values.slice(-line.values.length))
+        expect(line.times).toEqual(all.times.slice(-line.times.length))
+    })
+
+    test('only rates have one', () => {
+        expect(views.showsRates).toBe(true)
+        views.setDisplay('value')
+        views.average = 60
+        expect(views.showsRates).toBe(false)
+        expect(views.cards.cards[0].line.values.slice(0, 2)).toEqual([1e12, 1e12 + 10e6])
+    })
+})
+
+describe('a stream that starts again', () => {
+    const port = counter('et-0/0/2')
+    /** The device reads its counters every 2 s: 1 Mbps. */
+    const bring = () => add(port, 1e12 + Math.floor((clock - T0) / 2000) * 250_000)
+    const rates = () => views.cards.cards[0].line.values
+
+    test('sends the same reading once more, which is no 0', () => {
+        for (let i = 0; i < 4; i++) {
+            bring()
+            later(10_000)
+        }
+        bring()
+        later(700)
+        bring()
+        for (let i = 0; i < 3; i++) {
+            later(10_000)
+            bring()
+        }
+        expect(Math.min(...rates())).toBeGreaterThan(110_000)
+        expect(Math.max(...rates())).toBeLessThan(140_000)
+        expect(rates().length).toBe(7)
+    })
+
+    test('also right at the beginning', () => {
+        for (const ms of [0, 300]) {
+            later(ms)
+            bring()
+        }
+        expect(views.cards.cards[0].note).toBe('draws on the next sample')
+        later(1500)
+        bring()
+        for (let i = 0; i < 3; i++) {
+            later(10_000)
+            bring()
+        }
+        expect(rates()).toEqual([125_000, 125_000, 125_000])
+    })
+
+    test('a shorter interval is followed after one sample', () => {
+        for (let i = 0; i < 3; i++) {
+            bring()
+            later(20_000)
+        }
+        for (let i = 0; i < 5; i++) {
+            bring()
+            later(2000)
+        }
+        expect(views.cards.cards[0].line.times.slice(-4).map((t, i, all) => i ? t - all[i - 1] : 0)).toEqual([0, 2000, 2000, 2000])
+    })
+
+    test('a reset counter and the time without a connection are no early samples', () => {
+        for (let i = 0; i < 3; i++) {
+            add(port, 5e6 + i * 1e6)
+            later(10_000)
+        }
+        later(3_600_000)
+        add(port, 9e6)
+        later(10_000)
+        add(port, 10e6)
+        expect(rates().slice(-1)).toEqual([100_000])
+        later(1000)
+        add(port, 5)
+        later(10_000)
+        add(port, 1_000_005)
+        expect(rates().slice(-1)).toEqual([100_000])
+    })
+})
+
+describe('the metric that is charted', () => {
+    const heat = (n: number) => `/components/component[name=FPC${n}]/state/temperature/instant`
+    beforeEach(() => {
+        for (let i = 0; i < 3; i++) {
+            for (let n = 0; n < 9; n++) { add(heat(n), 40 + i + n) }
+            add(counter('et-0/0/2'), 1e12 + i * 1e9)
+            later(10_000)
+        }
+    })
+
+    test('Automatic follows the filter', () => {
+        expect(views.currentMetric).toContain('temperature')
+        views.filter = 'in-octets'
+        expect(views.cards.cards.map(c => c.label)).toEqual(['et-0/0/2'])
+        views.filter = 'fpc3'
+        expect([views.currentMetric, views.cards.total]).toEqual([expect.stringContaining('temperature'), 1])
+        views.filter = 'nothing like it'
+        expect([views.cards.total, views.filterFitsOthers]).toEqual([0, false])
+    })
+
+    test('a chosen metric stays, and it is said that others match', () => {
+        views.metric = views.metrics.find(m => m.metric.includes('temperature'))!.metric
+        views.filter = 'in-octets'
+        expect([views.cards.total, views.filterFitsOthers]).toEqual([0, true])
+    })
 })
 
 describe('what the source knows', () => {

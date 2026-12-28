@@ -53,6 +53,7 @@
                         | {{ sub.transientErrorCount }}
                     span.recv {{ sub.receiveCount | number }} values
                 .sub-error(*ngIf='sub.lastError') {{ sub.lastError }}
+                .sub-note(*ngIf='isSilent(sub)') Nothing has come yet. Does the device have this path and this interface or component?
                 //- Stop-propagation on all action buttons so clicking
                 //- them doesn't also toggle the sub-row focus behind.
                 .sub-actions

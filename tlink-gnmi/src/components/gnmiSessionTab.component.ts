@@ -57,6 +57,7 @@ interface ActiveSubscription extends GnmiRecoveredSubscription {
     id: number
     running: boolean
     receiveCount: number
+    startedAt: number
     /** Our share of the subscription; others (dashboard tiles) may have theirs. */
     brokerSub: Subscription | null
     brokerErrorSub: Subscription | null
@@ -276,7 +277,7 @@ export class GnmiSessionTabComponent extends BaseTabComponent implements OnInit,
     private addSpec (spec: GnmiRecoveredSubscription, start = true): ActiveSubscription {
         let sub = this.subscriptions.find(s => sameSpec(s, spec))
         if (!sub) {
-            sub = { ...specOf(spec), id: ++this.lastSubscriptionId, running: false, receiveCount: 0, brokerSub: null, brokerErrorSub: null, transientErrorCount: 0 }
+            sub = { ...specOf(spec), id: ++this.lastSubscriptionId, running: false, receiveCount: 0, startedAt: 0, brokerSub: null, brokerErrorSub: null, transientErrorCount: 0 }
             this.subscriptions = [...this.subscriptions, sub]
             this.recoveryStateChangedHint.next()
         }
@@ -294,6 +295,11 @@ export class GnmiSessionTabComponent extends BaseTabComponent implements OnInit,
 
     get anyRunning (): boolean {
         return this.subscriptions.some(s => s.running)
+    }
+
+    /** The device took the subscription, but has sent nothing: Junos says nothing about an interface that it doesn't have. */
+    isSilent (sub: ActiveSubscription): boolean {
+        return sub.running && !sub.receiveCount && !sub.lastError && Date.now() - sub.startedAt > Math.max(15, 2.5 * sub.sampleIntervalSec) * 1000
     }
 
     /** Something is wrong with a subscription that goes on trying. */
@@ -329,6 +335,7 @@ export class GnmiSessionTabComponent extends BaseTabComponent implements OnInit,
         }
         sub.lastError = undefined
         sub.transientErrorCount = 0
+        sub.startedAt = Date.now()
         sub.running = true
         sub.brokerSub = this.broker.observe(ref, sub.path).subscribe({
             next: s => this.onSample(s, sub),
@@ -352,12 +359,11 @@ export class GnmiSessionTabComponent extends BaseTabComponent implements OnInit,
     }
 
     private onSample (s: TelemetrySample, sub: ActiveSubscription): void {
-        const event = { path: s.path ?? sub.path, timestampNs: s.timestampNs, value: s.value, kind: s.kind }
+        const event = { path: s.path ?? sub.path, timestampNs: s.timestampNs, value: s.value, kind: s.kind, source: String(sub.id) }
         sub.receiveCount += 1
         sub.transientErrorCount = 0
         sub.lastError = undefined
-        this.views.add(event)
-        this.retention.record(this.profile, event)
+        if (this.views.add(event)) { this.retention.record(this.profile, event) }
         this.scheduleCheck()
     }
 

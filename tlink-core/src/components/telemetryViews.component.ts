@@ -1,6 +1,7 @@
 import { Component, ElementRef, EventEmitter, HostListener, Input, Optional, Output } from '@angular/core'
 import { clockLabel } from '../telemetry/chart'
 import { leafName } from '../telemetry/paths'
+import { RATE_AVERAGES } from '../telemetry/values'
 import { GraphCard, LatestGroup, LatestRow, MetricChoice, StreamRow, TelemetryDisplay, TelemetryOrder, TelemetryViewMode, TelemetryViews } from '../telemetry/views'
 import { NotificationsService } from '../services/notifications.service'
 import { PlatformService } from '../api/platform'
@@ -41,6 +42,8 @@ export class TelemetryViewsComponent {
         { value: 'auto', label: 'Auto (counters as rates)' }, { value: 'value', label: 'Value' }, { value: 'rate', label: 'Rate per second' },
     ]
 
+    readonly averages = RATE_AVERAGES
+
     readonly orders: { value: TelemetryOrder, label: string }[] = [
         { value: 'name', label: 'Name' }, { value: 'peak', label: 'Highest first' },
     ]
@@ -65,7 +68,7 @@ export class TelemetryViewsComponent {
         event.stopPropagation()
         if (!this.source) { return }
         const every = this.intervalOf?.(card.path)
-        this.pins?.pin(every ? { ...this.source, sampleIntervalSec: every } : this.source, card.path, `${card.label} · ${leafName(card.path)}`)
+        this.pins?.pin(every ? { ...this.source, sampleIntervalSec: every } : this.source, card.path, { name: `${card.label} · ${leafName(card.path)}`, averageSec: card.line.rate ? this.views.average : 0 })
     }
 
     time (row: StreamRow): string {

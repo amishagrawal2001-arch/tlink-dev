@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/no-unnecessary-condition -- a dashboard edited by hand in the config can lack any field */
 import { Component, ElementRef, Input, OnInit } from '@angular/core'
 import { NgbActiveModal } from '@ng-bootstrap/ng-bootstrap'
-import { ConfigService, ProfilesService, TranslateService, isCounterPath, naturalCompare, rateScale, valueScale } from 'tlink-core'
+import { ConfigService, ProfilesService, RATE_AVERAGES, TranslateService, isCounterPath, naturalCompare, rateScale, valueScale } from 'tlink-core'
 import { GnmiPathCatalogService, GnmiProfile, GnmiTelemetryBroker } from 'tlink-gnmi'
 import { CollectorPathCatalogService } from 'tlink-collector'
 import { Dashboard, DashboardTile, DashboardSourceRef, TileThreshold } from '../api'
@@ -60,6 +60,8 @@ export class DashboardEditorModalComponent implements OnInit {
     readonly displays: { value: NonNullable<DashboardTile['display']>, label: string }[] = [
         { value: 'auto', label: 'Auto (counters as rates)' }, { value: 'value', label: 'Value' }, { value: 'rate', label: 'Rate per second' },
     ]
+
+    readonly averages = RATE_AVERAGES
 
     readonly sourceKinds: { value: DashboardSourceRef['kind'], label: string }[] = [
         { value: 'gnmi', label: 'gNMI' }, { value: 'collector', label: 'Collector' },
@@ -189,8 +191,11 @@ export class DashboardEditorModalComponent implements OnInit {
 
     /** The unit the limit is in, as far as the path tells. */
     limitUnit (tile: DashboardTile): string {
-        const rate = tile.display === 'rate' || tile.display !== 'value' && isCounterPath(tile.path)
-        return (rate ? rateScale : valueScale)(tile.path, 0).unit
+        return (this.isRate(tile) ? rateScale : valueScale)(tile.path, 0).unit
+    }
+
+    isRate (tile: DashboardTile): boolean {
+        return tile.display === 'rate' || tile.display !== 'value' && isCounterPath(tile.path)
     }
 
     // ─── Closing ────────────────────────────────────────────────────

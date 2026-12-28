@@ -64,6 +64,26 @@ describe('values', () => {
         expect(rateSeries([100, 300, 10, 30], [0, 2000, 4000, 6000])).toEqual([[100, 10], [2000, 6000]])
     })
 
+    test('an average evens out a device that refreshes its counters every 2.05 s', () => {
+        const times = Array.from({ length: 60 }, (_, i) => i * 10_000 + (i % 3) * 5)
+        // 395 Gbps, as a switch with such counters gave it.
+        const values = times.map(t => Math.floor(t / 2047) * 2.047 * 395e9 / 8)
+        const spread = (sec: number) => {
+            const gbps = rateSeries(values, times, sec)[0].map(r => r * 8 / 1e9).slice(sec / 10)
+            return [Math.min(...gbps), Math.max(...gbps)].map(Math.round)
+        }
+        expect(spread(0)).toEqual([323, 405])
+        expect(spread(30)[0]).toBeGreaterThan(375)
+        expect(spread(60)[0]).toBeGreaterThan(383)
+        expect(spread(300)).toEqual([394, 396])
+    })
+
+    test('an average takes only the intervals of its time, and none with a reset', () => {
+        const times = [0, 10, 20, 30, 40, 50].map(s => s * 1000)
+        expect(rateSeries([0, 100, 200, 300, 600, 900], times, 20)).toEqual([[10, 10, 10, 20, 30], times.slice(1)])
+        expect(rateSeries([0, 100, 5, 105, 205, 305], times, 20)).toEqual([[10, 10, 10, 10], [10_000, 30_000, 40_000, 50_000]])
+    })
+
     test('interface traffic is in bits per second, as the switch shows it', () => {
         const scale = rateScale(COUNTER, 5_000_000)
         expect([scale.text(5_000_000), scale.unit]).toEqual(['40.0', 'Mbps'])

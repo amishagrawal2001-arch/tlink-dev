@@ -105,6 +105,10 @@ function validateTile (x: unknown, path: string): ValidationResult<DashboardTile
         }
         tile.display = t.display as DashboardTile['display']
     }
+    if (t.averageSec !== undefined) {
+        if (!isFiniteNonNegativeInt(t.averageSec)) { return fail(`${path}.averageSec`, 'must be a finite non-negative integer when present') }
+        tile.averageSec = t.averageSec as number
+    }
     for (const k of ['col', 'row', 'w', 'h'] as const) {
         if (t[k] !== undefined) {
             if (!isFiniteNonNegativeInt(t[k])) {

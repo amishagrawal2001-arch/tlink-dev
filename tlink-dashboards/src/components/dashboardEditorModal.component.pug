@@ -60,6 +60,10 @@
                 span {{ 'Numbers as' | translate }}
                 select.form-select.form-select-sm([ngModel]="tile.display || 'auto'", (ngModelChange)='tile.display = $event')
                     option(*ngFor='let d of displays; trackBy: trackIndex', [ngValue]='d.value') {{ d.label | translate }}
+            label(*ngIf='isRate(tile)', [title]="'A longer average evens out devices that refresh their counters only every few seconds' | translate")
+                span {{ 'Average' | translate }}
+                select.form-select.form-select-sm([ngModel]='tile.averageSec || 0', (ngModelChange)='tile.averageSec = $event || undefined')
+                    option(*ngFor='let a of averages; trackBy: trackIndex', [ngValue]='a.sec') {{ a.label | translate }}
             .alert-off(*ngIf='!tile.threshold')
                 button.btn.btn-sm.btn-secondary(type='button', (click)='addThreshold(tile)')
                     i.fas.fa-bell
