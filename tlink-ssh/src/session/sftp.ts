@@ -219,10 +219,12 @@ export class SFTPSession {
      * Writes the file under its partial name, then renames it into place.
      * resumeAt: bytes already in the partial file (see uploadResumeOffset), with
      * the transfer started at the same byte. keepPartial: a failed upload leaves
-     * the partial file for a Retry instead of deleting it.
+     * the partial file for a Retry instead of deleting it, and the transfer isn't
+     * cancelled, only closed, so the caller can go on with it (FileUpload.reopen).
      */
     async upload (path: string, transfer: FileUpload, { resumeAt = 0, keepPartial = false }: { resumeAt?: number, keepPartial?: boolean } = {}): Promise<void> {
         const tempPath = SFTPSession.partialUploadPath(path)
+        const mayGoOn = keepPartial
         let handle: Awaited<ReturnType<typeof this.open>> | null = null
         try {
             if (resumeAt > 0) {
@@ -257,7 +259,11 @@ export class SFTPSession {
         } catch (e) {
             // A cancel closes the local file under the read: that's not a failure
             const cancelled = transfer.isCancelled()
-            transfer.cancel()
+            if (mayGoOn) {
+                transfer.close()
+            } else {
+                transfer.cancel()
+            }
             try { await handle?.close() } catch { /* already gone */ }
             if (cancelled || !keepPartial) {
                 this.unlink(tempPath).catch(() => null)

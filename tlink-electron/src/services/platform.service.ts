@@ -440,6 +440,18 @@ class ElectronFileUpload extends FileUpload {
         return this.modifiedTime
     }
 
+    async reopen (): Promise<boolean> {
+        await this.open()
+        if (this.isCancelled()) {
+            this.close()
+            return false
+        }
+        this.powerSaveBlocker = this.electron.powerSaveBlocker.start('prevent-app-suspension')
+        this.position = null
+        this.resetProgress()
+        return true
+    }
+
     async startAt (offset: number): Promise<boolean> {
         if (this.position !== null || this.getCompletedBytes() || !Number.isInteger(offset) || offset < 0 || offset > this.size) {
             return false

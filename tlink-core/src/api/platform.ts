@@ -71,6 +71,13 @@ export abstract class FileTransfer {
         this.completed = completed
     }
 
+    /** Back to nothing done, to go through the file again. */
+    protected resetProgress (): void {
+        this.completedBytes = 0
+        this.completed = false
+        this.lastChunkSpeed = 0
+    }
+
     /** Bytes that were done before this transfer started (a resumed upload): progress, but not speed. */
     protected addEarlierBytes (bytes: number): void {
         this.completedBytes += bytes
@@ -152,6 +159,14 @@ export abstract class FileUpload extends FileTransfer {
      * before it as done. False when this upload can't start in the middle.
      */
     async startAt (_offset: number): Promise<boolean> {
+        return false
+    }
+
+    /**
+     * After close(): opens the local file again as it is now, with nothing read
+     * yet (see startAt). False when it can't be, or was cancelled meanwhile.
+     */
+    async reopen (): Promise<boolean> {
         return false
     }
 

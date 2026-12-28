@@ -110,6 +110,8 @@ export class SFTPPanelComponent implements OnChanges, OnDestroy, AfterViewChecke
     private transferPollTimer: ReturnType<typeof setInterval> | null = null
     /** Remote files being downloaded: a second click (a double-click) doesn't start another. */
     private downloadsRunning = new Set<string>()
+    /** The latest upload to each remote file: the partial file there is its own. */
+    private uploads = new Map<string, FileUpload>()
     private destroyed = false
 
     // eslint-disable-next-line @typescript-eslint/max-params -- Angular dependency injection
@@ -781,71 +783,78 @@ export class SFTPPanelComponent implements OnChanges, OnDestroy, AfterViewChecke
         const row = this.addTransferRow(transfer, false, replaces)
         try {
             // A cancel ends it without an error
-            transfer = await this.sendFile(remotePath, transfer, { row, resumeAt })
+            await this.sendFile(remotePath, transfer, { row, resumeAt })
             this.removeTransferRow(row)
         } catch (error) {
-            transfer = row.transfer as FileUpload
             const done = transfer.getCompletedBytes()
-            const next = done > 0 && !(error instanceof PartialUploadMismatch) ? 'Retry goes on from there.' : 'Use Retry to send it again.'
+            const next = this.destroyed ? undefined : done > 0 && !(error instanceof PartialUploadMismatch) ? 'Retry goes on from there.' : 'Use Retry to send it again.'
             this.notifications.error(uploadStoppedMessage(transfer.getName(), { done, total: transfer.getSize(), next }, error))
+            if (this.destroyed) {
+                // No panel, no Retry
+                void this.discardUpload(remotePath, transfer)
+                return
+            }
             const localPath = transfer.getLocalPath()
             const from: UploadedFrom = { size: transfer.getSize(), modifiedTime: transfer.getModifiedTime() }
             this.failTransferRow(row, error, {
                 retry: localPath ? () => this.uploadAgain(localPath, dir, { earlier: from, replaces: row }) : null,
-                discard: () => this.discardUpload(remotePath),
+                discard: () => this.discardUpload(remotePath, transfer),
             })
             // Nothing new in the folder (and after a dropped link the listing would fail too)
             return
         }
-        if (!row.cancelled && !transfer.isCancelled() && !this.destroyed && this.path === savedPath) {
+        if (!transfer.isCancelled() && !this.destroyed && this.path === savedPath) {
             await this.navigate(this.path)
         }
     }
 
     /**
      * Sends one file. After a dropped link it goes on by itself, from the bytes
-     * already sent, once the server answers again. Returns the transfer that
-     * finished it (going on opens the local file again).
+     * already sent, once the server answers again. A cancel ends it without an error.
      */
-    private async sendFile (remotePath: string, transfer: FileUpload, { row, resumeAt = 0 }: { row: TransferRow, resumeAt?: number }): Promise<FileUpload> {
+    private async sendFile (remotePath: string, transfer: FileUpload, { row, resumeAt = 0 }: { row: TransferRow, resumeAt?: number }): Promise<void> {
         const limit = new FruitlessLimit(FRUITLESS_GOES)
         let { sftp } = this
+        this.uploads.set(remotePath, transfer)
         while (true) {
             try {
                 await sftp.upload(remotePath, transfer, { resumeAt, keepPartial: true })
-                return transfer
+                this.uploads.delete(remotePath)
+                return
             } catch (error) {
-                const localPath = transfer.getLocalPath()
+                let problem = error
                 const dropped = !sftp.alive || isLinkError(error)
-                const next = localPath && dropped && limit.again(transfer.getCompletedBytes()) ? await this.waitForConnection(row) : null
-                if (row.cancelled) {
-                    await this.discardUpload(remotePath).catch(() => null)
-                    return transfer
+                const next = dropped && limit.again(transfer.getCompletedBytes()) ? await this.waitForConnection(row, { stopped: () => transfer.isCancelled() }) : null
+                const from: UploadedFrom = { size: transfer.getSize(), modifiedTime: transfer.getModifiedTime() }
+                const reopened = !!next && await transfer.reopen().catch((reason: unknown) => {
+                    problem = reason
+                    return false
+                })
+                if (transfer.isCancelled()) {
+                    void this.discardUpload(remotePath, transfer)
+                    return
                 }
-                if (!next || !localPath) {
-                    throw error
+                if (!next || !reopened) {
+                    transfer.cancel() // It ends here
+                    throw problem
                 }
-                const from: UploadedFrom = { size: transfer.getSize(), modifiedTime: transfer.getModifiedTime() };
-                [transfer] = await this.platform.startUpload({ multiple: false, silent: true }, [localPath])
                 resumeAt = await next.uploadResumeOffset(remotePath, transfer, from).catch(() => 0)
                 if (resumeAt && !await transfer.startAt(resumeAt)) {
                     resumeAt = 0
                 }
-                row.transfer = transfer
                 row.samples = []
-                if (this.destroyed) {
-                    // The global list had the transfer that stopped
-                    this.platform.showTransfer(transfer)
-                }
                 sftp = next
             }
         }
     }
 
-    /** Deletes a stopped upload's partial file, over the connection there is now. */
-    private async discardUpload (remotePath: string): Promise<void> {
-        const sftp = await this.currentSession()?.openSFTP()
-        await sftp?.unlink(SFTPSession.partialUploadPath(remotePath))
+    /** Deletes a stopped upload's partial file, once there's a connection, unless a newer upload uses it by then. */
+    private async discardUpload (remotePath: string, transfer: FileUpload): Promise<void> {
+        const sftp = await this.waitForConnection({ waiting: 0, cancelled: false }, { first: 0 })
+        if (this.uploads.get(remotePath) === transfer) {
+            this.uploads.delete(remotePath)
+            await sftp?.unlink(SFTPSession.partialUploadPath(remotePath)).catch(() => null)
+        }
     }
 
     /** Retry: the same local file into the same folder (no replace question: it was asked the first time). */
@@ -901,7 +910,7 @@ export class SFTPPanelComponent implements OnChanges, OnDestroy, AfterViewChecke
             this.removeTransferRow(row)
         } catch (error) {
             // The folder stops here; uploading it again picks up from the start
-            this.discardUpload(remotePath).catch(() => null)
+            void this.discardUpload(remotePath, t)
             this.failTransferRow(row, error, {})
             throw error
         }
