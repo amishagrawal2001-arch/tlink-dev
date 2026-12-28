@@ -1,7 +1,7 @@
 .dashboard-root
     .empty-state(*ngIf='!dashboard')
         .empty-head {{ missingMessage }}
-        .empty-body {{ 'Open or add one in the Dashboards panel on the right.' | translate }}
+        .empty-body {{ 'Open or add one in the Telemetry panel on the right.' | translate }}
     ng-container(*ngIf='dashboard')
         .dashboard-toolbar
             .dashboard-name {{ dashboard.name }}

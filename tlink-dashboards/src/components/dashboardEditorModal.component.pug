@@ -1,13 +1,23 @@
 .modal-header
     h4.modal-title {{ (isNew ? 'New dashboard' : 'Edit dashboard') | translate }}
     button.btn-close(type='button', [attr.aria-label]="'Close' | translate", (click)='cancel()')
-.modal-body
+.modal-body.first-device(*ngIf='needsProfile')
+    p {{ 'A dashboard shows live values of your devices, so NexTerm needs a device first:' | translate }}
+    ul
+        li {{ 'gNMI target: switches and routers that stream telemetry' | translate }}
+        li {{ 'Collector: SNMP, Prometheus, InfluxDB or Telegraf' | translate }}
+    p {{ 'Add one with New in the profile settings. Then come back here, choose it in a tile, and pick what to show with Suggest.' | translate }}
+    button.btn.btn-primary(type='button', (click)='openProfiles()')
+        i.fas.fa-plus
+        span {{ 'Add a device' | translate }}
+
+.modal-body(*ngIf='!needsProfile')
     label.name
         span {{ 'Name' | translate }}
         input.form-control(type='text', [(ngModel)]='draft.name', [placeholder]="'e.g. Edge router overview' | translate", autofocus)
 
     .no-profiles(*ngIf='profilesLoaded && !profilesByKind.gnmi.length && !profilesByKind.collector.length')
-        | {{ 'There is no gNMI target or Collector profile yet. Add one first: Settings → Profiles & connections → New.' | translate }}
+        | {{ 'There is no gNMI target or Collector profile any more. Add one first: Settings → Profiles & connections → New.' | translate }}
 
     fieldset.tile(*ngFor='let tile of draft.tiles; trackBy: trackTile; let i = index')
         legend
@@ -28,7 +38,7 @@
             label
                 span {{ 'Profile' | translate }}
                 select.form-select.form-select-sm([(ngModel)]='tile.source.profileId', (ngModelChange)='onProfileChange()')
-                    option(value='') {{ '(select)' | translate }}
+                    option(value='') {{ (profilesLoaded && !profilesByKind[tile.source.kind].length ? 'None saved yet' : '(select)') | translate }}
                     option(*ngIf='profileMissing(tile)', [value]='tile.source.profileId') {{ 'Not among the saved profiles' | translate }}
                     option(*ngFor='let p of profilesByKind[tile.source.kind]; trackBy: trackIndex', [value]='p.id') {{ p.name }}
             label(*ngIf='tile.source.kind === "gnmi"')
@@ -92,7 +102,10 @@
         i.fas.fa-plus
         span {{ 'Add tile' | translate }}
 
-.modal-footer
+.modal-footer(*ngIf='needsProfile')
+    button.btn.btn-secondary(type='button', (click)='cancel()') {{ 'Cancel' | translate }}
+
+.modal-footer(*ngIf='!needsProfile')
     button.btn.btn-secondary.me-auto(type='button', (click)='exportDraft()', [disabled]='!!missing', [title]="'Save this dashboard to a file, without passwords' | translate")
         i.fas.fa-download
         span {{ 'Export…' | translate }}

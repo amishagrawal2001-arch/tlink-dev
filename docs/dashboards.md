@@ -14,7 +14,7 @@ From a chart:
 
 From scratch:
 
-1. Open the **Dashboards** panel on the right and click **Add**.
+1. Open the **Telemetry** panel on the right and click **Add**.
 2. **Add tile**, then choose the source, the profile and the path.
    **Suggest** lists the paths NexTerm knows: starred ones and saved
    subscriptions first, then what the source sends (Collector) or what most

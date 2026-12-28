@@ -49,7 +49,7 @@ import { DashboardTileComponent } from './components/dashboardTile.component'
 // eslint-disable-next-line @typescript-eslint/no-extraneous-class
 export default class DashboardsModule {
     // Instantiating the side-panel provider from the module ctor makes
-    // sure the Dashboards panel is registered even if no component ever
+    // sure the Telemetry panel is registered even if no component ever
     // injects it — the provider's own ctor calls `sidePanel.register()`.
     // eslint-disable-next-line @typescript-eslint/no-unused-vars, @typescript-eslint/no-useless-constructor, @typescript-eslint/no-empty-function
     constructor (_sidePanelProvider: DashboardsSidePanelProvider) { }
