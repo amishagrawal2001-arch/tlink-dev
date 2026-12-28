@@ -12,35 +12,32 @@ export interface Dashboard {
     tiles: DashboardTile[]
 }
 
-/**
- * One tile on a dashboard. Rendered by the matching tile component.
- * M4.1: grid position was implicit (sequential 3-col flow). M4.3 adds
- * explicit col/row/w/h fields here; w/h default to 1×1 (resize is a
- * future slice). Legacy no-layout tiles are normalized on load.
- */
+/** One tile on a dashboard. Without a place in the grid it gets one when it is shown. */
 export interface DashboardTile {
     /** Stable id unique within a dashboard. */
     id: string
-    /** Tile shape — picks which tile component renders this entry. */
+    /** Only the value, the value with a small line, or a chart. */
     type: 'value' | 'sparkline' | 'chart'
-    /** Optional label; falls back to the path leaf when absent. */
+    /** Without one, the tile is named after its path. */
     title?: string
     /** Which profile + plugin provides the data for this tile. */
     source: DashboardSourceRef
-    /** Metric path on that source. */
+    /** Metric path on that source. One that leaves out which interface (or CPU, …) shows them all, or a choice. */
     path: string
-    /** 0-indexed column on the 3-column grid (M4.3+). Legacy: assigned from array order. */
+    /** Whether a counter is shown as its rate (`auto`), the default. */
+    display?: 'auto' | 'value' | 'rate'
+    /** 0-indexed column on the 3-column grid. */
     col?: number
-    /** 0-indexed row — unbounded (M4.3+). Legacy: assigned from array order. */
+    /** 0-indexed row. */
     row?: number
-    /** Width in grid cells. Defaults to 1. Resize affordance is a future slice. */
+    /** Width in grid cells. Defaults to 1. */
     w?: number
     /** Height in grid cells. Defaults to 1. */
     h?: number
     /**
      * Optional threshold predicate — when the latest numeric sample
      * satisfies it, the tile lights up (border + badge) and (if
-     * `notify`) fires an in-app toast or OS notification. M4.4.
+     * `notify`) fires an in-app toast or OS notification.
      */
     threshold?: TileThreshold
 }
@@ -48,13 +45,11 @@ export interface DashboardTile {
 /**
  * A single-op predicate against a tile's latest numeric sample.
  * Non-numeric samples (gnmi string labels, etc.) are skipped silently.
- * Compound AND/OR expressions are out of scope for M4.4 — a future
- * slice can add a discriminated-union variant alongside this shape.
  */
 export interface TileThreshold {
     /** Comparison operator applied as `(latest op value)`. */
     op: '>' | '>=' | '<' | '<=' | '=='
-    /** Right-hand side of the comparison. */
+    /** What the value shown is compared with, in its unit without a prefix: 8e9 for 8 Gbps. */
     value: number
     /** Drives the badge/border color and notification tag. Default 'warning'. */
     severity?: 'info' | 'warning' | 'critical'
@@ -64,7 +59,7 @@ export interface TileThreshold {
     cooldownSec?: number
 }
 
-/** Number of columns on a dashboard grid. Fixed at 3 for M4.3. */
+/** Number of columns on a dashboard grid. */
 export const DASHBOARD_GRID_COLS = 3
 
 /**
@@ -90,23 +85,26 @@ export interface DashboardExportV1 {
 }
 
 /** Current exported shape. Keep in sync with the latest `DashboardExportVn`. */
+// eslint-disable-next-line @typescript-eslint/no-type-alias -- part of the plugin's API
 export type DashboardExport = DashboardExportV1
 
 /**
  * Union over every supported input version. `migrate()` walks this
  * union up to the latest shape. Add `| DashboardExportV2` when v2 lands.
  */
+// eslint-disable-next-line @typescript-eslint/no-type-alias -- part of the plugin's API
 export type DashboardExportAny = DashboardExportV1
 
 /**
  * Reference to a data source for a tile. The profile id matches an
  * existing `GnmiProfile.id` or `CollectorProfile.id` registered with
- * ProfilesService; the shared subscription runner in M4.2 will resolve
- * the ref to a live Observable<TileData>.
+ * ProfilesService.
  */
 export interface DashboardSourceRef {
     /** Which plugin owns the referenced profile. */
     kind: 'gnmi' | 'collector'
     /** Profile id on that plugin. */
     profileId: string
+    /** gNMI only: how often the device sends the value. Defaults to 10 s. */
+    sampleIntervalSec?: number
 }

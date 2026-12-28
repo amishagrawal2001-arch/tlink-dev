@@ -221,3 +221,35 @@ describe('what the source knows', () => {
         expect(views.exportRows('csv').text).toContain('"Infinity"')
     })
 })
+
+describe('for a tile', () => {
+    test('all series have a card, also text, named by what differs', () => {
+        for (const name of IFS) { add(`/interfaces/interface[name=${name}]/state/oper-status`, 'UP') }
+        const { cards, total, metrics } = views.allCards(2)
+        expect([cards.map(c => `${c.label} ${c.value.value}`), total, metrics]).toEqual([['et-0/0/1:0 UP', 'et-0/0/2 UP'], 3, 1])
+        add('/interfaces/interface[name=et-0/0/2]/state/mtu', 9216)
+        expect(views.allCards(9).cards.map(c => c.label)).toContain('et-0/0/2 · mtu')
+    })
+
+    test('a level is in the unit without a prefix', () => {
+        const path = counter('et-0/0/2')
+        expect(views.level(path)).toBeNull()
+        add(path, 1e12)
+        expect(views.level(path)).toBeNull()
+        later(10_000)
+        add(path, 1e12 + 12.5e9)
+        expect(views.level(path)).toEqual({ value: 1e10, text: '10.0 Gbps' })
+        views.setDisplay('value')
+        expect(views.level(path)!.value).toBe(1e12 + 12.5e9)
+        add('/a/oper-status', 'UP')
+        expect(views.level('/a/oper-status')).toBeNull()
+        add('/cpu', '42')
+        expect(views.level('/cpu')).toEqual({ value: 42, text: '42' })
+    })
+
+    test('keeps no log', () => {
+        const tile = new TelemetryViews(false)
+        tile.add({ path: '/a', value: 1, kind: 'update', timestampNs: clock * 1e6 })
+        expect([tile.size, tile.log.rows]).toEqual([1, []])
+    })
+})

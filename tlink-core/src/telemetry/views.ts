@@ -162,6 +162,9 @@ export class TelemetryViews {
     private counted = 0
     private readonly memos = new Map<string, { key: string, value: unknown }>()
 
+    /** `keepLog`: whether to keep the rows of the wire view; a dashboard's tile has none. */
+    constructor (private readonly keepLog = true) { }
+
     get size (): number { return this.series.size }
     get rowCount (): number { return this.rows.length }
 
@@ -170,6 +173,7 @@ export class TelemetryViews {
     add (event: TelemetryEvent): void {
         this.received++
         this.update(event, Date.now())
+        if (!this.keepLog) { return }
         const row: StreamRow = { id: ++this.lastId, ...event, valuePreview: preview(event.value, event.kind) }
         const target = this.paused ? this.held : this.rows
         target.unshift(row)
@@ -201,11 +205,7 @@ export class TelemetryViews {
         s.value = value
         s.seenAt = seenAt
         s.updates++
-        if (SNMP_NAMES.includes(s.metric) && typeof value === 'string' && value) {
-            const [key] = pathKeys(path)
-            // ifName is the short one ("et-0/0/1"); ifDescr serves until it comes.
-            if (s.metric === SNMP_NAMES[1] || !this.names.has(key.value)) { this.names.set(key.value, value) }
-        }
+        this.learnName(path, value)
         const number = telemetryNumber(value)
         if (number === null) { return }
         const time = Math.floor(event.timestampNs / 1e6)
@@ -221,6 +221,18 @@ export class TelemetryViews {
         if (s.values.length > MAX_HISTORY) {
             s.values.shift()
             s.times.shift()
+        }
+    }
+
+    /** SNMP sends the name of an interface as a value of its own: "et-0/0/1" for ifIndex 501. */
+    learnName (path: string, value: unknown): void {
+        const metric = metricOf(path)
+        if (!SNMP_NAMES.includes(metric) || typeof value !== 'string' || !value) { return }
+        const [key] = pathKeys(path)
+        // ifName is the short one; ifDescr serves until it comes.
+        if ((metric === SNMP_NAMES[1] || !this.names.has(key.value)) && this.names.get(key.value) !== value) {
+            this.names.set(key.value, value)
+            this.version++
         }
     }
 
@@ -453,6 +465,36 @@ export class TelemetryViews {
             const shown = all.slice(0, CARD_PAGE * this.pages)
             return { cards: shown.map(({ s, label }) => this.card(s, label)), hidden: all.length - shown.length, total: all.length }
         })
+    }
+
+    /** Every series, also those without numbers, for a dashboard's tile. At most `max` of them are made. */
+    allCards (max: number): { cards: GraphCard[], total: number, metrics: number } {
+        return this.memo('all', [this.display, this.windowSec, this.now, max], () => {
+            const series = [...this.series.values()]
+            const metrics = new Set(series.map(s => s.metric))
+            const labels = this.componentNames(series.map(s => s.path))
+            const label = (s: Series) => metrics.size === 1 ? labels.get(s.path) ?? s.path : [labels.get(s.path), leafName(s.path)].filter(x => x).join(' · ')
+            const all = series.map(s => ({ s, label: label(s) })).sort((a, b) => naturalCompare(a.label, b.label))
+            return { cards: all.slice(0, max).map(c => this.card(c.s, c.label)), total: all.length, metrics: metrics.size }
+        })
+    }
+
+    get paths (): string[] { return [...this.series.keys()] }
+
+    /**
+     * The latest number of a path as its chart shows it, but in the unit
+     * without a prefix (bps, not Gbps): what a limit is compared with. Null
+     * when there is none: a text, or a counter that came once.
+     */
+    level (path: string): { value: number, text: string } | null {
+        const s = this.series.get(path)
+        if (!s) { return null }
+        const rate = this.display === 'rate' || this.display === 'auto' && s.counter
+        const number = rate ? rateSeries(s.values.slice(-2), s.times.slice(-2))[0][0] as number | undefined : telemetryNumber(s.value)
+        if (number === null || number === undefined) { return null }
+        const scale = (rate ? rateScale : valueScale)(path, Math.abs(number))
+        const base = (rate ? rateScale : valueScale)(path, 0)
+        return { value: number * base.factor, text: `${scale.text(number)} ${scale.unit}`.trim() }
     }
 
     /** The card shown large, also when its metric isn't the chosen one any more. */

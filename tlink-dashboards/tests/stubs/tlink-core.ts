@@ -1,2 +1,2 @@
-// tlink-core stub for unit tests: src/api only re-exports its types.
-export {}
+// tlink-core stub for unit tests: the shared telemetry code is plain TypeScript.
+export * from '../../../tlink-core/src/telemetry'

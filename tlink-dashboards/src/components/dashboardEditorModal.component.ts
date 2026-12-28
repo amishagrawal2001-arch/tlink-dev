@@ -1,18 +1,14 @@
 /* eslint-disable @typescript-eslint/no-unnecessary-condition -- a dashboard edited by hand in the config can lack any field */
-import { Component, Input, OnInit } from '@angular/core'
+import { Component, ElementRef, Input, OnInit } from '@angular/core'
 import { NgbActiveModal } from '@ng-bootstrap/ng-bootstrap'
-import { CdkDragDrop, moveItemInArray } from '@angular/cdk/drag-drop'
-import { ProfilesService, TranslateService } from 'tlink-core'
-import { GnmiPathCatalogService } from 'tlink-gnmi'
+import { ConfigService, ProfilesService, TranslateService, isCounterPath, rateScale, valueScale } from 'tlink-core'
+import { GnmiPathCatalogService, GnmiProfile } from 'tlink-gnmi'
 import { CollectorPathCatalogService } from 'tlink-collector'
 import { Dashboard, DashboardTile, DashboardSourceRef, TileThreshold } from '../api'
-import { findFreeCell, packTiles } from '../util/layout'
+import { closeEmptyRows, findFreeCell, orderTiles } from '../util/layout'
+import { amountText, parseAmount } from '../util/threshold'
+import { tileTitle } from '../util/tileData'
 import { DashboardsImportExportService } from '../services/dashboardsImportExport.service'
-
-// eslint-disable-next-line @typescript-eslint/no-type-alias
-type SourceKind = DashboardSourceRef['kind']
-// eslint-disable-next-line @typescript-eslint/no-type-alias
-type TileType = DashboardTile['type']
 
 interface PathSuggestion {
     path: string
@@ -25,21 +21,22 @@ interface ProfileOption {
     name: string
 }
 
-function pathLeaf (path: string): string {
-    const parts = path.split('/').filter(Boolean)
-    return parts.length ? parts[parts.length - 1] : path
+/** The list of paths under one tile. */
+interface SuggestList {
+    tileId: string
+    items: PathSuggestion[]
+    loading: boolean
+    /** Why the source sends nothing. */
+    problem: string
+    filter: string
 }
 
+/** Shown at once; a switch can have thousands. */
+const MAX_SUGGESTIONS = 200
+
 /**
- * Edit a dashboard. The caller passes a cloned `draft` — Save closes
- * the modal with the mutated draft, Cancel dismisses. Draft isolation
- * means no partial-state writes to `config.store.dashboards`.
- *
- * Layout: dashboard name field at the top, a reorderable list of tile
- * rows in the middle, and action buttons at the bottom. Each tile row
- * carries title / type / source kind / profile / path with an inline
- * "Suggest" dropdown drawn from `GnmiPathCatalogService` (gnmi) or
- * `CollectorPathCatalogService` (collector).
+ * Edits a copy of a dashboard: Save closes the dialog with it, Cancel drops
+ * it. Where the tiles are is changed on the dashboard itself (Rearrange).
  */
 @Component({
     selector: 'dashboard-editor-modal',
@@ -50,199 +47,253 @@ export class DashboardEditorModalComponent implements OnInit {
     @Input() draft!: Dashboard
     @Input() isNew = false
 
-    profilesByKind: Record<SourceKind, ProfileOption[]> = {
-        gnmi: [],
-        collector: [],
-    }
+    profilesByKind: Record<DashboardSourceRef['kind'], ProfileOption[]> = { gnmi: [], collector: [] }
+    profilesLoaded = false
+    suggest: SuggestList | null = null
+    /** What the user typed as a limit; the number is in the tile once it is one. */
+    limitText: Record<string, string> = {}
 
-    /** Per-tile open-suggest flag keyed by tile.id. */
-    suggestOpenFor: string | null = null
-    /** Per-tile cached suggestion list. */
-    suggestions: Record<string, PathSuggestion[]> = {}
-    /** The source each tile's list is for. */
-    private readonly suggestionsFor: Record<string, string> = {}
-    /** Per-tile loading flag — true while observedFor() is running. */
-    suggestLoading: Record<string, boolean> = {}
+    readonly tileTypes: { value: DashboardTile['type'], label: string }[] = [
+        { value: 'value', label: 'Value' }, { value: 'sparkline', label: 'Value with a line' }, { value: 'chart', label: 'Chart' },
+    ]
 
-    readonly tileTypes: TileType[] = ['value', 'sparkline', 'chart']
-    readonly sourceKinds: SourceKind[] = ['gnmi', 'collector']
+    readonly displays: { value: NonNullable<DashboardTile['display']>, label: string }[] = [
+        { value: 'auto', label: 'Auto (counters as rates)' }, { value: 'value', label: 'Value' }, { value: 'rate', label: 'Rate per second' },
+    ]
+
+    readonly sourceKinds: { value: DashboardSourceRef['kind'], label: string }[] = [
+        { value: 'gnmi', label: 'gNMI' }, { value: 'collector', label: 'Collector' },
+    ]
+
     readonly thresholdOps: TileThreshold['op'][] = ['>', '>=', '<', '<=', '==']
-    readonly thresholdSeverities: NonNullable<TileThreshold['severity']>[] = ['info', 'warning', 'critical']
+
+    readonly severities: { value: NonNullable<TileThreshold['severity']>, label: string }[] = [
+        { value: 'info', label: 'Info' }, { value: 'warning', label: 'Warning' }, { value: 'critical', label: 'Critical' },
+    ]
+
+    private original = ''
 
     // eslint-disable-next-line @typescript-eslint/max-params -- Angular dependency injection
     constructor (
         private readonly modal: NgbActiveModal,
         private readonly profilesService: ProfilesService,
+        private readonly config: ConfigService,
         private readonly translate: TranslateService,
         private readonly gnmiCatalog: GnmiPathCatalogService,
         private readonly collectorCatalog: CollectorPathCatalogService,
         private readonly importExport: DashboardsImportExportService,
+        private readonly element: ElementRef<HTMLElement>,
     ) { }
 
     async ngOnInit (): Promise<void> {
-        const list = await this.profilesService.getProfiles({ includeBuiltin: false })
-        this.profilesByKind = {
-            gnmi: list.filter(p => p.type === 'gnmi' && p.id && p.name).map(p => ({ id: p.id!, name: p.name })),
-            collector: list.filter(p => p.type === 'collector' && p.id && p.name).map(p => ({ id: p.id!, name: p.name })),
+        this.draft.tiles = orderTiles(this.draft.tiles)
+        for (const tile of this.draft.tiles) {
+            if (tile.threshold) { this.limitText[tile.id] = amountText(tile.threshold.value) }
         }
+        const list = await this.profilesService.getProfiles({ includeBuiltin: false })
+        const options = (type: string) => list.filter(p => p.type === type && p.id && p.name).map(p => ({ id: p.id!, name: p.name }))
+        this.profilesByKind = { gnmi: options('gnmi'), collector: options('collector') }
+        this.profilesLoaded = true
+        for (const tile of this.draft.tiles) { this.chooseOnly(tile) }
+        this.original = JSON.stringify(this.draft)
     }
 
-    trackByTileId (_i: number, t: DashboardTile): string {
-        return t.id
+    /** Whether closing would lose something. */
+    get changed (): boolean {
+        return this.profilesLoaded && JSON.stringify(this.draft) !== this.original
     }
+
+    trackTile (_: number, tile: DashboardTile): string {
+        return tile.id
+    }
+
+    trackIndex (index: number): number {
+        return index
+    }
+
+    titleOf (tile: DashboardTile): string {
+        return tile.path ? tileTitle({ path: tile.path }) : this.translate.instant('named after its path')
+    }
+
+    // ─── Tiles ──────────────────────────────────────────────────────
 
     addTile (): void {
-        const freeCell = findFreeCell(this.draft.tiles)
-        const now = Date.now().toString(36)
+        const last = this.draft.tiles[this.draft.tiles.length - 1] as DashboardTile | undefined
         const tile: DashboardTile = {
-            id: `tile-${now}-${Math.floor(Math.random() * 1_000)}`,
-            type: 'value',
+            id: `tile-${Date.now().toString(36)}-${Math.floor(Math.random() * 1_000)}`,
+            type: last?.type ?? 'chart',
             title: '',
-            source: { kind: 'collector', profileId: '' },
+            // The next one is usually about the same device.
+            source: last ? { ...last.source } : { kind: this.profilesByKind.gnmi.length ? 'gnmi' : 'collector', profileId: '' },
             path: '',
-            col: freeCell.col,
-            row: freeCell.row,
+            ...findFreeCell(this.draft.tiles),
             w: 1,
             h: 1,
         }
+        this.chooseOnly(tile)
         this.draft.tiles.push(tile)
+        setTimeout(() => {
+            const added = this.element.nativeElement.querySelector('fieldset:last-of-type')
+            added?.scrollIntoView({ block: 'nearest' })
+            added?.querySelector<HTMLElement>('.path input')?.focus({ preventScroll: true })
+        })
     }
 
     removeTile (tile: DashboardTile): void {
         this.draft.tiles = this.draft.tiles.filter(t => t.id !== tile.id)
-        if (this.suggestOpenFor === tile.id) { this.suggestOpenFor = null }
+        closeEmptyRows(this.draft.tiles)
+        if (this.suggest?.tileId === tile.id) { this.suggest = null }
     }
 
-    onTileReordered (event: CdkDragDrop<DashboardTile[]>): void {
-        if (event.previousIndex === event.currentIndex) { return }
-        moveItemInArray(this.draft.tiles, event.previousIndex, event.currentIndex)
-        // Lay the tiles out in the new order, each where its size fits.
-        packTiles(this.draft.tiles)
-    }
-
-    onKindChange (tile: DashboardTile, kind: SourceKind): void {
+    onKindChange (tile: DashboardTile, kind: DashboardSourceRef['kind']): void {
         tile.source = { kind, profileId: '' }
+        this.chooseOnly(tile)
+        this.suggest = null
     }
+
+    onProfileChange (): void {
+        this.suggest = null
+    }
+
+    /** With one profile there is nothing to choose. */
+    private chooseOnly (tile: DashboardTile): void {
+        const options = this.profilesByKind[tile.source.kind] ?? []
+        if (!tile.source.profileId && options.length === 1) { tile.source.profileId = options[0].id }
+    }
+
+    profileMissing (tile: DashboardTile): boolean {
+        return this.profilesLoaded && !!tile.source.profileId && !this.profilesByKind[tile.source.kind]?.some(p => p.id === tile.source.profileId)
+    }
+
+    // ─── Alert ──────────────────────────────────────────────────────
 
     addThreshold (tile: DashboardTile): void {
-        tile.threshold = {
-            op: '>',
-            value: 0,
-            severity: 'critical',
-            notify: true,
-            cooldownSec: 60,
-        }
+        tile.threshold = { op: '>', value: NaN, severity: 'warning', notify: true, cooldownSec: 60 }
+        this.limitText[tile.id] = ''
     }
 
     removeThreshold (tile: DashboardTile): void {
         delete tile.threshold
+        this.limitText[tile.id] = ''
     }
 
-    profileExists (tile: DashboardTile): boolean {
-        if (!tile.source.profileId) { return false }
-        return this.profilesByKind[tile.source.kind]?.some(p => p.id === tile.source.profileId) ?? false
+    onLimit (tile: DashboardTile, text: string): void {
+        this.limitText[tile.id] = text
+        if (tile.threshold) { tile.threshold.value = parseAmount(text) ?? NaN }
     }
 
-    showProfileWarning (tile: DashboardTile): boolean {
-        return !!tile.source.profileId && !this.profileExists(tile)
+    limitOk (tile: DashboardTile): boolean {
+        return !tile.threshold || Number.isFinite(tile.threshold.value)
     }
 
-    canSave (): boolean {
-        const nameOk = (this.draft.name ?? '').trim().length > 0
-        const tilesOk = this.draft.tiles.every(t =>
-            !!t.source.profileId && (t.path ?? '').trim().length > 0,
-        )
-        return nameOk && tilesOk && this.draft.tiles.length > 0
+    /** The unit the limit is in, as far as the path tells. */
+    limitUnit (tile: DashboardTile): string {
+        const rate = tile.display === 'rate' || tile.display !== 'value' && isCounterPath(tile.path)
+        return (rate ? rateScale : valueScale)(tile.path, 0).unit
+    }
+
+    // ─── Closing ────────────────────────────────────────────────────
+
+    /** What keeps the dashboard from being saved, or ''. */
+    get missing (): string {
+        if (!(this.draft.name ?? '').trim()) { return this.translate.instant('Give the dashboard a name.') }
+        for (const [i, tile] of this.draft.tiles.entries()) {
+            const n = i + 1
+            if (!tile.source.profileId) { return this.translate.instant('Tile {n}: choose a profile.', { n }) }
+            if (!(tile.path ?? '').trim()) { return this.translate.instant('Tile {n}: enter a path, or pick one with Suggest.', { n }) }
+            if (!this.limitOk(tile)) { return this.translate.instant('Tile {n}: enter the limit of the alert as a number, such as 80 or 8G.', { n }) }
+        }
+        return ''
+    }
+
+    /** The draft as it would be saved. */
+    private result (): Dashboard {
+        return {
+            ...this.draft,
+            name: (this.draft.name ?? '').trim(),
+            tiles: this.draft.tiles.map(t => {
+                const tile: DashboardTile = { ...t, source: { ...t.source }, path: (t.path ?? '').trim(), title: (t.title ?? '').trim() }
+                if (t.threshold) {
+                    const cooldown = Math.round(Number(t.threshold.cooldownSec))
+                    tile.threshold = { ...t.threshold, cooldownSec: Number.isFinite(cooldown) && cooldown > 0 ? cooldown : 60 }
+                }
+                if (tile.source.kind === 'gnmi') {
+                    const every = Math.round(Number(t.source.sampleIntervalSec))
+                    if (every > 0) { tile.source.sampleIntervalSec = every } else { delete tile.source.sampleIntervalSec }
+                }
+                return tile
+            }),
+        }
     }
 
     save (): void {
-        if (!this.canSave()) { return }
-        // Snapshot the trimmed name back onto the draft.
-        this.draft.name = this.draft.name.trim()
-        for (const t of this.draft.tiles) {
-            t.path = (t.path ?? '').trim()
-            t.title = (t.title ?? '').trim()
-        }
-        this.modal.close(this.draft)
+        if (!this.missing) { this.modal.close(this.result()) }
     }
 
     cancel (): void {
         this.modal.dismiss()
     }
 
-    /**
-     * Export the CURRENT draft state (post-trim) to a JSON file. Named
-     * `exportDraft` to make it clear this writes what's in the editor
-     * right now — including unsaved changes — not whatever is on disk.
-     * Users expect "Export" to match what they see; waiting for Save
-     * first would surprise them.
-     */
+    /** What is in the editor now, also what isn't saved yet. */
     async exportDraft (): Promise<void> {
-        const snapshot: Dashboard = {
-            id: this.draft.id,
-            name: (this.draft.name ?? '').trim() || this.draft.id,
-            tiles: this.draft.tiles.map(t => ({
-                ...t,
-                source: { ...t.source },
-                path: (t.path ?? '').trim(),
-                title: t.title ? t.title.trim() : t.title,
-                ...(t.threshold ? { threshold: { ...t.threshold } } : {}),
-            })),
-        }
-        await this.importExport.exportToFile(snapshot)
+        await this.importExport.exportToFile(this.result())
     }
 
+    // ─── Paths ──────────────────────────────────────────────────────
+
     async toggleSuggest (tile: DashboardTile): Promise<void> {
-        if (this.suggestOpenFor === tile.id) {
-            this.suggestOpenFor = null
+        if (this.suggest?.tileId === tile.id) {
+            this.suggest = null
             return
         }
-        this.suggestOpenFor = tile.id
-        const source = JSON.stringify(tile.source)
-        if (this.suggestionsFor[tile.id] !== source) {
-            this.suggestionsFor[tile.id] = source
-            this.suggestions[tile.id] = []
-            await this.loadSuggestions(tile)
+        const list: SuggestList = { tileId: tile.id, items: [], loading: false, problem: '', filter: '' }
+        this.suggest = list
+        if (tile.source.kind === 'gnmi') {
+            list.items = this.gnmiPaths(tile.source.profileId)
+            return
         }
+        if (!tile.source.profileId) {
+            list.problem = this.translate.instant('Choose a profile first.')
+            return
+        }
+        list.loading = true
+        try {
+            const starred = await this.collectorCatalog.starredFor(tile.source.profileId)
+            list.items = starred.map(path => ({ path, category: this.translate.instant('Starred') }))
+            const observed = await this.collectorCatalog.observedFor(tile.source.profileId)
+            const known = new Set(starred)
+            list.items.push(...observed.filter(p => !known.has(p)).map(path => ({ path })))
+        } catch (err) {
+            list.problem = (err as Error).message
+        } finally {
+            list.loading = false
+        }
+    }
+
+    /** The target's own paths first, then those that most devices have. */
+    private gnmiPaths (profileId: string): PathSuggestion[] {
+        const saved = (this.config.store.profiles as GnmiProfile[] | undefined)?.find(p => p.id === profileId)?.options
+        const own = [
+            ...(saved?.starredPaths ?? []).map(path => ({ path, category: this.translate.instant('Starred') })),
+            ...(saved?.savedSubscriptions ?? []).map(({ path }) => ({ path, category: this.translate.instant('Saved subscription') })),
+        ]
+        const known = new Set<string>()
+        return [...own, ...this.gnmiCatalog.all().map(({ path, label, category }) => ({ path, label, category }))]
+            .filter(({ path }) => !known.has(path) && !!known.add(path))
+    }
+
+    get suggestions (): { shown: PathSuggestion[], hidden: number } {
+        const { items = [], filter = '' } = this.suggest ?? {}
+        const words = filter.toLowerCase().split(/\s+/).filter(Boolean)
+        const found = items.filter(s => {
+            const text = `${s.path} ${s.label ?? ''} ${s.category ?? ''}`.toLowerCase()
+            return words.every(w => text.includes(w))
+        })
+        return { shown: found.slice(0, MAX_SUGGESTIONS), hidden: Math.max(0, found.length - MAX_SUGGESTIONS) }
     }
 
     pickSuggestion (tile: DashboardTile, s: PathSuggestion): void {
         tile.path = s.path
-        if (!tile.title) {
-            tile.title = s.label ?? pathLeaf(s.path)
-        }
-        this.suggestOpenFor = null
-    }
-
-    private async loadSuggestions (tile: DashboardTile): Promise<void> {
-        if (tile.source.kind === 'gnmi') {
-            const entries = this.gnmiCatalog.all()
-            this.suggestions[tile.id] = entries.map(e => ({
-                path: e.path,
-                label: e.label,
-                category: e.category,
-            }))
-            return
-        }
-        if (tile.source.kind === 'collector' && tile.source.profileId) {
-            this.suggestLoading[tile.id] = true
-            try {
-                const starred = await this.collectorCatalog.starredFor(tile.source.profileId)
-                // Starred shown immediately; observed streams in after the window.
-                this.suggestions[tile.id] = starred.map(p => ({ path: p, category: this.translate.instant('Starred') }))
-                const observed = await this.collectorCatalog.observedFor(tile.source.profileId).catch((): string[] => [])
-                const known = new Set(starred)
-                for (const p of observed) {
-                    if (!known.has(p)) {
-                        this.suggestions[tile.id].push({ path: p, category: this.translate.instant('Observed') })
-                        known.add(p)
-                    }
-                }
-            } finally {
-                this.suggestLoading[tile.id] = false
-            }
-            return
-        }
-        this.suggestions[tile.id] = []
+        this.suggest = null
     }
 }

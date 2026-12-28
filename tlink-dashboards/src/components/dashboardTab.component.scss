@@ -1,229 +1,136 @@
 :host {
     display: block;
+    flex: 1;
+    min-width: 0;
     height: 100%;
     overflow: auto;
+    // The tab can be a narrow pane of a wide window.
+    container-type: inline-size;
 }
 
 .dashboard-root {
-    height: 100%;
-    box-sizing: border-box;
-    padding: 1rem;
-}
-
-.dashboard-chrome {
     display: flex;
     flex-direction: column;
-    gap: 0.75rem;
+    gap: 12px;
     min-height: 100%;
+    padding: 12px 16px;
+}
+
+button, select {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 5px 10px;
+    border: 1px solid var(--theme-bg-less);
+    border-radius: 4px;
+    background: var(--theme-bg-more);
+    color: var(--theme-fg);
+    font-size: 12px;
+
+    &:hover:not(:disabled) { background: var(--theme-bg-more-2); }
+    &:focus-visible { outline: 2px solid var(--theme-primary); }
+    &:disabled { opacity: 0.35; }
 }
 
 .dashboard-toolbar {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    justify-content: space-between;
-    gap: 1rem;
-    padding: 0.25rem 0;
+    gap: 8px;
 
     .dashboard-name {
-        font-size: 1.1rem;
-        font-weight: 500;
+        flex: 1;
+        min-width: 8em;
+        font-size: 16px;
+        font-weight: 600;
         overflow: hidden;
         text-overflow: ellipsis;
         white-space: nowrap;
     }
 
-    .toolbar-actions {
-        display: flex;
-        gap: 0.5rem;
-    }
+    .active { border-color: var(--theme-primary); }
 }
 
 .dashboard-grid {
     display: grid;
-    grid-template-columns: repeat(3, 1fr);
-    gap: 1rem;
-    grid-auto-rows: minmax(160px, auto);
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    // A fixed height: a long list in one tile scrolls, and a tile of two rows is twice as high.
+    grid-auto-rows: 190px;
+    gap: 12px;
 
-    &.cdk-drop-list-dragging {
-        .tile-slot:not(.cdk-drag-placeholder) {
-            transition: transform 180ms cubic-bezier(0, 0, 0.2, 1);
-        }
-    }
-}
-
-@media (max-width: 720px) {
-    .dashboard-grid {
-        grid-template-columns: 1fr;
-    }
+    &[hidden] { display: none; }
 }
 
 .tile-slot {
-    min-width: 0;
     position: relative;
+    min-width: 0;
+    grid-column: var(--column);
+    grid-row: var(--row);
 
-    &.tile-error {
-        outline: 1px solid var(--bs-danger, #dc3545);
-        outline-offset: 2px;
-        border-radius: 6px;
-        display: flex;
-        flex-direction: column;
+    &.editing dashboard-tile { pointer-events: none; }
+    &.cdk-drag-dragging { z-index: 5; opacity: 0.8; }
+}
 
-        // The tile takes what the message leaves, instead of the whole slot.
-        dashboard-value-tile,
-        dashboard-sparkline-tile,
-        dashboard-chart-tile {
-            flex: 1;
-            height: auto;
-        }
-    }
-
-    &.tile-editing {
-        outline: 1px dashed var(--bs-border-color, rgba(128, 128, 128, 0.4));
-        outline-offset: 2px;
-        border-radius: 6px;
-        cursor: grab;
-
-        &:active {
-            cursor: grabbing;
-        }
-    }
-
-    &.cdk-drag-preview {
-        box-shadow: 0 6px 16px rgba(0, 0, 0, 0.3);
-        background: var(--bs-body-bg, #222);
-        border-radius: 6px;
-    }
-
-    &.cdk-drag-placeholder {
-        opacity: 0.25;
-    }
+.drop-spot {
+    border: 2px dashed var(--theme-primary);
+    border-radius: 6px;
 }
 
 .edit-chrome {
     position: absolute;
-    top: -0.5rem;
-    right: -0.5rem;
-    display: flex;
-    gap: 0.25rem;
-    z-index: 2;
+    inset: 0;
+    border: 1px dashed var(--theme-fg-more-2);
+    border-radius: 6px;
 
-    .drag-handle,
-    .tile-delete {
-        width: 1.6rem;
-        height: 1.6rem;
+    .grip {
+        position: absolute;
+        inset: 0;
         display: flex;
         align-items: center;
         justify-content: center;
-        border-radius: 999px;
-        background: var(--bs-body-bg, #222);
-        border: 1px solid var(--bs-border-color, rgba(128, 128, 128, 0.35));
-        color: var(--bs-body-color, inherit);
-        cursor: pointer;
-        font-size: 0.8rem;
-    }
-
-    .tile-size {
-        display: flex;
-        border-radius: 999px;
-        overflow: hidden;
-        background: var(--bs-body-bg, #222);
-        border: 1px solid var(--bs-border-color, rgba(128, 128, 128, 0.35));
-
-        button {
-            width: 1.5rem;
-            height: 1.6rem;
-            padding: 0;
-            border: 0;
-            background: transparent;
-            color: var(--bs-body-color, inherit);
-            font-size: 0.7rem;
-            cursor: pointer;
-
-            &:hover:not(:disabled) {
-                background: var(--bs-secondary-bg, rgba(128, 128, 128, 0.2));
-            }
-
-            &:disabled {
-                opacity: 0.35;
-                cursor: default;
-            }
-        }
-    }
-
-    .drag-handle {
+        color: var(--theme-fg-more-2);
         cursor: grab;
 
-        &:active {
-            cursor: grabbing;
-        }
+        i { padding: 8px; border-radius: 6px; background: var(--theme-bg-more-2); }
+        &:active { cursor: grabbing; }
     }
 
-    .tile-delete {
-        color: var(--bs-danger, #dc3545);
-        padding: 0;
-    }
-}
-
-.tile-error-banner {
-    padding: 0.25rem 0.5rem;
-    margin-bottom: 0.25rem;
-    font-size: 0.8rem;
-    color: var(--bs-danger, #dc3545);
-    background: rgba(220, 53, 69, 0.08);
-    border-radius: 4px;
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
-
-    .tile-error-text {
-        flex: 1;
-        min-width: 0;
-        overflow: hidden;
-        text-overflow: ellipsis;
-        white-space: nowrap;
-    }
-
-    .btn {
-        padding: 0;
-        flex: none;
-        font-size: inherit;
-    }
-}
-
-.unknown-tile {
-    padding: 1rem;
-    border: 1px dashed var(--bs-danger, #dc3545);
-    border-radius: 6px;
-    color: var(--bs-danger, #dc3545);
+    // Clear of the title, which says which tile it is.
+    .sizes { position: absolute; right: 6px; bottom: 6px; display: flex; }
+    .remove { position: absolute; right: 6px; top: 6px; color: var(--bs-danger); }
+    button { padding: 3px 7px; }
+    .sizes button { border-radius: 0; margin-left: -1px; }
 }
 
 .empty-state {
-    display: flex;
-    flex-direction: column;
-    gap: 0.5rem;
     max-width: 480px;
     margin: 4rem auto;
-    padding: 1.5rem;
-    border: 1px dashed var(--bs-border-color, rgba(128, 128, 128, 0.35));
-    border-radius: 8px;
     text-align: center;
 
-    .empty-head {
-        font-size: 1.25rem;
-        font-weight: 500;
-    }
-
-    .empty-body {
-        color: var(--bs-secondary-color, rgba(128, 128, 128, 0.85));
-    }
-
-    .empty-hint {
-        color: var(--bs-secondary-color, rgba(128, 128, 128, 0.85));
-        font-size: 0.85rem;
-        margin-top: 0.5rem;
-    }
+    .empty-head { font-size: 16px; font-weight: 600; margin-bottom: 8px; }
+    .empty-body { color: var(--theme-fg-more-2); }
 }
 
-.mono {
-    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+.enlarged {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    min-height: 320px;
+    padding: 12px 16px;
+    border: 1px solid var(--theme-bg-less);
+    border-radius: 6px;
+    background: var(--theme-bg-more);
+
+    .enlarged-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+    .now { margin-left: auto; font-size: 20px; font-weight: 600; font-variant-numeric: tabular-nums; }
+    .enlarged-chart { position: relative; flex: 1; }
+    telemetry-chart { position: absolute; inset: 0; }
+}
+
+// One below the other, in reading order.
+@container (max-width: 720px) {
+    .dashboard-grid { grid-template-columns: minmax(0, 1fr); }
+    .tile-slot { grid-column: auto; grid-row: var(--span); }
+    .rearrange, .drop-spot, .grip { display: none !important; }
 }

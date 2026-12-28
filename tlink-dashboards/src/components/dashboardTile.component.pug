@@ -1,0 +1,34 @@
+.tile([attr.data-alert]='data.alert?.severity', [class.stale]='data.stale')
+    .head
+        .title([title]='tile.path') {{ title }}
+        .badge-alert(*ngIf='data.alert as a', [title]='a.text')
+            i.fas.fa-fw([class.fa-info-circle]='a.severity === "info"', [class.fa-exclamation-triangle]='a.severity !== "info"')
+            span {{ a.text }}
+        button.icon(*ngIf='hasChart', type='button', (click)='enlarge.emit()', [title]="'Enlarge the chart' | translate", [attr.aria-label]="'Enlarge the chart' | translate")
+            i.fas.fa-expand-alt
+    .problem(*ngIf='data.problem', [title]='data.problem')
+        i.fas.fa-exclamation-triangle
+        span {{ data.problem }}
+        button(*ngIf='data.ended', type='button', (click)='retry.emit()') {{ 'Try again' | translate }}
+    .message(*ngIf='data.message') {{ data.message }}
+    ng-container(*ngIf='data.card as card')
+        .value([class.large]='tile.type === "value"', [title]='card.value.value')
+            strong {{ card.value.value }}
+            small(*ngIf='card.value.unit') {{ card.value.unit }}
+            span.delta(*ngIf='card.delta.kind !== "same"') {{ card.delta.label }}
+        ng-container(*ngIf='tile.type !== "value"')
+            .chart(*ngIf='card.line.values.length', [class.spark]='tile.type === "sparkline"')
+                telemetry-chart([line]='card.line', [size]='tile.type === "chart" ? "card" : "spark"')
+            .message(*ngIf='!card.line.values.length') {{ card.note }}
+    .chart(*ngIf='data.series.length')
+        telemetry-chart([series]='data.series', size='card')
+    .choose(*ngIf='data.choices.length')
+        .message {{ '{n} values here. Choose one:' | translate:{ n: data.total } }}
+        input(*ngIf='data.choices.length > 8', type='text', [(ngModel)]='filter', [placeholder]="'Filter…' | translate")
+        .choices
+            button(*ngFor='let c of choices; trackBy: trackPath', type='button', (click)='choose.emit(c.path)', [title]='c.path')
+                span.name {{ c.label }}
+                span.num {{ c.value.value }} {{ c.value.unit }}
+    .foot
+        span(*ngIf='tile.type !== "value" && data.card?.line?.values?.length') {{ data.card.note }}
+        span.age(*ngIf='data.age', [title]="'Time since the last value' | translate") {{ data.age }}

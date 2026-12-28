@@ -1,4 +1,5 @@
 import { EventEmitter } from 'events'
+import { Subject } from 'rxjs'
 import { GnmiProfile } from '../src/api'
 import { GnmiLoginService } from '../src/services/login.service'
 import { GnmiTelemetryBroker } from '../src/services/telemetryBroker.service'
@@ -13,10 +14,12 @@ describe('GnmiTelemetryBroker', () => {
     let saved: any[]
     let started: { target: GnmiProfile, handle: any }[]
     let broker: GnmiTelemetryBroker
+    let changed: Subject<void>
 
     beforeEach(() => {
         saved = [{ id: 'gnmi:1', type: 'gnmi', name: 'lab', options: { host: 'switch-1' } }]
         started = []
+        changed = new Subject<void>()
         const gnmi = { subscribe: (target: GnmiProfile) => {
             const handle: any = new EventEmitter()
             handle.kill = jest.fn()
@@ -24,7 +27,7 @@ describe('GnmiTelemetryBroker', () => {
             return handle
         } }
         const profiles = { getProfiles: async () => saved, getConfigProxyForProfile: (p: any) => ({ ...p, options: { port: 32767, ...p.options } }) }
-        broker = new GnmiTelemetryBroker(gnmi as any, profiles as any, { withLogin: async (p: GnmiProfile) => p } as any)
+        broker = new GnmiTelemetryBroker(gnmi as any, profiles as any, { withLogin: async (p: GnmiProfile) => p } as any, { changed$: changed } as any)
     })
 
     test('every value keeps its own path', async () => {
@@ -103,6 +106,30 @@ describe('GnmiTelemetryBroker', () => {
         } finally {
             jest.useRealTimers()
         }
+    })
+
+    test('an edited target starts again with what it says now; a star doesn\'t', async () => {
+        const got: any[] = []
+        let ended = false
+        broker.observe(REF, COUNTERS).subscribe({ next: s => got.push(s), complete: () => { ended = true } })
+        await settle()
+        saved = [{ ...saved[0], options: { host: 'switch-1', starredPaths: ['/a'] } }]
+        changed.next()
+        await new Promise(resolve => setTimeout(resolve, 350))
+        expect(started).toHaveLength(1)
+
+        saved = [{ ...saved[0], options: { host: 'switch-2' } }]
+        changed.next()
+        changed.next()
+        await new Promise(resolve => setTimeout(resolve, 350))
+        expect(started.map(s => s.target.options.host)).toEqual(['switch-1', 'switch-2'])
+        expect(started[0].handle.kill).toHaveBeenCalledTimes(1)
+        // The old one still ends, and says nothing any more.
+        started[0].handle.emit('error', new Error('killed'))
+        started[0].handle.emit('close', 1)
+        started[1].handle.emit('notification', { path: COUNTERS, timestampNs: 1, value: 5, kind: 'update', target: 'lab' })
+        expect(got).toHaveLength(1)
+        expect(ended).toBe(false)
     })
 
     test('the end of an old process leaves its successor alone', async () => {

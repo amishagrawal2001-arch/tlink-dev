@@ -49,6 +49,8 @@ export class CollectorSessionTabComponent extends BaseTabComponent implements On
     private forgetSource: () => void = () => null
     private watching: Subscription | null = null
     private tickTimer: ReturnType<typeof setInterval> | null = null
+    /** For dashboards, which know a source by its saved profile. */
+    savedSource: TelemetrySourceRef | null = null
     private checkTimer: ReturnType<typeof setTimeout> | null = null
     private closed = false
     private static unsavedCollectors = 0
@@ -101,6 +103,8 @@ export class CollectorSessionTabComponent extends BaseTabComponent implements On
     private refreshProfile (): void {
         const saved = (this.config.store.profiles as CollectorProfile[] | undefined)?.find(p => p.id === this.profile.id && p.type === 'collector')
         if (saved) { this.profile = this.profilesService.getConfigProxyForProfile<CollectorProfile>(saved) }
+        // The same object while nothing changes: Angular compares it.
+        if (!!saved !== !!this.savedSource) { this.savedSource = saved ? { kind: 'collector', profileId: this.profile.id } : null }
     }
 
     async getRecoveryToken (): Promise<any> {

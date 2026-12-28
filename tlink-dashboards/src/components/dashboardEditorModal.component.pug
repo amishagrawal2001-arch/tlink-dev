@@ -1,122 +1,97 @@
 .modal-header
-    h4.modal-title
-        span(*ngIf='isNew') {{ 'New dashboard' | translate }}
-        span(*ngIf='!isNew') {{ 'Edit dashboard' | translate }}
+    h4.modal-title {{ (isNew ? 'New dashboard' : 'Edit dashboard') | translate }}
     button.btn-close(type='button', [attr.aria-label]="'Close' | translate", (click)='cancel()')
 .modal-body
-    .field
-        label.form-label {{ 'Name' | translate }}
-        input.form-control(
-            type='text',
-            [(ngModel)]='draft.name',
-            [placeholder]="'e.g. Edge router overview' | translate",
-            autofocus,
-        )
+    label.name
+        span {{ 'Name' | translate }}
+        input.form-control(type='text', [(ngModel)]='draft.name', [placeholder]="'e.g. Edge router overview' | translate", autofocus)
 
-    .tiles-section
-        .tiles-header
-            h5 {{ 'Tiles' | translate }}
-            button.btn.btn-sm.btn-outline-secondary(type='button', (click)='addTile()')
-                i.fas.fa-plus
-                |  {{ 'Add tile' | translate }}
+    .no-profiles(*ngIf='profilesLoaded && !profilesByKind.gnmi.length && !profilesByKind.collector.length')
+        | {{ 'There is no gNMI target or Collector profile yet. Add one first: Settings → Profiles & connections → New.' | translate }}
 
-        .tiles-empty(*ngIf='!draft.tiles.length')
-            | {{ 'No tiles yet — add one to start.' | translate }}
+    fieldset.tile(*ngFor='let tile of draft.tiles; trackBy: trackTile; let i = index')
+        legend
+            span {{ 'Tile {n}' | translate:{ n: i + 1 } }}
+            button.link(type='button', (click)='removeTile(tile)') {{ 'Remove' | translate }}
+        .fields
+            label.wide
+                span {{ 'Title' | translate }}
+                input.form-control.form-control-sm(type='text', [(ngModel)]='tile.title', [placeholder]='titleOf(tile)')
+            label
+                span {{ 'Show' | translate }}
+                select.form-select.form-select-sm([(ngModel)]='tile.type')
+                    option(*ngFor='let t of tileTypes; trackBy: trackIndex', [ngValue]='t.value') {{ t.label | translate }}
+            label
+                span {{ 'Source' | translate }}
+                select.form-select.form-select-sm([ngModel]='tile.source.kind', (ngModelChange)='onKindChange(tile, $event)')
+                    option(*ngFor='let k of sourceKinds; trackBy: trackIndex', [ngValue]='k.value') {{ k.label }}
+            label
+                span {{ 'Profile' | translate }}
+                select.form-select.form-select-sm([(ngModel)]='tile.source.profileId', (ngModelChange)='onProfileChange()')
+                    option(value='') {{ '(select)' | translate }}
+                    option(*ngIf='profileMissing(tile)', [value]='tile.source.profileId') {{ 'Not among the saved profiles' | translate }}
+                    option(*ngFor='let p of profilesByKind[tile.source.kind]; trackBy: trackIndex', [value]='p.id') {{ p.name }}
+            label(*ngIf='tile.source.kind === "gnmi"')
+                span {{ 'Every (seconds)' | translate }}
+                input.form-control.form-control-sm(type='number', min='1', step='1', placeholder='10', [(ngModel)]='tile.source.sampleIntervalSec')
+            .path
+                label
+                    span {{ 'Path' | translate }}
+                    input.form-control.form-control-sm(type='text', spellcheck='false', [(ngModel)]='tile.path', [placeholder]='tile.source.kind === "gnmi" ? "/interfaces/interface[name=et-0/0/0]/state/counters/in-octets" : "/prometheus/node_load1"')
+                button.btn.btn-sm.btn-secondary(type='button', (click)='toggleSuggest(tile)', [attr.aria-expanded]='suggest?.tileId === tile.id')
+                    i.fas.fa-list
+                    span {{ 'Suggest' | translate }}
+            .suggest(*ngIf='suggest?.tileId === tile.id && suggest as list')
+                input.form-control.form-control-sm(type='text', [(ngModel)]='list.filter', [placeholder]="'Filter, e.g. octets et-0/0/1' | translate", autofocus)
+                .note(*ngIf='list.loading')
+                    i.fas.fa-spinner.fa-spin
+                    |  {{ 'Reading what the source sends…' | translate }}
+                .note.problem(*ngIf='list.problem') {{ list.problem }}
+                ng-container(*ngIf='suggestions as found')
+                    .note(*ngIf='!found.shown.length && !list.loading && !list.problem') {{ (list.items.length ? 'Nothing matches the filter.' : 'Nothing has come from the source yet. Type the path yourself.') | translate }}
+                    .suggest-list
+                        button(*ngFor='let s of found.shown; trackBy: trackIndex', type='button', (click)='pickSuggestion(tile, s)')
+                            code {{ s.path }}
+                            small(*ngIf='s.label || s.category') {{ s.label }}
+                                span(*ngIf='s.label && s.category')  ·
+                                |  {{ s.category }}
+                        .note(*ngIf='found.hidden') {{ '{n} more: use the filter' | translate:{ n: found.hidden } }}
+            label
+                span {{ 'Numbers as' | translate }}
+                select.form-select.form-select-sm([ngModel]="tile.display || 'auto'", (ngModelChange)='tile.display = $event')
+                    option(*ngFor='let d of displays; trackBy: trackIndex', [ngValue]='d.value') {{ d.label | translate }}
+            .alert-off(*ngIf='!tile.threshold')
+                button.btn.btn-sm.btn-secondary(type='button', (click)='addThreshold(tile)')
+                    i.fas.fa-bell
+                    span {{ 'Add an alert' | translate }}
+        .fields.alert-fields(*ngIf='tile.threshold as t')
+            label
+                span {{ 'Alert when' | translate }}
+                .limit
+                    select.form-select.form-select-sm([(ngModel)]='t.op', [attr.aria-label]="'Comparison' | translate")
+                        option(*ngFor='let op of thresholdOps; trackBy: trackIndex', [ngValue]='op') {{ op }}
+                    input.form-control.form-control-sm(type='text', [class.is-invalid]='limitText[tile.id] && !limitOk(tile)', [ngModel]='limitText[tile.id]', (ngModelChange)='onLimit(tile, $event)', placeholder='80, 8G, 1.5M')
+                    span.unit(*ngIf='limitUnit(tile)') {{ limitUnit(tile) }}
+            label
+                span {{ 'Severity' | translate }}
+                select.form-select.form-select-sm([(ngModel)]='t.severity')
+                    option(*ngFor='let s of severities; trackBy: trackIndex', [ngValue]='s.value') {{ s.label | translate }}
+            label.check
+                input(type='checkbox', [ngModel]='t.notify !== false', (ngModelChange)='t.notify = $event')
+                span {{ 'Notify me' | translate }}
+            label(*ngIf='t.notify !== false')
+                span {{ 'At most every (seconds)' | translate }}
+                input.form-control.form-control-sm(type='number', min='1', step='1', placeholder='60', [(ngModel)]='t.cooldownSec')
+            button.link(type='button', (click)='removeThreshold(tile)') {{ 'Remove the alert' | translate }}
 
-        .tile-rows(cdkDropList, (cdkDropListDropped)='onTileReordered($event)')
-            .tile-row(
-                *ngFor='let tile of draft.tiles; trackBy: trackByTileId; let i = index',
-                cdkDrag,
-            )
-                .drag-handle(cdkDragHandle, [title]="'Drag to reorder' | translate")
-                    i.fas.fa-grip-vertical
-                .tile-fields
-                    .field-row
-                        label.inline-label {{ 'Title' | translate }}
-                        input.form-control.form-control-sm(type='text', [(ngModel)]='tile.title', placeholder='(auto)')
-                        label.inline-label {{ 'Type' | translate }}
-                        select.form-select.form-select-sm([(ngModel)]='tile.type')
-                            option(*ngFor='let tt of tileTypes', [value]='tt') {{ tt }}
-                    .field-row
-                        label.inline-label {{ 'Source' | translate }}
-                        select.form-select.form-select-sm(
-                            [ngModel]='tile.source.kind',
-                            (ngModelChange)='onKindChange(tile, $event)',
-                        )
-                            option(*ngFor='let k of sourceKinds', [value]='k') {{ k }}
-                        label.inline-label {{ 'Profile' | translate }}
-                        select.form-select.form-select-sm([(ngModel)]='tile.source.profileId')
-                            option(value='') {{ '(select)' | translate }}
-                            option(*ngFor='let p of profilesByKind[tile.source.kind]', [value]='p.id') {{ p.name }}
-                        .warn-chip(*ngIf='showProfileWarning(tile)', [title]="'Profile not found in this workspace' | translate")
-                            i.fas.fa-exclamation-triangle
-                    .field-row
-                        label.inline-label {{ 'Path' | translate }}
-                        input.form-control.form-control-sm.path-input(
-                            type='text',
-                            [(ngModel)]='tile.path',
-                            placeholder='/path/to/metric',
-                        )
-                        button.btn.btn-sm.btn-outline-secondary(
-                            type='button',
-                            (click)='toggleSuggest(tile)',
-                            [title]="'Suggest' | translate",
-                        )
-                            i.fas.fa-list
-                            |  {{ 'Suggest' | translate }}
-                    .field-row.threshold-row(*ngIf='!tile.threshold')
-                        button.btn.btn-sm.btn-outline-secondary(type='button', (click)='addThreshold(tile)')
-                            i.fas.fa-bell
-                            |  {{ 'Add threshold' | translate }}
-                    .field-row.threshold-row(*ngIf='tile.threshold')
-                        label.inline-label {{ 'Alert' | translate }}
-                        select.form-select.form-select-sm.threshold-op([(ngModel)]='tile.threshold.op')
-                            option(*ngFor='let op of thresholdOps', [value]='op') {{ op }}
-                        input.form-control.form-control-sm.threshold-value(
-                            type='number',
-                            step='any',
-                            [(ngModel)]='tile.threshold.value',
-                        )
-                        label.inline-label {{ 'Severity' | translate }}
-                        select.form-select.form-select-sm.threshold-severity([(ngModel)]='tile.threshold.severity')
-                            option(*ngFor='let s of thresholdSeverities', [value]='s') {{ s }}
-                        label.inline-label.threshold-toggle
-                            input(type='checkbox', [(ngModel)]='tile.threshold.notify')
-                            |  {{ 'Notify' | translate }}
-                        label.inline-label {{ 'Cooldown (s)' | translate }}
-                        input.form-control.form-control-sm.threshold-cooldown(
-                            type='number',
-                            min='10',
-                            [(ngModel)]='tile.threshold.cooldownSec',
-                        )
-                        button.row-remove(type='button', (click)='removeThreshold(tile)', [title]="'Remove threshold' | translate")
-                            i.fas.fa-times
-                    .suggest-dropdown(*ngIf='suggestOpenFor === tile.id')
-                        .suggest-loading(*ngIf='suggestLoading[tile.id]')
-                            i.fas.fa-spinner.fa-spin
-                            |  {{ 'Observing scrape…' | translate }}
-                        .suggest-empty(*ngIf='!suggestions[tile.id]?.length && !suggestLoading[tile.id]')
-                            | {{ 'No suggestions — type a path manually.' | translate }}
-                        .suggest-list
-                            button.suggest-item(
-                                *ngFor='let s of suggestions[tile.id] || []',
-                                type='button',
-                                (click)='pickSuggestion(tile, s)',
-                            )
-                                .suggest-path.mono {{ s.path }}
-                                .suggest-meta
-                                    span.suggest-label(*ngIf='s.label') {{ s.label }}
-                                    span.suggest-category(*ngIf='s.category') {{ s.category }}
-                button.row-remove(type='button', (click)='removeTile(tile)', [title]="'Remove tile' | translate")
-                    i.fas.fa-times
+    button.btn.btn-secondary(type='button', (click)='addTile()')
+        i.fas.fa-plus
+        span {{ 'Add tile' | translate }}
 
 .modal-footer
-    button.btn.btn-outline-secondary.me-auto(
-        type='button',
-        (click)='exportDraft()',
-        [title]="'Export this dashboard to a JSON file' | translate",
-    )
+    button.btn.btn-secondary.me-auto(type='button', (click)='exportDraft()', [disabled]='!!missing', [title]="'Save this dashboard to a file, without passwords' | translate")
         i.fas.fa-download
-        |  {{ 'Export…' | translate }}
-    button.btn.btn-outline-secondary(type='button', (click)='cancel()') {{ 'Cancel' | translate }}
-    button.btn.btn-primary(type='button', [disabled]='!canSave()', (click)='save()') {{ 'Save' | translate }}
+        span {{ 'Export…' | translate }}
+    span.missing(*ngIf='missing') {{ missing }}
+    button.btn.btn-secondary(type='button', (click)='cancel()') {{ 'Cancel' | translate }}
+    button.btn.btn-primary(type='button', [disabled]='!!missing', (click)='save()') {{ 'Save' | translate }}
