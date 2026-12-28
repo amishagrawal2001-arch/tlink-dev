@@ -5,6 +5,7 @@ jest.mock('../src/components/sessionReplayTab.component', () => ({ SessionReplay
 import * as fs from 'fs'
 import * as os from 'os'
 import * as path from 'path'
+import { isDeepStrictEqual } from 'util'
 import { Subject } from 'rxjs'
 import { SessionLoggerDecorator } from '../src/features/sessionLogger'
 import { SessionRecorderDecorator } from '../src/features/sessionRecorder'
@@ -53,6 +54,15 @@ async function settle (): Promise<void> {
     }
 }
 
+/** Expects this to be read in the end. A write can take long: a virus scanner may look at each one. */
+async function becomes (read: () => unknown, wanted: unknown): Promise<void> {
+    await settle()
+    for (let i = 0; i < 80 && !isDeepStrictEqual(read(), wanted); i++) {
+        await new Promise(resolve => setTimeout(resolve, 50))
+    }
+    expect(read()).toEqual(wanted)
+}
+
 const newSession = () => ({ binaryOutput$: new Subject<Buffer>(), closed$: new Subject<void>(), destroyed$: new Subject<void>() })
 
 /** A tab whose session can be replaced, as on a reconnect. */
@@ -95,8 +105,7 @@ describe('session logs', () => {
         text.forEach(line => tab.print(line))
         await settle()
         tab.print('the end\n')
-        await settle()
-        expect(logs()).toEqual({ 'log.txt': text.join('') + 'the end\n' })
+        await becomes(logs, { 'log.txt': text.join('') + 'the end\n' })
     })
 
     test('two tabs that start in the same second have a file each', async () => {
@@ -110,8 +119,7 @@ describe('session logs', () => {
         b.print('from b\n')
         await settle()
         a.print('more from a\n')
-        await settle()
-        expect(Object.values(logs()).sort()).toEqual(['from a\nmore from a\n', 'from b\n'])
+        await becomes(() => Object.values(logs()).sort(), ['from a\nmore from a\n', 'from b\n'])
     })
 
     test('a reconnect in the same second doesn\'t write over the log before', async () => {
@@ -124,8 +132,7 @@ describe('session logs', () => {
         tab.drop()
         tab.connect()
         tab.print('second\n')
-        await settle()
-        expect(Object.values(logs()).sort()).toEqual(['first\n', 'second\n'])
+        await becomes(() => Object.values(logs()).sort(), ['first\n', 'second\n'])
     })
 
     test('a name without a time is written over by the next session, not by another tab', async () => {
@@ -137,13 +144,11 @@ describe('session logs', () => {
         a.print('from a\n')
         await settle()
         b.print('from b\n')
-        await settle()
-        expect(logs()).toEqual({ '192.0.2.1.log': 'from a\n', '192.0.2.1-2.log': 'from b\n' })
+        await becomes(logs, { '192.0.2.1.log': 'from a\n', '192.0.2.1-2.log': 'from b\n' })
         a.drop()
         a.connect()
         a.print('a again\n')
-        await settle()
-        expect(logs()).toEqual({ '192.0.2.1.log': 'a again\n', '192.0.2.1-2.log': 'from b\n' })
+        await becomes(logs, { '192.0.2.1.log': 'a again\n', '192.0.2.1-2.log': 'from b\n' })
     })
 
     test('"append" keeps adding to one file', async () => {
@@ -153,8 +158,7 @@ describe('session logs', () => {
         tab.drop()
         tab.connect()
         tab.print('two\n')
-        await settle()
-        expect(logs()).toEqual({ '192.0.2.1.log': 'one\ntwo\n' })
+        await becomes(logs, { '192.0.2.1.log': 'one\ntwo\n' })
     })
 
     test('connections that fail leave no empty files', async () => {
@@ -225,8 +229,7 @@ describe('recordings', () => {
         tab.print('after\n')
         await recorder.stopRecording(tab)
         tab.print('too late\n')
-        await settle()
-        expect(recorded(file!)).toBe('before\nafter\n')
+        await becomes(() => recorded(file!), 'before\nafter\n')
     })
 
     test('are found where they are saved', async () => {
