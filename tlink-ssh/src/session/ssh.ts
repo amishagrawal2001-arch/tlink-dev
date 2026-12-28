@@ -7,16 +7,17 @@ import { Injector } from '@angular/core'
 import { NgbModal } from '@ng-bootstrap/ng-bootstrap'
 import { ConfigService, FileProvidersService, NotificationsService, PromptModalComponent, LogService, Logger, TranslateService, Platform, HostAppService, ProfilesService, readableSecret } from 'tlink-core'
 import { Socket } from 'net'
-import { Subject, Observable } from 'rxjs'
+import { merge, Subject, Observable } from 'rxjs'
 import { HostKeyPromptModalComponent } from '../components/hostKeyPromptModal.component'
 import { PasswordStorageService } from '../services/passwordStorage.service'
 import { SSHKnownHostsService } from '../services/sshKnownHosts.service'
 import { SFTPSession } from './sftp'
+import { FileAccess, RemoteCommand, ShellFiles } from './shellFiles'
 import { SSHAlgorithmType, SSHProfile, AutoPrivateKeyLocator, PortForwardType } from '../api'
 import { ForwardedPort } from './forwards'
 import { X11Socket } from './x11'
 import { orderAlgorithms, preferKnownHostKeyTypes, supportedAlgorithms } from '../algorithms'
-import { sftpNoReplyMessage } from '../sftpErrors'
+import { noFileAccessMessage, sftpNoReplyMessage } from '../sftpErrors'
 import { authOrder, sortAuthMethods, wasRefused } from '../authOrder'
 import { keepaliveSeconds } from '../connectionForm'
 import * as russh from 'russh'
@@ -103,6 +104,9 @@ export class KeyboardInteractivePrompt {
     }
 }
 
+/** The server didn't answer the SFTP request, neither yes nor no. */
+class SftpTimeout extends Error { }
+
 export class SSHSession {
     shell?: russh.Channel
     ssh: russh.SSHClient|russh.AuthenticatedSSHClient
@@ -112,8 +116,8 @@ export class SSHSession {
      * ask again, or send the password again (switches lock accounts for that).
      */
     pastNetwork = false
-    sftp?: russh.SFTP
-    private sftpOpening: Promise<russh.SFTP>|null = null
+    sftp?: FileAccess
+    private sftpOpening: Promise<FileAccess>|null = null
     forwardedPorts: ForwardedPort[] = []
     jumpChannel: russh.NewChannel|null = null
     savedPassword?: string
@@ -492,21 +496,50 @@ export class SSHSession {
         return session
     }
 
-    private async openSharedSFTP (): Promise<russh.SFTP> {
+    private async openSharedSFTP (): Promise<FileAccess> {
         if (this.sftp) {
             return this.sftp
         }
+        const timeoutMs = this.getSftpTimeoutMs()
         try {
-            this.sftp = await this.openSftpWithTimeout(this.getSftpTimeoutMs())
+            this.sftp = await this.openSftpWithTimeout(timeoutMs)
         } catch (error) {
-            const message = error?.message ?? 'SFTP session timed out.'
             this.logger.warn('SFTP session open failed', error)
-            throw new Error(message)
+            if (error instanceof SftpTimeout) {
+                throw error
+            }
+            // No SFTP service there: the shell can do the same
+            this.sftp = await this.openShellFiles()
         }
         this.sftp.closed$.subscribe(() => {
             this.sftp = undefined
         })
         return this.sftp
+    }
+
+    private async openShellFiles (): Promise<FileAccess> {
+        try {
+            const files = await ShellFiles.open(() => this.newRemoteCommand())
+            this.logger.info('No SFTP service on the server: using shell commands for files')
+            return files
+        } catch (error) {
+            this.logger.warn('No file access through the shell either', error)
+            throw new Error(noFileAccessMessage(this.profile.options.host, error.message))
+        }
+    }
+
+    /** A channel to run one command on, without a terminal. */
+    private async newRemoteCommand (): Promise<RemoteCommand> {
+        const ssh = this.ssh as russh.AuthenticatedSSHClient
+        const channel = await ssh.activateChannel(await ssh.openSessionChannel())
+        return {
+            data$: channel.data$,
+            ended$: merge(channel.eof$, channel.closed$),
+            start: command => channel.requestExec(command),
+            write: data => channel.write(data),
+            eof: () => channel.eof(),
+            close: () => channel.close(),
+        }
     }
 
     private getSftpTimeoutMs (): number {
@@ -532,7 +565,7 @@ export class SSHSession {
         const timeoutPromise = new Promise<russh.SFTP>((_, reject) => {
             const timer = setTimeout(() => {
                 timedOut = true
-                reject(new Error(sftpNoReplyMessage(this.profile.options.host, timeoutMs)))
+                reject(new SftpTimeout(sftpNoReplyMessage(this.profile.options.host, timeoutMs)))
             }, timeoutMs)
             openPromise.finally(() => clearTimeout(timer)).catch(() => null)
         })
