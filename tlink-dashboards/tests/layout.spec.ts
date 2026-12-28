@@ -1,5 +1,5 @@
 import { DashboardTile } from '../src/api'
-import { findFreeCell, MAX_TILE_ROWS, normalizeDashboard, packTiles, resizeTile } from '../src/util/layout'
+import { MAX_TILE_ROWS, findFreeCell, moveTile, normalizeDashboard, resizeTile, spotAt } from '../src/util/layout'
 
 function tile (id: string, col: number, row: number, w = 1, h = 1): DashboardTile {
     return { id, type: 'value', path: `/p/${id}`, source: { kind: 'gnmi', profileId: 'r1' }, col, row, w, h }
@@ -36,6 +36,20 @@ describe('normalizeDashboard', () => {
     })
 })
 
+describe('a dashboard from a file', () => {
+    it('has all its tiles in the grid', () => {
+        const d = normalizeDashboard({ id: 'd', name: 'D', tiles: [tile('a', 7, 0), tile('b', 2, 1, 2, 1), tile('c', 0, 1e9, 9, 99), tile('d', 0, 0, 2, 1), tile('e', 1, 0)] } as any)
+        expect(layout(d.tiles)).toEqual(['a@2,0 1x1', 'b@0,1 2x1', `c@0,2 3x${MAX_TILE_ROWS}`, 'd@0,0 2x1', 'e@2,1 1x1'])
+        expect(valid(d.tiles)).toBe(true)
+        expect(normalizeDashboard({ id: 'd', name: 'D' } as any).tiles).toEqual([])
+    })
+
+    it('without places: a wide tile doesn\'t cover its neighbour', () => {
+        const d = normalizeDashboard({ id: 'd', name: 'D', tiles: ['a', 'b', 'c'].map(id => ({ ...tile(id, 0, 0, id === 'a' ? 2 : 1), col: undefined, row: undefined })) })
+        expect(layout(d.tiles)).toEqual(['a@0,0 2x1', 'b@2,0 1x1', 'c@0,1 1x1'])
+    })
+})
+
 describe('findFreeCell', () => {
     it('counts every cell a wide or tall tile covers', () => {
         const tiles = [tile('a', 0, 0, 2, 1), tile('b', 2, 0, 1, 2)]
@@ -45,12 +59,29 @@ describe('findFreeCell', () => {
     })
 })
 
-describe('packTiles (drag reorder)', () => {
-    it('places each tile in order at the first spot its size fits', () => {
-        const tiles = [tile('wide', 0, 0, 2, 1), tile('a', 0, 0), tile('b', 0, 0), tile('tall', 0, 0, 1, 2)]
-        packTiles(tiles)
-        expect(layout(tiles)).toEqual(['a@2,0 1x1', 'b@0,1 1x1', 'tall@1,1 1x2', 'wide@0,0 2x1'])
+describe('moveTile', () => {
+    it('two tiles of one size change places', () => {
+        const tiles = [tile('a', 0, 0), tile('b', 1, 0), tile('c', 2, 0)]
+        expect(moveTile(tiles, 'a', { col: 1, row: 0 })).toBe(true)
+        expect(layout(tiles)).toEqual(['a@1,0 1x1', 'b@0,0 1x1', 'c@2,0 1x1'])
+        expect(moveTile(tiles, 'a', { col: 1, row: 0 })).toBe(false)
+    })
+
+    it('stays in the grid, and rows without a tile close', () => {
+        const tiles = [tile('wide', 0, 0, 2, 1), tile('a', 0, 1)]
+        moveTile(tiles, 'wide', { col: 2, row: 5 })
+        expect(layout(tiles)).toEqual(['a@0,0 1x1', 'wide@1,1 2x1'])
         expect(valid(tiles)).toBe(true)
+    })
+})
+
+describe('spotAt', () => {
+    it('finds the cell under the pointer', () => {
+        const grid = { columns: [100, 100, 100], rows: [50, 50], gap: 10 }
+        expect(spotAt(5, 5, grid)).toEqual({ col: 0, row: 0 })
+        expect(spotAt(115, 65, grid)).toEqual({ col: 1, row: 1 })
+        expect(spotAt(900, 900, grid)).toEqual({ col: 2, row: 2 })
+        expect(spotAt(-20, -20, grid)).toEqual({ col: 0, row: 0 })
     })
 })
 
@@ -75,10 +106,10 @@ describe('resizeTile', () => {
         expect(valid(tiles)).toBe(true)
     })
 
-    it('shrinking frees cells and moves nothing', () => {
+    it('shrinking frees cells, and the rows left empty close', () => {
         const tiles = [tile('a', 0, 0, 3, 2), tile('b', 0, 2)]
         resizeTile(tiles, 'a', { w: 1, h: 1 })
-        expect(layout(tiles)).toEqual(['a@0,0 1x1', 'b@0,2 1x1'])
+        expect(layout(tiles)).toEqual(['a@0,0 1x1', 'b@0,1 1x1'])
     })
 
     it('keeps sizes within 1..3 columns and 1..MAX_TILE_ROWS rows', () => {
@@ -95,16 +126,18 @@ describe('resizeTile', () => {
         expect(resizeTile(tiles, 'nope', { w: 2 })).toBe(false)
     })
 
-    it('random resizes never leave overlapping tiles', () => {
+    it('random resizes and moves never leave overlapping tiles', () => {
         let seed = 7
         const rand = (n: number) => {
             seed = (seed * 1103515245 + 12345) % 2147483648
             return seed % n
         }
-        const tiles = packTiles(Array.from({ length: 9 }, (_, i) => tile(`t${i}`, 0, 0)))
+        const tiles = Array.from({ length: 9 }, (_, i) => tile(`t${i}`, i % 3, Math.floor(i / 3)))
         for (let step = 0; step < 200; step++) {
             const t = tiles[rand(tiles.length)]
             resizeTile(tiles, t.id, { w: 1 + rand(3), h: 1 + rand(MAX_TILE_ROWS) })
+            expect(valid(tiles)).toBe(true)
+            moveTile(tiles, tiles[rand(tiles.length)].id, { col: rand(3), row: rand(12) })
             expect(valid(tiles)).toBe(true)
         }
     })

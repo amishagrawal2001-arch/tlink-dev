@@ -81,6 +81,18 @@ describe('CollectorTelemetryBroker', () => {
         expect(values).toEqual([2, ['/a', 2]])
     })
 
+    it('a path without its labels gives every series of the metric, and no other metric', async () => {
+        const got: string[] = []
+        broker.observeAll(REF).subscribe()
+        await later(0)
+        snmp.sample('/x/load[cpu=0]', 1)
+        broker.observe(REF, '/x/load').subscribe(s => got.push(`${s.path}=${s.value}`))
+        snmp.sample('/x/load[cpu=1]', 2)
+        snmp.sample('/x/load_total', 3)
+        snmp.sample('/x/load', 4)
+        expect(got).toEqual(['/x/load[cpu=0]=1', '/x/load[cpu=1]=2', '/x/load=4'])
+    })
+
     it('says a problem once, and that it is over', async () => {
         const problems: (string | null)[] = []
         broker.observeAll(REF).subscribe()

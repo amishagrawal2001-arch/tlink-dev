@@ -1,6 +1,6 @@
 import { Injectable } from '@angular/core'
 import { BehaviorSubject, EMPTY, Observable, Subject, defer, filter, of } from 'rxjs'
-import { ConfigService, PartialProfile, PathedSample, ProfilesService, TelemetryBroker, TelemetrySample, TelemetrySourceRef } from 'tlink-core'
+import { ConfigService, PartialProfile, PathedSample, ProfilesService, TelemetryBroker, TelemetrySample, TelemetrySourceRef, pathUnder } from 'tlink-core'
 import { CollectorProfile, CollectorSample } from '../api'
 import { CollectorHandle, asError } from './source'
 import { CollectorMockService } from './mock.service'
@@ -20,7 +20,6 @@ interface Source {
     handle: CollectorHandle | null
     /** What it was started with; a change of anything else in the profile doesn't matter to it. */
     settings: string
-    paths: Map<string, Subject<TelemetrySample>>
     all: Subject<PathedSample>
     /** What is wrong with it at the moment. It goes on trying. */
     problem: BehaviorSubject<Error | null>
@@ -79,22 +78,18 @@ export class CollectorTelemetryBroker implements TelemetryBroker {
         }
     }
 
-    /** The values of one path, the last one first when there is one. */
+    /** The values of a path, or of every series of a metric whose labels it leaves out. The last ones first. */
     observe (ref: TelemetrySourceRef, path: string): Observable<TelemetrySample> {
-        return this.watch(ref, (source, subscriber) => {
-            let subject = source.paths.get(path)
-            if (!subject) {
-                subject = new Subject<TelemetrySample>()
-                source.paths.set(path, subject)
+        const known = new Map<string, boolean>()
+        const wanted = (s: PathedSample): boolean => {
+            let is = known.get(s.path)
+            if (is === undefined) {
+                is = s.path === path || pathUnder(path, s.path)
+                known.set(s.path, is)
             }
-            const last = source.last.get(path)
-            if (last) { subscriber.next(last) }
-            const inner = subject.subscribe(subscriber)
-            return () => {
-                inner.unsubscribe()
-                if (!subject!.observed) { source.paths.delete(path) }
-            }
-        })
+            return is
+        }
+        return this.observeAll(ref).pipe(filter(wanted))
     }
 
     /** The values of every path, the last one of each first. */
@@ -139,7 +134,7 @@ export class CollectorTelemetryBroker implements TelemetryBroker {
 
     private open (id: string): Source {
         const source: Source = {
-            id, handle: null, settings: '', paths: new Map(), all: new Subject(), problem: new BehaviorSubject<Error | null>(null),
+            id, handle: null, settings: '', all: new Subject(), problem: new BehaviorSubject<Error | null>(null),
             good: new Subject(), last: new Map(), users: 0, graceTimer: null, closed: false,
         }
         this.sources.set(id, source)
@@ -195,7 +190,6 @@ export class CollectorTelemetryBroker implements TelemetryBroker {
         handle.on('sample', ({ timestampNs, path, value, kind, counter }: CollectorSample) => {
             const sample: PathedSample = { timestampNs, path, value, kind, counter }
             if (source.last.size < MAX_LAST || source.last.has(path)) { source.last.set(path, sample) }
-            source.paths.get(path)?.next(sample)
             source.all.next(sample)
         })
         handle.on('good', () => {

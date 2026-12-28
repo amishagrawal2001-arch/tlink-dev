@@ -1,12 +1,14 @@
 import { Injectable } from '@angular/core'
 import { EMPTY, Observable, Subject } from 'rxjs'
-import { PartialProfile, ProfilesService, TelemetryBroker, TelemetrySample, TelemetrySourceRef } from 'tlink-core'
+import { ConfigService, PartialProfile, ProfilesService, TelemetryBroker, TelemetrySample, TelemetrySourceRef } from 'tlink-core'
 import { GnmiNotification, GnmiProfile } from '../api'
 import { GnmiService, GnmiSubscribeHandle } from './gnmi.service'
 import { GnmiLoginService } from './login.service'
 
 /** Closing a tab and opening it again shouldn't log in twice. */
 const TEARDOWN_GRACE_MS = 500
+/** One Save can change the config several times. */
+const SETTLE_MS = 300
 
 interface Identity extends Required<Omit<TelemetrySourceRef, 'kind'>> {
     path: string
@@ -23,7 +25,13 @@ interface StreamEntry {
     graceTimer: ReturnType<typeof setTimeout> | null
     /** Until a POLL subscription asks again. */
     pollTimer?: ReturnType<typeof setTimeout>
+    /** What it was started with; another connection or login starts it anew. */
+    settings: string
     closed: boolean
+}
+
+function settingsOf (profile: GnmiProfile): string {
+    return JSON.stringify([profile.name, { ...profile.options, starredPaths: undefined, savedSubscriptions: undefined, savedHistoryDays: undefined, writesEnabled: undefined }])
 }
 
 function identityOf (ref: TelemetrySourceRef, path: string): Identity {
@@ -49,12 +57,21 @@ function keyOf (id: Identity): string {
 export class GnmiTelemetryBroker implements TelemetryBroker {
     private readonly streams = new Map<string, StreamEntry>()
     private readonly unsaved = new Map<string, GnmiProfile>()
+    private settleTimer: ReturnType<typeof setTimeout> | null = null
 
+    // eslint-disable-next-line @typescript-eslint/max-params -- Angular dependency injection
     constructor (
         private readonly gnmi: GnmiService,
         private readonly profiles: ProfilesService,
         private readonly login: GnmiLoginService,
-    ) { }
+        config: ConfigService,
+    ) {
+        config.changed$.subscribe(() => {
+            if (!this.streams.size) { return }
+            if (this.settleTimer) { clearTimeout(this.settleTimer) }
+            this.settleTimer = setTimeout(() => void this.applyEdits(), SETTLE_MS)
+        })
+    }
 
     /**
      * Makes a target that isn't saved (quick connect, or deleted since) known
@@ -94,12 +111,9 @@ export class GnmiTelemetryBroker implements TelemetryBroker {
 
     private start (id: Identity): StreamEntry {
         const key = keyOf(id)
-        const entry: StreamEntry = { id, key, handle: null, subject: new Subject(), errors: new Subject(), refCount: 0, graceTimer: null, closed: false }
+        const entry: StreamEntry = { id, key, handle: null, subject: new Subject(), errors: new Subject(), refCount: 0, graceTimer: null, settings: '', closed: false }
         this.streams.set(key, entry)
-        this.spawn(entry).catch(err => {
-            entry.errors.next(err instanceof Error ? err : new Error(String(err)))
-            this.close(entry)
-        })
+        this.spawn(entry).catch(err => this.fail(entry, err))
         return entry
     }
 
@@ -114,17 +128,42 @@ export class GnmiTelemetryBroker implements TelemetryBroker {
     }
 
     private async spawn (entry: StreamEntry): Promise<void> {
-        const { id } = entry
-        const saved = (await this.profiles.getProfiles({ includeBuiltin: false }))
-            .find(p => p.id === id.profileId && p.type === 'gnmi') as PartialProfile<GnmiProfile> | undefined
-        const profile = saved ? this.profiles.getConfigProxyForProfile<GnmiProfile>(saved) : this.unsaved.get(id.profileId)
+        const profile = await this.profileOf(entry.id.profileId)
         if (!profile) {
             throw new Error('This gNMI target isn\'t among the saved profiles any more')
         }
+        const settings = settingsOf(profile)
+        entry.settings = settings
         const target = await this.login.withLogin(profile)
-        // Everyone may have left meanwhile: a process started now would never end.
-        if (entry.closed) { return }
+        // Everyone may have left meanwhile: a process started now would never end. Or a newer edit is on its way.
+        if (entry.closed || entry.settings !== settings) { return }
         this.run(target, entry)
+    }
+
+    /** The profile as saved, with the defaults of its group and of the app. */
+    private async profileOf (id: string): Promise<GnmiProfile | undefined> {
+        const saved = (await this.profiles.getProfiles({ includeBuiltin: false }))
+            .find(p => p.id === id && p.type === 'gnmi') as PartialProfile<GnmiProfile> | undefined
+        return saved ? this.profiles.getConfigProxyForProfile<GnmiProfile>(saved) : this.unsaved.get(id)
+    }
+
+    /** Running subscriptions of an edited target start again with what it says now. */
+    private async applyEdits (): Promise<void> {
+        for (const entry of [...this.streams.values()]) {
+            const profile = await this.profileOf(entry.id.profileId)
+            // A deleted target goes on as it is until its last tab closes.
+            if (!profile || entry.closed || !entry.settings || settingsOf(profile) === entry.settings) { continue }
+            const { handle } = entry
+            entry.handle = null
+            clearTimeout(entry.pollTimer)
+            handle?.kill()
+            this.spawn(entry).catch(err => this.fail(entry, err))
+        }
+    }
+
+    private fail (entry: StreamEntry, err: unknown): void {
+        entry.errors.next(err instanceof Error ? err : new Error(String(err)))
+        this.close(entry)
     }
 
     private run (target: GnmiProfile, entry: StreamEntry): void {
@@ -141,14 +180,19 @@ export class GnmiTelemetryBroker implements TelemetryBroker {
             }],
         })
         entry.handle = handle
+        // After an edit the old process still ends, and may still say something.
+        const current = () => entry.handle === handle
         handle.on('notification', (n: GnmiNotification) => {
+            if (!current()) { return }
             entry.subject.next({ timestampNs: n.timestampNs, path: n.path, value: n.value, kind: n.kind })
         })
         handle.on('error', (err: Error & { transient?: boolean }) => {
+            if (!current()) { return }
             entry.errors.next(err)
             if (!err.transient) { this.close(entry) }
         })
         handle.on('close', () => {
+            if (!current()) { return }
             if (poll && !entry.closed) {
                 entry.pollTimer = setTimeout(() => this.run(target, entry), id.sampleIntervalSec * 1000)
             } else {

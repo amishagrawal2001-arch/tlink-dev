@@ -1,32 +1,18 @@
 import { ChangeDetectionStrategy, ChangeDetectorRef, Component, OnDestroy, OnInit } from '@angular/core'
 import { Subject } from 'rxjs'
 import { takeUntil } from 'rxjs/operators'
-import { AppService, ConfigService, NotificationsService, PromptModalComponent, TranslateService } from 'tlink-core'
+import { ConfigService, NotificationsService, PlatformService, PromptModalComponent, TranslateService } from 'tlink-core'
 import { NgbModal } from '@ng-bootstrap/ng-bootstrap'
 import { Dashboard } from '../api'
-import { DashboardTabComponent } from './dashboardTab.component'
 import { DashboardsEditorService } from '../services/dashboardsEditor.service'
+import { DashboardsOpenService } from '../services/dashboardsOpen.service'
+import { DashboardsStoreService } from '../services/dashboardsStore.service'
+import { cloneDashboard } from '../util/layout'
 import { DashboardsImportExportService } from '../services/dashboardsImportExport.service'
 import { ImportDashboardModalComponent } from './importDashboardModal.component'
 import { readHelpOpen, writeHelpOpen } from '../util/panelHelp'
 
-/**
- * Side panel that lists every entry in `config.dashboards[]`. The row
- * is the primary surface for opening and editing dashboards in M4.3 —
- * the M4.1 toolbar button stays as a shortcut, but the panel is the
- * real home.
- *
- * Interactions:
- *  - Row click opens the dashboard in a tab.
- *  - Row "Edit" opens the editor modal against that dashboard.
- *  - Row "Duplicate" clones the dashboard with "— Copy" appended.
- *  - Row "Rename" prompts for a new display name (id stays the same).
- *  - Row "Delete" confirms and removes the entry.
- *  - Header "+ Add" opens the editor with an empty draft.
- *
- * Config writes go through ConfigService.save() so persistence matches
- * every other config change surface in tlink.
- */
+/** The side panel with all dashboards: open, add, edit, copy, rename and delete them. */
 @Component({
     selector: 'dashboards-panel',
     templateUrl: './dashboardsPanel.component.pug',
@@ -54,7 +40,9 @@ export class DashboardsPanelComponent implements OnInit, OnDestroy {
 
     // eslint-disable-next-line @typescript-eslint/max-params -- Angular dependency injection
     constructor (
-        private readonly app: AppService,
+        private readonly store: DashboardsStoreService,
+        private readonly opener: DashboardsOpenService,
+        private readonly platform: PlatformService,
         private readonly config: ConfigService,
         private readonly notifications: NotificationsService,
         private readonly translate: TranslateService,
@@ -85,17 +73,14 @@ export class DashboardsPanelComponent implements OnInit, OnDestroy {
 
     openDashboard (d: Dashboard): void {
         this.menuOpenFor = null
-        this.app.openNewTab({
-            type: DashboardTabComponent,
-            inputs: { dashboardId: d.id },
-        })
+        this.opener.open(d.id)
     }
 
     async addDashboard (): Promise<void> {
         const draft = await this.editor.openForNewDashboard()
         if (draft) {
             this.commit(draft)
-            this.notifications.notice(this.translate.instant('Dashboard added'))
+            this.opener.open(draft.id)
         }
     }
 
@@ -118,10 +103,7 @@ export class DashboardsPanelComponent implements OnInit, OnDestroy {
         const imported = await this.importExport.commitImport(preview)
         this.refresh()
         this.cdr.markForCheck()
-        this.app.openNewTab({
-            type: DashboardTabComponent,
-            inputs: { dashboardId: imported.id },
-        })
+        this.opener.open(imported.id)
     }
 
     async editDashboard (d: Dashboard): Promise<void> {
@@ -136,10 +118,10 @@ export class DashboardsPanelComponent implements OnInit, OnDestroy {
     duplicateDashboard (d: Dashboard): void {
         this.menuOpenFor = null
         const copy: Dashboard = {
-            ...d,
+            ...cloneDashboard(d),
             id: `${d.id}-copy-${Date.now().toString(36)}`,
             name: `${d.name} — Copy`,
-            tiles: d.tiles.map(t => ({ ...t, id: `${t.id}-${Date.now().toString(36)}-${Math.floor(Math.random() * 1_000)}` })),
+            tiles: cloneDashboard(d).tiles.map(t => ({ ...t, id: `${t.id}-${Date.now().toString(36)}-${Math.floor(Math.random() * 1_000)}` })),
         }
         this.commit(copy)
         this.notifications.notice(this.translate.instant('Dashboard duplicated'))
@@ -164,15 +146,17 @@ export class DashboardsPanelComponent implements OnInit, OnDestroy {
         }
     }
 
-    deleteDashboard (d: Dashboard): void {
+    async deleteDashboard (d: Dashboard): Promise<void> {
         this.menuOpenFor = null
-        // eslint-disable-next-line no-alert
-        if (!confirm(this.translate.instant('Delete dashboard "{name}"?', { name: d.name }))) {
-            return
-        }
-        const store = this.config.store as { dashboards?: Dashboard[] }
-        store.dashboards = (store.dashboards ?? []).filter(x => x.id !== d.id)
-        void this.config.save()
+        const { response } = await this.platform.showMessageBox({
+            type: 'warning',
+            message: this.translate.instant('Delete dashboard "{name}"?', { name: d.name }),
+            buttons: [this.translate.instant('Delete'), this.translate.instant('Cancel')],
+            defaultId: 0,
+            cancelId: 1,
+        })
+        if (response !== 0) { return }
+        this.store.remove(d.id)
         this.refresh()
         this.notifications.notice(this.translate.instant('Dashboard deleted'))
         this.cdr.markForCheck()
@@ -192,28 +176,18 @@ export class DashboardsPanelComponent implements OnInit, OnDestroy {
     }
 
     tileCountLabel (d: Dashboard): string {
-        const n = d.tiles.length
+        const n = (d.tiles as unknown[] | undefined)?.length ?? 0
         return n === 1
             ? this.translate.instant('1 tile')
             : this.translate.instant('{n} tiles', { n })
     }
 
     private refresh (): void {
-        const store = this.config.store as { dashboards?: Dashboard[] }
-        this.dashboards = [...(store.dashboards ?? [])]
+        this.dashboards = this.store.all
     }
 
     private commit (dashboard: Dashboard): void {
-        const store = this.config.store as { dashboards?: Dashboard[] }
-        const list = store.dashboards ?? []
-        const i = list.findIndex(x => x.id === dashboard.id)
-        if (i === -1) {
-            list.push(dashboard)
-        } else {
-            list.splice(i, 1, dashboard)
-        }
-        store.dashboards = list
-        void this.config.save()
+        this.store.save(dashboard)
         this.refresh()
         this.cdr.markForCheck()
     }

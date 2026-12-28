@@ -20,6 +20,9 @@ export interface TelemetryBroker {
      * spawns the underlying process; unsubscribing decrements and
      * (on 1→0, after a small grace period) tears it down.
      *
+     * A path without keys, or of a container, delivers everything
+     * below it: `TelemetrySample.path` says what each value is of.
+     *
      * If `ref.profileId` doesn't resolve to a known profile, the
      * Observable errors synchronously on subscribe.
      */
@@ -94,6 +97,12 @@ export interface TelemetrySample {
     path?: string
     /** Whether the value only grows, when the source knows. Otherwise its name has to tell. */
     counter?: boolean
+}
+
+/** Puts a value that a telemetry tab shows somewhere it can be watched. The dashboards plugin does. */
+export abstract class TelemetryPinProvider {
+    /** `name` is what the tab calls it: "et-0/0/1 · in-octets". */
+    abstract pin (source: TelemetrySourceRef, path: string, name: string): void
 }
 
 /** A `TelemetrySample` that always says which path it is of. */

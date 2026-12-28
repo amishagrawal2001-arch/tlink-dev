@@ -1,74 +1,63 @@
 .dashboard-root
     .empty-state(*ngIf='!dashboard')
-        .empty-head No dashboard loaded
-        .empty-body {{ missingMessage }}
-        .empty-hint
-            | Add one through
-            strong  the Dashboards side panel
-            |  or hand-edit your config under
-            code.mono  dashboards
-            | .
-    .dashboard-chrome(*ngIf='dashboard')
+        .empty-head {{ missingMessage }}
+        .empty-body {{ 'Open or add one in the Dashboards panel on the right.' | translate }}
+    ng-container(*ngIf='dashboard')
         .dashboard-toolbar
             .dashboard-name {{ dashboard.name }}
-            .toolbar-actions
-                button.btn.btn-sm.btn-outline-secondary(
-                    type='button',
-                    (click)='openEditor()',
-                    [title]="'Edit dashboard' | translate",
+            select([ngModel]='windowSec', (ngModelChange)='setWindow($event)', [title]="'Time shown in the charts' | translate")
+                option(*ngFor='let w of windows; trackBy: trackIndex', [ngValue]='w.sec') {{ w.label | translate }}
+            button(type='button', (click)='openEditor()')
+                i.fas.fa-fw.fa-pen
+                span {{ 'Edit' | translate }}
+            button.rearrange(type='button', [class.active]='isEditing', (click)='isEditing = !isEditing', [title]="'Move tiles and change their size' | translate")
+                i.fas.fa-fw([class.fa-check]='isEditing', [class.fa-grip-vertical]='!isEditing')
+                span {{ (isEditing ? 'Done' : 'Rearrange') | translate }}
+        .empty-state(*ngIf='!tiles.length')
+            .empty-head {{ 'No tiles yet' | translate }}
+            .empty-body {{ 'Click Edit to add one, or use "Add to dashboard" on a chart in a gNMI or Collector tab.' | translate }}
+        .dashboard-grid([hidden]='enlarged')
+            .drop-spot(*ngIf='dropSpot as spot', [style.grid-column]='spot.column', [style.grid-row]='spot.row')
+            .tile-slot(
+                *ngFor='let item of tiles; trackBy: trackTile',
+                cdkDrag,
+                [cdkDragDisabled]='!isEditing',
+                (cdkDragStarted)='onDragStart(item.tile, $event)',
+                (cdkDragMoved)='onDragMove(item.tile, $event)',
+                (cdkDragEnded)='onDragEnd(item.tile, $event.source)',
+                [class.editing]='isEditing',
+                [style.--column]='item.column',
+                [style.--row]='item.row',
+                [style.--span]='item.span',
+            )
+                dashboard-tile(
+                    [tile]='item.tile',
+                    [data]='item.data',
+                    (retry)='retryTile(item.tile)',
+                    (choose)='chooseSeries(item.tile, $event)',
+                    (enlarge)='enlargedId = item.tile.id',
                 )
-                    i.fas.fa-pen
-                    |  {{ 'Edit' | translate }}
-                button.btn.btn-sm(
-                    type='button',
-                    [class.btn-primary]='isEditing',
-                    [class.btn-outline-secondary]='!isEditing',
-                    (click)='toggleEdit()',
-                    [title]="'Toggle drag-reorder mode' | translate",
-                )
-                    i.fas.fa-grip-vertical
-                    |  {{ isEditing ? ('Done' | translate) : ('Rearrange' | translate) }}
-        .dashboard-grid(
-            cdkDropList,
-            cdkDropListOrientation='horizontal',
-            [cdkDropListDisabled]='!isEditing',
-            (cdkDropListDropped)='onTileDrop($event)',
-        )
-            // TODO(M4.3): mobile-collapse grid to 1 column at narrow widths.
-            ng-container(*ngFor='let tile of orderedTiles(); trackBy: trackByTileId')
-                .tile-slot(
-                    cdkDrag,
-                    [cdkDragDisabled]='!isEditing',
-                    [class.tile-error]='tileError(tile)',
-                    [class.tile-editing]='isEditing',
-                    [style.grid-column]='tileColumn(tile)',
-                    [style.grid-row]='tileRow(tile)',
-                )
-                    .edit-chrome(*ngIf='isEditing')
-                        .drag-handle(cdkDragHandle, [title]="'Drag to move' | translate")
-                            i.fas.fa-grip-vertical
-                        .tile-size(role='group', [attr.aria-label]="'Tile size' | translate")
-                            button(type='button', (click)='resizeTileInline(tile, -1, 0)', [disabled]='!canResize(tile, -1, 0)', [title]="'Narrower' | translate")
-                                i.fas.fa-arrow-left
-                            button(type='button', (click)='resizeTileInline(tile, 1, 0)', [disabled]='!canResize(tile, 1, 0)', [title]="'Wider' | translate")
-                                i.fas.fa-arrow-right
-                            button(type='button', (click)='resizeTileInline(tile, 0, -1)', [disabled]='!canResize(tile, 0, -1)', [title]="'Shorter' | translate")
-                                i.fas.fa-arrow-up
-                            button(type='button', (click)='resizeTileInline(tile, 0, 1)', [disabled]='!canResize(tile, 0, 1)', [title]="'Taller' | translate")
-                                i.fas.fa-arrow-down
-                        button.tile-delete(
-                            type='button',
-                            (click)='deleteTileInline(tile)',
-                            [title]="'Delete tile' | translate",
-                        )
-                            i.fas.fa-times
-                    .tile-error-banner(*ngIf='tileError(tile)', [title]='tileError(tile)')
-                        span.tile-error-text {{ tileError(tile) }}
-                        button.btn.btn-sm.btn-link(*ngIf='tileEnded(tile)', type='button', (click)='retryTile(tile)') {{ 'Try again' | translate }}
-                    ng-container([ngSwitch]='tile.type')
-                        dashboard-value-tile(*ngSwitchCase='"value"', [tile]='tile', [data]='tileData(tile)')
-                        dashboard-sparkline-tile(*ngSwitchCase='"sparkline"', [tile]='tile', [data]='tileData(tile)')
-                        dashboard-chart-tile(*ngSwitchCase='"chart"', [tile]='tile', [data]='tileData(tile)')
-                        .unknown-tile(*ngSwitchDefault)
-                            .unknown-type Unknown tile type:&nbsp;
-                                code.mono {{ tile.type }}
+                .edit-chrome(*ngIf='isEditing')
+                    .grip(cdkDragHandle, [title]="'Drag to move' | translate")
+                        i.fas.fa-arrows-alt
+                    .sizes(role='group', [attr.aria-label]="'Tile size' | translate")
+                        button(type='button', (click)='resize(item.tile, -1, 0)', [disabled]='!canResize(item.tile, -1, 0)', [title]="'Narrower' | translate")
+                            i.fas.fa-arrow-left
+                        button(type='button', (click)='resize(item.tile, 1, 0)', [disabled]='!canResize(item.tile, 1, 0)', [title]="'Wider' | translate")
+                            i.fas.fa-arrow-right
+                        button(type='button', (click)='resize(item.tile, 0, -1)', [disabled]='!canResize(item.tile, 0, -1)', [title]="'Shorter' | translate")
+                            i.fas.fa-arrow-up
+                        button(type='button', (click)='resize(item.tile, 0, 1)', [disabled]='!canResize(item.tile, 0, 1)', [title]="'Taller' | translate")
+                            i.fas.fa-arrow-down
+                    button.remove(type='button', (click)='deleteTile(item.tile)', [title]="'Delete tile' | translate")
+                        i.fas.fa-times
+        .enlarged(*ngIf='enlarged as e')
+            .enlarged-head
+                button(type='button', (click)='enlargedId = null', [title]="'Back to all tiles (Esc)' | translate")
+                    i.fas.fa-fw.fa-arrow-left
+                    span {{ 'Back' | translate }}
+                strong {{ e.title }}
+                span.now(*ngIf='e.card as card') {{ card.value.value }} {{ card.value.unit }}
+            .enlarged-chart
+                telemetry-chart(*ngIf='e.series.length', [series]='e.series', size='full')
+                telemetry-chart(*ngIf='!e.series.length && e.card', [line]='e.card.line', size='full')

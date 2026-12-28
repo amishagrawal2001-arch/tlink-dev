@@ -1,161 +1,110 @@
 # Dashboards
 
-Dashboards let you watch live telemetry from gNMI devices and Prometheus /
-Telegraf endpoints side by side on a single page, with threshold alerts and
-shareable JSON exports.
+A dashboard shows live values of several devices on one page, as tiles, with
+alerts. The values come from gNMI targets and Collector profiles
+(Prometheus / Telegraf, InfluxDB line protocol, SNMP).
 
-## Quickstart
+## The first dashboard
 
-1. Open the **Dashboards** side panel from the left rail.
-2. Click **Add dashboard**. Give it a name, then add one or more tiles.
-3. Each tile needs:
-   - a **type** (value / sparkline / chart),
-   - a **source** — a `gnmi` or `collector` profile you've already created,
-   - a **path** — e.g. `/cpu/utilization` for Prometheus or
-     `/interfaces/interface[name=eth0]/state/counters/in-octets` for gNMI,
-   - an optional **title**.
+From a chart:
 
-Save. The dashboard opens as a tab; tiles light up as data flows.
+1. Open a gNMI or Collector connection and choose **Graphical**.
+2. Point at a chart and click **Add to dashboard** (or open the chart and use
+   the button above it). Choose a dashboard, or **New dashboard**.
 
-If a tile stays grey, the source profile has likely never been opened in a
-session tab — open it once so NexTerm can authenticate and the broker can
-spin up the underlying subscription.
+From scratch:
 
-## Tile types
+1. Open the **Dashboards** panel on the right and click **Add**.
+2. **Add tile**, then choose the source, the profile and the path.
+   **Suggest** lists the paths NexTerm knows: starred ones and saved
+   subscriptions first, then what the source sends (Collector) or what most
+   devices have (gNMI). Type in the filter to find one.
 
-- **Value** — a single big number plus a delta chip. Best for a current state
-  reading you want to glance at — CPU %, active sessions, latency.
-- **Sparkline** — a small line chart over the last ~60 samples. Best for "is
-  this trending up or down" at a glance alongside the current number.
-- **Chart** — a larger area + line chart with a current-value caption. Best
-  when the *shape* of the series matters — spikes, plateaus, ramp rates.
+The connection doesn't have to be open in a tab: the dashboard connects by
+itself, with the login of the profile.
 
-All three tiles update from the same shared telemetry runner, so pouring more
-tiles onto a dashboard doesn't add polling load for paths that are already
-being watched elsewhere.
+## Tiles
 
-## Threshold alerts
+| Show | |
+|---|---|
+| Value | the latest value, large |
+| Value with a line | the value and its recent course |
+| Chart | the value and a chart with its highest and lowest value |
 
-Each tile can carry an optional threshold:
+- **Counters are shown as rates**, octets as bits per second. **Numbers as**
+  changes that for a tile.
+- **A path that leaves out which interface** (`/interfaces/interface/state/counters/in-octets`,
+  or a metric without its labels) gives every one of them. A chart shows up to
+  six as lines with a legend; otherwise the tile lists them, and a click keeps
+  that one.
+- **Every (seconds)** is how often a gNMI device sends the value, 10 unless you
+  change it. A Collector profile has its own interval.
+- The time in the toolbar is how far back the charts go. They keep what came
+  since the dashboard was opened, up to 500 values for each series.
+- A click on the button in a tile's corner shows its chart large; Esc goes back.
+- **Rearrange**: drag a tile to another place, change its size with the arrows,
+  or delete it. Tiles in the way move to the next free place.
 
-| field       | meaning                                                      |
-|-------------|--------------------------------------------------------------|
-| `op`        | `>`, `>=`, `<`, `<=`, or `==`.                               |
-| `value`     | The number to compare against.                               |
-| `severity`  | `info`, `warning`, or `critical` — controls badge color.     |
-| `notify`    | Fire an OS notification on crossing (default true).          |
-| `cooldownSec` | Minimum seconds between repeat notifications (default 60).  |
+## Alerts
 
-Behavior:
+**Add an alert** in the editor: a comparison and a limit, such as `> 8G`. The
+limit is in the unit shown beside it, and is compared with what the tile shows,
+so for octets with bits per second.
 
-- **Edge-triggered**: the notification fires once when the condition goes from
-  *not met* → *met*. A value that stays over threshold doesn't re-notify.
-- **Cooldown**: if a value flaps rapidly across the threshold, notifications
-  still fire at most once per `cooldownSec`. The tile badge stays accurate
-  per sample.
-- **Focus-aware**: when the NexTerm window has focus, the alert shows as an
-  in-app toast. When NexTerm is in the background or hidden, a native OS
-  notification fires instead (so you see it in Notification Center / the
-  taskbar).
-- **Ephemeral**: badge and alert state do not persist across closing the
-  dashboard. The next sample re-evaluates.
-- **Non-numeric values** (string-valued gNMI paths, for example) are silently
-  skipped — no spurious alerts.
+- The tile lights up as long as the value is beyond the limit.
+- You are notified when it goes beyond the limit, not at every value after
+  that: in NexTerm while its window is in front, else by the system.
+- **At most every** keeps a value that goes back and forth from notifying you
+  all the time. If it is beyond the limit when that time is over, you are told
+  then.
+- In a tile with several interfaces, each one has its own alert.
+- Text, and the first value of a counter, have no number to compare.
 
-Compound expressions (`AND` / `OR` of multiple conditions) are not supported
-yet; one op per tile.
+Alerts work while the dashboard is open.
 
-## Import / export
+## Export and import
 
-Dashboards export to and import from JSON files with a `.tlink-dashboard.json`
-extension.
-
-### What's in the file
+**Export…** in the editor writes a `.tlink-dashboard.json` file. **Import** in
+the panel opens one.
 
 ```jsonc
 {
-  "tlinkDashboardFormat": 1,       // schema version — forward-compatible
+  "tlinkDashboardFormat": 1,
   "exportedAt": "2026-11-20T…Z",
-  "exportedBy": "optional email",  // omitted unless the exporter set it
   "dashboard": {
     "id": "…",
     "name": "…",
-    "tiles": [ /* layout, source refs, thresholds */ ]
+    "tiles": [ /* places, sources, paths, alerts */ ]
   }
 }
 ```
 
-The payload includes **only** dashboard structure, tile configs, and profile
-ID references. Credentials, keychain refs, host identity, and SSH keys are
-*not* exported.
+The file has the ids of the profiles, not the profiles: no addresses, users,
+passwords or keys. The import lists every profile that isn't there and lets
+you choose one of yours instead. A dashboard with an id that exists already is
+added as a copy.
 
-### Importing
+A file of a newer format isn't opened; the message says so.
 
-1. In the Dashboards side panel header, click **Import**.
-2. Pick a `.tlink-dashboard.json` file.
-3. The preview modal lists each tile's source profile with a ✓ (profile
-   exists locally) or ✗ (missing).
-4. Click **Import** to save.
+## One connection for all
 
-If any tile references a profile ID that doesn't exist in this workspace, the
-imported dashboard loads anyway and those tiles render an error state. To fix,
-either create / rename a profile with the expected ID, or edit the tile and
-point it at a local profile.
+Tabs and tiles that watch the same path of the same profile share one
+subscription. It ends half a second after the last of them closes. Changing the
+profile (address, login) starts it again with the new settings.
 
-If the dashboard's `id` already exists in your config, the imported copy
-lands as `<id>-imported-<rand>` so the original is preserved.
+Different paths of a gNMI target are separate subscriptions. Many tiles of one
+device are cheaper as one tile with several lines.
 
-### Compatibility
+## When a tile has no values
 
-`tlinkDashboardFormat: 1` is the current version. Future format changes will
-ship a migration step so older files keep importing. A dashboard exported
-with an unknown higher format version will refuse to import with a clear
-message pointing to the version mismatch.
-
-## How polling works
-
-Dashboards and session tabs share one underlying subscription per
-`(profile, path, …)` tuple. Opening a dashboard that watches `/cpu/utilization`
-on a Prometheus endpoint already open in a session tab reuses the same scrape
-loop — the endpoint is not polled twice.
-
-Reference counting is per subscription key. The last observer leaving drops
-the subscription (with a short teardown grace to absorb rapid remount).
-
-This changes one piece of session-tab behavior: **Pause** on a gNMI session
-tab subscription previously stopped polling the device. With the shared
-runner, it now stops showing samples *to that row*; if a dashboard tile is
-watching the same path, the subscription stays open for the tile. To fully
-stop polling, close every tab/tile observing that path.
-
-## Troubleshooting
-
-### Tile shows no data / stays grey
-
-- Open the source profile in a session tab at least once so NexTerm can
-  authenticate and the underlying subscription can spin up.
-- Verify the `path` exists on the source. For gNMI, use the **Add path**
-  catalog in a session tab to confirm. For collector, open a session tab
-  and check that the path appears in Latest.
-- Non-numeric paths render in value tiles but are skipped for threshold
-  evaluation and don't render in sparkline / chart tiles.
-
-### Threshold alert never fires
-
-- Confirm the value is numeric. Open the source's session tab and check the
-  Latest view — string values (textual state, enums) don't trigger alerts.
-- Check the cooldown: if the condition already fired, you'll wait up to
-  `cooldownSec` before the next notification even if the value crossed again.
-- Native notifications only appear when NexTerm is in the background. If NexTerm
-  is focused, look for a toast instead.
-- On macOS / Windows, confirm the OS allows notifications from NexTerm in
-  system Settings → Notifications.
-
-### Import fails
-
-- Check the error toast — it names the first offending field.
-- Confirm `tlinkDashboardFormat` matches a version this build understands.
-- A profile reference that doesn't exist locally **does not** block import —
-  the dashboard loads with error-state tiles. If import still refuses, the
-  issue is with the schema itself (malformed JSON, missing required field,
-  unknown threshold operator).
+- **Nothing has come for this path yet**: the device has no such path, or
+  another spelling. Edit the tile and use **Suggest**, or subscribe to the path
+  in a gNMI tab.
+- **A message with a triangle** is what the device or the network said. NexTerm
+  keeps trying; when it doesn't, the tile has **Try again**.
+- **Greyed values with a time** ("40s ago"): the device has stopped sending.
+- **isn't among the saved profiles any more**: the profile was deleted. Edit
+  the tile and choose another one.
+- **An alert doesn't notify**: check **Notify me** in the tile's alert, and
+  that the system lets NexTerm show notifications (System Settings →
+  Notifications).

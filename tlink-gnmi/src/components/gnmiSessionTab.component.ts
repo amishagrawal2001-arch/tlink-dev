@@ -151,6 +151,8 @@ export class GnmiSessionTabComponent extends BaseTabComponent implements OnInit,
     private forgetSource: () => void = () => null
     private lastSubscriptionId = 0
     private tickTimer: ReturnType<typeof setInterval> | null = null
+    /** For dashboards, which know a source by its saved profile. */
+    savedSource: TelemetrySourceRef | null = null
     private checkTimer: ReturnType<typeof setTimeout> | null = null
     private closed = false
     private static unsavedTargets = 0
@@ -177,6 +179,10 @@ export class GnmiSessionTabComponent extends BaseTabComponent implements OnInit,
         void Promise.resolve().then(() => this.setTitle(`gNMI · ${this.profile.name}`))
 
         void this.loadCapabilities()
+        this.subscribeUntilDestroyed(this.config.changed$, () => {
+            this.refreshProfile()
+            this.scheduleCheck()
+        })
 
         this.zone.runOutsideAngular(() => {
             this.tickTimer = setInterval(() => {
@@ -210,6 +216,8 @@ export class GnmiSessionTabComponent extends BaseTabComponent implements OnInit,
     private refreshProfile (): void {
         const saved = (this.config.store.profiles as GnmiProfile[] | undefined)?.find(p => p.id === this.profile.id && p.type === 'gnmi')
         if (saved) { this.profile = this.profilesService.getConfigProxyForProfile<GnmiProfile>(saved) }
+        // The same object while nothing changes: Angular compares it.
+        if (!!saved !== !!this.savedSource) { this.savedSource = saved ? { kind: 'gnmi', profileId: this.profile.id } : null }
     }
 
     /** Whether there is a saved profile to keep stars in. */

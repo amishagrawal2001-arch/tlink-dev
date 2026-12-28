@@ -1,87 +1,61 @@
 import { Injectable } from '@angular/core'
 import { NotificationsService } from 'tlink-core'
-import { Dashboard, DashboardTile, TileThreshold } from '../api'
+import { Dashboard, DashboardTile } from '../api'
+import { thresholdText, tileTitle } from '../util/tileData'
 
-function formatPredicate (t: TileThreshold): string {
-    return `${t.op} ${t.value}`
+export interface TileAlert {
+    dashboard: Dashboard
+    tile: DashboardTile
+    /** The series, of a tile that shows several. */
+    path: string
+    /** As shown: "9.10 Gbps". */
+    value: string
+    /** Brings the dashboard to the front. */
+    show: () => void
 }
 
-function pathLeaf (path: string): string {
-    const parts = path.split('/').filter(Boolean)
-    return parts.length ? parts[parts.length - 1] : path
-}
+/** The same dashboard in two tabs notices the same value twice. */
+const SAME_MOMENT_MS = 5000
 
 /**
- * Fires a threshold alert — in-app toast when the window is focused,
- * native OS Notification when it isn't — with per-tile cooldown so a
- * flapping value doesn't produce a notification storm.
- *
- * Evaluation of whether a sample crosses the threshold lives in the
- * dashboard tab (per-sample loop already has the tile, the coerced
- * numeric, and the change detector in hand). This service owns only
- * the *fire* path: cooldown bookkeeping, focus detection, and the
- * focus-and-select hop on click.
- *
- * Shared across dashboards and windows because it's `providedIn: 'root'`
- * — one singleton per renderer. Two tabs showing the same dashboard
- * share cooldown state and fire exactly one notification on a 0→1
- * crossing instead of two.
+ * Tells the user about a value beyond its threshold: in the app while its
+ * window has the focus, else with a notification of the system. At most once
+ * per cooldown for each series, so a value that goes back and forth doesn't
+ * make a storm of them.
  */
 @Injectable({ providedIn: 'root' })
 export class DashboardAlertService {
-    /** Key = `<dashboard.id>::<tile.id>`; value = wall-clock ms of last fire. */
     private readonly lastFired = new Map<string, number>()
 
-    constructor (
-        private readonly notifications: NotificationsService,
-    ) { }
+    constructor (private readonly notifications: NotificationsService) { }
 
-    /**
-     * Call this on an inactive→active threshold crossing. The caller
-     * passes a `focus` closure that selects the originating tab —
-     * invoked when the user clicks the toast or native notification.
-     */
-    // eslint-disable-next-line @typescript-eslint/max-params
-    fire (
-        dashboard: Dashboard,
-        tile: DashboardTile,
-        currentValue: number,
-        focus: () => void,
-    ): void {
-        const t = tile.threshold
-        if (!t || t.notify === false) { return }
-
-        const key = `${dashboard.id}::${tile.id}`
-        const now = Date.now()
-        const cooldownMs = Math.max(1, t.cooldownSec ?? 60) * 1000
-        const last = this.lastFired.get(key) ?? 0
-        if (now - last < cooldownMs) { return }
+    /** False when it is too soon after the last one: ask again while the value stays beyond its threshold. */
+    fire (alert: TileAlert, now = Date.now()): boolean {
+        const { dashboard, tile, path, value, show } = alert
+        const { threshold } = tile
+        if (!threshold || threshold.notify === false) { return true }
+        const key = JSON.stringify([dashboard.id, tile.id, path])
+        const since = now - (this.lastFired.get(key) ?? -Infinity)
+        if (since < SAME_MOMENT_MS) { return true }
+        if (since < Math.max(1, threshold.cooldownSec ?? 60) * 1000) { return false }
         this.lastFired.set(key, now)
 
-        const title = `${dashboard.name} — ${tile.title ? tile.title : pathLeaf(tile.path)}`
-        const body = `${tile.path}\n${formatPredicate(t)} (currently ${currentValue})`
-
-        // Window-focused: use the in-app toast with a tap action.
-        // Window blurred: use the native Notification API — Electron's
-        // default behavior surfaces it as the OS's notification and
-        // addEventListener('click') works both on macOS and Windows.
-        // document.hasFocus() is the decisive check at fire time.
-        const focused = typeof document !== 'undefined' && document.hasFocus()
-        if (focused) {
-            this.notifications.actionable(title, body, focus)
-            return
+        const title = `${dashboard.name}: ${tileTitle(tile.path === path ? tile : { path })}`
+        const body = `${value} (${threshold.severity ?? 'warning'}: ${thresholdText(threshold)})`
+        if (document.hasFocus()) {
+            this.notifications.actionable(body, title, show)
+            return true
         }
         try {
             const note = new Notification(title, { body })
             note.addEventListener('click', () => {
-                try { window.focus() } catch { /* ignore */ }
-                focus()
+                window.focus()
+                show()
             })
         } catch {
-            // Notification constructor can throw if permission was denied
-            // or in headless contexts. Fall back to the toast — at least
-            // the user sees SOMETHING next time they look at the window.
-            this.notifications.actionable(title, body, focus)
+            // Not allowed: at least it is there when the user looks at the window next time.
+            this.notifications.actionable(body, title, show)
         }
+        return true
     }
 }

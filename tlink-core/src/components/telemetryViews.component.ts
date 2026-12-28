@@ -1,8 +1,10 @@
-import { Component, ElementRef, EventEmitter, HostListener, Input, Output } from '@angular/core'
+import { Component, ElementRef, EventEmitter, HostListener, Input, Optional, Output } from '@angular/core'
 import { clockLabel } from '../telemetry/chart'
+import { leafName } from '../telemetry/paths'
 import { GraphCard, LatestGroup, LatestRow, MetricChoice, StreamRow, TelemetryDisplay, TelemetryViewMode, TelemetryViews } from '../telemetry/views'
 import { NotificationsService } from '../services/notifications.service'
 import { PlatformService } from '../api/platform'
+import { TelemetryPinProvider, TelemetrySourceRef } from '../api/telemetryBroker'
 
 /**
  * The part that every telemetry tab shares: log, latest values and charts
@@ -15,6 +17,8 @@ import { PlatformService } from '../api/platform'
 })
 export class TelemetryViewsComponent {
     @Input() views!: TelemetryViews
+    /** Where the values come from, when that is saved: only then can a dashboard find it again. */
+    @Input() source: TelemetrySourceRef | null = null
     @Output() starToggle = new EventEmitter<string>()
     @Output() cleared = new EventEmitter<void>()
 
@@ -39,11 +43,22 @@ export class TelemetryViewsComponent {
         { px: 170, label: 'Small' }, { px: 230, label: 'Normal' }, { px: 340, label: 'Large' }, { px: 520, label: 'Extra large' },
     ]
 
+    // eslint-disable-next-line @typescript-eslint/max-params -- Angular dependency injection
     constructor (
         private element: ElementRef<HTMLElement>,
         private notifications: NotificationsService,
         private platform: PlatformService,
+        @Optional() private pins: TelemetryPinProvider | null,
     ) { }
+
+    get canPin (): boolean {
+        return !!this.source && !!this.pins
+    }
+
+    pin (card: GraphCard, event: Event): void {
+        event.stopPropagation()
+        if (this.source) { this.pins?.pin(this.source, card.path, `${card.label} · ${leafName(card.path)}`) }
+    }
 
     time (row: StreamRow): string {
         const ms = Math.floor(row.timestampNs / 1e6)

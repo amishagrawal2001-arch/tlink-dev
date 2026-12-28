@@ -17,7 +17,7 @@
     i.fas.fa-triangle-exclamation
     span {{ problem }}
 
-telemetry-views([views]='views', (starToggle)='toggleStar($event)')
+telemetry-views([views]='views', [source]='savedSource', (starToggle)='toggleStar($event)')
     span(*ngIf='loadingHistory') Reading the values kept from before…
     span(*ngIf='!loadingHistory && !running') Stopped. Press Start to read values.
     ng-container(*ngIf='!loadingHistory && running && !problem')

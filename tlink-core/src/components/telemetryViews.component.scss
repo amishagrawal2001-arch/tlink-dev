@@ -271,6 +271,20 @@ small { font-size: 0.8em; color: var(--theme-fg-more-2); font-weight: 400; }
     .name { font-weight: 600; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 }
 
+.pin {
+    flex: none;
+    margin: -2px -4px -2px auto;
+    padding: 2px 4px;
+    border: 0;
+    color: var(--theme-fg-more-2);
+    opacity: 0;
+
+    .fa-plus { font-size: 0.6em; vertical-align: super; }
+
+    &:hover { background: none; color: var(--theme-fg); }
+    &:focus-visible, .card:hover &, .card:focus-visible & { opacity: 1; }
+}
+
 .card-foot { color: var(--theme-fg-more-2); white-space: nowrap; overflow: hidden; }
 
 .card-value, .expanded-value {

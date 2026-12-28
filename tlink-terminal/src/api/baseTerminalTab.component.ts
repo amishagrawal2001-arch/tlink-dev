@@ -476,8 +476,10 @@ export class BaseTerminalTabComponent<P extends BaseTerminalProfile> extends Bas
                 }
             })
 
+            // Once more for a session that wasn't ready yet, with the size
+            // the terminal has by then: panels may have opened meanwhile.
             setTimeout(() => {
-                this.session?.resize(columns, rows)
+                this.session?.resize(this.size.columns, this.size.rows)
             }, 1000)
 
             this.session?.releaseInitialDataBuffer()

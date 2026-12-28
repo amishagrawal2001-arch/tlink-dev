@@ -133,6 +133,9 @@ ng-container(*ngIf='views.mode === "graphical"')
                         .card-head
                             span.name {{ card.label }}
                             span.dim(*ngIf='card.line.rate') rate
+                            button.pin(*ngIf='canPin', type='button', (click)='pin(card, $event)', (keydown.enter)='$event.stopPropagation()', title='Add to a dashboard', aria-label='Add to a dashboard')
+                                i.fas.fa-chart-line
+                                i.fas.fa-plus
                         .card-value
                             | {{ card.value.value }}
                             small {{ card.value.unit }}
@@ -152,6 +155,10 @@ ng-container(*ngIf='views.mode === "graphical"')
                 span {{ e.metricLabel }}
                     ng-container(*ngIf='e.line.rate')  (rate)
             span.push
+            ng-container(*ngIf='canPin')
+                button.toolbar-btn(*ngIf='views.expanded as e', type='button', (click)='pin(e, $event)', title='Show this value on a dashboard')
+                    i.fas.fa-fw.fa-chart-line
+                    span Add to dashboard
             select([(ngModel)]='views.windowSec', title='Time shown')
                 option(*ngFor='let w of windows; trackBy: trackIndex', [ngValue]='w.sec') {{ w.label }}
         ng-container(*ngIf='views.expanded as e')
