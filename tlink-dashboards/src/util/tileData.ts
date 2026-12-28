@@ -1,4 +1,4 @@
-import { ChartSeries, GraphCard, agoLabel, leafName, pathKeys, rateScale, valueScale } from 'tlink-core'
+import { ChartSeries, GraphCard, agoLabel, pathKeys, rateScale, shortName, valueScale } from 'tlink-core'
 import { DashboardTile, TileThreshold } from '../api'
 import { amountText } from './threshold'
 import { TileRuntime } from './tileStreams'
@@ -34,7 +34,7 @@ const PATIENCE_MS = 25_000
 export function tileTitle (tile: Pick<DashboardTile, 'title' | 'path'>): string {
     if (tile.title) { return tile.title }
     const keys = pathKeys(tile.path).map(k => k.value).filter(v => v && v !== '*')
-    return [...keys, leafName(tile.path)].join(' · ')
+    return [...keys, shortName(tile.path)].join(' · ')
 }
 
 export function thresholdText (t: TileThreshold): string {
