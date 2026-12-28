@@ -1,7 +1,7 @@
 .session-header
     .title
         i.fas.fa-sitemap.me-2
-        span Session Manager
+        span {{panelTitle}}
     .spacer
     button.btn.btn-sm.btn-link((click)='closePanel()')
         i.fas.fa-times
@@ -10,7 +10,7 @@
     .input-group
         input.form-control(
             type='text',
-            placeholder='Filter profiles and connections...',
+            placeholder='Filter by name…',
             [ngModel]='filterText',
             (ngModelChange)='onFilterTextChange($event)'
         )
@@ -19,7 +19,6 @@
 
 .session-content
     .section(*ngIf='showConnections')
-        .section-title Active Connections
         .list-group.list-group-flush(*ngIf='hasConnections')
             button.list-group-item.list-group-item-action.connection-item(
                 *ngFor='let connection of filteredConnections; trackBy: trackByConnection',
@@ -76,7 +75,7 @@
                     [attr.aria-label]='"Clear selection"|translate'
                 )
                     i.fas.fa-xmark
-        .empty-state(*ngIf='!hasProfiles') No profiles match the current filter.
+        .empty-state(*ngIf='!hasProfiles') {{filterText ? 'No profiles match the filter.' : 'No saved profiles yet.'}}
         .profile-group(*ngFor='let group of visibleGroups; trackBy: trackByGroup')
             .group-header(
                 (click)='selectGroup(group, $event)',

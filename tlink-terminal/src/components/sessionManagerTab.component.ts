@@ -132,6 +132,16 @@ export class SessionManagerTabComponent extends BaseTabComponentRuntime {
         })
     }
 
+    /** The same name as its button in the strip. */
+    get panelTitle (): string {
+        switch (this.activePanelId) {
+            case 'active-connections': return 'Active Connections'
+            case 'built-in-connections': return 'Built-in Connections'
+            case 'remote-desktop': return 'Remote Desktop'
+            default: return 'Session Manager'
+        }
+    }
+
     get hasConnections (): boolean {
         return this.filteredConnections.length > 0
     }
