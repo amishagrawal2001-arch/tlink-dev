@@ -1,4 +1,4 @@
-import { componentLabels, leafName, metricLabels, metricOf, naturalCompare, parentPath, pathKeys, pathSegments, pathUnder } from './paths'
+import { componentLabels, lastKeyLabel, leafName, metricLabels, metricOf, naturalCompare, parentPath, pathKeys, pathSegments, pathUnder, shortName } from './paths'
 import { FormattedValue, ValueScale, durationChange, formatNumber, formatTelemetryValue, isCounterPath, isTimeValue, rateScale, rateSeries, telemetryNumber, valueScale } from './values'
 
 /** One value from a source, with its full path. */
@@ -15,7 +15,7 @@ export interface TelemetryEvent {
 
 export type TelemetryViewMode = 'wire' | 'latest' | 'graphical'
 export type TelemetryDisplay = 'auto' | 'value' | 'rate'
-export type TelemetryOrder = 'name' | 'peak'
+export type TelemetryOrder = 'name' | 'now' | 'peak'
 
 export interface StreamRow {
     id: number
@@ -180,7 +180,7 @@ export class TelemetryViews {
     /** Seconds a rate is the average of; 0 takes it from sample to sample. */
     private averageSec = 0
     display: TelemetryDisplay = 'auto'
-    /** The charts by name, or those with the highest values first. */
+    /** The charts by name, or the highest first: by the value now, or by the peak in the time shown. */
     order: TelemetryOrder = 'name'
     expandedPath: string | null = null
     /** Show only what a subscription to this path delivers. */
@@ -516,8 +516,7 @@ export class TelemetryViews {
                 const id = own.length ? `${parent} ${own.map(k => `${k.name}=${k.value}`).join(' ')}` : parent
                 let group = groups.get(id)
                 if (!group) {
-                    const inherited = pathKeys(parent)
-                    group = { id, path: parent, label: own.length ? this.keyLabel(own) : inherited[inherited.length - 1]?.value ?? null, series: [] }
+                    group = { id, path: parent, label: own.length ? this.keyLabel(own) : lastKeyLabel(parent), series: [] }
                     groups.set(id, group)
                 }
                 group.series.push(s)
@@ -536,11 +535,18 @@ export class TelemetryViews {
         }).join(' · ')
     }
 
-    private latestRow (s: Series, wholePath: boolean): LatestRow {
+    /** `et-0/0/1 · in-octets`: a starred value stands without its group's heading. */
+    private starredName (path: string): string {
+        const own = pathKeys(pathSegments(path).pop() ?? '')
+        const of = own.length ? this.keyLabel(own) : lastKeyLabel(path)
+        return of ? `${of} · ${shortName(path)}` : shortName(path)
+    }
+
+    private latestRow (s: Series, starred: boolean): LatestRow {
         const line = this.lineOf(s, 0)
         return {
             path: s.path,
-            name: wholePath ? s.path : leafName(s.path),
+            name: starred ? this.starredName(s.path) : leafName(s.path),
             value: formatTelemetryValue(s.value, s.path, this.now),
             // A counter's change is its rate.
             delta: line.rate ? this.rateNow(line) : this.deltaOf(s),
@@ -611,9 +617,10 @@ export class TelemetryViews {
             const all = series.map(s => ({ s, label: labels.get(s.path) ?? s.path }))
                 .filter(c => !wanted || this.matches(c.s, wanted, c.label))
                 .sort((a, b) => naturalCompare(a.label, b.label))
-            if (this.order === 'peak') {
-                const peak = new Map(all.map(({ s }) => [s, this.lineOf(s, this.windowSec).values.reduce((max, v) => Math.max(max, Math.abs(v)), -1)]))
-                all.sort((a, b) => peak.get(b.s)! - peak.get(a.s)!)
+            if (this.order !== 'name') {
+                const from = this.order === 'now' ? -1 : 0
+                const top = new Map(all.map(({ s }) => [s, this.lineOf(s, this.windowSec).values.slice(from).reduce((max, v) => Math.max(max, Math.abs(v)), -1)]))
+                all.sort((a, b) => top.get(b.s)! - top.get(a.s)!)
             }
             const shown = all.slice(0, CARD_PAGE * this.pages)
             return { cards: shown.map(({ s, label }) => this.card(s, label)), hidden: all.length - shown.length, total: all.length }

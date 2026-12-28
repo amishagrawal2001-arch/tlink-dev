@@ -16,10 +16,10 @@
         i.fas.fa-fw.fa-trash-alt
         span Clear
     ng-container(*ngIf='views.mode === "wire"')
-        button.toolbar-btn(type='button', (click)='copy("jsonl")', title='Copy the rows shown as JSON, one per line')
+        button.toolbar-btn.copy(type='button', (click)='copy("jsonl")', title='Copy the rows shown as JSON, one per line')
             i.fas.fa-fw.fa-copy
             span JSONL
-        button.toolbar-btn(type='button', (click)='copy("csv")', title='Copy the rows shown for a spreadsheet')
+        button.toolbar-btn.copy(type='button', (click)='copy("csv")', title='Copy the rows shown for a spreadsheet')
             i.fas.fa-fw.fa-file-csv
             span CSV
 

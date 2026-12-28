@@ -83,8 +83,19 @@ describe('latest values', () => {
     test('starred paths come first', () => {
         for (const name of IFS) { add(counter(name), 1) }
         views.starred = new Set([counter('et-0/0/10')])
-        expect(views.latest.groups[0]).toMatchObject({ id: '__starred__', rows: [{ path: counter('et-0/0/10'), name: counter('et-0/0/10') }] })
+        expect(views.latest.groups[0]).toMatchObject({ id: '__starred__', rows: [{ path: counter('et-0/0/10'), name: 'et-0/0/10 · in-octets' }] })
         expect(views.latest.groups).toHaveLength(4)
+        views.starred = new Set(['/system/memory/state/used', '/snmp/ifHCInOctets[ifIndex=513]'])
+        add('/system/memory/state/used', 5)
+        add('/snmp/ifHCInOctets[ifIndex=513]', 5)
+        add('/snmp/ifName[ifIndex=513]', 'et-0/0/1')
+        expect(views.latest.groups[0].rows.map(r => r.name).sort()).toEqual(['et-0/0/1 (ifIndex 513) · ifHCInOctets', 'memory used'])
+    })
+
+    test('a group that is only a number says of what', () => {
+        add('/lldp/interfaces/interface[name=et-0/0/2]/neighbors/neighbor[id=1]/state/system-name', 'lab-leaf-1')
+        add('/network-instances/network-instance[name=default]/protocols/protocol[name=BGP]/bgp/neighbors/neighbor[neighbor-address=10.0.0.1]/state/session-state', 'ESTABLISHED')
+        expect(views.latest.groups.map(g => g.label)).toEqual(['10.0.0.1', 'et-0/0/2 · 1'])
     })
 
     test('a focused subscription narrows the views', () => {
@@ -270,7 +281,7 @@ test('steady traffic has no change', () => {
     expect(views.cards.cards[0].delta).toEqual({ kind: 'up', label: '▲ 8.00 Mbps' })
 })
 
-test('the busiest first, by their peak in the window', () => {
+test('the busiest first, by their value now or their peak in the window', () => {
     for (let s = 0; s < 4; s++) {
         // et-0/0/1:0 grows fastest at first and rests then.
         IFS.forEach((name, i) => add(counter(name), 1e9 + (i === 2 ? Math.min(s, 1) * 1e6 : s * (i + 1) * 1000)))
@@ -279,6 +290,9 @@ test('the busiest first, by their peak in the window', () => {
     expect(views.cards.cards.map(c => c.label)).toEqual(['et-0/0/1:0', 'et-0/0/2', 'et-0/0/10'])
     views.order = 'peak'
     expect(views.cards.cards.map(c => c.label)).toEqual(['et-0/0/1:0', 'et-0/0/10', 'et-0/0/2'])
+    views.order = 'now'
+    expect(views.cards.cards.map(c => c.label)).toEqual(['et-0/0/10', 'et-0/0/2', 'et-0/0/1:0'])
+    views.order = 'peak'
     views.windowSec = 12
     expect(views.cards.cards.map(c => c.label)).toEqual(['et-0/0/10', 'et-0/0/2', 'et-0/0/1:0'])
 })

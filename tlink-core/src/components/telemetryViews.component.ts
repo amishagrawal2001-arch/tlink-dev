@@ -45,7 +45,7 @@ export class TelemetryViewsComponent {
     readonly averages = RATE_AVERAGES
 
     readonly orders: { value: TelemetryOrder, label: string }[] = [
-        { value: 'name', label: 'Name' }, { value: 'peak', label: 'Highest first' },
+        { value: 'name', label: 'Name' }, { value: 'now', label: 'Highest now' }, { value: 'peak', label: 'Highest peak' },
     ]
 
     readonly cardSizes = [
