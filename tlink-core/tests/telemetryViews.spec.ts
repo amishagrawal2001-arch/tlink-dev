@@ -165,6 +165,102 @@ describe('charts', () => {
     })
 })
 
+describe('a counter that is 0 is sent only once (Junos)', () => {
+    const idle = counter('et-0/0/5')
+    /** One round of a subscription to all counters: the busy port's comes, the idle one's doesn't. */
+    const round = (i: number) => {
+        add(counter('et-0/0/2'), 1e12 + i * 1e9)
+        later(5000)
+    }
+
+    test('it stays at 0 as long as the others come', () => {
+        add(idle, 0)
+        round(0)
+        expect(views.cards.cards.find(c => c.label === 'et-0/0/5')).toMatchObject({ value: { value: '0', unit: 'bps' }, note: 'draws on the next sample' })
+        for (let i = 1; i <= 12; i++) { round(i) }
+        const card = views.cards.cards.find(c => c.label === 'et-0/0/5')!
+        expect(card).toMatchObject({ value: { value: '0', unit: 'bps' }, note: 'stays at 0 · 1m', delta: { kind: 'same' } })
+        expect([card.line.values, card.line.times]).toEqual([[0, 0], [T0, T0 + 60_000]])
+        expect(views.level(idle)).toEqual({ value: 0, text: '0 bps' })
+        views.windowSec = 30
+        // The last round was 5 s ago, so the window starts 25 s before it.
+        expect(views.cards.cards.find(c => c.label === 'et-0/0/5')!.line.times).toEqual([T0 + 35_000, T0 + 60_000])
+    })
+
+    test('its first traffic isn\'t spread over the time before', () => {
+        add(idle, 0)
+        for (let i = 0; i <= 12; i++) { round(i) }
+        // 5 s at 1 Mbps.
+        add(counter('et-0/0/2'), 1e12 + 13e9)
+        add(idle, 625_000)
+        expect(views.cards.cards.find(c => c.label === 'et-0/0/5')!.value).toEqual({ value: '1.00', unit: 'Mbps' })
+    })
+
+    test('it ends when nothing comes any more', () => {
+        add(idle, 0)
+        round(0)
+        round(1)
+        later(600_000)
+        expect(views.cards.cards.find(c => c.label === 'et-0/0/5')!.line.times).toEqual([T0, T0 + 5000])
+    })
+
+    test('alone on a tile it is 0, not missing', () => {
+        add(idle, 0)
+        later(60_000)
+        expect(views.allCards(1).cards[0]).toMatchObject({ value: { value: '0', unit: 'bps' }, note: 'sent once, as 0' })
+        expect(views.level(idle)).toEqual({ value: 0, text: '0 bps' })
+    })
+
+    test('a value that isn\'t a counter is only what was sent', () => {
+        const heat = '/interfaces/interface[name=et-0/0/5]/state/counters/level'
+        views.add({ path: heat, value: 0, kind: 'update', timestampNs: clock * 1e6, counter: false })
+        for (let i = 0; i < 9; i++) { round(i) }
+        views.metric = '/interfaces/interface/state/counters/level'
+        expect(views.cards.cards[0]).toMatchObject({ value: { value: '0' }, note: 'draws on the next sample' })
+    })
+})
+
+test('the number on a card has its own unit, not that of the axis', () => {
+    const path = counter('et-0/0/2')
+    let octets = 1e12
+    for (const grown of [0, 10e9, 10e9, 89]) {
+        octets += grown
+        add(path, octets)
+        later(5000)
+    }
+    const [card] = views.cards.cards
+    // 89 octets in 5 s after 16 Gbps.
+    expect([card.value, card.line.scale.unit]).toEqual([{ value: '142', unit: 'bps' }, 'Gbps'])
+    expect(views.latest.groups[0].rows[0].delta.label).toBe('142 bps')
+})
+
+test('steady traffic has no change', () => {
+    const path = counter('et-0/0/2')
+    for (const [octets, ms] of [[1e12, 3000], [1e12 + 3e6, 7000], [1e12 + 10e6, 3000], [1e12 + 13e6, 0]]) {
+        add(path, octets)
+        later(ms)
+    }
+    const { line, delta } = views.cards.cards[0]
+    expect(line.values.map(v => Math.round(v))).toEqual([1e6, 1e6, 1e6])
+    expect(delta).toEqual({ kind: 'same', label: '·' })
+    later(1000)
+    add(path, 1e12 + 15e6)
+    expect(views.cards.cards[0].delta).toEqual({ kind: 'up', label: '▲ 8.00 Mbps' })
+})
+
+test('the busiest first, by their peak in the window', () => {
+    for (let s = 0; s < 4; s++) {
+        // et-0/0/1:0 grows fastest at first and rests then.
+        IFS.forEach((name, i) => add(counter(name), 1e9 + (i === 2 ? Math.min(s, 1) * 1e6 : s * (i + 1) * 1000)))
+        later(5000)
+    }
+    expect(views.cards.cards.map(c => c.label)).toEqual(['et-0/0/1:0', 'et-0/0/2', 'et-0/0/10'])
+    views.order = 'peak'
+    expect(views.cards.cards.map(c => c.label)).toEqual(['et-0/0/1:0', 'et-0/0/10', 'et-0/0/2'])
+    views.windowSec = 12
+    expect(views.cards.cards.map(c => c.label)).toEqual(['et-0/0/10', 'et-0/0/2', 'et-0/0/1:0'])
+})
+
 test('values per second are smoothed, not one burst every 10 s', () => {
     for (let s = 0; s < 10; s++) {
         if (s === 3) { for (let i = 0; i < 2000; i++) { add(`/a[i=${i}]`, i) } }

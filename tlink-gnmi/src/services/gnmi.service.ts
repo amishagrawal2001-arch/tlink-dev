@@ -1,6 +1,9 @@
 import { Injectable } from '@angular/core'
 import { EventEmitter } from 'events'
 import * as childProcess from 'child_process'
+import * as fs from 'fs'
+import * as os from 'os'
+import * as path from 'path'
 import { isEncryptedSecret, LogService, Logger } from 'tlink-core'
 import {
     GnmiCapabilities,
@@ -8,7 +11,7 @@ import {
     GnmiProfile,
     GnmiSetChange,
     GnmiSetResult,
-    GnmiSubscribeRequest,
+    GnmiStreamMode,
 } from '../api/interfaces'
 import { GnmicDiscoveryService } from './gnmicDiscovery.service'
 import { gnmicEnv } from './gnmicCredentials'
@@ -24,8 +27,12 @@ import {
     parseSetResponse,
     setArgs,
     setEncoding,
+    streamsConfig,
     validateSetChanges,
 } from './gnmicOutput'
+
+/** How long gnmic may take to end before it is made to. */
+const KILL_AFTER_MS = 3000
 
 /**
  * Top-level façade over `gnmic` for the four gNMI RPCs the plugin
@@ -214,7 +221,7 @@ export class GnmiService {
      */
     async get (target: GnmiProfile, paths: string[], dataType: GnmiGetDataType = 'ALL'): Promise<GnmiNotification[]> {
         this.assertGnmicAvailable()
-        const wanted = paths.map(path => path.trim()).filter(Boolean)
+        const wanted = paths.map(p => p.trim()).filter(Boolean)
         if (!wanted.length) {
             throw new Error('Enter a path to get.')
         }
@@ -254,39 +261,61 @@ export class GnmiService {
     }
 
     /**
-     * Open a streaming Subscribe RPC. Returns a handle that emits:
-     *   - 'notification' (GnmiNotification) — one per Update/Delete
-     *   - 'sync'                             — sync_response received
-     *   - 'error' (Error)                    — fatal stream error
-     *   - 'close' (code: number|null)        — subprocess exited
-     *
-     * Callers must retain the handle and call `.kill()` to tear the
-     * stream down. gnmic connects again by itself when the connection
-     * drops. It says what is wrong only in its log (--log), which comes
-     * on stderr: those become 'error' events with `transient: true`. A
-     * refused login ends the subscription instead: trying it again every
-     * few seconds could lock the account.
-     *
-     * Uses `--format event` which gives us one JSON object per Update
-     * — cleaner for a per-row stream table than raw gNMI Notifications
-     * (which pack multiple Updates into one message and need unrolling).
+     * Ask once for everything below a path (a Subscribe RPC of mode ONCE).
+     * The handle emits what `stream()`'s does, and 'close' after the last value.
      */
-    subscribe (target: GnmiProfile, request: GnmiSubscribeRequest): GnmiSubscribeHandle {
-        this.assertGnmicAvailable()
-        if (!request.subscriptions.length) {
-            throw new Error('subscribe: at least one subscription path is required')
-        }
+    once (target: GnmiProfile, wanted: string): GnmiSubscribeHandle {
+        return this.watch(target, [
+            ...this.commonArgs(target, false),
+            '--log', '--retry', '5s',
+            'sub', '--format', 'json', '--mode', 'once', '--path', wanted,
+        ])
+    }
 
-        const args = this.buildSubscribeArgs(target, request)
+    /**
+     * Subscribe to several paths over one connection. A device takes only a
+     * few (Junos: 5), and other collectors want some too. The handle emits:
+     *   - 'notification' (GnmiNotification, name) — one per Update/Delete
+     *   - 'error' (GnmiStreamError, name?)        — what is wrong, for one or for all
+     *   - 'close' (code: number|null)             — gnmic exited by itself
+     *
+     * gnmic connects again by itself when the connection drops. It says what
+     * is wrong only in its log (--log), which comes on stderr. The caller
+     * must `kill()` the handle when the login is refused (`login`): trying it again every
+     * few seconds could lock the account.
+     */
+    stream (target: GnmiProfile, streams: GnmiStream[]): GnmiSubscribeHandle {
+        // Only a config file can give each path its own mode and interval. It holds no login.
+        const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'nexterm-gnmi-'))
+        const forget = () => fs.rmSync(folder, { recursive: true, force: true })
+        try {
+            const file = path.join(folder, 'subscriptions.json')
+            fs.writeFileSync(file, JSON.stringify(streamsConfig(streams)), { mode: 0o600 })
+            const handle = this.watch(target, [
+                '--config', file,
+                ...this.commonArgs(target, false),
+                '--log', '--retry', '5s',
+                'sub', '--format', 'json',
+            ])
+            // gnmic has read it long before the device answers.
+            handle.once('notification', forget)
+            void handle.ended.then(forget)
+            return handle
+        } catch (err) {
+            forget()
+            throw err
+        }
+    }
+
+    /** Runs a Subscribe RPC and turns what gnmic prints into events. */
+    private watch (target: GnmiProfile, args: string[]): GnmiSubscribeHandle {
+        this.assertGnmicAvailable()
         const handle = new EventEmitter() as GnmiSubscribeHandle
         let killed = false
 
-        // Per-subscription JSON document accumulator. gnmic --format json
-        // emits one multi-line JSON object per notification, and
-        // --format event emits multi-line arrays. In both cases we can't
-        // parse line-by-line — we need to track brace/bracket depth
-        // (respecting string literals + escapes) and hand a complete
-        // document to the parser when depth returns to 0.
+        // gnmic prints one JSON document of several lines per notification.
+        // They can't be parsed line by line: this follows the depth of the
+        // brackets, outside strings, and hands over a document when it is 0 again.
         let docBuf = ''
         let depth = 0
         let inString = false
@@ -330,88 +359,38 @@ export class GnmiService {
         const proc = this.spawnGnmic(args, {
             stdout: line => {
                 // pipeLines strips \n; add a separator character back so
-                // JSON that has `"key":\n"value"` still parses. The
-                // accumulator collapses whitespace between top-level
-                // documents naturally.
+                // JSON that has `"key":\n"value"` still parses.
                 for (const ch of line + '\n') { feedChar(ch) }
             },
             stderr: line => {
                 const problem = killed ? null : problemFromLog(line)
                 if (!problem) { return }
-                if (problem.final) { handle.kill() }
-                handle.emit('error', Object.assign(new Error(problem.message), { 'transient': !problem.final }))
+                const { message, subscription, login } = problem
+                handle.emit('error', Object.assign(new Error(message), { 'transient': !problem.final, login }), subscription)
             },
         }, gnmicEnv(target.options.password))
 
-        // Not 'exit': its last output (all of it, for ONCE) may still be on the way then.
-        proc.on('close', code => {
-            if (killed) { return }
-            handle.emit('close', code)
-        })
-        proc.on('error', err => {
-            if (killed) { return }
-            handle.emit('error', err)
+        handle.ended = new Promise(resolve => {
+            // Not 'exit': its last output (all of it, for ONCE) may still be on the way then.
+            proc.on('close', code => {
+                resolve()
+                if (!killed) { handle.emit('close', code) }
+            })
+            proc.on('error', err => {
+                resolve()
+                if (!killed) { handle.emit('error', err) }
+            })
         })
 
         handle.kill = () => {
             if (killed) { return }
             killed = true
-            try { proc.kill('SIGTERM') } catch { /* already gone */ }
+            proc.kill('SIGTERM')
+            const timer = setTimeout(() => proc.kill('SIGKILL'), KILL_AFTER_MS)
+            void handle.ended.then(() => clearTimeout(timer))
         }
 
         return handle
-    }
-
-    /**
-     * Turn a subscription request into the gnmic CLI args. Kept
-     * separate so tests (or a "show me the command" debug UI) can
-     * inspect what we're about to run without side effects.
-     *
-     * For the streaming case with one subscription we pass everything
-     * as flat flags. Multi-subscription requests with per-path
-     * sample intervals or stream-modes are represented by adding
-     * multiple --path flags with the SAME parent mode — mixed-mode
-     * subscribe would need `--config` YAML, which we can add later.
-     */
-    private buildSubscribeArgs (target: GnmiProfile, request: GnmiSubscribeRequest): string[] {
-        const args = [
-            ...this.commonArgs(target, false),
-            '--log',
-            '--retry', '5s',
-            'sub',
-            // --format json emits one full JSON document per notification
-            // (prefix + updates[] + optional deletes[]) — richer than
-            // --format event and structurally the same across gnmic
-            // versions. The doc accumulator in subscribe() reassembles
-            // multi-line documents into complete objects.
-            '--format', 'json',
-            '--mode', request.mode.toLowerCase(),
-        ]
-        // Streaming needs a stream-mode and, for SAMPLE, an interval.
-        const [firstSub] = request.subscriptions
-        if (request.mode === 'STREAM') {
-            const streamMode = firstSub.streamMode ?? 'TARGET_DEFINED'
-            args.push('--stream-mode', streamMode.toLowerCase().replace('_', '-'))
-            if (streamMode === 'SAMPLE') {
-                const intervalSec = Math.max(1, Math.round((firstSub.sampleIntervalNs ?? 10_000_000_000) / 1_000_000_000))
-                args.push('--sample-interval', `${intervalSec}s`)
-            }
-            if (firstSub.suppressRedundant) {
-                args.push('--suppress-redundant')
-            }
-            if (firstSub.heartbeatIntervalNs) {
-                const heartbeatSec = Math.max(1, Math.round(firstSub.heartbeatIntervalNs / 1_000_000_000))
-                args.push('--heartbeat-interval', `${heartbeatSec}s`)
-            }
-        }
-        if (request.updatesOnly) {
-            args.push('--updates-only')
-        }
-        // One --path per subscription path.
-        for (const sub of request.subscriptions) {
-            args.push('--path', sub.path)
-        }
-        return args
     }
 
     /**
@@ -430,10 +409,7 @@ export class GnmiService {
      * UI's stream table). Each delete path becomes a 'notification'
      * with kind='delete'. sync_response tags emit a 'sync' event.
      *
-     * Rich metadata (subscription-name, prefix, source) is preserved
-     * only inside the event object today; a future iteration can
-     * surface subscription-name to route rows to the correct sub in
-     * the left pane when we multiplex.
+     * The name of the subscription goes with each: several share a connection.
      */
     private handleSubscribeDoc (doc: string, handle: GnmiSubscribeHandle, targetName: string): void {
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -458,7 +434,7 @@ export class GnmiService {
             return
         }
         for (const notification of notifications) {
-            handle.emit('notification', notification)
+            handle.emit('notification', notification, event['subscription-name'])
         }
     }
 
@@ -515,11 +491,24 @@ export class GnmiService {
     }
 }
 
-/**
- * Handle returned from GnmiService.subscribe() — a typed EventEmitter
- * plus a kill() teardown method. Exported so tab components can hold
- * a reference and stream events into their state.
- */
+/** One path of `GnmiService.stream()`. */
+export interface GnmiStream {
+    name: string
+    path: string
+    streamMode: GnmiStreamMode
+    sampleIntervalSec: number
+}
+
+export interface GnmiStreamError extends Error {
+    /** gnmic tries again by itself. */
+    transient?: boolean
+    /** The login was refused. */
+    login?: boolean
+}
+
+/** A running Subscribe RPC. */
 export interface GnmiSubscribeHandle extends EventEmitter {
     kill: () => void
+    /** When gnmic is gone, and with it its connection. */
+    ended: Promise<void>
 }

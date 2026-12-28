@@ -1,5 +1,5 @@
 import { componentLabels, leafName, metricLabels, metricOf, naturalCompare, parentPath, pathKeys, pathSegments, pathUnder } from './paths'
-import { FormattedValue, ValueScale, durationChange, formatTelemetryValue, isCounterPath, rateScale, rateSeries, telemetryNumber, valueScale } from './values'
+import { FormattedValue, ValueScale, durationChange, formatNumber, formatTelemetryValue, isCounterPath, rateScale, rateSeries, telemetryNumber, valueScale } from './values'
 
 /** One value from a source, with its full path. */
 export interface TelemetryEvent {
@@ -13,6 +13,7 @@ export interface TelemetryEvent {
 
 export type TelemetryViewMode = 'wire' | 'latest' | 'graphical'
 export type TelemetryDisplay = 'auto' | 'value' | 'rate'
+export type TelemetryOrder = 'name' | 'peak'
 
 export interface StreamRow {
     id: number
@@ -32,7 +33,10 @@ export interface TelemetryDelta {
 export interface TelemetryLine {
     times: number[]
     values: number[]
+    /** The unit of the axis. */
     scale: ValueScale
+    /** One of the values, in the unit that fits it. */
+    format: (n: number) => FormattedValue
     /** Whether the values are rates of a counter. */
     rate: boolean
 }
@@ -84,9 +88,24 @@ interface Series {
     varies: boolean
     values: number[]
     times: number[]
+    round: Round
     /** The last line made of it. The same object again tells the chart that nothing changed. */
     drawn?: { key: string, line: TelemetryLine }
 }
+
+/**
+ * When values last came for one container (all `/interfaces/interface/state/counters`),
+ * and when before that. Junos sends a counter that is 0 only once: that it
+ * still is 0 shows only in the others being sent.
+ */
+interface Round {
+    newest: number
+    before: number
+    seenAt: number
+}
+
+/** Values of one round come within this time (ms). */
+const ROUND_MS = 500
 
 /** Rows kept in the log, and samples kept per path (at 10 s: 83 minutes). */
 const MAX_ROWS = 1000
@@ -143,6 +162,8 @@ export class TelemetryViews {
     /** Seconds of history in the charts; 0 is everything kept. */
     windowSec = 0
     display: TelemetryDisplay = 'auto'
+    /** The charts by name, or those with the highest values first. */
+    order: TelemetryOrder = 'name'
     expandedPath: string | null = null
     /** Show only what a subscription to this path delivers. */
     scope: string | null = null
@@ -153,6 +174,7 @@ export class TelemetryViews {
     private held: StreamRow[] = []
     private series = new Map<string, Series>()
     private names = new Map<string, string>()
+    private rounds = new Map<string, Round>()
     private lastId = 0
     private version = 0
     private autoMetric: string | null = null
@@ -197,9 +219,14 @@ export class TelemetryViews {
         const { path, value } = event
         let s = this.series.get(path)
         if (!s) {
-            s = { path, metric: metricOf(path), counter: isCounterPath(path), value, previous: value, seenAt, updates: 0, varies: false, values: [], times: [] }
+            s = { path, metric: metricOf(path), counter: isCounterPath(path), value, previous: value, seenAt, updates: 0, varies: false, values: [], times: [], round: this.roundOf(path) }
             this.series.set(path, s)
         }
+        const time = Math.floor(event.timestampNs / 1e6)
+        const { round } = s
+        if (time > round.newest + ROUND_MS) { round.before = round.newest }
+        round.newest = Math.max(round.newest, time)
+        round.seenAt = Math.max(round.seenAt, seenAt)
         s.counter = event.counter ?? s.counter
         s.previous = s.updates ? s.value : value
         s.value = value
@@ -208,7 +235,6 @@ export class TelemetryViews {
         this.learnName(path, value)
         const number = telemetryNumber(value)
         if (number === null) { return }
-        const time = Math.floor(event.timestampNs / 1e6)
         const last = s.times.length - 1
         if (last >= 0 && time <= s.times[last]) {
             // The same reading through another subscription.
@@ -216,12 +242,33 @@ export class TelemetryViews {
             return
         }
         s.varies ||= s.values.length > 0 && number !== s.values[0]
+        if (s.counter && s.values[last] === 0 && number > 0 && round.before > s.times[last] + ROUND_MS && round.before < time) {
+            // It was 0 all the time until now, so it didn't grow slowly since it was last sent.
+            s.values.push(0)
+            s.times.push(round.before)
+        }
         s.values.push(number)
         s.times.push(time)
-        if (s.values.length > MAX_HISTORY) {
+        while (s.values.length > MAX_HISTORY) {
             s.values.shift()
             s.times.shift()
         }
+    }
+
+    private roundOf (path: string): Round {
+        const container = metricOf(parentPath(path))
+        let round = this.rounds.get(container)
+        if (!round) {
+            round = { newest: 0, before: 0, seenAt: 0 }
+            this.rounds.set(container, round)
+        }
+        return round
+    }
+
+    /** Whether it is a counter that was sent as 0, not again since, while others of its kind were. */
+    private restsAtZero (s: Series): boolean {
+        const last = s.values.length - 1
+        return s.counter && s.values[last] === 0 && s.round.newest > s.times[last] + ROUND_MS
     }
 
     /** SNMP sends the name of an interface as a value of its own: "et-0/0/1" for ifIndex 501. */
@@ -264,6 +311,7 @@ export class TelemetryViews {
         this.selectedRow = null
         this.series.clear()
         this.names.clear()
+        this.rounds.clear()
         this.metric = null
         this.autoMetric = null
         this.expandedPath = null
@@ -455,13 +503,17 @@ export class TelemetryViews {
 
     get cards (): { cards: GraphCard[], hidden: number, total: number } {
         const metric = this.currentMetric
-        return this.memo('cards', [metric, this.filter, this.display, this.windowSec, this.now, this.pageCount('graphical', metric)], () => {
+        return this.memo('cards', [metric, this.filter, this.display, this.order, this.windowSec, this.now, this.pageCount('graphical', metric)], () => {
             const series = this.scoped.filter(s => s.metric === metric && s.values.length)
             const labels = this.componentNames(series.map(s => s.path))
             const wanted = this.filter.trim().toLowerCase()
             const all = series.map(s => ({ s, label: labels.get(s.path) ?? s.path }))
                 .filter(c => !wanted || c.label.toLowerCase().includes(wanted) || c.s.path.toLowerCase().includes(wanted))
                 .sort((a, b) => naturalCompare(a.label, b.label))
+            if (this.order === 'peak') {
+                const peak = new Map(all.map(({ s }) => [s, this.lineOf(s, this.windowSec).values.reduce((max, v) => Math.max(max, Math.abs(v)), -1)]))
+                all.sort((a, b) => peak.get(b.s)! - peak.get(a.s)!)
+            }
             const shown = all.slice(0, CARD_PAGE * this.pages)
             return { cards: shown.map(({ s, label }) => this.card(s, label)), hidden: all.length - shown.length, total: all.length }
         })
@@ -490,11 +542,13 @@ export class TelemetryViews {
         const s = this.series.get(path)
         if (!s) { return null }
         const rate = this.display === 'rate' || this.display === 'auto' && s.counter
-        const number = rate ? rateSeries(s.values.slice(-2), s.times.slice(-2))[0][0] as number | undefined : telemetryNumber(s.value)
+        const number = !rate ? telemetryNumber(s.value)
+            : s.counter && s.values[s.values.length - 1] === 0 ? 0
+                : rateSeries(s.values.slice(-2), s.times.slice(-2))[0][0] as number | undefined
         if (number === null || number === undefined) { return null }
-        const scale = (rate ? rateScale : valueScale)(path, Math.abs(number))
         const base = (rate ? rateScale : valueScale)(path, 0)
-        return { value: number * base.factor, text: `${scale.text(number)} ${scale.unit}`.trim() }
+        const { value, unit } = formatNumber(number, path, rate)
+        return { value: number * base.factor, text: `${value} ${unit}`.trim() }
     }
 
     /** The card shown large, also when its metric isn't the chosen one any more. */
@@ -521,31 +575,40 @@ export class TelemetryViews {
         const last = n ? line.values[n - 1] : null
         const span = n > 1 ? line.times[n - 1] - line.times[0] : 0
         const formatted = formatTelemetryValue(s.value, s.path, this.now)
+        const zero = s.counter && s.values[s.values.length - 1] === 0
+        const rests = line.rate && this.restsAtZero(s)
         return {
             path: s.path,
             label,
-            value: !line.rate ? formatted : last === null ? { value: '—', unit: line.scale.unit } : { value: line.scale.text(last), unit: line.scale.unit },
+            value: !line.rate ? formatted : last !== null || zero ? line.format(last ?? 0) : { value: '—', unit: line.scale.unit },
             delta: line.rate ? this.changeOf(line, s.path) : this.deltaOf(s),
             line,
-            note: n > 1 ? `${n} ${line.rate ? 'rates' : 'samples'} · ${agoLabel(span)}`
-                : s.values.length < 2 ? 'draws on the next sample'
-                    : n ? '1 sample in this window' : 'nothing in this window',
+            note: rests ? `stays at 0 · ${agoLabel(s.round.newest - s.times[0])}`
+                : n > 1 ? `${n} ${line.rate ? 'rates' : 'samples'} · ${agoLabel(span)}`
+                    : s.values.length < 2 ? zero && this.now - s.seenAt > 30_000 ? 'sent once, as 0' : 'draws on the next sample'
+                        : n ? '1 sample in this window' : 'nothing in this window',
         }
     }
 
     /** What to draw for a series: its values, or its rates for a counter. */
     private lineOf (s: Series, windowSec: number): TelemetryLine {
         const rate = this.display === 'rate' || this.display === 'auto' && s.counter
-        const key = `${s.updates} ${rate} ${windowSec ? `${windowSec} ${this.now}` : ''}`
+        const key = `${s.updates} ${rate} ${windowSec ? `${windowSec} ${this.now}` : ''} ${rate && this.restsAtZero(s) ? s.round.newest : ''}`
         if (s.drawn?.key !== key) { s.drawn = { key, line: this.makeLine(s, rate, windowSec) } }
         return s.drawn.line
     }
 
     private makeLine (s: Series, rate: boolean, windowSec: number): TelemetryLine {
+        const rests = rate && this.restsAtZero(s)
         let { values, times } = s
+        const { seenAt } = rests ? s.round : s
+        if (rests) {
+            values = [...values, 0]
+            times = [...times, s.round.newest]
+        }
+        // Counted back from now on the device's own clock.
+        const from = windowSec && times.length ? times[times.length - 1] + (this.now - seenAt) - windowSec * 1000 : 0
         if (windowSec && times.length) {
-            // Counted back from now on the device's own clock.
-            const from = times[times.length - 1] + (this.now - s.seenAt) - windowSec * 1000
             let first = times.length
             while (first > 0 && times[first - 1] >= from) { first-- }
             // A rate needs the sample before the window's first one.
@@ -553,14 +616,23 @@ export class TelemetryViews {
             values = values.slice(first)
             times = times.slice(first)
         }
-        if (rate) { [values, times] = rateSeries(values, times) } else if (!windowSec) { [values, times] = [[...values], [...times]] }
+        if (rate) {
+            const [start] = times
+            ;[values, times] = rateSeries(values, times)
+            if (rests && values.length === 1) {
+                // A line, not a dot: a counter at 0 hasn't counted before either.
+                values.unshift(0)
+                times.unshift(Math.max(start, from))
+            }
+        } else if (!windowSec) { [values, times] = [[...values], [...times]] }
         const top = values.reduce((max, v) => Math.max(max, Math.abs(v)), 0)
-        return { values, times, rate, scale: rate ? rateScale(s.path, top) : valueScale(s.path, top) }
+        return { values, times, rate, scale: rate ? rateScale(s.path, top) : valueScale(s.path, top), format: n => formatNumber(n, s.path, rate) }
     }
 
     private rateNow (line: TelemetryLine): TelemetryDelta {
         const last = line.values.length ? line.values[line.values.length - 1] : 0
-        return last > 0 ? { kind: 'up', label: `${line.scale.text(last)} ${line.scale.unit}` } : { kind: 'same', label: '·' }
+        const { value, unit } = line.format(last)
+        return last > 0 ? { kind: 'up', label: `${value} ${unit}` } : { kind: 'same', label: '·' }
     }
 
     /** How a rate changed, in a unit that fits the change: "▲ 626 B/s" at 1.25 MB/s. */
@@ -568,7 +640,9 @@ export class TelemetryViews {
         const n = line.values.length
         if (n < 2) { return { kind: 'same', label: '·' } }
         const change = line.values[n - 1] - line.values[n - 2]
-        return this.arrow(change, rateScale(path, Math.abs(change)))
+        // Dividing by the seconds leaves a remainder in steady traffic too: 1e-9 bps.
+        const same = Math.abs(change) <= Math.abs(line.values[n - 1]) * 1e-6
+        return this.arrow(same ? 0 : change, rateScale(path, Math.abs(change)))
     }
 
     private deltaOf (s: Series): TelemetryDelta {

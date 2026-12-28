@@ -55,6 +55,7 @@ const REQUEST_OPTION_DEFAULTS: Record<keyof APIClientOptions, unknown> = {
 export class APIClientProfilesService extends ProfileProvider<APIClientProfile> {
     id = 'api-client'
     name = 'API Client'
+    hasTerminal = false
     settingsComponent = undefined
 
     configDefaults = {

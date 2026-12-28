@@ -116,6 +116,10 @@ ng-container(*ngIf='views.mode === "graphical"')
                 select([ngModel]='views.display', (ngModelChange)='views.setDisplay($event)')
                     option(*ngFor='let d of displays; trackBy: trackIndex', [ngValue]='d.value') {{ d.label }}
             label
+                span Order
+                select([(ngModel)]='views.order')
+                    option(*ngFor='let o of orders; trackBy: trackIndex', [ngValue]='o.value') {{ o.label }}
+            label
                 span Size
                 select([(ngModel)]='cardSize')
                     option(*ngFor='let s of cardSizes; trackBy: trackIndex', [ngValue]='s.px') {{ s.label }}

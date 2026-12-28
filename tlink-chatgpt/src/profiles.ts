@@ -13,6 +13,7 @@ export interface ChatGPTProfile extends Profile {
 export class ChatGPTProfilesService extends ProfileProvider<ChatGPTProfile> {
     id = 'chatgpt'
     name = 'AI Chat'
+    hasTerminal = false
 
     constructor (private app: AppService) {
         super()

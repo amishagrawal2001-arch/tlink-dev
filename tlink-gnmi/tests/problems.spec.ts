@@ -6,18 +6,23 @@ const line = (err: string) => `time=2026-12-28T16:58:29.992+05:30 level=INFO msg
 describe('what gnmic logs', () => {
     test('a refused login is final: trying again could lock the account', () => {
         expect(problemFromLog(line('rpc error: code = Unauthenticated desc = JGrpcServer: Session not authenticated/authorized')))
-            .toEqual({ message: 'The device refused the login. Check the username and password in the Auth settings.', final: true })
+            .toEqual({ message: 'The device refused the login. Check the username and password in the Auth settings.', final: true, login: true, subscription: 'default-1' })
     })
 
     test('a lost connection isn\'t: gnmic connects again', () => {
-        expect(problemFromLog(line('rpc error: code = Unavailable desc = error reading from server: EOF'))).toEqual({ message: 'The connection was lost. Trying again.', final: false })
+        expect(problemFromLog(line('rpc error: code = Unavailable desc = error reading from server: EOF'))).toEqual({ message: 'The connection was lost. Trying again.', final: false, login: false, subscription: 'default-1' })
         expect(problemFromLog(line('failed to create a subscribe client, target=\'192.0.2.1:57400\', retry in 10s. err=rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: dial tcp 192.0.2.1:57400: connect: connection refused"')))
             .toMatchObject({ message: expect.stringMatching(/^Nothing listens on this port/), final: false })
     })
 
     test('a path the device doesn\'t have is named in its own words', () => {
         expect(problemFromLog('rpc error: code = InvalidArgument desc = Subscription path not supported: /no/such/path'))
-            .toEqual({ message: 'Subscription path not supported: /no/such/path (InvalidArgument)', final: true })
+            .toEqual({ message: 'Subscription path not supported: /no/such/path (InvalidArgument)', final: true, login: false, subscription: undefined })
+    })
+
+    test('too many connections: what to do about it, and gnmic goes on trying', () => {
+        expect(problemFromLog(line('rpc error: code = Unavailable desc = JGrpcServer: Max Client connection limit reached')))
+            .toMatchObject({ message: expect.stringMatching(/^The device takes no more gNMI connections\. .*max-connections/), final: false })
     })
 
     test('everything else it logs is no problem', () => {

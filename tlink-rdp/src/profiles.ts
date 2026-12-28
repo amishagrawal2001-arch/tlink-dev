@@ -8,6 +8,7 @@ import { RDPProfile } from './api'
 export class RDPProfilesService extends QuickConnectProfileProvider<RDPProfile> {
     id = 'rdp'
     name = 'RDP'
+    hasTerminal = false
     supportsQuickConnect = true
     settingsComponent = RDPProfileSettingsComponent
     configDefaults = {
@@ -73,7 +74,7 @@ export class RDPProfilesService extends QuickConnectProfileProvider<RDPProfile> 
 
     getSuggestedName (profile: RDPProfile): string {
         const port = profile.options.port !== 3389 ? `:${profile.options.port}` : ''
-        return profile.options.user 
+        return profile.options.user
             ? `${profile.options.user}@${profile.options.host}${port}`
             : `${profile.options.host}${port}`
     }
@@ -99,8 +100,8 @@ export class RDPProfilesService extends QuickConnectProfileProvider<RDPProfile> 
         } else if (host.includes(':')) {
             const parts = host.split(/:/g)
             if (parts.length === 2 && !parts[1].includes('/')) {
+                [host] = parts
                 port = parseInt(parts[1])
-                host = parts[0]
             }
         }
 

@@ -100,10 +100,11 @@ export class TelemetryChartComponent implements OnInit, OnChanges, OnDestroy {
             points: this.lines.flatMap((s, slot) => {
                 if (!s.line.values.length) { return [] }
                 const value = s.line.values[nearestSample(s.line.times, time)]
+                const shown = s.line.format(value)
                 return [{
                     slot, label: s.label,
                     y: 100 - (value - g.low) / (g.high - g.low) * 100,
-                    value: `${main.line.scale.text(value)} ${main.line.scale.unit}`.trim(),
+                    value: `${shown.value} ${shown.unit}`.trim(),
                 }]
             }),
         }

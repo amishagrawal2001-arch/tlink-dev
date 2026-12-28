@@ -24,6 +24,10 @@ export function hintFor (message: string): string {
     if (m.includes('code = unauthenticated') || m.includes('invalid credentials') || m.includes('authentication failed')) {
         return 'The device refused the login. Check the username and password in the Auth settings.'
     }
+    // Junos: `max-connections`, 5 unless it is set.
+    if (m.includes('connection limit reached') || m.includes('too many connections')) {
+        return 'The device takes no more gNMI connections. Close another collector that uses it, or allow more (Junos: "max-connections" of its grpc service, 5 unless set). Trying again.'
+    }
     if (m.includes('code = permissiondenied')) {
         return 'This user isn\'t allowed to do that on the device.'
     }
@@ -52,12 +56,18 @@ export interface GnmicProblem {
     message: string
     /** Asking again gets the same answer, and a refused login may lock the account. */
     final: boolean
+    /** It is the login that was refused, so no path of this device works. */
+    login: boolean
+    /** The subscription it is about, when gnmic says which. */
+    subscription?: string
 }
 
 /** What went wrong according to a line of gnmic's log. Null for all that it logs otherwise. */
 export function problemFromLog (line: string): GnmicProblem | null {
     let text = line.trim()
+    let subscription: string | undefined = undefined
     if (/^time=\S+ level=/.test(text)) {
+        subscription = /\bsubscription=(\S+)/.exec(text)?.[1]
         const quoted = /\berr=("(?:[^"\\]|\\.)*"|\S+)/.exec(text)?.[1] ?? ''
         try {
             text = quoted.startsWith('"') ? JSON.parse(quoted) : quoted
@@ -69,5 +79,7 @@ export function problemFromLog (line: string): GnmicProblem | null {
     return {
         message: hintFor(text) || plainProblem(text),
         'final': /code = (Unauthenticated|PermissionDenied|InvalidArgument|Unimplemented)\b/.test(text),
+        login: /code = Unauthenticated\b/.test(text),
+        subscription,
     }
 }

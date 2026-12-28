@@ -2,13 +2,15 @@ import { Injectable } from '@angular/core'
 import { EMPTY, Observable, Subject } from 'rxjs'
 import { ConfigService, PartialProfile, ProfilesService, TelemetryBroker, TelemetrySample, TelemetrySourceRef } from 'tlink-core'
 import { GnmiNotification, GnmiProfile } from '../api'
-import { GnmiService, GnmiSubscribeHandle } from './gnmi.service'
+import { GnmiService, GnmiStreamError, GnmiSubscribeHandle } from './gnmi.service'
 import { GnmiLoginService } from './login.service'
 
 /** Closing a tab and opening it again shouldn't log in twice. */
 const TEARDOWN_GRACE_MS = 500
 /** One Save can change the config several times. */
 const SETTLE_MS = 300
+/** A tab or a dashboard starts all of its subscriptions one after the other. */
+const GATHER_MS = 100
 
 interface Identity extends Required<Omit<TelemetrySourceRef, 'kind'>> {
     path: string
@@ -17,10 +19,13 @@ interface Identity extends Required<Omit<TelemetrySourceRef, 'kind'>> {
 interface StreamEntry {
     id: Identity
     key: string
+    /** What it is called on its device's connection. */
+    name: string
+    /** Of a ONCE or POLL subscription: a STREAM has its device's connection instead. */
     handle: GnmiSubscribeHandle | null
     subject: Subject<TelemetrySample>
     /** Apart from `subject`: a reconnect must not end the stream for those who watch it. */
-    errors: Subject<Error & { transient?: boolean }>
+    errors: Subject<GnmiStreamError>
     refCount: number
     graceTimer: ReturnType<typeof setTimeout> | null
     /** Until a POLL subscription asks again. */
@@ -28,6 +33,19 @@ interface StreamEntry {
     /** What it was started with; another connection or login starts it anew. */
     settings: string
     closed: boolean
+}
+
+/** What carries all STREAM subscriptions of a device. */
+interface Connection {
+    profileId: string
+    /** The last profile it was made with: a deleted target goes on until its last tab closes. */
+    profile?: GnmiProfile
+    handle: GnmiSubscribeHandle | null
+    /** The settings and subscriptions `handle` was started with. */
+    running: string
+    timer: ReturnType<typeof setTimeout> | null
+    /** One change after the other. */
+    work: Promise<void>
 }
 
 function settingsOf (profile: GnmiProfile): string {
@@ -50,14 +68,20 @@ function keyOf (id: Identity): string {
 
 /**
  * Shares gNMI subscriptions: everyone who watches the same path of the same
- * target in the same way (tabs, dashboard tiles) gets the values of one
- * `gnmic` process. The first `observe()` starts it, the last one to leave ends it.
+ * target in the same way (tabs, dashboard tiles) gets the same values. The
+ * first `observe()` starts it, the last one to leave ends it.
+ *
+ * All streams of a target go over one connection, a `gnmic` process: devices
+ * take only a few (Junos 5), and not only from NexTerm. gnmic can't change
+ * what it subscribes to, so another set of streams starts it anew.
  */
 @Injectable({ providedIn: 'root' })
 export class GnmiTelemetryBroker implements TelemetryBroker {
     private readonly streams = new Map<string, StreamEntry>()
+    private readonly connections = new Map<string, Connection>()
     private readonly unsaved = new Map<string, GnmiProfile>()
     private settleTimer: ReturnType<typeof setTimeout> | null = null
+    private started = 0
 
     // eslint-disable-next-line @typescript-eslint/max-params -- Angular dependency injection
     constructor (
@@ -105,15 +129,20 @@ export class GnmiTelemetryBroker implements TelemetryBroker {
     }
 
     /** The errors of a subscription that `observe()` has started. */
-    observeErrors (ref: TelemetrySourceRef, path: string): Observable<Error & { transient?: boolean }> {
+    observeErrors (ref: TelemetrySourceRef, path: string): Observable<GnmiStreamError> {
         return this.streams.get(keyOf(identityOf(ref, path)))?.errors.asObservable() ?? EMPTY
     }
 
     private start (id: Identity): StreamEntry {
         const key = keyOf(id)
-        const entry: StreamEntry = { id, key, handle: null, subject: new Subject(), errors: new Subject(), refCount: 0, graceTimer: null, settings: '', closed: false }
+        this.started += 1
+        const entry: StreamEntry = { id, key, name: `s${this.started}`, handle: null, subject: new Subject(), errors: new Subject(), refCount: 0, graceTimer: null, settings: '', closed: false }
         this.streams.set(key, entry)
-        this.spawn(entry).catch(err => this.fail(entry, err))
+        if (id.mode === 'STREAM') {
+            this.changed(id.profileId)
+        } else {
+            this.spawn(entry).catch(err => this.fail(entry, err))
+        }
         return entry
     }
 
@@ -125,7 +154,120 @@ export class GnmiTelemetryBroker implements TelemetryBroker {
         // The key may already belong to a newer subscription.
         if (this.streams.get(entry.key) === entry) { this.streams.delete(entry.key) }
         entry.subject.complete()
+        if (entry.id.mode === 'STREAM') { this.changed(entry.id.profileId) }
     }
+
+    private fail (entry: StreamEntry, err: unknown): void {
+        entry.errors.next(err instanceof Error ? err : new Error(String(err)))
+        this.close(entry)
+    }
+
+    /** The profile as saved, with the defaults of its group and of the app. */
+    private async profileOf (id: string): Promise<GnmiProfile | undefined> {
+        const saved = (await this.profiles.getProfiles({ includeBuiltin: false }))
+            .find(p => p.id === id && p.type === 'gnmi') as PartialProfile<GnmiProfile> | undefined
+        return saved ? this.profiles.getConfigProxyForProfile<GnmiProfile>(saved) : this.unsaved.get(id)
+    }
+
+    /** Running subscriptions of an edited target start again with what it says now. */
+    private async applyEdits (): Promise<void> {
+        for (const profileId of this.connections.keys()) { this.changed(profileId) }
+        for (const entry of [...this.streams.values()].filter(e => e.id.mode !== 'STREAM')) {
+            const profile = await this.profileOf(entry.id.profileId)
+            // A deleted target goes on as it is until its last tab closes.
+            if (!profile || entry.closed || !entry.settings || settingsOf(profile) === entry.settings) { continue }
+            const { handle } = entry
+            entry.handle = null
+            clearTimeout(entry.pollTimer)
+            handle?.kill()
+            this.spawn(entry).catch(err => this.fail(entry, err))
+        }
+    }
+
+    // ─── STREAM: one connection per device ──────────────────────────
+
+    private streamsOf (profileId: string): StreamEntry[] {
+        return [...this.streams.values()].filter(e => e.id.mode === 'STREAM' && e.id.profileId === profileId)
+    }
+
+    /** The streams or the settings of a device may be others now. */
+    private changed (profileId: string): void {
+        let connection = this.connections.get(profileId)
+        if (!connection) {
+            connection = { profileId, handle: null, running: '', timer: null, work: Promise.resolve() }
+            this.connections.set(profileId, connection)
+        }
+        const c = connection
+        if (c.timer) { clearTimeout(c.timer) }
+        c.timer = setTimeout(() => {
+            c.timer = null
+            c.work = c.work.then(() => this.connect(c)).catch(err => {
+                this.disconnect(c)
+                this.streamsOf(profileId).forEach(entry => this.fail(entry, err))
+            })
+        }, GATHER_MS)
+    }
+
+    private disconnect (c: Connection): void {
+        const { handle } = c
+        c.handle = null
+        c.running = ''
+        handle?.kill()
+    }
+
+    /** Has the connection carry the streams that are watched now, with the settings of now. */
+    private async connect (c: Connection): Promise<void> {
+        const nobody = () => {
+            if (this.streamsOf(c.profileId).length) { return false }
+            this.disconnect(c)
+            if (!c.timer) { this.connections.delete(c.profileId) }
+            return true
+        }
+        if (nobody()) { return }
+        const profile = await this.profileOf(c.profileId) ?? c.profile
+        if (!profile) {
+            throw new Error('This gNMI target isn\'t among the saved profiles any more')
+        }
+        const settings = settingsOf(profile)
+        const what = () => JSON.stringify([settings, this.streamsOf(c.profileId).map(e => e.name)])
+        if (c.running === what()) { return }
+        const target = await this.login.withLogin(profile)
+        const old = c.handle
+        this.disconnect(c)
+        // The device counts the old connection until it is closed.
+        await old?.ended
+        // Everyone may have left meanwhile: a process started now would never end.
+        if (nobody()) { return }
+        c.profile = profile
+        c.running = what()
+        const entries = new Map(this.streamsOf(c.profileId).map(e => [e.name, e]))
+        const handle = this.gnmi.stream(target, [...entries.values()].map(({ name, id }) => ({
+            name, path: id.path, streamMode: id.streamMode, sampleIntervalSec: id.sampleIntervalSec,
+        })))
+        c.handle = handle
+        handle.on('notification', (n: GnmiNotification, name: string) => {
+            const entry = entries.get(name)
+            if (c.handle !== handle || !entry || entry.closed) { return }
+            entry.subject.next({ timestampNs: n.timestampNs, path: n.path, value: n.value, kind: n.kind })
+        })
+        handle.on('error', (err: GnmiStreamError, name?: string) => {
+            if (c.handle !== handle) { return }
+            const all = !name || err.login
+            // Before the streams hear of it: none of them may try this login again.
+            if (all && !err.transient) { this.disconnect(c) }
+            for (const entry of all ? [...entries.values()] : [entries.get(name)]) {
+                if (!entry || entry.closed) { continue }
+                if (err.transient) { entry.errors.next(err) } else { this.fail(entry, err) }
+            }
+        })
+        handle.on('close', () => {
+            if (c.handle !== handle) { return }
+            this.disconnect(c)
+            entries.forEach(entry => this.close(entry))
+        })
+    }
+
+    // ─── ONCE and POLL: a connection of their own, for a moment ─────
 
     private async spawn (entry: StreamEntry): Promise<void> {
         const profile = await this.profileOf(entry.id.profileId)
@@ -140,45 +282,9 @@ export class GnmiTelemetryBroker implements TelemetryBroker {
         this.run(target, entry)
     }
 
-    /** The profile as saved, with the defaults of its group and of the app. */
-    private async profileOf (id: string): Promise<GnmiProfile | undefined> {
-        const saved = (await this.profiles.getProfiles({ includeBuiltin: false }))
-            .find(p => p.id === id && p.type === 'gnmi') as PartialProfile<GnmiProfile> | undefined
-        return saved ? this.profiles.getConfigProxyForProfile<GnmiProfile>(saved) : this.unsaved.get(id)
-    }
-
-    /** Running subscriptions of an edited target start again with what it says now. */
-    private async applyEdits (): Promise<void> {
-        for (const entry of [...this.streams.values()]) {
-            const profile = await this.profileOf(entry.id.profileId)
-            // A deleted target goes on as it is until its last tab closes.
-            if (!profile || entry.closed || !entry.settings || settingsOf(profile) === entry.settings) { continue }
-            const { handle } = entry
-            entry.handle = null
-            clearTimeout(entry.pollTimer)
-            handle?.kill()
-            this.spawn(entry).catch(err => this.fail(entry, err))
-        }
-    }
-
-    private fail (entry: StreamEntry, err: unknown): void {
-        entry.errors.next(err instanceof Error ? err : new Error(String(err)))
-        this.close(entry)
-    }
-
     private run (target: GnmiProfile, entry: StreamEntry): void {
         const { id } = entry
-        const stream = id.mode === 'STREAM'
-        // gnmic's own poll mode asks again only when a key is pressed in a terminal.
-        const poll = id.mode === 'POLL'
-        const handle = this.gnmi.subscribe(target, {
-            mode: poll ? 'ONCE' : id.mode,
-            subscriptions: [{
-                path: id.path,
-                streamMode: stream ? id.streamMode : undefined,
-                sampleIntervalNs: stream && id.streamMode === 'SAMPLE' ? id.sampleIntervalSec * 1_000_000_000 : undefined,
-            }],
-        })
+        const handle = this.gnmi.once(target, id.path)
         entry.handle = handle
         // After an edit the old process still ends, and may still say something.
         const current = () => entry.handle === handle
@@ -186,14 +292,15 @@ export class GnmiTelemetryBroker implements TelemetryBroker {
             if (!current()) { return }
             entry.subject.next({ timestampNs: n.timestampNs, path: n.path, value: n.value, kind: n.kind })
         })
-        handle.on('error', (err: Error & { transient?: boolean }) => {
+        handle.on('error', (err: GnmiStreamError) => {
             if (!current()) { return }
             entry.errors.next(err)
             if (!err.transient) { this.close(entry) }
         })
         handle.on('close', () => {
             if (!current()) { return }
-            if (poll && !entry.closed) {
+            // gnmic's own poll mode asks again only when a key is pressed in a terminal.
+            if (id.mode === 'POLL' && !entry.closed) {
                 entry.pollTimer = setTimeout(() => this.run(target, entry), id.sampleIntervalSec * 1000)
             } else {
                 this.close(entry)

@@ -64,10 +64,10 @@ ul.nav-tabs(ngbNav, #nav='ngbNav')
                         span.text-muted.ms-2 {{ testResult.encodings }}
                         span.text-muted.ms-2 · {{ testResult.latencyMs }}ms
                     .test-result.test-result--err(*ngIf='!testResult.success')
-                        i.fas.fa-times-circle.me-1
-                        strong Failed
-                        span.text-muted.ms-2
-                            | ({{ testResult.latencyMs }}ms)
+                        div
+                            i.fas.fa-times-circle.me-1
+                            strong Failed
+                            span.text-muted.ms-2 · {{ testResult.latencyMs }}ms
                         //- Human-friendly hint when the raw error matches a
                         //- known pattern — e.g. "clear-text reset by peer"
                         //- → "flip Security → Insecure". Rendered above the
