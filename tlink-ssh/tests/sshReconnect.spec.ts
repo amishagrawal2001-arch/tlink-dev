@@ -25,8 +25,17 @@ jest.mock('../src/session/shell', () => {
             closed$ = new Subject()
             destroyed$ = new Subject()
             constructor (_injector: unknown, private ssh: any) { }
-            async start () { this.ssh.ref(); this.open = true; this.ssh.willDestroy$.subscribe(() => this.destroy()) }
-            async destroy () { if (this.open) { this.open = false; this.destroyed$.next(); this.ssh.unref() } }
+            async start () {
+                this.ssh.ref()
+                this.ssh.willDestroy$.subscribe(() => this.destroy())
+                if (this.ssh.dead) { throw new Error('Channel send error') }
+                this.open = true
+            }
+            async destroy () {
+                this.ssh?.unref()
+                this.ssh = null
+                if (this.open) { this.open = false; this.destroyed$.next() }
+            }
             releaseInitialDataBuffer () { /* nothing buffered */ }
             async getWorkingDirectory () { return null }
             resize () { /* no screen */ }
@@ -43,6 +52,8 @@ jest.mock('../src/session/ssh', () => {
         open = false
         pastNetwork = false
         refs = 0
+        /** The link is gone, but nothing noticed. */
+        dead = false
         serviceMessage$ = new Subject()
         banner$ = new Subject()
         willDestroy$ = new Subject()
@@ -77,9 +88,19 @@ const profile = () => ({ type: 'ssh', name: 'lab-spine-1', behaviorOnSessionEnd:
 const jumpHost = { ...profile(), id: 'jump', name: 'lab-jump-1', options: { host: 'lab-jump-1', port: 22 } }
 const profiles = { getProfiles: async () => [jumpHost], getConfigProxyForProfile: (p: any) => p }
 
-function openTab ({ sftpOnly = false, viaJumpHost = false } = {}) {
-    const tab: any = new (SSHTabComponent as any)(injector, {}, {}, profiles, { getSession: async () => null, addSession: () => null }, { actionable: () => null }, {})
+/** Like SSHMultiplexerService: the last connection to each host that is still open. */
+function multiplexer () {
+    const sessions = new Map<string, any>()
+    return {
+        getSession: async (p: any) => { const s = sessions.get(p.name); return s?.open ? s : null },
+        addSession: (s: any) => sessions.set(s.profile.name, s),
+    }
+}
+
+function openTab ({ sftpOnly = false, viaJumpHost = false, shared = { getSession: async () => null, addSession: () => null } as any } = {}) {
+    const tab: any = new (SSHTabComponent as any)(injector, {}, {}, profiles, shared, { actionable: () => null }, {})
     tab.profile = profile()
+    tab.profile.options.reuseSession = true
     if (viaJumpHost) {
         tab.profile.options.jumpHost = 'jump'
     }
@@ -165,4 +186,65 @@ it('closes the connection to the jump host after every try that failed behind it
     expect(made.filter(s => s.open).map(s => s.profile.name)).toEqual(['lab-spine-1', 'lab-jump-1'])
     await tab.destroy()
     expect(made.filter(s => s.open)).toEqual([])
+})
+
+describe.each([false, true])('tabs that share a connection (SFTP only: %s)', sftpOnly => {
+    const connected = (tab: any) => !!(sftpOnly ? tab.sshSession?.open : tab.session?.open)
+
+    async function openTwo () {
+        const shared = multiplexer()
+        const tabs = [openTab({ sftpOnly, shared })]
+        await pass(0)
+        tabs.push(openTab({ sftpOnly, shared }))
+        await pass(0)
+        expect(made).toHaveLength(1)
+        expect(tabs.map(connected)).toEqual([true, true])
+        return { shared, tabs }
+    }
+
+    it('gives one a new connection on Reconnect, and leaves the other alone', async () => {
+        const { tabs: [first, second] } = await openTwo()
+        await first.reconnect()
+        await pass(0)
+        expect(made).toHaveLength(2)
+        expect([first, second].map(connected)).toEqual([true, true])
+        expect(first.sshSession).toBe(made[1])
+        expect(second.sshSession).toBe(made[0])
+        await first.destroy()
+        await second.destroy()
+        expect(made.filter(s => s.open)).toEqual([])
+    })
+})
+
+it('gives a tab whose connection died unnoticed a new one on Reconnect, also after another tab tried to share it', async () => {
+    const shared = multiplexer()
+    const first = openTab({ shared })
+    await pass(0)
+    made[0].dead = true
+    const second = openTab({ shared })
+    await pass(0)
+    expect(second.session.open).toBe(true)
+    expect(second.sshSession).toBe(made[1])
+    await second.destroy()
+    await first.reconnect()
+    await pass(0)
+    expect(first.session.open).toBe(true)
+    // The dead one went with the last tab that used it
+    expect(made.map(s => s.open)).toEqual([false, false, true])
+    await first.destroy()
+})
+
+it('connects a tab again after its shell ended while another tab uses the connection', async () => {
+    const shared = multiplexer()
+    const first = openTab({ shared })
+    await pass(0)
+    const second = openTab({ shared })
+    await pass(0)
+    await first.session.destroy()
+    expect(first.session).toBeNull()
+    await pass(3000)
+    expect(first.session.open).toBe(true)
+    expect(second.session.open).toBe(true)
+    await first.destroy()
+    await second.destroy()
 })

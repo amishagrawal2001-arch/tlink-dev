@@ -48,6 +48,8 @@ export class SSHTabComponent extends ConnectableTerminalTabComponent<SSHProfile>
     private sftpAutostarted = false
     /** The connection an SFTP-only tab holds. */
     private sftpOnlySession: SSHSession|null = null
+    /** While reconnecting: the connection to get away from, which other tabs may still use. */
+    private leftSession: SSHSession|null = null
     private initializationPromise: Promise<void>|null = null
     sessionStartTime: Date | null = null
     private durationTimer: ReturnType<typeof setInterval> | null = null
@@ -215,7 +217,7 @@ export class SSHTabComponent extends ConnectableTerminalTabComponent<SSHProfile>
     async setupOneSession (injector: Injector, profile: SSHProfile, multiplex = true): Promise<SSHSession> {
         this.networkFailed = false
         let session = await this.sshMultiplexer.getSession(profile)
-        if (!multiplex || !session || !profile.options.reuseSession) {
+        if (!multiplex || !session || session === this.leftSession || !profile.options.reuseSession) {
             session = new SSHSession(injector, profile)
 
             if (profile.options.jumpHost) {
@@ -431,7 +433,12 @@ export class SSHTabComponent extends ConnectableTerminalTabComponent<SSHProfile>
             }
         })
 
-        await session.start()
+        try {
+            await session.start()
+        } catch (error) {
+            await session.destroy() // Lets go of the connection
+            throw error
+        }
 
         // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
         if (this.size?.columns && this.size?.rows) {
@@ -451,6 +458,7 @@ export class SSHTabComponent extends ConnectableTerminalTabComponent<SSHProfile>
 
     /** Without a shell, nothing else ends this tab's connection with the tab, or notices when it drops. */
     private holdSftpOnlySession (session: SSHSession): void {
+        this.releaseSftpOnlySession()
         session.ref()
         this.sftpOnlySession = session
         this.noteConnection()
@@ -470,6 +478,20 @@ export class SSHTabComponent extends ConnectableTerminalTabComponent<SSHProfile>
         const session = this.sftpOnlySession
         this.sftpOnlySession = null
         session?.unref()
+    }
+
+    /** Always over a new connection: the old one can be dead without a sign of it. */
+    async reconnect (): Promise<void> {
+        if (this.reconnecting || this.isDestroyed) {
+            return
+        }
+        this.leftSession = this.sshSession
+        this.releaseSftpOnlySession()
+        try {
+            await super.reconnect()
+        } finally {
+            this.leftSession = null
+        }
     }
 
     protected isConnected (): boolean {
@@ -516,8 +538,8 @@ export class SSHTabComponent extends ConnectableTerminalTabComponent<SSHProfile>
             return this.initializationPromise
         }
         this.initializationPromise = (async () => {
-            // eslint-disable-next-line @typescript-eslint/prefer-nullish-coalescing -- boolean OR on two booleans; ?? would short-circuit on `false`
-            if (this.session?.open || this.sshSession?.open) {
+            // Not sshSession: another tab can keep that one open
+            if (this.isConnected()) {
                 return
             }
             await super.initializeSession()
