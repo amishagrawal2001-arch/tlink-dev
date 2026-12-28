@@ -185,6 +185,24 @@ describe('upload resume', () => {
         expect(server.files.has(target)).toBe(false)
     })
 
+    it('only renames when all of it had arrived (the link dropped before the rename)', async () => {
+        const { server, session } = setUp()
+        const rename = server.rename.bind(server)
+        server.rename = async () => { throw new Error('custom { kind: Other, error: "Timeout" }') }
+        await expect(session.upload(target, new FakeUpload(source) as any, { keepPartial: true })).rejects.toThrow('Timeout')
+        server.rename = rename
+        server.written = 0
+
+        const retry = new FakeUpload(source)
+        const offset = await session.uploadResumeOffset(target, retry as any, { size: source.length, modifiedTime: 1000 })
+        expect(offset).toBe(source.length)
+        await retry.startAt(offset)
+        await session.upload(target, retry as any, { resumeAt: offset, keepPartial: true })
+        expect(server.written).toBe(0)
+        expect(server.files.get(target)).toEqual(source)
+        expect(server.files.has(partial)).toBe(false)
+    })
+
     it('deletes the partial file when not asked to keep it, and on cancel', async () => {
         const { server, session } = setUp()
         server.failAfter = 4000

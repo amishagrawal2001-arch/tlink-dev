@@ -64,9 +64,30 @@ function plainRustError (text: string): string {
 
 /** What a dropped link looks like from here (a pulled cable, a VPN that went away, a server restart). */
 const KNOWN_ERRORS: [RegExp, string][] = [
-    [/^(timeout|timedout)$|timed out/i, 'the server stopped answering (timed out)'],
+    [/^(timeout|timedout)$|timed out/i, 'no answer from the server (timed out)'],
     [/^(connectionreset|connectionaborted|brokenpipe|unexpectedeof|notconnected)$|disconnected|connection (was )?(reset|lost|closed)|(channel|session) closed/i, 'the connection was lost'],
 ]
+
+/** Whether a transfer stopped because the link did (or the server went quiet), not because the server or the disk refused. */
+export function isLinkError (error: unknown): boolean {
+    const text = plainRustError((error instanceof Error ? error.message : String(error ?? '')).trim().replace(/^(Error:\s*)+/i, '').replace(/[.\s]+$/, ''))
+    return KNOWN_ERRORS.some(([pattern]) => pattern.test(text))
+}
+
+/** Counts the goes in a row that brought nothing new: after `max` of them, again() says to give up. */
+export class FruitlessLimit {
+    private before = -1
+    private fruitless = 0
+
+    constructor (private max: number) { }
+
+    /** `done`: the bytes transferred so far. */
+    again (done: number): boolean {
+        this.fruitless = done > this.before ? 0 : this.fruitless + 1
+        this.before = Math.max(this.before, done)
+        return this.fruitless < this.max
+    }
+}
 
 /** An error as the message shows it: one line, no "Error: " or trailing full stop, a dropped link in plain words, a leading capital lowered ("No such file" → "no such file"; "SFTP …" stays). */
 export function transferErrorText (error: unknown): string {
@@ -128,7 +149,7 @@ export const READ_CHUNK = 256 * 1024
 /**
  * Reads the ranges of a remote file side by side, one handle each, writing
  * every chunk where it belongs. `done[i]` counts the bytes written from the
- * start of range i (see goodPrefix). The first failure stops the others; once
+ * start of range i (see missingRanges). The first failure stops the others; once
  * none is writing any more, it's thrown. A range that ends early is a failure too.
  */
 export async function copyRangesToDownload (open: () => Promise<RangeReader>, transfer: RangeWriter, { ranges, done }: { ranges: ByteRange[], done: number[] }): Promise<void> {
@@ -159,16 +180,11 @@ export async function copyRangesToDownload (open: () => Promise<RangeReader>, tr
     }
 }
 
-/** Where the bytes written by copyRangesToDownload stop being whole from the first range's start. */
-export function goodPrefix (ranges: ByteRange[], done: number[]): number {
-    let end = ranges[0]?.start ?? 0
-    for (const [i, range] of ranges.entries()) {
-        end = range.start + (done[i] ?? 0)
-        if (end < range.end) {
-            break
-        }
-    }
-    return end
+/** What copyRangesToDownload still has to read of its ranges. */
+export function missingRanges (ranges: ByteRange[], done: number[]): ByteRange[] {
+    return ranges
+        .map(({ start, end }, i) => ({ start: start + (done[i] ?? 0), end }))
+        .filter(({ start, end }) => start < end)
 }
 
 /** What the user sees when an upload stops. */

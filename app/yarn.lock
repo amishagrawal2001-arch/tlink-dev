@@ -1819,9 +1819,9 @@ require-directory@^2.1.1:
   resolved "https://registry.npmjs.org/require-directory/-/require-directory-2.1.1.tgz"
   integrity sha1-jGStX9MNqxyXbiNE/+f3kqam30I=
 
-"russh@https://github.com/amishagrawal2001-arch/russh-napi/releases/download/v0.1.31-tlink.2/russh-0.1.31-tlink.2.tgz":
-  version "0.1.31-tlink.2"
-  resolved "https://github.com/amishagrawal2001-arch/russh-napi/releases/download/v0.1.31-tlink.2/russh-0.1.31-tlink.2.tgz#2e5bbd0836ca075512887d427ec67d1fea2e33f6"
+"russh@https://github.com/amishagrawal2001-arch/russh-napi/releases/download/v0.1.31-tlink.3/russh-0.1.31-tlink.3.tgz":
+  version "0.1.31-tlink.3"
+  resolved "https://github.com/amishagrawal2001-arch/russh-napi/releases/download/v0.1.31-tlink.3/russh-0.1.31-tlink.3.tgz#19558c4a26d12c112df9a59d0d1b5232c2ab62c9"
   dependencies:
     "@napi-rs/cli" "^2.18.3"
 

@@ -43,7 +43,13 @@ export class SSHTabComponent extends ConnectableTerminalTabComponent<SSHProfile>
     openingLogDir = false
     openingLogFile = false
     private suppressAutoReconnect = false
+    /** Whether the last connection failed on the network alone (see SSHSession.pastNetwork). */
+    private networkFailed = false
     private sftpAutostarted = false
+    /** The connection an SFTP-only tab holds. */
+    private sftpOnlySession: SSHSession|null = null
+    /** While reconnecting: the connection to get away from, which other tabs may still use. */
+    private leftSession: SSHSession|null = null
     private initializationPromise: Promise<void>|null = null
     sessionStartTime: Date | null = null
     private durationTimer: ReturnType<typeof setInterval> | null = null
@@ -209,8 +215,9 @@ export class SSHTabComponent extends ConnectableTerminalTabComponent<SSHProfile>
 
 
     async setupOneSession (injector: Injector, profile: SSHProfile, multiplex = true): Promise<SSHSession> {
+        this.networkFailed = false
         let session = await this.sshMultiplexer.getSession(profile)
-        if (!multiplex || !session || !profile.options.reuseSession) {
+        if (!multiplex || !session || session === this.leftSession || !profile.options.reuseSession) {
             session = new SSHSession(injector, profile)
 
             if (profile.options.jumpHost) {
@@ -253,6 +260,8 @@ export class SSHTabComponent extends ConnectableTerminalTabComponent<SSHProfile>
                         originatorPort: 0,
                     })
                 } catch (err) {
+                    this.networkFailed = true
+                    void session.destroy() // Lets go of the jump host
                     jumpSession.emitServiceMessage(colors.bgRed.black(' X ') + ` Could not set up port forward on ${jumpConnection.name}`)
                     throw err
                 }
@@ -303,6 +312,10 @@ export class SSHTabComponent extends ConnectableTerminalTabComponent<SSHProfile>
 
             try {
                 await session.start()
+            } catch (error) {
+                this.networkFailed = !session.pastNetwork
+                void session.destroy() // Lets go of its jump host
+                throw error
             } finally {
                 if (this.frontendIsReady) {
                     this.stopSpinner()
@@ -331,12 +344,14 @@ export class SSHTabComponent extends ConnectableTerminalTabComponent<SSHProfile>
 
     async destroy (): Promise<void> {
         this.isDisconnectedByHand = true
+        this.releaseSftpOnlySession()
         await super.destroy()
     }
 
     protected onSessionDestroyed (): void {
         this.stopDurationTracking()
         this.stopHealthCheck()
+        this.forgetTriesAfterStableConnection()
 
         if (this.reconnecting) {
             this.setSession(null)
@@ -418,7 +433,12 @@ export class SSHTabComponent extends ConnectableTerminalTabComponent<SSHProfile>
             }
         })
 
-        await session.start()
+        try {
+            await session.start()
+        } catch (error) {
+            await session.destroy() // Lets go of the connection
+            throw error
+        }
 
         // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
         if (this.size?.columns && this.size?.rows) {
@@ -432,7 +452,64 @@ export class SSHTabComponent extends ConnectableTerminalTabComponent<SSHProfile>
             return
         }
         this.sftpAutostarted = true
+        this.holdSftpOnlySession(this.sshSession)
         await this.openSFTP()
+    }
+
+    /** Without a shell, nothing else ends this tab's connection with the tab, or notices when it drops. */
+    private holdSftpOnlySession (session: SSHSession): void {
+        this.releaseSftpOnlySession()
+        session.ref()
+        this.sftpOnlySession = session
+        this.noteConnection()
+        session.willDestroy$.subscribe(() => {
+            if (this.sftpOnlySession !== session) {
+                return
+            }
+            this.sftpOnlySession = null
+            this.forgetTriesAfterStableConnection()
+            if (!this.reconnecting) {
+                this.onConnectionFailed()
+            }
+        })
+    }
+
+    private releaseSftpOnlySession (): void {
+        const session = this.sftpOnlySession
+        this.sftpOnlySession = null
+        session?.unref()
+    }
+
+    /** Always over a new connection: the old one can be dead without a sign of it. */
+    async reconnect (): Promise<void> {
+        if (this.reconnecting || this.isDestroyed) {
+            return
+        }
+        this.leftSession = this.sshSession
+        this.releaseSftpOnlySession()
+        try {
+            await super.reconnect()
+        } finally {
+            this.leftSession = null
+        }
+    }
+
+    protected isConnected (): boolean {
+        return super.isConnected() || !!this.sftpOnlySession?.open
+    }
+
+    protected reconnectsByItself (): boolean {
+        return this.profile.behaviorOnSessionEnd === 'auto' || super.reconnectsByItself()
+    }
+
+    /** After a failed connection: again later when only the network failed, else when the user says so. */
+    private afterFailedConnection (error: Error): void {
+        this.showConnectionError(error)
+        if (this.networkFailed) {
+            this.onConnectionFailed()
+        } else if (this.frontend) {
+            this.offerReconnection()
+        }
     }
 
     private showConnectionError (error: Error): void {
@@ -461,8 +538,8 @@ export class SSHTabComponent extends ConnectableTerminalTabComponent<SSHProfile>
             return this.initializationPromise
         }
         this.initializationPromise = (async () => {
-            // eslint-disable-next-line @typescript-eslint/prefer-nullish-coalescing -- boolean OR on two booleans; ?? would short-circuit on `false`
-            if (this.session?.open || this.sshSession?.open) {
+            // Not sshSession: another tab can keep that one open
+            if (this.isConnected()) {
                 return
             }
             await super.initializeSession()
@@ -477,6 +554,7 @@ export class SSHTabComponent extends ConnectableTerminalTabComponent<SSHProfile>
                         await this.initializeSftpOnlySession(false)
                     } catch (e) {
                         console.error('SFTP-only session initialization failed', e)
+                        this.afterFailedConnection(e)
                     }
                 }
                 return
@@ -491,7 +569,7 @@ export class SSHTabComponent extends ConnectableTerminalTabComponent<SSHProfile>
                     await this.initializeSessionMaybeMultiplex(false)
                 } catch (e) {
                     console.error('SSH session initialization failed', e)
-                    this.showConnectionError(e)
+                    this.afterFailedConnection(e)
                 }
             }
         })().finally(() => {
@@ -568,6 +646,17 @@ export class SSHTabComponent extends ConnectableTerminalTabComponent<SSHProfile>
                 cancelId: 1,
             },
         )).response === 0
+    }
+
+    /**
+     * The connection a stopped SFTP transfer can go on with: null while there's
+     * none, undefined when none will come (tab closed, disconnected by hand).
+     */
+    readonly sessionForTransfers = (): SSHSession|null|undefined => {
+        if (this.isDestroyed || this.isDisconnectedByHand && !this.reconnecting) {
+            return undefined
+        }
+        return this.sshSession?.open ? this.sshSession : null
     }
 
     async openSFTP (): Promise<void> {

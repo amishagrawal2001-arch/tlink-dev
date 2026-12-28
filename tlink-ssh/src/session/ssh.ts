@@ -106,7 +106,14 @@ export class KeyboardInteractivePrompt {
 export class SSHSession {
     shell?: russh.Channel
     ssh: russh.SSHClient|russh.AuthenticatedSSHClient
+    /**
+     * Whether start() got as far as asking about the host key and hearing no, or
+     * as a login. A failure after that must not be tried again by itself: it would
+     * ask again, or send the password again (switches lock accounts for that).
+     */
+    pastNetwork = false
     sftp?: russh.SFTP
+    private sftpOpening: Promise<russh.SFTP>|null = null
     forwardedPorts: ForwardedPort[] = []
     jumpChannel: russh.NewChannel|null = null
     savedPassword?: string
@@ -477,20 +484,29 @@ export class SSHSession {
         if (!(this.ssh instanceof russh.AuthenticatedSSHClient)) {
             throw new Error('Cannot open SFTP session before auth')
         }
-        if (!this.sftp) {
-            const timeoutMs = this.getSftpTimeoutMs()
-            try {
-                this.sftp = await this.openSftpWithTimeout(timeoutMs)
-            } catch (error) {
-                const message = error?.message ?? 'SFTP session timed out.'
-                this.logger.warn('SFTP session open failed', error)
-                throw new Error(message)
-            }
-            this.sftp.closed$.subscribe(() => {
-                this.sftp = undefined
-            })
+        // One channel for all who ask while it opens: after a reconnect that's
+        // the panel and every transfer waiting to go on
+        this.sftpOpening ??= this.openSharedSFTP().finally(() => { this.sftpOpening = null })
+        const session = new SFTPSession(await this.sftpOpening, this.injector)
+        this.willDestroy$.subscribe(() => { session.connectionEnded() })
+        return session
+    }
+
+    private async openSharedSFTP (): Promise<russh.SFTP> {
+        if (this.sftp) {
+            return this.sftp
         }
-        return new SFTPSession(this.sftp, this.injector)
+        try {
+            this.sftp = await this.openSftpWithTimeout(this.getSftpTimeoutMs())
+        } catch (error) {
+            const message = error?.message ?? 'SFTP session timed out.'
+            this.logger.warn('SFTP session open failed', error)
+            throw new Error(message)
+        }
+        this.sftp.closed$.subscribe(() => {
+            this.sftp = undefined
+        })
+        return this.sftp
     }
 
     private getSftpTimeoutMs (): number {
@@ -607,6 +623,7 @@ export class SSHSession {
                     return false
                 }
                 if (!await this.verifyHostKey(key)) {
+                    this.pastNetwork = true
                     return false
                 }
                 if (this.isAuthAborted()) {
@@ -657,6 +674,7 @@ export class SSHSession {
         })
 
         // Authentication
+        this.pastNetwork = true
 
         if (this.isAuthAborted()) {
             this.safeDisconnect()

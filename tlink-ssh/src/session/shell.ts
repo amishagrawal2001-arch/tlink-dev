@@ -119,6 +119,10 @@ export class SSHShellSession extends BaseSession {
         this.logger.debug('Closing shell')
         this.serviceMessage.complete()
         this.kill()
+        if (this.open) {
+            // Other tabs can keep the connection, and with it this shell on the server
+            this.shell?.close().catch(() => null)
+        }
         this.ssh?.unref()
         this.ssh = null
         // Free the platform-detection bookkeeping for this session.

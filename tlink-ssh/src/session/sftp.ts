@@ -4,7 +4,7 @@ import { posix as posixPath } from 'path'
 import { Injector } from '@angular/core'
 import { FileDownload, FileUpload, Logger, LogService } from 'tlink-core'
 import * as russh from 'russh'
-import { ByteRange, copyRangesToDownload, copyToDownload, goodPrefix, READ_CHUNK, splitRange } from '../sftpTransfer'
+import { ByteRange, copyRangesToDownload, copyToDownload, isLinkError, missingRanges, READ_CHUNK, splitRange } from '../sftpTransfer'
 
 export interface SFTPFile {
     name: string
@@ -21,13 +21,15 @@ export class SFTPFileHandle {
 
     constructor (
         private inner: russh.SFTPFile|null,
+        /** See SFTPSession.answer. */
+        private answer: <T>(request: Promise<T>) => Promise<T>,
     ) { }
 
     async read (max = READ_CHUNK): Promise<Uint8Array> {
         if (!this.inner) {
             return Promise.resolve(new Uint8Array(0))
         }
-        return this.inner.read(max)
+        return this.answer(this.inner.read(max))
     }
 
     /** Moves to a byte: the next read or write starts there. False when the SSH library can't (see SFTPSession.canSeek). */
@@ -36,7 +38,7 @@ export class SFTPFileHandle {
         if (!inner?.seek) {
             return false
         }
-        await inner.seek(position)
+        await this.answer(inner.seek(position))
         return true
     }
 
@@ -44,11 +46,13 @@ export class SFTPFileHandle {
         if (!this.inner) {
             throw new Error('File handle is closed')
         }
-        await this.inner.writeAll(chunk)
+        await this.answer(this.inner.writeAll(chunk))
     }
 
     async close (): Promise<void> {
-        await this.inner?.shutdown()
+        if (this.inner) {
+            await this.answer(this.inner.shutdown())
+        }
         this.inner = null
     }
 }
@@ -56,6 +60,23 @@ export class SFTPFileHandle {
 /** Parts of one download read side by side: at most this many, none smaller than DOWNLOAD_MIN_PART. */
 const DOWNLOAD_PARTS = 4
 const DOWNLOAD_MIN_PART = 2 * 1024 * 1024
+
+/** What a stopped download still needs, to go on with it later. */
+export interface DownloadState {
+    missing: ByteRange[]
+}
+
+export interface DownloadOptions {
+    /** A failed download leaves its part file, for a Retry with the same `state`. */
+    keepPart?: boolean
+    /** Kept up to date with what's missing. With ranges in it, only those are read. */
+    state?: DownloadState
+    /**
+     * Called when the link dropped: resolves with the session to go on with
+     * once there's a connection again, or null to give up.
+     */
+    goOn?: () => Promise<SFTPSession|null>
+}
 
 /** A resumed upload came out the wrong size: the partial file was deleted, so a Retry sends the whole file. */
 export class PartialUploadMismatch extends Error { }
@@ -71,20 +92,46 @@ export class SFTPSession {
     }
 
     get closed$ (): Observable<void> { return this.closed }
+    /** False once the SFTP channel or its SSH connection ended. */
+    alive = true
     private closed = new Subject<void>()
+    /** Requests without an answer yet. */
+    private unanswered = new Set<(error: Error) => void>()
     private logger: Logger
 
     constructor (private sftp: russh.SFTP, injector: Injector) {
         this.logger = injector.get(LogService).create('sftp')
-        sftp.closed$.subscribe(() => {
-            this.closed.next()
-            this.closed.complete()
+        sftp.closed$.subscribe(() => this.connectionEnded())
+    }
+
+    /** The SFTP channel or its connection is gone. */
+    connectionEnded (): void {
+        if (!this.alive) {
+            return
+        }
+        this.alive = false
+        this.unanswered.forEach(fail => fail(new Error('The connection was lost')))
+        this.unanswered.clear()
+        this.closed.next()
+        this.closed.complete()
+    }
+
+    /** The answer to a request, or an error at once when the connection ends (the library would wait for its timeout). */
+    private answer<T> (request: Promise<T>): Promise<T> {
+        return new Promise<T>((resolve, reject) => {
+            const done = () => this.unanswered.delete(reject)
+            request.then(value => { done(); resolve(value) }, (error: Error) => { done(); reject(error) })
+            if (this.alive) {
+                this.unanswered.add(reject)
+            } else {
+                reject(new Error('The connection was lost'))
+            }
         })
     }
 
     async readdir (p: string): Promise<SFTPFile[]> {
         this.logger.debug('readdir', p)
-        const entries = await this.sftp.readDirectory(p)
+        const entries = await this.answer(this.sftp.readDirectory(p))
         return entries.map(entry => this._makeFile(
             posixPath.join(p, entry.name), entry,
         ))
@@ -92,12 +139,12 @@ export class SFTPSession {
 
     readlink (p: string): Promise<string> {
         this.logger.debug('readlink', p)
-        return this.sftp.readlink(p)
+        return this.answer(this.sftp.readlink(p))
     }
 
     async stat (p: string): Promise<SFTPFile> {
         this.logger.debug('stat', p)
-        const stats = await this.sftp.stat(p)
+        const stats = await this.answer(this.sftp.stat(p))
         return {
             name: posixPath.basename(p),
             fullPath: p,
@@ -111,30 +158,30 @@ export class SFTPSession {
 
     async open (p: string, mode: number): Promise<SFTPFileHandle> {
         this.logger.debug('open', p, mode)
-        const handle = await this.sftp.open(p, mode)
-        return new SFTPFileHandle(handle)
+        const handle = await this.answer(this.sftp.open(p, mode))
+        return new SFTPFileHandle(handle, request => this.answer(request))
     }
 
     async rmdir (p: string): Promise<void> {
-        await this.sftp.removeDirectory(p)
+        await this.answer(this.sftp.removeDirectory(p))
     }
 
     async mkdir (p: string): Promise<void> {
-        await this.sftp.createDirectory(p)
+        await this.answer(this.sftp.createDirectory(p))
     }
 
     async rename (oldPath: string, newPath: string): Promise<void> {
         this.logger.debug('rename', oldPath, newPath)
-        await this.sftp.rename(oldPath, newPath)
+        await this.answer(this.sftp.rename(oldPath, newPath))
     }
 
     async unlink (p: string): Promise<void> {
-        await this.sftp.removeFile(p)
+        await this.answer(this.sftp.removeFile(p))
     }
 
     async chmod (p: string, mode: string|number): Promise<void> {
         this.logger.debug('chmod', p, mode)
-        await this.sftp.chmod(p, mode)
+        await this.answer(this.sftp.chmod(p, mode))
     }
 
     /** A file's mode as its folder's listing reports it, or 0. */
@@ -151,7 +198,7 @@ export class SFTPSession {
     /**
      * Where a Retry can go on from: the size of the partial file a stopped upload
      * kept, when the local file is still the one it read (same size and change
-     * time). 0 means start over.
+     * time). All of it means only the rename is missing. 0 means start over.
      */
     async uploadResumeOffset (path: string, transfer: FileUpload, earlier: { size: number, modifiedTime: number|null }): Promise<number> {
         const modifiedTime = transfer.getModifiedTime()
@@ -165,17 +212,19 @@ export class SFTPSession {
         }
         const partial = await this.stat(tempPath).catch(() => null)
         const size = Number(partial?.size ?? 0)
-        return partial && !partial.isDirectory && !partial.isSymlink && size > 0 && size < transfer.getSize() ? size : 0
+        return partial && !partial.isDirectory && !partial.isSymlink && size > 0 && size <= transfer.getSize() ? size : 0
     }
 
     /**
      * Writes the file under its partial name, then renames it into place.
      * resumeAt: bytes already in the partial file (see uploadResumeOffset), with
      * the transfer started at the same byte. keepPartial: a failed upload leaves
-     * the partial file for a Retry instead of deleting it.
+     * the partial file for a Retry instead of deleting it, and the transfer isn't
+     * cancelled, only closed, so the caller can go on with it (FileUpload.reopen).
      */
     async upload (path: string, transfer: FileUpload, { resumeAt = 0, keepPartial = false }: { resumeAt?: number, keepPartial?: boolean } = {}): Promise<void> {
         const tempPath = SFTPSession.partialUploadPath(path)
+        const mayGoOn = keepPartial
         let handle: Awaited<ReturnType<typeof this.open>> | null = null
         try {
             if (resumeAt > 0) {
@@ -210,7 +259,11 @@ export class SFTPSession {
         } catch (e) {
             // A cancel closes the local file under the read: that's not a failure
             const cancelled = transfer.isCancelled()
-            transfer.cancel()
+            if (mayGoOn) {
+                transfer.close()
+            } else {
+                transfer.cancel()
+            }
             try { await handle?.close() } catch { /* already gone */ }
             if (cancelled || !keepPartial) {
                 this.unlink(tempPath).catch(() => null)
@@ -245,39 +298,42 @@ export class SFTPSession {
     }
 
     /**
-     * Downloads into `transfer`. One that was resumed (PlatformService.resumeDownload)
-     * already holds its first bytes, so only the rest is read. A large file is read
-     * in parts side by side when the SSH library and the download allow it.
-     * keepPart: a failed download keeps the bytes it got whole for a Retry.
+     * Downloads into `transfer`. A large file is read in parts side by side when
+     * the SSH library and the download allow it. After a dropped link it goes on
+     * with what's missing, through the session `goOn` brings.
      */
-    async download (path: string, transfer: FileDownload, { keepPart = false }: { keepPart?: boolean } = {}): Promise<void> {
-        const start = transfer.getCompletedBytes()
+    async download (path: string, transfer: FileDownload, { keepPart = false, state = { missing: [] }, goOn }: DownloadOptions = {}): Promise<void> {
         const size = transfer.getSize()
         const { canSeek } = SFTPSession
-        const ranges: ByteRange[] = canSeek && transfer.canWriteAt() && size > start
-            ? splitRange(start, size, { max: DOWNLOAD_PARTS, minPart: DOWNLOAD_MIN_PART })
-            : [{ start, end: size }]
-        this.logger.info('Downloading', path, start ? `from byte ${start}` : '', ranges.length > 1 ? `in ${ranges.length} parts` : '')
-        const handles: SFTPFileHandle[] = []
-        const open = async () => {
-            const handle = await this.open(path, russh.OPEN_READ)
-            handles.push(handle)
-            return handle
+        const canPart = canSeek && transfer.canWriteAt()
+        const resumed = state.missing.length > 0
+        if (!resumed) {
+            state.missing = canPart && size > 0
+                ? splitRange(0, size, { max: DOWNLOAD_PARTS, minPart: DOWNLOAD_MIN_PART })
+                : [{ start: 0, end: size }]
         }
-        const done: number[] = []
+        // In parts, every chunk is written at its place; otherwise in order
+        let inParts = canPart && (resumed || state.missing.length > 1)
+        // eslint-disable-next-line @typescript-eslint/no-this-alias -- a reconnect brings another session to go on with
+        let session: SFTPSession = this
         try {
-            if (ranges.length > 1) {
-                await copyRangesToDownload(open, transfer, { ranges, done })
-            } else {
-                const handle = await open()
-                if (start && !await handle.seek(start)) {
-                    throw new Error('this version of the SSH library can\'t go on with a download')
+            while (true) {
+                try {
+                    await session.readMissing(path, transfer, { state, inParts })
+                    break
+                } catch (error) {
+                    const next = transfer.isCancelled() || session.alive && !isLinkError(error) ? null : await goOn?.()
+                    if (transfer.isCancelled()) {
+                        break
+                    }
+                    if (!next) {
+                        throw error
+                    }
+                    this.logger.info('Going on with', path, 'at', transfer.getCompletedBytes(), 'of', size, 'bytes after:', error)
+                    session = next
+                    inParts = canPart
                 }
-                // Stops between chunks on a user cancel (closing the panel
-                // too), and throws when the file ends short of its size.
-                await copyToDownload(handle, transfer, size - start)
             }
-            await this.closeAll(handles)
             if (transfer.isCancelled()) {
                 // Its own cancel, or its folder's: no part left behind either way
                 transfer.cancel()
@@ -288,18 +344,56 @@ export class SFTPSession {
             }
         } catch (e) {
             this.logger.warn('Download of', path, 'stopped at', transfer.getCompletedBytes(), 'of', size, 'bytes:', e)
-            // Close the SFTP handles so the remote channel doesn't leak.
-            await this.closeAll(handles)
             if (!transfer.isCancelled()) {
-                if (keepPart && canSeek) {
-                    // The bytes whole from the start: in order, or the parts done in order
-                    transfer.keepPart(ranges.length > 1 ? goodPrefix(ranges, done) : transfer.getCompletedBytes())
+                if (keepPart && canPart) {
+                    transfer.keepPart()
                 } else {
                     transfer.cancel()
                 }
             }
             throw e
         }
+    }
+
+    /** One go at the ranges missing. `state` then holds what's still missing, also when it fails. */
+    private async readMissing (path: string, transfer: FileDownload, { state, inParts }: { state: DownloadState, inParts: boolean }): Promise<void> {
+        const { missing } = state
+        this.logger.info('Downloading', path, missing[0].start ? `from byte ${missing[0].start}` : '', missing.length > 1 ? `in ${missing.length} parts` : '')
+        const handles: SFTPFileHandle[] = []
+        const open = async () => {
+            const handle = await this.open(path, russh.OPEN_READ)
+            handles.push(handle)
+            return handle
+        }
+        try {
+            if (inParts) {
+                const done: number[] = []
+                try {
+                    await copyRangesToDownload(open, transfer, { ranges: missing, done })
+                } finally {
+                    state.missing = missingRanges(missing, done)
+                }
+            } else {
+                const [{ start, end }] = missing
+                const handle = await open()
+                if (start && !await handle.seek(start)) {
+                    throw new Error('this version of the SSH library can\'t go on with a download')
+                }
+                try {
+                    // Stops between chunks on a user cancel (closing the panel
+                    // too), and throws when the file ends short of its size.
+                    await copyToDownload(handle, transfer, end - start)
+                } finally {
+                    state.missing = [{ start: transfer.getCompletedBytes(), end }]
+                }
+            }
+        } catch (error) {
+            // Close the SFTP handles so the remote channel doesn't leak
+            // (not waited for: on a dropped link that takes until a timeout).
+            void this.closeAll(handles)
+            throw error
+        }
+        await this.closeAll(handles)
     }
 
     private async closeAll (handles: SFTPFileHandle[]): Promise<void> {

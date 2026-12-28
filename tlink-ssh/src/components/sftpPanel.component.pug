@@ -145,12 +145,14 @@
         ng-container(*ngIf='!row.failed')
             ngb-progressbar.transfer-bar.flex-grow-1.me-3(
                 [value]='transferPercent(row)',
-                [striped]='true',
-                [animated]='true',
-                type='success',
+                [striped]='!row.waiting',
+                [animated]='!row.waiting',
+                [type]='row.waiting ? "warning" : "success"',
                 height='6px'
             )
-            small.transfer-detail.text-muted.me-2 {{row.detail}}
+            small.transfer-detail.text-muted.me-2
+                span.me-1(*ngIf='row.waiting', translate) Waiting for the connection…
+                | {{row.detail}}
             button.btn.btn-sm.btn-link.p-0(
                 [title]='"Cancel"|translate',
                 (click)='cancelTransfer(row)'

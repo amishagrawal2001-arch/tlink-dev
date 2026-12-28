@@ -83,6 +83,7 @@ sftp-panel.bg-dark(
     *ngIf='sftpPanelVisible && sshSession',
     (click)='$event.stopPropagation()',
     [session]='sshSession!',
+    [currentSession]='sessionForTransfers',
     [cwdDetectionAvailable]='session?.supportsWorkingDirectory() ?? false',
     (closed)='sftpPanelVisible = false'
 )
