@@ -8,4 +8,8 @@ module.exports = {
         // Its own tsconfig: the package's typeRoots only cover the repo-root @types.
         '^.+\\.tsx?$': ['ts-jest', { tsconfig: '<rootDir>/tsconfig.test.json' }],
     },
+    moduleNameMapper: {
+        // Component templates and styles
+        '\\.(pug|scss|svg)$': '<rootDir>/../tlink-terminal/tests/stubs/asset.ts',
+    },
 }

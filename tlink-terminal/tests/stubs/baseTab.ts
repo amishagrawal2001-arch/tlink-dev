@@ -19,6 +19,7 @@ export class BaseTerminalTabComponent {
     translate = { instant: (text: string, params: any = {}) => text.replace(/\{(\w+)\}/g, (_, key) => params[key]) }
     logger: any = { info () {}, debug () {}, warn () {}, error () {} }
     input$ = new Subject<Buffer>()
+    sessionChanged$ = new Subject<any>()
 
     text = ''
     cleared = 0
@@ -59,6 +60,7 @@ export class BaseTerminalTabComponent {
             this.attachSessionHandlers()
             session.releaseInitialDataBuffer()
         }
+        this.sessionChanged$.next(session)
     }
 
     protected attachSessionHandler (observable: any, handler: any) {

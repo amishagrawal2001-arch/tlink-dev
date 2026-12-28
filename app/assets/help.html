@@ -338,12 +338,13 @@ mark.current { background: #facc15; color: #1a1a2e; }
 <h3>Transfers</h3>
 <p>Each transfer shows under the file list: the file, how much is done, the speed and the time left, with &times; to cancel it. When a file is done you get a short notice.</p>
 <ul>
-<li>If a transfer stops (the connection drops, the server or the disk refuses), a message says how far it got and why, and the transfer stays in the list with <b>Retry</b>, which tries again to the same place. &times; removes it from the list.</li>
+<li>If the connection drops, the transfer waits (<b>Waiting for the connection&hellip;</b>) and goes on by itself once NexTerm has connected again, without fetching or sending anything twice. It waits up to 30 minutes, as long as the tab stays open.</li>
+<li>If a transfer stops (the server or the disk refuses, or the connection doesn't come back), a message says how far it got and why, and the transfer stays in the list with <b>Retry</b>, which tries again to the same place. &times; removes it from the list.</li>
 <li>An upload goes to a temporary <code><i>name</i>.tlink-upload</code> file on the server and replaces the file only when it's complete. If an upload stops, the part already sent stays in that file: <b>Retry</b> goes on from there, as long as the file on this computer hasn't changed (otherwise it starts over). &times; on the stopped upload, or closing the panel, deletes the temporary file.</li>
-<li>If a download stops, its <code><i>name</i>.part</code> file keeps the part that arrived whole: <b>Retry</b> goes on from there, as long as the file on the server hasn't changed (otherwise it starts over). &times; on the stopped download, or closing the panel, deletes the part file.</li>
-<li>A file larger than 4&nbsp;MB downloads in up to four pieces at once, which is much faster over a slow or distant link. If it stops, the pieces after the first gap are fetched again.</li>
+<li>If a download stops, its <code><i>name</i>.part</code> file keeps everything that arrived: <b>Retry</b> fetches only the rest, as long as the file on the server hasn't changed (otherwise it starts over). &times; on the stopped download, or closing the panel, deletes the part file.</li>
+<li>A file larger than 4&nbsp;MB downloads in up to four pieces at once, which is much faster over a slow or distant link.</li>
 <li>Folders upload and download three files at a time. If one file fails, no new files start; a downloaded folder keeps the files done so far.</li>
-<li>Closing the panel doesn't stop transfers: they move to the <b>File transfers</b> list in the tab bar and carry on there. Closing the tab or disconnecting stops them.</li>
+<li>Closing the panel doesn't stop transfers: they move to the <b>File transfers</b> list in the tab bar and carry on there. Closing the tab or disconnecting stops them, and there is no <b>Retry</b> there.</li>
 </ul>
 
 <h3>Working directory detection</h3>
@@ -407,7 +408,7 @@ mark.current { background: #facc15; color: #1a1a2e; }
 <p>The cog on each line switches between <b>Exact match</b> and <b>Regex</b>. <b>Optional</b> lets the script go on to the next line when that prompt doesn't appear. Send texts are saved encrypted, and only this computer can read them; a script saved on another computer (through config sync or a backup) is skipped with a notice. SSH and serial profiles have the same tab.</p>
 
 <h3>Reconnecting</h3>
-<p>With <b>When a session ends</b> set to <b>Reconnect</b>, a Telnet or serial tab that loses its connection tries again after 1 second, then less often, up to every 30 seconds. Press any key to try at once, or disconnect to stop. If the login script ran and the session ended soon after, three times in a row, the tab waits for a key instead, so that a wrong password doesn't lock your account.</p>
+<p>With <b>When a session ends</b> set to <b>Reconnect</b>, an SSH, Telnet or serial tab that loses its connection tries again after 1 second, then less often, up to every 30 seconds. Press any key to try at once, or disconnect to stop. An SSH tab stops trying when the server refuses the login or you turn down its host key. In a Telnet or serial tab, if the login script ran and the session ended soon after, three times in a row, the tab waits for a key instead, so that a wrong password doesn't lock your account.</p>
 
 <h3>Echo and line endings</h3>
 <p>The General tab sets how typing and output are handled:</p>

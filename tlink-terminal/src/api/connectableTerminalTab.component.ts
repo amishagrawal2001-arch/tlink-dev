@@ -116,11 +116,15 @@ export abstract class ConnectableTerminalTabComponent<P extends ConnectableTermi
             // The tab was closed in the meantime
             return
         }
-        if (this.profile.behaviorOnSessionEnd === 'reconnect' && !this.isDisconnectedByHand && this.connectedAt !== null) {
+        if (this.reconnectsByItself() && !this.isDisconnectedByHand && this.connectedAt !== null) {
             this.reconnectLater()
         } else {
             this.offerReconnection()
         }
+    }
+
+    protected reconnectsByItself (): boolean {
+        return this.profile.behaviorOnSessionEnd === 'reconnect'
     }
 
     /** The next automatic try, after a delay that grows with every one in a row. A key press doesn't wait for it. */
@@ -152,8 +156,13 @@ export abstract class ConnectableTerminalTabComponent<P extends ConnectableTermi
         this.reconnectKey = this.input$.pipe(take(1)).subscribe(handler)
     }
 
-    private noteConnection (): void {
-        if (this.session?.open) {
+    /** Overridden by tabs that can be connected without a terminal session (SFTP only). */
+    protected isConnected (): boolean {
+        return !!this.session?.open
+    }
+
+    protected noteConnection (): void {
+        if (this.isConnected()) {
             this.connectedAt = Date.now()
         }
     }
@@ -165,7 +174,7 @@ export abstract class ConnectableTerminalTabComponent<P extends ConnectableTermi
         }
     }
 
-    private forgetTriesAfterStableConnection (): void {
+    protected forgetTriesAfterStableConnection (): void {
         if (this.connectedAt !== null && Date.now() - this.connectedAt >= STABLE_CONNECTION_MS) {
             this.reconnectTries = 0
         }

@@ -109,11 +109,11 @@ export abstract class FileDownload extends FileTransfer {
     }
 
     /**
-     * Stops after a failure and keeps the first `goodBytes` bytes written, so a
-     * Retry can go on from there (PlatformService.resumeDownload). Without a
-     * part file to keep, the same as cancel().
+     * Stops after a failure and keeps the part file as it is, so a Retry can add
+     * what's missing (PlatformService.resumeDownload). Without a part file to
+     * keep, the same as cancel().
      */
-    keepPart (_goodBytes: number): void {
+    keepPart (): void {
         this.cancel()
     }
 
@@ -240,11 +240,11 @@ export abstract class PlatformService {
     abstract startDownloadDirectory (name: string, estimatedSize?: number, silent?: boolean): Promise<DirectoryDownload|null>
 
     /**
-     * Goes on with a download that stopped and kept its part (FileDownload.keepPart):
-     * writes after the bytes already there, which count as done. Null when there's
-     * no part to go on from.
+     * Goes on with a download that stopped and kept its part (FileDownload.keepPart).
+     * `done`: how many bytes of it arrived; what's missing is written with writeAt().
+     * Null when that part isn't there any more.
      */
-    async resumeDownload (_options: { filePath: string, mode: number, size: number, silent?: boolean }): Promise<FileDownload|null> {
+    async resumeDownload (_options: { filePath: string, mode: number, size: number, done: number, silent?: boolean }): Promise<FileDownload|null> {
         return null
     }
     /** `paths`: upload these instead of asking which (where supported). */

@@ -1,4 +1,4 @@
-import { JobLimit, copyRangesToDownload, copyToDownload, goodPrefix, splitRange, downloadStoppedMessage, modeString, timeLeft, transferDetail, transferErrorText, transferSize, uploadStoppedMessage } from '../src/sftpTransfer'
+import { FruitlessLimit, JobLimit, copyRangesToDownload, copyToDownload, isLinkError, missingRanges, splitRange, downloadStoppedMessage, modeString, timeLeft, transferDetail, transferErrorText, transferSize, uploadStoppedMessage } from '../src/sftpTransfer'
 import { firstDifference } from './firstDifference'
 
 /** A remote file read in chunks; `fail` makes the read after `failAfter` chunks reject. */
@@ -77,10 +77,10 @@ describe('copyToDownload', () => {
 describe('messages', () => {
     it('says where a download stopped, why, and what was done with the part', () => {
         expect(downloadStoppedMessage('sdk-all-6.5.34.tar.gz', { done: 69_457_920, total: 309_520_000 }, new Error('Timeout'))).toBe(
-            'Downloading sdk-all-6.5.34.tar.gz stopped at 69.5 MB of 309.5 MB: the server stopped answering (timed out). The partial file was removed; download it again to try again.',
+            'Downloading sdk-all-6.5.34.tar.gz stopped at 69.5 MB of 309.5 MB: no answer from the server (timed out). The partial file was removed; download it again to try again.',
         )
         expect(downloadStoppedMessage('sdk-all-6.5.34.tar.gz', { done: 69_457_920, total: 309_520_000, next: 'Retry goes on from where it stopped.' }, new Error('Timeout'))).toBe(
-            'Downloading sdk-all-6.5.34.tar.gz stopped at 69.5 MB of 309.5 MB: the server stopped answering (timed out). Retry goes on from where it stopped.',
+            'Downloading sdk-all-6.5.34.tar.gz stopped at 69.5 MB of 309.5 MB: no answer from the server (timed out). Retry goes on from where it stopped.',
         )
         expect(uploadStoppedMessage('config.txt', { done: 1200, total: 4000 }, new Error('Channel closed.'))).toBe(
             'Uploading config.txt stopped at 1.2 kB of 4.0 kB: the connection was lost. Upload it again to try again.',
@@ -96,7 +96,7 @@ describe('messages', () => {
 
     it('says what a dropped connection means', () => {
         // As the SSH library reported it when the link dropped mid-download
-        expect(transferErrorText(new Error('custom { kind: Other, error: "Timeout" }'))).toBe('the server stopped answering (timed out)')
+        expect(transferErrorText(new Error('custom { kind: Other, error: "Timeout" }'))).toBe('no answer from the server (timed out)')
         expect(transferErrorText(new Error('Kind(ConnectionReset)'))).toBe('kind(ConnectionReset)')
         expect(transferErrorText(new Error('Custom { kind: ConnectionReset }'))).toBe('the connection was lost')
         expect(transferErrorText(new Error('Disconnected'))).toBe('the connection was lost')
@@ -193,10 +193,28 @@ describe('JobLimit', () => {
     })
 })
 
+describe('going on after a dropped link', () => {
+    it('tells a dropped link from a refusal', () => {
+        for (const text of ['Custom { kind: Other, error: "Timeout" }', 'custom { kind: ConnectionReset, error: "Connection reset by peer" }', 'Error: channel closed', 'BrokenPipe', 'session closed']) {
+            expect([text, isLinkError(new Error(text))]).toEqual([text, true])
+        }
+        for (const text of ['No such file', 'Permission denied', 'the server ended the file early', 'ENOSPC: no space left on device, write', '']) {
+            expect([text, isLinkError(new Error(text))]).toEqual([text, false])
+        }
+    })
+
+    it('gives up after goes that brought nothing, and counts anew after one that did', () => {
+        const limit = new FruitlessLimit(3)
+        expect([limit.again(0), limit.again(0), limit.again(0)]).toEqual([true, true, true])
+        expect(limit.again(500)).toBe(true)
+        expect([limit.again(500), limit.again(500), limit.again(500)]).toEqual([true, true, false])
+    })
+})
+
 describe('upload stopped message', () => {
     it('ends with what Retry does', () => {
         expect(uploadStoppedMessage('image.bin', { done: 4000, total: 10000, next: 'Retry goes on from there.' }, new Error('custom { kind: Other, error: "Timeout" }')))
-            .toBe('Uploading image.bin stopped at 4.0 kB of 10.0 kB: the server stopped answering (timed out). Retry goes on from there.')
+            .toBe('Uploading image.bin stopped at 4.0 kB of 10.0 kB: no answer from the server (timed out). Retry goes on from there.')
     })
 })
 
@@ -216,12 +234,12 @@ describe('reading a download in parts', () => {
         odd.slice(1).forEach((r, i) => expect(r.start).toBe(odd[i].end))
     })
 
-    it('knows where the bytes stop being whole', () => {
+    it('knows what is still missing, in every part', () => {
         const ranges = [{ start: 100, end: 200 }, { start: 200, end: 300 }, { start: 300, end: 400 }]
-        expect(goodPrefix(ranges, [100, 100, 100])).toBe(400)
-        expect(goodPrefix(ranges, [100, 40, 100])).toBe(240)
-        expect(goodPrefix(ranges, [0, 100, 100])).toBe(100)
-        expect(goodPrefix(ranges, [])).toBe(100)
+        expect(missingRanges(ranges, [100, 100, 100])).toEqual([])
+        expect(missingRanges(ranges, [100, 40, 100])).toEqual([{ start: 240, end: 300 }])
+        expect(missingRanges(ranges, [10, 100, 0])).toEqual([{ start: 110, end: 200 }, { start: 300, end: 400 }])
+        expect(missingRanges(ranges, [])).toEqual(ranges)
     })
 
     /** A remote file of `size` bytes (each byte its position mod 251), read by handles that can seek. */
@@ -272,7 +290,7 @@ describe('reading a download in parts', () => {
         await copyRangesToDownload(source.open, out, { ranges, done })
         expect(source.opened()).toBe(4)
         expect(firstDifference(out.data, expected(size))).toBe(-1)
-        expect(goodPrefix(ranges, done)).toBe(size)
+        expect(missingRanges(ranges, done)).toEqual([])
     })
 
     it('stops every part on the first failure and throws it', async () => {
@@ -282,8 +300,12 @@ describe('reading a download in parts', () => {
         const done: number[] = []
         await expect(copyRangesToDownload(remote(size, { failAfter: 3 * MB }).open, out, { ranges, done })).rejects.toThrow('Timeout')
         expect(done.reduce((a, b) => a + b, 0)).toBeLessThanOrEqual(3 * MB + 4 * 256 * 1024)
-        const good = goodPrefix(ranges, done)
-        expect(firstDifference(out.data.slice(0, good), expected(size).slice(0, good))).toBe(-1)
+        const missing = missingRanges(ranges, done)
+        expect(missing.length).toBeGreaterThan(0)
+        // Everything outside the missing ranges arrived
+        const whole = expected(size)
+        missing.forEach(({ start, end }) => out.data.set(whole.slice(start, end), start))
+        expect(firstDifference(out.data, whole)).toBe(-1)
     })
 
     it('fails when the server ends the file early', async () => {

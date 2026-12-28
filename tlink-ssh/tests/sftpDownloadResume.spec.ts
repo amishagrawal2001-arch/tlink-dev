@@ -1,6 +1,7 @@
 // SFTPSession.download against an in-memory server whose file handles can seek
 // (NexTerm's build of the SSH library): large files come in parts, a stopped
-// download keeps the bytes it got whole, and a resumed one reads only the rest.
+// download keeps the bytes of every part, a resumed one reads only the rest, and
+// after a dropped link it goes on by itself.
 import { Subject } from 'rxjs'
 
 jest.mock('tlink-core', () => ({ LogService: class { }, FileUpload: class { }, FileDownload: class { } }), { virtual: true })
@@ -14,7 +15,7 @@ jest.mock('russh', () => ({
 // eslint-disable-next-line import/first
 import * as russh from 'russh'
 // eslint-disable-next-line import/first
-import { SFTPSession } from '../src/session/sftp'
+import { DownloadState, SFTPSession } from '../src/session/sftp'
 // eslint-disable-next-line import/first
 import { firstDifference } from './firstDifference'
 
@@ -27,6 +28,7 @@ class FakeServer {
     served = 0
     /** Reads fail once this many bytes have gone out (a dropped link). */
     failAfter = Infinity
+    failWith = 'custom { kind: Other, error: "Timeout" }'
     canSeek = true
 
     async stat (p: string) {
@@ -40,7 +42,7 @@ class FakeServer {
         const handle: Record<string, unknown> = {
             read: async (max: number) => {
                 if (this.served >= this.failAfter) {
-                    throw new Error('custom { kind: Other, error: "Timeout" }')
+                    throw new Error(this.failWith)
                 }
                 const chunk = data.slice(position, position + Math.min(max, 256 * 1024))
                 position += chunk.length
@@ -62,17 +64,17 @@ class FakeDownload {
     done = 0
     cancelled = false
     closed = false
-    kept: number|null = null
-    private position: number
+    kept = false
+    private position = 0
 
-    constructor (private size: number, earlier: Uint8Array|null = null, private positional = true) {
-        this.part = new Uint8Array(size)
-        if (earlier) {
-            this.part.set(earlier)
-            this.done = earlier.length
-        }
-        this.position = this.done
+    /** `stopped`: the download that kept its part, to go on with it. */
+    constructor (private size: number, { stopped = null, positional = true }: { stopped?: FakeDownload|null, positional?: boolean } = {}) {
+        this.part = stopped?.part ?? new Uint8Array(size)
+        this.done = stopped?.done ?? 0
+        this.positional = positional
     }
+
+    private positional: boolean
 
     getName () { return 'sdk.tar.gz' }
     getSize () { return this.size }
@@ -82,7 +84,7 @@ class FakeDownload {
     cancel () { this.cancelled = true; this.closed = true }
     close () { this.closed = true }
     async saved () { /* renamed */ }
-    keepPart (goodBytes: number) { this.kept = goodBytes; this.cancel() }
+    keepPart () { this.kept = true; this.cancel() }
 
     async write (chunk: Uint8Array) {
         this.part.set(chunk, this.position)
@@ -117,37 +119,98 @@ describe('download in parts and resume', () => {
         expect(download.closed && !download.cancelled).toBe(true)
     })
 
-    it('keeps the bytes whole from the start when it stops, and a resume reads only the rest', async () => {
+    it('keeps the bytes of every part when it stops, and a resume reads only the rest', async () => {
         const { server, session } = setUp()
         server.failAfter = 5 * MB
         const first = new FakeDownload(source.length)
-        await expect(session.download(remotePath, first as any, { keepPart: true })).rejects.toThrow('Timeout')
-        expect(first.kept).not.toBeNull()
-        const kept = first.kept!
-        expect(kept).toBeGreaterThan(0)
-        expect(kept).toBeLessThan(source.length)
-        expect(firstDifference(first.part.slice(0, kept), source.slice(0, kept))).toBe(-1)
+        const state: DownloadState = { missing: [] }
+        await expect(session.download(remotePath, first as any, { keepPart: true, state })).rejects.toThrow('Timeout')
+        expect(first.kept).toBe(true)
+        // All that was served counts, not only the first part
+        expect(first.done).toBeGreaterThanOrEqual(5 * MB)
+        expect(state.missing.reduce((sum, { start, end }) => sum + end - start, 0)).toBe(source.length - first.done)
 
         server.failAfter = Infinity
         server.served = 0
-        const resumed = new FakeDownload(source.length, first.part.slice(0, kept))
-        await session.download(remotePath, resumed as any, { keepPart: true })
-        expect(server.served).toBe(source.length - kept)
+        const resumed = new FakeDownload(source.length, { stopped: first })
+        await session.download(remotePath, resumed as any, { keepPart: true, state })
+        expect(server.served).toBe(source.length - first.done)
         expect(firstDifference(resumed.part, source)).toBe(-1)
+        expect(resumed.done).toBe(source.length)
     })
 
-    it('goes on in order when the download can only be written in order', async () => {
-        const { server, session } = setUp()
-        server.failAfter = 3 * MB
-        const first = new FakeDownload(source.length, null, false)
-        await expect(session.download(remotePath, first as any, { keepPart: true })).rejects.toThrow('Timeout')
-        expect(server.opened).toBe(1)
-        expect(first.kept).toBe(3 * MB)
+    it('goes on by itself after a dropped link, with the session the reconnect brought', async () => {
+        for (const positional of [true, false]) {
+            const { server, session } = setUp()
+            const again = setUp()
+            server.failAfter = 3 * MB
+            again.server.failAfter = 2 * MB
+            const last = setUp()
+            const sessions = [again.session, last.session]
+            const download = new FakeDownload(source.length, { positional })
+            await session.download(remotePath, download as any, { keepPart: true, goOn: async () => sessions.shift()! })
+            expect(sessions).toHaveLength(0)
+            expect(firstDifference(download.part, source)).toBe(-1)
+            expect(download.closed && !download.cancelled).toBe(true)
+            // Nothing is read twice
+            expect(server.served + again.server.served + last.server.served).toBe(source.length)
+        }
+    })
 
-        server.failAfter = Infinity
-        const resumed = new FakeDownload(source.length, first.part.slice(0, first.kept!), false)
-        await session.download(remotePath, resumed as any)
-        expect(firstDifference(resumed.part, source)).toBe(-1)
+    it('goes on with a small file, which is written in order at first', async () => {
+        const { server, session } = setUp()
+        const again = setUp()
+        const small = source.slice(0, MB + 11)
+        server.files.set(remotePath, small)
+        again.server.files.set(remotePath, small)
+        server.failAfter = MB / 2
+        const download = new FakeDownload(small.length)
+        await session.download(remotePath, download as any, { goOn: async () => again.session })
+        expect(firstDifference(download.part, small)).toBe(-1)
+        expect(again.server.served).toBe(small.length - MB / 2)
+    })
+
+    it('does not go on when the server refuses, when told to give up, or after a cancel', async () => {
+        const refused = setUp()
+        refused.server.files.set(remotePath, source.slice(0, source.length - 5000))
+        const goOn = jest.fn(async () => refused.session)
+        await expect(refused.session.download(remotePath, new FakeDownload(source.length) as any, { goOn })).rejects.toThrow('the server ended the file early')
+        expect(goOn).not.toHaveBeenCalled()
+
+        const { server, session } = setUp()
+        server.failAfter = MB
+        const givenUp = new FakeDownload(source.length)
+        await expect(session.download(remotePath, givenUp as any, { keepPart: true, goOn: async () => null })).rejects.toThrow('Timeout')
+        expect(givenUp.kept).toBe(true)
+
+        server.served = 0
+        const cancelled = new FakeDownload(source.length)
+        await session.download(remotePath, cancelled as any, { keepPart: true, goOn: async () => { cancelled.cancel(); return null } })
+        expect(cancelled.kept).toBe(false)
+    })
+
+    it('notices at once that the connection ended, without waiting for answers', async () => {
+        const { server, session } = setUp()
+        server.stat = () => new Promise<never>(() => null)
+        const asked = session.stat(remotePath)
+        server.closed$.next()
+        await expect(asked).rejects.toThrow('The connection was lost')
+        await expect(session.stat(remotePath)).rejects.toThrow('The connection was lost')
+        expect(session.alive).toBe(false)
+    })
+
+    it('goes on after any error once the session is gone', async () => {
+        const { server, session } = setUp()
+        const again = setUp()
+        server.failAfter = MB
+        server.failWith = 'something the library says'
+        const download = new FakeDownload(source.length)
+        await expect(session.download(remotePath, download as any, { goOn: async () => again.session })).rejects.toThrow('something the library says')
+        server.served = 0
+        server.closed$.next()
+        const second = new FakeDownload(source.length)
+        await session.download(remotePath, second as any, { goOn: async () => again.session })
+        expect(firstDifference(second.part, source)).toBe(-1)
     })
 
     it('without seek in the SSH library: one handle, and a stop keeps nothing', async () => {
@@ -166,7 +229,7 @@ describe('download in parts and resume', () => {
             server.failAfter = server.served + MB
             const stopped = new FakeDownload(source.length)
             await expect(session.download(remotePath, stopped as any, { keepPart: true })).rejects.toThrow('Timeout')
-            expect(stopped.kept).toBeNull()
+            expect(stopped.kept).toBe(false)
             expect(stopped.cancelled).toBe(true)
         } finally {
             proto.seek = seek
