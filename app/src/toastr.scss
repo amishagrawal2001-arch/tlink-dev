@@ -15,6 +15,22 @@
     border-radius: 0.5rem;
     font-size: 0.75rem;
 
+    .toast-close-button {
+      float: right;
+      margin: -3px -6px 0 8px;
+      padding: 0 6px;
+      border: none;
+      background: none;
+      color: inherit;
+      font-size: 1rem;
+      line-height: 1.4;
+      opacity: .7;
+
+      &:hover, &:focus-visible {
+        opacity: 1;
+      }
+    }
+
     &.toast-error {
       background-color: #BD362F;
       color: white !important;

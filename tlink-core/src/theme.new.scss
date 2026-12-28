@@ -303,6 +303,24 @@ multi-hotkey-input {
     }
 }
 
+// Bootstrap's icon is a picture with one fixed colour, which can't be seen on
+// a dark theme. Its shape, filled with the colour of the text around it:
+.btn-close {
+    color: inherit;
+    background: none;
+
+    &:hover { color: inherit; }
+
+    &::before {
+        content: '';
+        display: block;
+        width: 100%;
+        height: 100%;
+        background: currentColor;
+        -webkit-mask: var(--bs-btn-close-bg) center / $btn-close-width auto no-repeat;
+    }
+}
+
 hotkey-input-modal {
     .input {
         // background: $input-bg;
