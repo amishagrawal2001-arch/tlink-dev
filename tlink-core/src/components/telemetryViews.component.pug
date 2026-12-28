@@ -73,7 +73,7 @@ ng-container(*ngIf='views.mode === "wire"')
             .group-head
                 strong(*ngIf='group.label') {{ group.label }}
                 telemetry-path.path([path]='group.path')
-            .latest-row(*ngFor='let row of group.rows; trackBy: trackPath')
+            .latest-row(*ngFor='let row of group.rows; trackBy: trackPath', [class.text]='row.line.values.length < 2')
                 button.star(
                     type='button',
                     (click)='starToggle.emit(row.path)',

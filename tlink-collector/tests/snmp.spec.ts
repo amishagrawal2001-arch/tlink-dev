@@ -223,7 +223,7 @@ describe('walking a fake agent', () => {
 
     it('falls back to a Get when the root is an instance', async () => {
         const { varbinds } = await walkSubtree(open(), '1.3.6.1.2.1.1.3.0', { maxRepetitions: 10 })
-        expect(varbinds).toEqual([MIB[0]])
+        expect(varbinds).toEqual([{ ...MIB[0], readAt: expect.any(Number) }])
         expect(agent.requests.map(r => r.pduType)).toEqual([Tag.GetBulkRequest, Tag.GetRequest])
     })
 
@@ -259,7 +259,7 @@ describe('walking a fake agent', () => {
         const poller = startSnmpPoller({
             host: '127.0.0.1', port: agent.port, community: 'lab', timeoutMs: 300, retries: 0,
             subtrees: ['1.3.6.1.2.1.1', '1.3.6.1.2.1.2.2', '1.3.6.1.2.1.31.1.1'], intervalMs: 60_000, maxRepetitions: 10,
-            filter: /^(sys|ifInOctets|ifHC)/, targetName: 'fake', nowNs: () => 42,
+            filter: /^(sys|ifInOctets|ifHC)/, targetName: 'fake',
         })
         poller.on('sample', (s: CollectorSample) => samples.push(s))
         poller.on('error', (e: Error) => errors.push(e.message))
@@ -271,7 +271,23 @@ describe('walking a fake agent', () => {
             '/snmp/ifInOctets[ifIndex=1]=1000', '/snmp/ifInOctets[ifIndex=2]=2000', '/snmp/ifInOctets[ifIndex=3]=3000',
             `/snmp/ifHCInOctets[ifIndex=1]=${2 ** 33}`,
         ])
-        expect(samples[0]).toMatchObject({ timestampNs: 42, kind: 'update', target: 'fake' })
+        expect(samples[0]).toMatchObject({ kind: 'update', target: 'fake', counter: false })
+        expect(Math.abs(samples[0].timestampNs / 1e6 - Date.now())).toBeLessThan(2000)
+        expect(samples.filter(s => s.counter).map(s => s.path)).toContain('/snmp/ifHCInOctets[ifIndex=1]')
+    })
+
+    it('says once per poll that there is no such device, and when a poll went well', async () => {
+        const events: string[] = []
+        const base = { port: agent.port, community: 'lab', timeoutMs: 300, retries: 0, subtrees: ['1.3.6.1.2.1.1', '1.3.6.1.2.1.2.2', '1.3.6.1.2.1.31'], intervalMs: 60_000, maxRepetitions: 10, filter: null, targetName: 'fake' }
+        const pollers = ['no-such-host.invalid', '127.0.0.1'].map(host => {
+            const poller = startSnmpPoller({ ...base, host })
+            poller.on('error', (e: Error) => events.push(e.message))
+            poller.on('good', () => events.push(`good ${host}`))
+            return poller
+        })
+        await new Promise(resolve => setTimeout(resolve, 1000))
+        pollers.forEach(p => p.stop())
+        expect(events.sort()).toEqual(['There is no address for "no-such-host.invalid"', 'good 127.0.0.1'])
     })
 
     it('reports a silent agent once per poll and keeps polling', async () => {

@@ -1,5 +1,5 @@
 import { componentLabels, leafName, metricLabels, metricOf, naturalCompare, parentPath, pathKeys, pathSegments, pathUnder } from './paths'
-import { FormattedValue, ValueScale, formatTelemetryValue, isCounterPath, rateScale, rateSeries, telemetryNumber, valueScale } from './values'
+import { FormattedValue, ValueScale, durationChange, formatTelemetryValue, isCounterPath, rateScale, rateSeries, telemetryNumber, valueScale } from './values'
 
 /** One value from a source, with its full path. */
 export interface TelemetryEvent {
@@ -7,6 +7,8 @@ export interface TelemetryEvent {
     timestampNs: number
     value: unknown
     kind: 'update' | 'delete'
+    /** Whether it only grows, when the source knows; else its name tells. */
+    counter?: boolean
 }
 
 export type TelemetryViewMode = 'wire' | 'latest' | 'graphical'
@@ -72,6 +74,7 @@ export interface GraphCard {
 interface Series {
     path: string
     metric: string
+    counter: boolean
     value: unknown
     previous: unknown
     /** When the last value arrived here. The device's clock may be off. */
@@ -97,11 +100,21 @@ const CARD_PAGE = 60
 /** The interface names SNMP gives apart from the index that every other column uses. */
 const SNMP_NAMES = ['/snmp/ifDescr', '/snmp/ifName']
 
+/** An OID that has no name here: `/snmp/1.3.6.1.4.1.2636.3.1.13.1.8[index=1]` belongs to the table `/snmp/1.3.6.1.4.1.2636.3.1.13.1`. */
+function tableOf (path: string): string | null {
+    return /^(\/snmp\/\d+(?:\.\d+)+)\.\d+(?:\[|$)/.exec(path)?.[1] ?? null
+}
+
 export function agoLabel (ms: number): string {
     const s = Math.max(0, Math.round(ms / 1000))
     if (s < 60) { return `${s}s` }
     const m = Math.round(s / 60)
     return m < 60 ? `${m}m` : m < 1440 ? `${Math.round(m / 60)}h` : `${Math.round(m / 1440)}d`
+}
+
+/** JSON has no NaN or Infinity and would make them null. */
+function jsonValue (value: unknown): unknown {
+    return typeof value === 'number' && !Number.isFinite(value) ? String(value) : value
 }
 
 function preview (value: unknown, kind: 'update' | 'delete'): string {
@@ -180,9 +193,10 @@ export class TelemetryViews {
         const { path, value } = event
         let s = this.series.get(path)
         if (!s) {
-            s = { path, metric: metricOf(path), value, previous: value, seenAt, updates: 0, varies: false, values: [], times: [] }
+            s = { path, metric: metricOf(path), counter: isCounterPath(path), value, previous: value, seenAt, updates: 0, varies: false, values: [], times: [] }
             this.series.set(path, s)
         }
+        s.counter = event.counter ?? s.counter
         s.previous = s.updates ? s.value : value
         s.value = value
         s.seenAt = seenAt
@@ -269,11 +283,11 @@ export class TelemetryViews {
     exportRows (format: 'jsonl' | 'csv'): { count: number, text: string } {
         const rows = this.matching([...this.held, ...this.rows])
         if (format === 'jsonl') {
-            return { count: rows.length, text: rows.map(r => JSON.stringify({ timestamp_ns: r.timestampNs, path: r.path, kind: r.kind, value: r.value })).join('\n') }
+            return { count: rows.length, text: rows.map(r => JSON.stringify({ timestamp_ns: r.timestampNs, path: r.path, kind: r.kind, value: jsonValue(r.value) })).join('\n') }
         }
         const cell = (v: string) => `"${v.replace(/"/g, '""')}"`
         return { count: rows.length, text: ['timestamp_iso,path,kind,value', ...rows.map(r => [
-            new Date(Math.floor(r.timestampNs / 1e6)).toISOString(), r.path, r.kind, typeof r.value === 'string' ? r.value : JSON.stringify(r.value),
+            new Date(Math.floor(r.timestampNs / 1e6)).toISOString(), r.path, r.kind, typeof r.value === 'string' ? r.value : JSON.stringify(jsonValue(r.value)),
         ].map(cell).join(','))].join('\n') }
     }
 
@@ -350,7 +364,7 @@ export class TelemetryViews {
             const groups = new Map<string, { id: string, path: string, label: string | null, series: Series[] }>()
             for (const s of this.scoped) {
                 const segments = pathSegments(s.path)
-                const parent = parentPath(s.path)
+                const parent = tableOf(s.path) ?? parentPath(s.path)
                 // SNMP and Prometheus have their keys on the leaf itself.
                 const own = pathKeys(segments[segments.length - 1] ?? '')
                 const id = own.length ? `${parent} ${own.map(k => `${k.name}=${k.value}`).join(' ')}` : parent
@@ -469,7 +483,7 @@ export class TelemetryViews {
             path: s.path,
             label,
             value: !line.rate ? formatted : last === null ? { value: '—', unit: line.scale.unit } : { value: line.scale.text(last), unit: line.scale.unit },
-            delta: line.rate ? this.changeOf(line) : this.deltaOf(s),
+            delta: line.rate ? this.changeOf(line, s.path) : this.deltaOf(s),
             line,
             note: n > 1 ? `${n} ${line.rate ? 'rates' : 'samples'} · ${agoLabel(span)}`
                 : s.values.length < 2 ? 'draws on the next sample'
@@ -479,7 +493,7 @@ export class TelemetryViews {
 
     /** What to draw for a series: its values, or its rates for a counter. */
     private lineOf (s: Series, windowSec: number): TelemetryLine {
-        const rate = this.display === 'rate' || this.display === 'auto' && isCounterPath(s.path)
+        const rate = this.display === 'rate' || this.display === 'auto' && s.counter
         const key = `${s.updates} ${rate} ${windowSec ? `${windowSec} ${this.now}` : ''}`
         if (s.drawn?.key !== key) { s.drawn = { key, line: this.makeLine(s, rate, windowSec) } }
         return s.drawn.line
@@ -507,9 +521,12 @@ export class TelemetryViews {
         return last > 0 ? { kind: 'up', label: `${line.scale.text(last)} ${line.scale.unit}` } : { kind: 'same', label: '·' }
     }
 
-    private changeOf (line: TelemetryLine): TelemetryDelta {
+    /** How a rate changed, in a unit that fits the change: "▲ 626 B/s" at 1.25 MB/s. */
+    private changeOf (line: TelemetryLine, path: string): TelemetryDelta {
         const n = line.values.length
-        return n < 2 ? { kind: 'same', label: '·' } : this.arrow(line.values[n - 1] - line.values[n - 2], line.scale)
+        if (n < 2) { return { kind: 'same', label: '·' } }
+        const change = line.values[n - 1] - line.values[n - 2]
+        return this.arrow(change, rateScale(path, Math.abs(change)))
     }
 
     private deltaOf (s: Series): TelemetryDelta {
@@ -519,6 +536,9 @@ export class TelemetryViews {
         if (a === null || b === null || unit === 'ago' || unit === 'UTC') {
             return s.value === s.previous || JSON.stringify(s.value) === JSON.stringify(s.previous) ? { kind: 'same', label: '·' } : { kind: 'changed', label: '≠' }
         }
+        const time = durationChange(Math.abs(a - b), a, s.path)
+        if (time !== null && a !== b) { return a > b ? { kind: 'up', label: `▲ ${time}` } : { kind: 'down', label: `▼ ${time}` } }
+        if (unit.startsWith('(')) { return a === b ? { kind: 'same', label: '·' } : { kind: 'changed', label: '≠' } }
         const scale = valueScale(s.path, Math.abs(a - b))
         // 14 → 13 GiB is a change of "1 GiB"; a unit that only fits the value (%) stays.
         return this.arrow(a - b, { ...scale, unit: scale.unit || unit })

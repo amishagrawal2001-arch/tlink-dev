@@ -1,2 +1,7 @@
-// tlink-core stub for unit tests: src/api only imports its types.
-export {}
+// tlink-core stub for unit tests: the few names that the sources and the broker need at runtime.
+export { withoutCredentials } from '../../../tlink-core/src/telemetry/report'
+export function isEncryptedSecret (value: unknown): boolean {
+    return typeof value === 'string' && value.startsWith('encrypted:')
+}
+export class ProfilesService { }
+export class ConfigService { }

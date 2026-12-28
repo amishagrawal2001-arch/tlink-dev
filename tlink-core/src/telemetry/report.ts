@@ -18,9 +18,9 @@ function escape (text: string): string {
     return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;')
 }
 
-/** `user:password@` of a URL has no place in a file that is made to be sent to others. */
+/** A URL without its `user:password@`, to show it or to write it into a report. */
 export function withoutCredentials (url: string): string {
-    return url.replace(/^([a-z][a-z0-9+.-]*:\/\/)[^/?#]*@/i, '$1')
+    return url.replace(/^([a-z][a-z0-9+.-]*:\/\/)?[^/?#]*@/i, '$1')
 }
 
 function drawing (line: TelemetryLine, className: string): string {

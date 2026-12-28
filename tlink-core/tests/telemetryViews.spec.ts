@@ -184,3 +184,40 @@ test('5,000 paths are quick to show', () => {
     expect(performance.now() - start).toBeLessThan(400)
     expect(shown[2]).toBe(25)
 })
+
+describe('what the source knows', () => {
+    test('a source that says what is a counter knows better than the name', () => {
+        for (let i = 0; i < 3; i++) {
+            views.add({ path: '/prometheus/bytes_in', value: i * 1000, kind: 'update', timestampNs: clock * 1e6, counter: true })
+            views.add({ path: '/prometheus/queue_packets', value: i, kind: 'update', timestampNs: clock * 1e6, counter: false })
+            later(1000)
+        }
+        const rows = views.latest.groups.flatMap(g => g.rows)
+        expect(rows.map(r => [r.name, r.line.rate])).toEqual([['bytes_in', true], ['queue_packets', false]])
+        expect(rows[0].line.values).toEqual([1000, 1000])
+    })
+
+    test('SNMP tables without a name stay apart, though they count alike', () => {
+        for (const oid of ['1.3.6.1.4.1.9.3.1.5', '1.3.6.1.4.1.9.3.1.7', '1.3.6.1.4.1.9.8.1.2']) { add(`/snmp/${oid}[index=1]`, 1) }
+        expect(views.latest.groups.map(g => [g.path, g.label, g.rows.length])).toEqual([
+            ['/snmp/1.3.6.1.4.1.9.3.1', 'index=1', 2], ['/snmp/1.3.6.1.4.1.9.8.1', 'index=1', 1],
+        ])
+    })
+
+    test('an uptime grows by seconds, a link state just changes', () => {
+        add('/snmp/sysUpTime', 8_640_000)
+        add('/snmp/ifOperStatus[ifIndex=1]', 1)
+        later(2000)
+        add('/snmp/sysUpTime', 8_640_200)
+        add('/snmp/ifOperStatus[ifIndex=1]', 2)
+        const rows = views.latest.groups.flatMap(g => g.rows)
+        expect(rows.map(r => [r.value.value, r.delta.label])).toEqual([['1d', '▲ 2s'], ['down', '≠']])
+    })
+
+    test('exports keep NaN and Infinity, which JSON doesn\'t have', () => {
+        add('/a', NaN)
+        add('/a', Infinity)
+        expect(views.exportRows('jsonl').text).toContain('"value":"NaN"')
+        expect(views.exportRows('csv').text).toContain('"Infinity"')
+    })
+})

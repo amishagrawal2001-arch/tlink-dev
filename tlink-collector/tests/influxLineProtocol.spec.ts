@@ -2,7 +2,6 @@ import * as http from 'http'
 import * as zlib from 'zlib'
 import { CollectorSample } from '../src/api/interfaces'
 import {
-    InfluxListener,
     MAX_WRITE_BYTES,
     influxSamplePath,
     parseFieldValue,
@@ -14,6 +13,7 @@ import {
     writeAllowed,
 } from '../src/services/influxLineProtocol'
 import { compileFilter } from '../src/services/metricFilter'
+import { CollectorHandle } from '../src/services/source'
 
 describe('parseLine', () => {
     it('reads a measurement, tags, fields and a timestamp', () => {
@@ -146,7 +146,7 @@ describe('writeAllowed', () => {
 })
 
 describe('startInfluxListener', () => {
-    let listener: InfluxListener | null = null
+    let listener: CollectorHandle | null = null
     let port = 0
     const samples: CollectorSample[] = []
     const errors: string[] = []

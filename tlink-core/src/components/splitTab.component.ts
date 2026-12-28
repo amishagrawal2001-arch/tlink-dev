@@ -935,7 +935,8 @@ export class SplitTabComponent extends BaseTabComponent implements AfterViewInit
                 .filter(x => x !== this.getFocusedTab())
                 .map(x => x.title),
         ]
-        this.setTitle([...new Set(titles)].join(' | '))
+        // A restored tab that wasn't shown yet has no focused pane.
+        this.setTitle([...new Set(titles.filter(x => x))].join(' | '))
     }
 
     private attachTabView (tab: BaseTabComponent) {

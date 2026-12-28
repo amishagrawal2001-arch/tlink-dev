@@ -230,7 +230,7 @@ export class DashboardEditorModalComponent implements OnInit {
                 const starred = await this.collectorCatalog.starredFor(tile.source.profileId)
                 // Starred shown immediately; observed streams in after the window.
                 this.suggestions[tile.id] = starred.map(p => ({ path: p, category: this.translate.instant('Starred') }))
-                const observed = await this.collectorCatalog.observedFor(tile.source.profileId, 3000)
+                const observed = await this.collectorCatalog.observedFor(tile.source.profileId).catch((): string[] => [])
                 const known = new Set(starred)
                 for (const p of observed) {
                     if (!known.has(p)) {

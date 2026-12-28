@@ -48,7 +48,8 @@ export interface TelemetryBroker {
      *
      * For brokers whose errors are profile-scoped rather than
      * per-path (collector), `path` is ignored — every observer of
-     * that profile's errors sees the same stream.
+     * that profile's errors sees the same stream. The collector's
+     * errors are never fatal: it goes on trying.
      */
     observeErrors?: (ref: TelemetrySourceRef, path: string) => Observable<Error>
 }
@@ -91,6 +92,8 @@ export interface TelemetrySample {
      * everything below it, one sample each.
      */
     path?: string
+    /** Whether the value only grows, when the source knows. Otherwise its name has to tell. */
+    counter?: boolean
 }
 
 /** A `TelemetrySample` that always says which path it is of. */
