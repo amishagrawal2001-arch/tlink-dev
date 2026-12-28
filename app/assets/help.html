@@ -357,7 +357,7 @@ mark.current { background: #facc15; color: #1a1a2e; }
 </table>
 <p>Switches and routers (Junos, EOS, IOS) don't report their folder; type the path at the top of the panel instead. To hide the tip, click &times; on it.</p>
 <h3>If the panel doesn't open</h3>
-<p>The device has to allow file transfers. On Junos and Junos OS Evolved that is off until <code>set system services ssh sftp-server</code> is configured; the message says so when the device refuses.</p>
+<p>A device without the SFTP service works too, for example a Junos or Junos OS Evolved switch where <code>scp</code> needs its <code>-O</code> option. NexTerm then uses the device's own shell commands for the same file browser and transfers. The login needs shell access on the device. If it has none, a message says so; on Junos, <code>set system services ssh sftp-server</code> turns SFTP on.</p>
 </div>
 <a href="#" class="back-top">&uarr; Back to top</a>
 

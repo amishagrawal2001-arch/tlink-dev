@@ -4,6 +4,7 @@ import { posix as posixPath } from 'path'
 import { Injector } from '@angular/core'
 import { FileDownload, FileUpload, Logger, LogService } from 'tlink-core'
 import * as russh from 'russh'
+import { FileAccess, RemoteFile } from './shellFiles'
 import { ByteRange, copyRangesToDownload, copyToDownload, isLinkError, missingRanges, READ_CHUNK, splitRange } from '../sftpTransfer'
 
 export interface SFTPFile {
@@ -20,7 +21,7 @@ export class SFTPFileHandle {
     position = 0
 
     constructor (
-        private inner: russh.SFTPFile|null,
+        private inner: RemoteFile|null,
         /** See SFTPSession.answer. */
         private answer: <T>(request: Promise<T>) => Promise<T>,
     ) { }
@@ -34,11 +35,10 @@ export class SFTPFileHandle {
 
     /** Moves to a byte: the next read or write starts there. False when the SSH library can't (see SFTPSession.canSeek). */
     async seek (position: number): Promise<boolean> {
-        const inner = this.inner as (russh.SFTPFile & { seek?: (position: number) => Promise<number> }) | null
-        if (!inner?.seek) {
+        if (!this.inner?.seek) {
             return false
         }
-        await this.answer(inner.seek(position))
+        await this.answer(this.inner.seek(position))
         return true
     }
 
@@ -99,7 +99,8 @@ export class SFTPSession {
     private unanswered = new Set<(error: Error) => void>()
     private logger: Logger
 
-    constructor (private sftp: russh.SFTP, injector: Injector) {
+    /** sftp: the server's SFTP service, or its shell in place of it (ShellFiles). */
+    constructor (private sftp: FileAccess, injector: Injector) {
         this.logger = injector.get(LogService).create('sftp')
         sftp.closed$.subscribe(() => this.connectionEnded())
     }
