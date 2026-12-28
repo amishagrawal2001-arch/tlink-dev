@@ -107,15 +107,18 @@ export class ThemesService {
 
             contrastPairs.push(['--bs-body-bg', '--bs-body-color'])
 
-            vars['--theme-fg-more-2'] = more(theme.foreground, 0.5).string()
-            vars['--theme-fg-more'] = more(theme.foreground, 0.25).string()
+            // Dimmed text. Darkening a tinted text colour (AdventureTime's cream)
+            // makes it a strong orange, so in dark schemes it fades into the background.
+            const dimmed = (factor: number): string => isDark
+                ? Color(theme.foreground).mix(Color(theme.background), factor * 0.8).hsl().string()
+                : more(theme.foreground, factor).string()
+            vars['--theme-fg-more-2'] = dimmed(0.5)
+            vars['--theme-fg-more'] = dimmed(0.25)
             vars['--theme-fg'] = theme.foreground
             vars['--theme-fg-less'] = less(theme.foreground, 0.25).string()
             vars['--theme-fg-less-2'] = less(theme.foreground, 0.5).string()
             if (isDark) {
-                // Settings menu text and dock icons. The dimmer shades are
-                // the text colour darkened, which turns a tinted one
-                // (AdventureTime's cream) orange: use the text colour itself.
+                // Settings menu text and dock icons: the text colour itself.
                 // Unset in light schemes, where the rules keep their colours.
                 vars['--theme-fg-nav'] = theme.foreground
                 vars['--theme-fg-nav-hover'] = vars['--theme-fg-less']
