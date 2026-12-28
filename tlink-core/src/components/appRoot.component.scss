@@ -95,9 +95,19 @@ $tab-border-radius: 4px;
     flex-direction: column;
     align-items: center;
     gap: 10px;
+    // In a short window the buttons scroll, and the ones at the bottom stay.
+    width: 100%;
+    min-height: 0;
+    overflow-y: auto;
+    scrollbar-width: none;
+
+    > * {
+        flex: none;
+    }
 }
 
 .left-dock-bottom {
+    flex: none;
     margin-top: auto;
     padding-bottom: 8px;
 }
@@ -630,6 +640,10 @@ $tab-border-radius: 4px;
     border-radius: 22px;
     background: var(--theme-bg-more);
     border: 1px solid var(--theme-bg-less);
+    // In a short window the names are cut short, and then the buttons scroll.
+    min-height: 0;
+    overflow-y: auto;
+    scrollbar-width: none;
 }
 
 .side-panel-toggle.cdk-drag-preview {
@@ -649,6 +663,8 @@ $tab-border-radius: 4px;
     border-radius: 999px;
     padding: 6px 5px;
     min-width: 26px;
+    min-height: 56px;
+    flex: 0 1 auto;
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -678,6 +694,10 @@ $tab-border-radius: 4px;
     font-weight: 700;
     letter-spacing: 0.06em;
     text-transform: uppercase;
+    max-height: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
 hotkey-hint {
