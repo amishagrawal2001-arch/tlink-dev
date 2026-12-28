@@ -101,3 +101,18 @@ describe('values', () => {
         expect(text(false, '/x')).toBe('false')
     })
 })
+
+describe('pathKeys', () => {
+    test('reads the keys of a path, also when a value has slashes or brackets', () => {
+        expect(pathKeys('/interfaces/interface[name=et-0/0/1]/subinterfaces/subinterface[index=0]')).toEqual([{ name: 'name', value: 'et-0/0/1' }, { name: 'index', value: '0' }])
+        expect(pathKeys('/prometheus/http_requests_total[code=200][route=/users/[id]]')).toEqual([{ name: 'code', value: '200' }, { name: 'route', value: '/users/[id]' }])
+        expect(pathKeys('/a[k=x[y]')).toEqual([{ name: 'k', value: 'x[y' }])
+        expect(pathKeys('/a[k=]/b[c]/d')).toEqual([{ name: 'k', value: '' }])
+    })
+
+    test('a path made to be slow isn\'t', () => {
+        const started = Date.now()
+        for (const part of ['[k=', '[k', '[k]', ']']) { expect(pathKeys('/a' + part.repeat(100_000))).toEqual([]) }
+        expect(Date.now() - started).toBeLessThan(200)
+    })
+})

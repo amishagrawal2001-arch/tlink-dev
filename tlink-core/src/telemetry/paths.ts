@@ -38,9 +38,27 @@ function segmentName (segment: string): string {
     return segment.split('[', 1)[0]
 }
 
-/** Every `[key=value]` of a path or segment, in order. */
+/** Every `[key=value]` of a path or segment, in order. Goes over the path once, whatever a device sends. */
 export function pathKeys (path: string): PathKey[] {
-    return [...path.matchAll(/\[([^=[\]]+)=([^\]]*)\]/g)].map(m => ({ name: m[1], value: m[2] }))
+    const keys: PathKey[] = []
+    const add = (start: number, end: number): void => {
+        const inside = path.slice(start, end)
+        const equals = inside.indexOf('=')
+        if (equals > 0) { keys.push({ name: inside.slice(0, equals), value: inside.slice(equals + 1) }) }
+    }
+    let start = 0
+    let depth = 0
+    for (let i = 0; i < path.length; i++) {
+        if (path[i] === '[') {
+            if (!depth++) { start = i + 1 }
+        } else if (path[i] === ']' && depth && !--depth) {
+            add(start, i)
+        }
+    }
+    // A value with a bracket of its own that isn't closed: `[k=x[y]`.
+    const end = depth ? path.indexOf(']', start) : -1
+    if (end > 0) { add(start, end) }
+    return keys
 }
 
 /** The last segment without its keys: `in-octets`. */
