@@ -65,6 +65,10 @@ export class TelemetryChartComponent implements OnInit, OnChanges, OnDestroy {
         return this.lines.find(s => s.line.values.length)?.line.scale.unit ?? ''
     }
 
+    get widestLabel (): string {
+        return this.geometry?.yTicks.reduce((widest, { label }) => label.length > widest.length ? label : widest, '') ?? ''
+    }
+
     trackIndex (index: number): number {
         return index
     }

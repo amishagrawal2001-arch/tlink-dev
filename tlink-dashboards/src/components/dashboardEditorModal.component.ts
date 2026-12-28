@@ -1,8 +1,8 @@
 /* eslint-disable @typescript-eslint/no-unnecessary-condition -- a dashboard edited by hand in the config can lack any field */
 import { Component, ElementRef, Input, OnInit } from '@angular/core'
 import { NgbActiveModal } from '@ng-bootstrap/ng-bootstrap'
-import { ConfigService, ProfilesService, TranslateService, isCounterPath, rateScale, valueScale } from 'tlink-core'
-import { GnmiPathCatalogService, GnmiProfile } from 'tlink-gnmi'
+import { ConfigService, ProfilesService, TranslateService, isCounterPath, naturalCompare, rateScale, valueScale } from 'tlink-core'
+import { GnmiPathCatalogService, GnmiProfile, GnmiTelemetryBroker } from 'tlink-gnmi'
 import { CollectorPathCatalogService } from 'tlink-collector'
 import { Dashboard, DashboardTile, DashboardSourceRef, TileThreshold } from '../api'
 import { closeEmptyRows, findFreeCell, orderTiles } from '../util/layout'
@@ -81,6 +81,7 @@ export class DashboardEditorModalComponent implements OnInit {
         private readonly translate: TranslateService,
         private readonly gnmiCatalog: GnmiPathCatalogService,
         private readonly collectorCatalog: CollectorPathCatalogService,
+        private readonly gnmiBroker: GnmiTelemetryBroker,
         private readonly importExport: DashboardsImportExportService,
         private readonly element: ElementRef<HTMLElement>,
     ) { }
@@ -270,7 +271,7 @@ export class DashboardEditorModalComponent implements OnInit {
         }
     }
 
-    /** The target's own paths first, then those that most devices have. */
+    /** The target's own paths first, then those that most devices have, then all that it has sent. */
     private gnmiPaths (profileId: string): PathSuggestion[] {
         const saved = (this.config.store.profiles as GnmiProfile[] | undefined)?.find(p => p.id === profileId)?.options
         const own = [
@@ -278,7 +279,8 @@ export class DashboardEditorModalComponent implements OnInit {
             ...(saved?.savedSubscriptions ?? []).map(({ path }) => ({ path, category: this.translate.instant('Saved subscription') })),
         ]
         const known = new Set<string>()
-        return [...own, ...this.gnmiCatalog.all().map(({ path, label, category }) => ({ path, label, category }))]
+        const received = this.gnmiBroker.pathsOf(profileId).sort(naturalCompare).map(path => ({ path, category: this.translate.instant('Received') }))
+        return [...own, ...this.gnmiCatalog.all().map(({ path, label, category }) => ({ path, label, category })), ...received]
             .filter(({ path }) => !known.has(path) && !!known.add(path))
     }
 

@@ -14,3 +14,5 @@ export class LogService {
 }
 export class ProfilesService { }
 export class ConfigService { }
+// Path functions, which need nothing else.
+export { parentPath, pathSegments, pathUnder } from '../../../tlink-core/src/telemetry/paths'

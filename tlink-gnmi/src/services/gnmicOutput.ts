@@ -9,6 +9,9 @@ import { GnmiEncoding, GnmiNotification, GnmiSetChange, GnmiSetResult, GnmiStrea
 /** Data a Get asks for (gnmic `--type`). */
 export type GnmiGetDataType = 'ALL' | 'CONFIG' | 'STATE' | 'OPERATIONAL'
 
+/** `juniper:/system`: a path of a model other than the usual one. */
+const ORIGIN = /^[\w.-]+:\//
+
 /**
  * Concatenate a prefix and a relative path with exactly one `/` between
  * them, tolerating leading/trailing slashes on either side.
@@ -16,7 +19,7 @@ export type GnmiGetDataType = 'ALL' | 'CONFIG' | 'STATE' | 'OPERATIONAL'
 export function joinGnmiPath (prefix: string, rel: string): string {
     const p = prefix.replace(/\/+$/, '')
     const r = String(rel).replace(/^\/+/, '')
-    if (!p) { return '/' + r }
+    if (!p) { return ORIGIN.test(r) ? r : '/' + r }
     if (!r) { return p }
     return `${p}/${r}`
 }
@@ -34,13 +37,12 @@ export function notificationsFromEvent (event: any, targetName: string): { sync:
     }
 
     // sync_response is variously tagged across formats.
-    if (event.name === 'sync' || event.sync === true || event.tags?.event === 'sync') {
+    if (event['sync-response'] === true || event.name === 'sync' || event.sync === true || event.tags?.event === 'sync') {
         return { sync: true, notifications }
     }
 
     const ts = Number(event.timestamp) || Date.now() * 1_000_000
-    const rawPrefix = String(event.prefix ?? '').replace(/^\/+/, '')
-    const prefix = rawPrefix ? '/' + rawPrefix : ''
+    const prefix = event.prefix ? joinGnmiPath('', String(event.prefix)) : ''
 
     // Shape A — `--format json` with prefix + updates[].
     if (Array.isArray(event.updates)) {

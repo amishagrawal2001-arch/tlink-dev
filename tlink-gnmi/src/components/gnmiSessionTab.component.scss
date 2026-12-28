@@ -331,8 +331,24 @@ $border-radius: 5px;
         color: var(--theme-fg-more);
         cursor: pointer;
         display: block;
+        position: relative;
 
-        input { display: none; }
+        // Out of sight, but there for the keyboard and screen readers.
+        input {
+            position: absolute;
+            inset: 0;
+            width: 100%;
+            height: 100%;
+            margin: 0;
+            opacity: 0;
+            cursor: pointer;
+        }
+
+        &:has(input:focus-visible) {
+            outline: 2px solid rgba(var(--bs-primary-rgb), 0.6);
+            outline-offset: 1px;
+        }
+
         &.selected {
             background: rgba(var(--bs-primary-rgb), 0.15);
             color: var(--theme-fg);

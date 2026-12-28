@@ -1,6 +1,6 @@
 import { Injectable } from '@angular/core'
 import { EMPTY, Observable, Subject } from 'rxjs'
-import { ConfigService, PartialProfile, ProfilesService, TelemetryBroker, TelemetrySample, TelemetrySourceRef } from 'tlink-core'
+import { ConfigService, parentPath, PartialProfile, pathSegments, pathUnder, ProfilesService, TelemetryBroker, TelemetrySample, TelemetrySourceRef } from 'tlink-core'
 import { GnmiNotification, GnmiProfile } from '../api'
 import { GnmiService, GnmiStreamError, GnmiSubscribeHandle } from './gnmi.service'
 import { GnmiLoginService } from './login.service'
@@ -11,6 +11,8 @@ const TEARDOWN_GRACE_MS = 500
 const SETTLE_MS = 300
 /** A tab or a dashboard starts all of its subscriptions one after the other. */
 const GATHER_MS = 100
+/** How many paths of a device `pathsOf()` remembers. */
+const MAX_SEEN = 5000
 
 interface Identity extends Required<Omit<TelemetrySourceRef, 'kind'>> {
     path: string
@@ -19,8 +21,12 @@ interface Identity extends Required<Omit<TelemetrySourceRef, 'kind'>> {
 interface StreamEntry {
     id: Identity
     key: string
-    /** What it is called on its device's connection. */
-    name: string
+    /** What the device is asked for: `id.path`, or all around it. */
+    asked: string
+    /** Why it isn't asked for `id.path`, until a value of that path has come. */
+    refusal?: GnmiStreamError
+    /** Until it is clear that the path isn't among what comes either. */
+    doubtTimer?: ReturnType<typeof setTimeout>
     /** Of a ONCE or POLL subscription: a STREAM has its device's connection instead. */
     handle: GnmiSubscribeHandle | null
     subject: Subject<TelemetrySample>
@@ -66,6 +72,20 @@ function keyOf (id: Identity): string {
     return [id.profileId, id.path, id.mode, id.streamMode, id.sampleIntervalSec].join('|')
 }
 
+/** Streams that the device can be asked for together. */
+function groupOf ({ asked, id }: StreamEntry): string {
+    return [asked, id.streamMode, id.sampleIntervalSec].join('|')
+}
+
+/**
+ * What to ask for when a device refuses a path: all around it. Junos gives
+ * `…/state/counters` but not `…/state/counters/in-octets`. Null when that would be too much.
+ */
+export function widerPath (path: string): string | null {
+    const wider = parentPath(path)
+    return pathSegments(wider).length > 2 ? wider : null
+}
+
 /**
  * Shares gNMI subscriptions: everyone who watches the same path of the same
  * target in the same way (tabs, dashboard tiles) gets the same values. The
@@ -80,8 +100,10 @@ export class GnmiTelemetryBroker implements TelemetryBroker {
     private readonly streams = new Map<string, StreamEntry>()
     private readonly connections = new Map<string, Connection>()
     private readonly unsaved = new Map<string, GnmiProfile>()
+    /** Paths that a device has refused, as `profileId|path`. */
+    private readonly refused = new Map<string, GnmiStreamError>()
+    private readonly seen = new Map<string, Set<string>>()
     private settleTimer: ReturnType<typeof setTimeout> | null = null
-    private started = 0
 
     // eslint-disable-next-line @typescript-eslint/max-params -- Angular dependency injection
     constructor (
@@ -133,10 +155,16 @@ export class GnmiTelemetryBroker implements TelemetryBroker {
         return this.streams.get(keyOf(identityOf(ref, path)))?.errors.asObservable() ?? EMPTY
     }
 
+    /** The paths that this target has sent values of since the app started. */
+    pathsOf (profileId: string): string[] {
+        return [...this.seen.get(profileId) ?? []]
+    }
+
     private start (id: Identity): StreamEntry {
         const key = keyOf(id)
-        this.started += 1
-        const entry: StreamEntry = { id, key, name: `s${this.started}`, handle: null, subject: new Subject(), errors: new Subject(), refCount: 0, graceTimer: null, settings: '', closed: false }
+        const refusal = this.refused.get(`${id.profileId}|${id.path}`)
+        const asked = (refusal ? widerPath(id.path) : null) ?? id.path
+        const entry: StreamEntry = { id, key, asked, refusal, handle: null, subject: new Subject(), errors: new Subject(), refCount: 0, graceTimer: null, settings: '', closed: false }
         this.streams.set(key, entry)
         if (id.mode === 'STREAM') {
             this.changed(id.profileId)
@@ -150,6 +178,7 @@ export class GnmiTelemetryBroker implements TelemetryBroker {
         if (entry.closed) { return }
         entry.closed = true
         clearTimeout(entry.pollTimer)
+        clearTimeout(entry.doubtTimer)
         entry.handle?.kill()
         // The key may already belong to a newer subscription.
         if (this.streams.get(entry.key) === entry) { this.streams.delete(entry.key) }
@@ -160,6 +189,39 @@ export class GnmiTelemetryBroker implements TelemetryBroker {
     private fail (entry: StreamEntry, err: unknown): void {
         entry.errors.next(err instanceof Error ? err : new Error(String(err)))
         this.close(entry)
+    }
+
+    /** Has the device asked for all around a path it refuses. False when that was tried, or can't help. */
+    private askWider (entry: StreamEntry, err: GnmiStreamError): boolean {
+        const wider = widerPath(entry.id.path)
+        if (!err.badPath || !wider || entry.asked !== entry.id.path) { return false }
+        entry.asked = wider
+        entry.refusal = err
+        this.refused.set(`${entry.id.profileId}|${entry.id.path}`, err)
+        return true
+    }
+
+    /** Gives a value to who watches this path. */
+    private deliver (entry: StreamEntry, n: GnmiNotification): void {
+        this.remember(entry.id.profileId, n.path)
+        if (entry.asked !== entry.id.path) {
+            if (!pathUnder(entry.id.path, n.path)) {
+                if (entry.refusal && !entry.doubtTimer && entry.id.mode === 'STREAM') {
+                    entry.doubtTimer = setTimeout(() => {
+                        if (entry.refusal) { this.fail(entry, entry.refusal) }
+                    }, entry.id.streamMode === 'SAMPLE' ? entry.id.sampleIntervalSec * 2000 + 5000 : 30_000)
+                }
+                return
+            }
+            entry.refusal = undefined
+        }
+        entry.subject.next({ timestampNs: n.timestampNs, path: n.path, value: n.value, kind: n.kind })
+    }
+
+    private remember (profileId: string, path: string): void {
+        let paths = this.seen.get(profileId)
+        if (!paths) { this.seen.set(profileId, paths = new Set()) }
+        if (paths.size < MAX_SEEN) { paths.add(path) }
     }
 
     /** The profile as saved, with the defaults of its group and of the app. */
@@ -229,7 +291,7 @@ export class GnmiTelemetryBroker implements TelemetryBroker {
             throw new Error('This gNMI target isn\'t among the saved profiles any more')
         }
         const settings = settingsOf(profile)
-        const what = () => JSON.stringify([settings, this.streamsOf(c.profileId).map(e => e.name)])
+        const what = () => JSON.stringify([settings, this.streamsOf(c.profileId).map(e => [e.key, e.asked])])
         if (c.running === what()) { return }
         const target = await this.login.withLogin(profile)
         const old = c.handle
@@ -240,24 +302,34 @@ export class GnmiTelemetryBroker implements TelemetryBroker {
         if (nobody()) { return }
         c.profile = profile
         c.running = what()
-        const entries = new Map(this.streamsOf(c.profileId).map(e => [e.name, e]))
-        const handle = this.gnmi.stream(target, [...entries.values()].map(({ name, id }) => ({
-            name, path: id.path, streamMode: id.streamMode, sampleIntervalSec: id.sampleIntervalSec,
+        const entries = this.streamsOf(c.profileId)
+        // Several counters of a port may all come from one group.
+        const groups = [...new Set(entries.map(groupOf))].map((group, i) => ({ name: `s${i + 1}`, entries: entries.filter(e => groupOf(e) === group) }))
+        const named = new Map(groups.map(g => [g.name, g.entries]))
+        const handle = this.gnmi.stream(target, groups.map(({ name, entries: [{ id, asked }] }) => ({
+            name, path: asked, streamMode: id.streamMode, sampleIntervalSec: id.sampleIntervalSec,
         })))
         c.handle = handle
         handle.on('notification', (n: GnmiNotification, name: string) => {
-            const entry = entries.get(name)
-            if (c.handle !== handle || !entry || entry.closed) { return }
-            entry.subject.next({ timestampNs: n.timestampNs, path: n.path, value: n.value, kind: n.kind })
+            if (c.handle !== handle) { return }
+            for (const entry of named.get(name) ?? []) {
+                if (!entry.closed) { this.deliver(entry, n) }
+            }
         })
         handle.on('error', (err: GnmiStreamError, name?: string) => {
             if (c.handle !== handle) { return }
             const all = !name || err.login
             // Before the streams hear of it: none of them may try this login again.
             if (all && !err.transient) { this.disconnect(c) }
-            for (const entry of all ? [...entries.values()] : [entries.get(name)]) {
-                if (!entry || entry.closed) { continue }
-                if (err.transient) { entry.errors.next(err) } else { this.fail(entry, err) }
+            for (const entry of all ? entries : named.get(name) ?? []) {
+                if (entry.closed) { continue }
+                if (err.transient) {
+                    entry.errors.next(err)
+                } else if (!all && this.askWider(entry, err)) {
+                    this.changed(c.profileId)
+                } else {
+                    this.fail(entry, entry.refusal ?? err)
+                }
             }
         })
         handle.on('close', () => {
@@ -284,21 +356,30 @@ export class GnmiTelemetryBroker implements TelemetryBroker {
 
     private run (target: GnmiProfile, entry: StreamEntry): void {
         const { id } = entry
-        const handle = this.gnmi.once(target, id.path)
+        const handle = this.gnmi.once(target, entry.asked)
         entry.handle = handle
         // After an edit the old process still ends, and may still say something.
         const current = () => entry.handle === handle
         handle.on('notification', (n: GnmiNotification) => {
-            if (!current()) { return }
-            entry.subject.next({ timestampNs: n.timestampNs, path: n.path, value: n.value, kind: n.kind })
+            if (current()) { this.deliver(entry, n) }
         })
         handle.on('error', (err: GnmiStreamError) => {
             if (!current()) { return }
-            entry.errors.next(err)
-            if (!err.transient) { this.close(entry) }
+            if (this.askWider(entry, err)) {
+                this.run(target, entry)
+            } else if (err.transient) {
+                entry.errors.next(err)
+            } else {
+                this.fail(entry, entry.refusal ?? err)
+            }
         })
         handle.on('close', () => {
             if (!current()) { return }
+            // All around the path has come, and it isn't among it.
+            if (entry.refusal) {
+                this.fail(entry, entry.refusal)
+                return
+            }
             // gnmic's own poll mode asks again only when a key is pressed in a terminal.
             if (id.mode === 'POLL' && !entry.closed) {
                 entry.pollTimer = setTimeout(() => this.run(target, entry), id.sampleIntervalSec * 1000)

@@ -99,6 +99,12 @@ describe('parseGetResponse', () => {
         expect(parseGetResponse(single, 'leaf1').map(n => n.value)).toEqual(['leaf1'])
     })
 
+    it('keeps the origin of a path in front', () => {
+        const single = JSON.stringify({ timestamp: 7, updates: [{ Path: 'juniper:/system/services', values: { 'juniper:/system/services': 1 } }] })
+        expect(parseGetResponse(single, 'leaf1').map(n => n.path)).toEqual(['juniper:/system/services'])
+        expect(joinGnmiPath('juniper:/system', 'services')).toBe('juniper:/system/services')
+    })
+
     it('returns no rows for empty output', () => {
         expect(parseGetResponse('  \n', 'r1')).toEqual([])
         expect(parseGetResponse('[]', 'r1')).toEqual([])

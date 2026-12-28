@@ -20,6 +20,20 @@ test('memory ticks are round in GiB', () => {
     expect(g.yTicks.map(t => t.label)).toEqual(['13.2', '13.4', '13.6', '13.8', '14.0'])
 })
 
+test('neighbouring ticks never read the same', () => {
+    const labels = chartGeometry([line([14.812 * 2 ** 30, 14.826 * 2 ** 30], 10, '/system/memory/state/used', false)])!.yTicks.map(t => t.label)
+    expect(new Set(labels).size).toBe(labels.length)
+    expect(labels).toEqual(['14.810', '14.815', '14.820', '14.825', '14.830'])
+})
+
+test('the axis of points in time shows times, that of a duration its unit', () => {
+    const at = (s: number) => (T0 + s * 1000) * 1e6
+    const clock = chartGeometry([line([at(0), at(60)], 10, '/components/component[name=FPC0]/state/temperature/max-time', false)])!
+    expect(clock.yTicks.every(t => /^\S.*:\d\d$/.test(t.label))).toBe(true)
+    const uptime = line([864_000, 864_600], 10, '/telegraf/system/uptime', false)
+    expect([uptime.scale.unit, uptime.scale.text(864_000)]).toEqual(['d', '10'])
+})
+
 test('a steady value is a flat line inside the plot', () => {
     const { shapes, high, low } = chartGeometry([line([41, 41, 41], 10, '/x/temperature/instant', false)])!
     expect(low).toBeLessThan(41)

@@ -149,8 +149,15 @@
 
 .y-axis {
     position: relative;
-    width: 58px;
+    flex: none;
+    min-width: 58px;
     margin: 4px 0 26px;
+
+    .y-room {
+        visibility: hidden;
+        padding: 0 8px 0 4px;
+        white-space: nowrap;
+    }
 
     .y-label {
         position: absolute;
