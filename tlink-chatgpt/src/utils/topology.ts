@@ -616,7 +616,11 @@ export function planUnderlay (links: TopologyLink[], configs: Map<string, Device
 
 /** The topology as lines for the model and the user. */
 export function formatTopology (topology: Topology, devices: string[]): string {
-    const out: string[] = [`Topology of ${devices.length} open device${devices.length === 1 ? '' : 's'} (${devices.join(', ')}): ${topology.links.length} link${topology.links.length === 1 ? '' : 's'} between them.`]
+    // One device: what it is connected to, with its own port and the other end's.
+    const single = devices.length === 1 && !topology.links.length
+    const out: string[] = single
+        ? [topology.unmatched.length ? `LLDP neighbors of ${devices[0]} (its port → theirs):` : `${devices[0]} has no LLDP neighbors.`]
+        : [`Topology of ${devices.length} open devices (${devices.join(', ')}): ${topology.links.length} link${topology.links.length === 1 ? '' : 's'} between them.`]
     for (const link of topology.links) {
         out.push(`- ${link.a} ${link.aPort} ↔ ${link.b} ${link.bPort}${link.bothEnds ? '' : ' (seen from one end only)'}`)
     }
@@ -626,10 +630,10 @@ export function formatTopology (topology: Topology, devices: string[]): string {
         groups.set(name, [...groups.get(name) ?? [], item])
     }
     if (groups.size) {
-        out.push('Neighbors without an open terminal:')
+        if (!single) { out.push('Neighbors without an open terminal:') }
         for (const [name, items] of groups) {
             const management = items.every(item => item.management)
-            out.push(`- ${name}${management ? ' (management)' : ''}: ${items.map(item => `${item.from} ${item.localPort} → ${item.remotePort}`).join(', ')}`)
+            out.push(`- ${name}${management ? ' (management)' : ''}: ${items.map(item => `${single ? '' : `${item.from} `}${item.localPort} → ${item.remotePort}`).join(', ')}`)
         }
     }
     for (const mismatch of topology.mismatches) {

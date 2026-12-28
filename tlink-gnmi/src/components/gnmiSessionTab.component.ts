@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/explicit-module-boundary-types */
 import { ChangeDetectionStrategy, ChangeDetectorRef, Component, Injector, Input, NgZone, OnDestroy, OnInit } from '@angular/core'
 import { Subscription } from 'rxjs'
-import { BaseTabComponent, NotificationsService, PlatformService, ProfilesService, TelemetryReportOptions, TelemetrySample, TelemetrySourceRef, TelemetryViewMode, TelemetryViews, downloadReport, telemetryReport } from 'tlink-core'
+import { BaseTabComponent, NotificationsService, PlatformService, ProfilesService, TelemetryReportOptions, TelemetrySample, TelemetrySourceRef, TelemetryViewMode, TelemetryViews, downloadReport, pathUnder, telemetryReport } from 'tlink-core'
 import { GnmiCapabilities, GnmiNotification, GnmiProfile, GnmiSavedSubscription, GnmiSetOperation, GnmiStreamMode, GnmiSubscribeMode } from '../api'
 import { GnmiService } from '../services/gnmi.service'
 import { GnmiTelemetryBroker } from '../services/telemetryBroker.service'
@@ -153,6 +153,12 @@ export class GnmiSessionTabComponent extends BaseTabComponent implements OnInit,
     private tickTimer: ReturnType<typeof setInterval> | null = null
     /** For dashboards, which know a source by its saved profile. */
     savedSource: TelemetrySourceRef | null = null
+    /** A graph on a dashboard is as fine as it is here. */
+    readonly intervalOf = (path: string): number | undefined => {
+        const every = this.subscriptions.filter(s => s.running && s.mode === 'STREAM' && hasInterval(s) && pathUnder(s.path, path)).map(s => s.sampleIntervalSec)
+        return every.length ? Math.min(...every) : undefined
+    }
+
     private checkTimer: ReturnType<typeof setTimeout> | null = null
     private closed = false
     private static unsavedTargets = 0

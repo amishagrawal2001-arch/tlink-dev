@@ -33,7 +33,7 @@ export class DashboardsPinProvider extends TelemetryPinProvider {
         const dashboard = cloneDashboard(to)
         dashboard.tiles.push({
             id: `tile-${Date.now().toString(36)}-${Math.floor(Math.random() * 1_000)}`, type: 'chart', title: name,
-            source: { kind: source.kind, profileId: source.profileId }, path, ...findFreeCell(dashboard.tiles), w: 1, h: 1,
+            source: { kind: source.kind, profileId: source.profileId, ...source.sampleIntervalSec ? { sampleIntervalSec: source.sampleIntervalSec } : {} }, path, ...findFreeCell(dashboard.tiles), w: 1, h: 1,
         })
         this.store.save(dashboard)
         this.notifications.actionable(this.translate.instant('Click to open it'), this.translate.instant('Added to "{name}"', { name: dashboard.name }), () => this.opener.open(dashboard.id))
