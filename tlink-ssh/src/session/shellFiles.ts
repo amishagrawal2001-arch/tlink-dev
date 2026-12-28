@@ -43,6 +43,8 @@ const SILENCE_MS = 60_000
 const FIRST_SILENCE_MS = 10_000
 /** Output that's still on its way when the end is reported. */
 const LATE_OUTPUT_MS = 500
+/** How long a failed write waits to hear why the command ended. */
+const REASON_MS = 2000
 /** Channels used side by side: servers allow about 10 on a connection, terminals included. */
 const MAX_TRANSFERS = 4
 const MAX_COMMANDS = 2
@@ -541,7 +543,20 @@ class ShellFileWriter implements RemoteFile {
     }
 
     async writeAll (data: Uint8Array): Promise<void> {
-        await Promise.race([this.transfer.command.write(data), this.endedEarly])
+        try {
+            await Promise.race([this.transfer.command.write(data), this.endedEarly])
+        } catch (error) {
+            // A closed channel fails the write before cat's own reason (a full
+            // disk) or the end of the connection is known
+            let timer: ReturnType<typeof setTimeout>|null = null
+            const silence = new Promise(resolve => { timer = setTimeout(resolve, REASON_MS) })
+            await Promise.race([this.endedEarly, silence]).finally(() => {
+                if (timer) {
+                    clearTimeout(timer)
+                }
+            })
+            throw error
+        }
     }
 
     async shutdown (): Promise<void> {

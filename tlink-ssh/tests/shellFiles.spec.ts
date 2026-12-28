@@ -5,7 +5,7 @@ import { spawn, spawnSync } from 'child_process'
 import * as fs from 'fs'
 import * as os from 'os'
 import * as path from 'path'
-import { Subject } from 'rxjs'
+import { Subject, delay, filter } from 'rxjs'
 
 jest.mock('russh', () => ({
     OPEN_READ: 1, OPEN_WRITE: 2, OPEN_APPEND: 4, OPEN_CREATE: 8, OPEN_TRUNCATE: 16,
@@ -230,6 +230,34 @@ describeOnPosix('ShellFiles', () => {
         // Its channel is free again, and the next file isn't affected
         await (await files.open(path.join(dir, 'y'), WRITE | CREATE | TRUNCATE)).shutdown()
     })
+
+    it('a write into a closed channel fails with the reason the command ended, if there is one', async () => {
+        const small = path.join(dir, 'small')
+        fs.writeFileSync(small, 'trap "" XFSZ; ulimit -f 100; sh -c "$1"\n')
+        const plain = server(['sh', small])
+        const fill = async (heard: boolean): Promise<void> => {
+            let uploading = false
+            const files = await ShellFiles.open(async () => {
+                const command = await plain()
+                const listening = filter(() => heard || !uploading)
+                let over = false
+                command.ended$.subscribe(() => { over = true })
+                return { ...command, data$: command.data$.pipe(listening, delay(200)), ended$: command.ended$.pipe(listening, delay(200)), write: async data => {
+                    if (over) {
+                        throw new Error('Failed to send data to channel')
+                    }
+                    await command.write(data)
+                } }
+            })
+            const handle = await files.open(path.join(dir, `x${heard}`), WRITE | CREATE | TRUNCATE)
+            uploading = true
+            while (true) {
+                await handle.writeAll(Buffer.alloc(64 * 1024))
+            }
+        }
+        await expect(fill(true)).rejects.toThrow('File too large')
+        await expect(fill(false)).rejects.toThrow('Failed to send data to channel')
+    }, 15_000)
 
     it('gives up on a device without a shell, with its answer', async () => {
         const cli = path.join(dir, 'cli')

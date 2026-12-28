@@ -195,10 +195,14 @@ describe('JobLimit', () => {
 
 describe('going on after a dropped link', () => {
     it('tells a dropped link from a refusal', () => {
-        for (const text of ['Custom { kind: Other, error: "Timeout" }', 'custom { kind: ConnectionReset, error: "Connection reset by peer" }', 'Error: channel closed', 'BrokenPipe', 'session closed']) {
+        for (const text of ['Custom { kind: Other, error: "Timeout" }', 'custom { kind: ConnectionReset, error: "Connection reset by peer" }', 'Error: channel closed', 'BrokenPipe', 'session closed',
+            // As the SSH library words them, each for another moment
+            'Disconnect', 'HUP', 'SendError', 'RecvError', 'ChannelClosed', 'ConnectionTimeout', 'KeepaliveTimeout', 'InactivityTimeout', 'Elapsed(())',
+            'IO(Os { code: 32, kind: BrokenPipe, message: "Broken pipe" })', 'IO(Os { code: 54, kind: ConnectionReset, message: "Connection reset by peer" })', 'IO("Broken pipe (os error 32)")',
+            'IO(Os { code: 51, kind: NetworkUnreachable, message: "Network is unreachable" })', 'UnexpectedBehavior("RecvError: channel closed")']) {
             expect([text, isLinkError(new Error(text))]).toEqual([text, true])
         }
-        for (const text of ['No such file', 'Permission denied', 'the server ended the file early', 'ENOSPC: no space left on device, write', '']) {
+        for (const text of ['No such file', 'Permission denied', 'ChannelOpenFailure(AdministrativelyProhibited)', 'RequestDenied', 'SubsystemRefused', 'disconnect.txt: No such file', 'the server ended the file early', 'ENOSPC: no space left on device, write', '']) {
             expect([text, isLinkError(new Error(text))]).toEqual([text, false])
         }
     })
