@@ -1,5 +1,5 @@
 import { componentLabels, leafName, metricLabels, metricOf, naturalCompare, parentPath, pathKeys, pathSegments, pathUnder } from './paths'
-import { FormattedValue, ValueScale, durationChange, formatNumber, formatTelemetryValue, isCounterPath, rateScale, rateSeries, telemetryNumber, valueScale } from './values'
+import { FormattedValue, ValueScale, durationChange, formatNumber, formatTelemetryValue, isCounterPath, isTimeValue, rateScale, rateSeries, telemetryNumber, valueScale } from './values'
 
 /** One value from a source, with its full path. */
 export interface TelemetryEvent {
@@ -304,6 +304,14 @@ export class TelemetryViews {
         }
     }
 
+    /** Forgets the values that came for `path`, except those that another of the subscribed paths still brings. */
+    forget (path: string, subscribed: string[]): void {
+        for (const p of [...this.series.keys()]) {
+            if (pathUnder(path, p) && !subscribed.some(s => pathUnder(s, p))) { this.series.delete(p) }
+        }
+        this.version++
+    }
+
     clear (): void {
         this.rows = []
         this.held = []
@@ -470,12 +478,12 @@ export class TelemetryViews {
         return this.metricStats.map(({ metric, label, count }) => ({ metric, label, count }))
     }
 
-    private get metricStats (): (MetricChoice & { varying: number })[] {
+    private get metricStats (): (MetricChoice & { varying: number, clock: boolean })[] {
         return this.memo('metrics', [], () => {
-            const stats = new Map<string, { count: number, varying: number }>()
+            const stats = new Map<string, { count: number, varying: number, clock: boolean }>()
             for (const s of this.scoped) {
                 if (!s.values.length) { continue }
-                const stat = stats.get(s.metric) ?? { count: 0, varying: 0 }
+                const stat = stats.get(s.metric) ?? { count: 0, varying: 0, clock: isTimeValue(s.values[s.values.length - 1], s.path) }
                 stat.count++
                 if (s.varies) { stat.varying++ }
                 stats.set(s.metric, stat)
@@ -490,9 +498,9 @@ export class TelemetryViews {
     get currentMetric (): string | null {
         const stats = this.metricStats
         if (this.metric && stats.some(m => m.metric === this.metric)) { return this.metric }
-        if (stats.some(m => m.metric === this.autoMetric && m.varying)) { return this.autoMetric }
-        const telling = (m: string) => /octets$|utilization/i.test(m) ? 1 : 0
-        const [best] = [...stats].sort((a, b) => b.varying - a.varying || telling(b.metric) - telling(a.metric))
+        if (stats.some(m => m.metric === this.autoMetric && m.varying && !m.clock)) { return this.autoMetric }
+        const telling = (m: string) => /octets$|utilization|\/instant$/i.test(m) ? 1 : 0
+        const [best] = [...stats].sort((a, b) => Number(a.clock) - Number(b.clock) || b.varying - a.varying || telling(b.metric) - telling(a.metric))
         this.autoMetric = (best as MetricChoice | undefined)?.metric ?? null
         return this.autoMetric
     }

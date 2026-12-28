@@ -83,13 +83,18 @@ function bareName (segment: string): string {
     return segmentName(segment).replace(/^[A-Za-z][\w.-]*:/, '')
 }
 
+/** `openconfig:/interfaces` names what `/interfaces` does, and a device may answer with either. */
+function withoutOrigin (segments: string[]): string[] {
+    return segments[0]?.endsWith(':') ? segments.slice(1) : segments
+}
+
 /** Whether `path` is what a subscription to `subscribed` delivers: the same names, and the same keys where it gives any (`*` is any). */
 export function pathUnder (subscribed: string, path: string): boolean {
-    const wanted = pathSegments(subscribed)
+    const wanted = withoutOrigin(pathSegments(subscribed))
     if (wanted.some(s => s === '...')) {
         return true
     }
-    const have = pathSegments(path)
+    const have = withoutOrigin(pathSegments(path))
     return wanted.length <= have.length && wanted.every((segment, i) => {
         const name = bareName(segment)
         if (name !== '*' && name !== '' && name !== bareName(have[i])) {

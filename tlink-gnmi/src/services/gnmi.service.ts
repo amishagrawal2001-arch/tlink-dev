@@ -15,7 +15,7 @@ import {
 } from '../api/interfaces'
 import { GnmicDiscoveryService } from './gnmicDiscovery.service'
 import { gnmicEnv } from './gnmicCredentials'
-import { problemFromLog } from './problems'
+import { explainProblem, problemFromLog } from './problems'
 import { GnmiChangeLogService, GnmiValueBefore } from './changeLog.service'
 import { GnmiLoginService } from './login.service'
 import {
@@ -227,7 +227,12 @@ export class GnmiService {
         }
         target = await this.login.withLogin(target)
         const timeout = Math.max(30_000, (target.options.timeoutMs ?? 10_000) * 3)
-        const raw = await this.runOneShot([...this.commonArgs(target), ...getArgs(wanted, dataType)], timeout, gnmicEnv(target.options.password))
+        let raw = ''
+        try {
+            raw = await this.runOneShot([...this.commonArgs(target), ...getArgs(wanted, dataType)], timeout, gnmicEnv(target.options.password))
+        } catch (err) {
+            throw new Error(explainProblem((err as Error).message))
+        }
         return parseGetResponse(raw, target.name)
     }
 
@@ -269,7 +274,7 @@ export class GnmiService {
             ...this.commonArgs(target, false),
             '--log', '--retry', '5s',
             'sub', '--format', 'json', '--mode', 'once', '--path', wanted,
-        ])
+        ], true)
     }
 
     /**
@@ -307,11 +312,16 @@ export class GnmiService {
         }
     }
 
-    /** Runs a Subscribe RPC and turns what gnmic prints into events. */
-    private watch (target: GnmiProfile, args: string[]): GnmiSubscribeHandle {
+    /** Runs a Subscribe RPC and turns what gnmic prints into events. With `once` it ends by itself. */
+    private watch (target: GnmiProfile, args: string[], once = false): GnmiSubscribeHandle {
         this.assertGnmicAvailable()
         const handle = new EventEmitter() as GnmiSubscribeHandle
         let killed = false
+        // Junos ends a ONCE as cancelled after its last value. That is only an error when nothing came.
+        let answered = false
+        let cancelled: GnmiStreamError | null = null
+        handle.once('notification', () => { answered = true })
+        handle.once('sync', () => { answered = true })
 
         // gnmic prints one JSON document of several lines per notification.
         // They can't be parsed line by line: this follows the depth of the
@@ -365,8 +375,10 @@ export class GnmiService {
             stderr: line => {
                 const problem = killed ? null : problemFromLog(line)
                 if (!problem) { return }
-                const { message, subscription, login } = problem
-                handle.emit('error', Object.assign(new Error(message), { 'transient': !problem.final, login }), subscription)
+                const { message, subscription, login, badPath } = problem
+                const error = Object.assign(new Error(message), { 'transient': !problem.final, login, badPath })
+                // It can come before the last values do, which have a pipe of their own.
+                if (once && problem.cancelled) { cancelled = error } else { handle.emit('error', error, subscription) }
             },
         }, gnmicEnv(target.options.password))
 
@@ -374,7 +386,9 @@ export class GnmiService {
             // Not 'exit': its last output (all of it, for ONCE) may still be on the way then.
             proc.on('close', code => {
                 resolve()
-                if (!killed) { handle.emit('close', code) }
+                if (killed) { return }
+                if (cancelled && !answered) { handle.emit('error', cancelled) }
+                handle.emit('close', code)
             })
             proc.on('error', err => {
                 resolve()
@@ -504,6 +518,8 @@ export interface GnmiStreamError extends Error {
     transient?: boolean
     /** The login was refused. */
     login?: boolean
+    /** The device doesn't want this path. */
+    badPath?: boolean
 }
 
 /** A running Subscribe RPC. */

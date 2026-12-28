@@ -2,7 +2,7 @@ import { EventEmitter } from 'events'
 import { Subject } from 'rxjs'
 import { GnmiProfile } from '../src/api'
 import { GnmiLoginService } from '../src/services/login.service'
-import { GnmiTelemetryBroker } from '../src/services/telemetryBroker.service'
+import { GnmiTelemetryBroker, widerPath } from '../src/services/telemetryBroker.service'
 
 jest.mock('@angular/core', () => ({ Injectable: () => () => undefined }))
 
@@ -18,6 +18,8 @@ describe('GnmiTelemetryBroker', () => {
     let started: { target: GnmiProfile, handle: any, paths: string[], names: string[] }[]
     let broker: GnmiTelemetryBroker
     let changed: Subject<void>
+    const watching: { unsubscribe: () => void }[] = []
+    afterEach(() => { watching.splice(0).forEach(s => s.unsubscribe()) })
 
     beforeEach(() => {
         saved = [{ id: 'gnmi:1', type: 'gnmi', name: 'lab', options: { host: 'switch-1' } }]
@@ -216,6 +218,101 @@ describe('GnmiTelemetryBroker', () => {
             broker.observe(REF, MEMORY).subscribe()
             await settle()
             expect(started[1]).toMatchObject({ paths: [COUNTERS, MEMORY], target: { options: { host: 'switch-1' } } })
+        })
+    })
+
+    describe('a device that refuses a single value', () => {
+        const LEAF = COUNTERS + '/in-octets'
+        const ref = { ...REF, sampleIntervalSec: 1 }
+        const refusal = () => Object.assign(new Error('Unsupported subscription path'), { badPath: true })
+        const of = (name: string, leaf: string) => `/interfaces/interface[name=${name}]/state/counters/${leaf}`
+        const send = (i: number, path: string) => started[i].handle.emit('notification', { path, timestampNs: 1, value: 5, kind: 'update', target: 'lab' }, started[i].names[0])
+        const watch = (path: string, r: any = ref) => {
+            const seen = { paths: [] as string[], errors: [] as string[], ended: false }
+            watching.push(broker.observe(r, path).subscribe({ next: s => seen.paths.push(s.path!), complete: () => { seen.ended = true } }))
+            broker.observeErrors(r, path).subscribe(e => seen.errors.push(e.message))
+            return seen
+        }
+
+        test('is asked for all around it, and only that value is passed on', async () => {
+            const got = watch(LEAF)
+            await settle()
+            started[0].handle.emit('error', refusal(), started[0].names[0])
+            await settle()
+            expect(started.map(s => s.paths)).toEqual([[LEAF], [COUNTERS]])
+            send(1, of('et-0/0/1', 'in-pkts'))
+            send(1, of('et-0/0/1', 'in-octets'))
+            expect(got).toEqual({ paths: [of('et-0/0/1', 'in-octets')], errors: [], ended: false })
+            expect(broker.pathsOf(REF.profileId)).toEqual([of('et-0/0/1', 'in-pkts'), of('et-0/0/1', 'in-octets')])
+        })
+
+        test('two values of one group take one stream, and it is remembered', async () => {
+            const a = watch(LEAF)
+            await settle()
+            started[0].handle.emit('error', refusal(), started[0].names[0])
+            await settle()
+            const b = watch(COUNTERS + '/out-octets')
+            const all = watch(COUNTERS)
+            await settle()
+            started[2].handle.emit('error', refusal(), started[2].names[1])
+            await settle()
+            expect(started.map(s => s.paths)).toEqual([[LEAF], [COUNTERS], [COUNTERS, COUNTERS + '/out-octets'], [COUNTERS]])
+            send(3, of('et-0/0/1', 'in-octets'))
+            send(3, of('et-0/0/1', 'out-octets'))
+            expect([a, b, all].map(x => x.paths.length)).toEqual([1, 1, 2])
+            // Another watcher of the same value, later.
+            const later = watch(LEAF, { ...ref, sampleIntervalSec: 60 })
+            await settle()
+            expect(started[4].paths).toEqual([COUNTERS, COUNTERS])
+            expect(later.errors).toEqual([])
+        })
+
+        test('says what the device said when that doesn\'t help either', async () => {
+            const got = watch(LEAF)
+            await settle()
+            started[0].handle.emit('error', refusal(), started[0].names[0])
+            await settle()
+            started[1].handle.emit('error', Object.assign(new Error('nor this'), { badPath: true }), started[1].names[0])
+            expect(got).toEqual({ paths: [], errors: ['Unsupported subscription path'], ended: true })
+        })
+
+        test('says so too when the value isn\'t among what comes', async () => {
+            const got = watch(COUNTERS + '/no-such')
+            await settle()
+            started[0].handle.emit('error', refusal(), started[0].names[0])
+            await settle()
+            jest.useFakeTimers()
+            try {
+                send(1, of('et-0/0/1', 'in-octets'))
+                await jest.advanceTimersByTimeAsync(6900)
+                expect(got.ended).toBe(false)
+                await jest.advanceTimersByTimeAsync(200)
+                expect(got).toEqual({ paths: [], errors: ['Unsupported subscription path'], ended: true })
+            } finally {
+                jest.useRealTimers()
+            }
+        })
+
+        test('ONCE asks again by itself', async () => {
+            const once = { ...REF, mode: 'ONCE' as const }
+            const got = watch(LEAF, once)
+            const none = watch(COUNTERS + '/no-such', once)
+            await settle()
+            for (const i of [0, 1]) { started[i].handle.emit('error', refusal()) }
+            expect(started.map(s => s.paths[0])).toEqual([LEAF, COUNTERS + '/no-such', COUNTERS, COUNTERS])
+            for (const i of [0, 1]) { started[i].handle.emit('close', 1) }
+            for (const i of [2, 3]) {
+                send(i, of('et-0/0/1', 'in-octets'))
+                started[i].handle.emit('close', 0)
+            }
+            expect(got).toEqual({ paths: [of('et-0/0/1', 'in-octets')], errors: [], ended: true })
+            expect(none).toEqual({ paths: [], errors: ['Unsupported subscription path'], ended: true })
+        })
+
+        test('never asks for a whole model', () => {
+            expect(widerPath('/interfaces/interface[name=et-0/0/1]/state/counters/in-octets')).toBe('/interfaces/interface[name=et-0/0/1]/state/counters')
+            expect(widerPath('/system/state/hostname')).toBeNull()
+            expect(widerPath('/interfaces')).toBeNull()
         })
     })
 

@@ -287,6 +287,7 @@ export class GnmiSessionTabComponent extends BaseTabComponent implements OnInit,
     removeSubscription (sub: ActiveSubscription): void {
         this.stop(sub)
         this.subscriptions = this.subscriptions.filter(s => s !== sub)
+        this.views.forget(sub.path, this.subscriptions.map(s => s.path))
         if (this.scopedTo === sub) { this.toggleSubscriptionFocus(sub) }
         this.recoveryStateChangedHint.next()
     }

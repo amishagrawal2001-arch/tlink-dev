@@ -220,6 +220,28 @@ describe('a counter that is 0 is sent only once (Junos)', () => {
     })
 })
 
+test('Automatic charts a temperature, not the time of its maximum', () => {
+    for (let i = 0; i < 4; i++) {
+        for (const c of ['FPC0', 'FPC1']) {
+            const base = `/components/component[name=${c}]/state/temperature`
+            add(base + '/max-time', (clock + i) * 1e6)
+            add(base + '/instant', c === 'FPC0' ? 41 + i : 40)
+        }
+        later(1000)
+    }
+    expect(views.currentMetric).toBe('/components/component/state/temperature/instant')
+})
+
+test('a removed subscription takes its values along, but not those of another', () => {
+    add(counter('et-0/0/2'), 5)
+    add(counter('et-0/0/2', 'out-octets'), 5)
+    add('/system/memory/state/used', 5)
+    views.forget('/interfaces/interface/state/counters', ['/system/memory/state', '/interfaces/interface/state/counters/in-octets'])
+    expect(views.size).toBe(2)
+    views.forget('/system/memory/state', [])
+    expect(views.size).toBe(1)
+})
+
 test('the number on a card has its own unit, not that of the axis', () => {
     const path = counter('et-0/0/2')
     let octets = 1e12

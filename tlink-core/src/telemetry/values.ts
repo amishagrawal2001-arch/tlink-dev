@@ -1,3 +1,4 @@
+import { clockLabel } from './chart'
 import { leafName, metricOf } from './paths'
 
 /**
@@ -111,10 +112,41 @@ export function rateScale (path: string, max: number): ValueScale {
 const MEMORY = /(^|[/_-])(mem|memory|storage|filesystem|disk|swap|buffers?|partition)/i
 const MEMORY_LEAF = /(^|[_-])(used|free|available|physical|reserved|capacity|size|total|active|buffered|cached|committed|utilized)$/
 
+/** A point in time, in nanoseconds since 1970: `max-time` of a temperature is one, not a temperature. */
+function isTimestamp (n: number, leaf: string): boolean {
+    return n > 1e15 && (/([-_]time|timestamp|^time|^when)$/.test(leaf) || leaf.startsWith('last-') || leaf.includes('timestamp'))
+}
+
+/** Durations by name: how many of its units make a second. */
+function perSecond (leaf: string, n: number): number | null {
+    if (leaf === 'sysuptime' || leaf === 'hrsystemuptime' || leaf === 'iflastchange') { return 100 }
+    if (/^(uptime|up-time|age|elapsed)$/.test(leaf)) {
+        // Nanoseconds in OpenConfig, seconds elsewhere (Telegraf). 1e11 is 100 s or 3,000 years.
+        return n > 1e11 ? 1e9 : 1
+    }
+    return /(^|-)(interval|duration|timeout)$/.test(leaf) && n > 1e7 ? 1e9 : null
+}
+
+/** Whether a value is a point in time or a duration. Those often grow by themselves, which says nothing. */
+export function isTimeValue (n: number, path: string): boolean {
+    const leaf = leafName(path).toLowerCase()
+    return isTimestamp(n, leaf) || perSecond(leaf, n) !== null
+}
+
+const DURATIONS: [string, number][] = [['d', 86_400], ['h', 3600], ['min', 60], ['s', 1]]
+
 /** How to show values of this path up to `max`. */
 export function valueScale (path: string, max: number): ValueScale {
     const metric = metricOf(path).toLowerCase()
     const leaf = leafName(path).toLowerCase()
+    if (isTimestamp(max, leaf)) {
+        return { unit: '', factor: 1, text: n => `${clockLabel(n / 1e6, 86_400)}:${String(new Date(n / 1e6).getSeconds()).padStart(2, '0')}` }
+    }
+    const units = max > 0 ? perSecond(leaf, max) : null
+    if (units !== null) {
+        const [unit, seconds] = DURATIONS.find(([, s]) => max / units >= 2 * s) ?? ['s', 1]
+        return { unit, factor: 1 / units / seconds, text: n => plainNumber(n / units / seconds) }
+    }
     if (Math.abs(max) >= 1024 && (/[_-]bytes$/.test(leaf) || leaf === 'bytes' || MEMORY.test(metric) && MEMORY_LEAF.test(leaf))) {
         return scaled(['B', 'KiB', 'MiB', 'GiB', 'TiB', 'PiB'], max, { step: 1024 })
     }
@@ -151,16 +183,6 @@ function duration (seconds: number): string {
     return seconds < 10 ? `${plainNumber(seconds)}s` : age(seconds * 1000)
 }
 
-/** Durations by name: how many of its units make a second. */
-function perSecond (leaf: string, n: number): number | null {
-    if (leaf === 'sysuptime' || leaf === 'hrsystemuptime' || leaf === 'iflastchange') { return 100 }
-    if (/^(uptime|up-time|age|elapsed)$/.test(leaf)) {
-        // Nanoseconds in OpenConfig, seconds elsewhere (Telegraf). 1e11 is 100 s or 3,000 years.
-        return n > 1e11 ? 1e9 : 1
-    }
-    return /(^|-)(interval|duration|timeout)$/.test(leaf) && n > 1e7 ? 1e9 : null
-}
-
 /** How much a duration grew ("2s"), or null when the value isn't one. */
 export function durationChange (change: number, value: number, path: string): string | null {
     const units = perSecond(leafName(path).toLowerCase(), value)
@@ -179,7 +201,7 @@ export function formatTelemetryValue (value: unknown, path: string, now = Date.n
         return { value: typeof value === 'object' ? JSON.stringify(value) : String(value), unit: '' }
     }
     const leaf = leafName(path).toLowerCase()
-    if (n > 1e15 && (/([-_]time|timestamp|^time|^when)$/.test(leaf) || leaf.startsWith('last-') || leaf.includes('timestamp'))) {
+    if (isTimestamp(n, leaf)) {
         const ms = n / 1e6
         return Math.abs(now - ms) < 86_400_000
             ? { value: age(now - ms), unit: 'ago' }

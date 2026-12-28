@@ -70,7 +70,7 @@
                         i.fas([class.fa-pause]='sub.running', [class.fa-play]='!sub.running')
                     button.sub-btn.danger(
                         (click)='removeSubscription(sub); $event.stopPropagation()',
-                        title='Remove subscription'
+                        title='Remove this subscription and its values'
                     )
                         i.fas.fa-times
 
@@ -124,7 +124,7 @@
 
         .ctrl-block
             .ctrl-label Mode
-            .ctrl-row
+            .ctrl-row(role='radiogroup', aria-label='Mode')
                 label([class.selected]='mode === "STREAM"')
                     input(type='radio', name='mode', value='STREAM', [(ngModel)]='mode')
                     span STREAM
@@ -137,7 +137,7 @@
 
         .ctrl-block(*ngIf='mode === "STREAM"')
             .ctrl-label Sub-mode
-            .ctrl-row
+            .ctrl-row(role='radiogroup', aria-label='Sub-mode')
                 label([class.selected]='streamMode === "TARGET_DEFINED"')
                     input(type='radio', name='streamMode', value='TARGET_DEFINED', [(ngModel)]='streamMode')
                     span TARGET

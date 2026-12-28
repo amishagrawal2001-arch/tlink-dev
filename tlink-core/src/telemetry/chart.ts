@@ -52,6 +52,15 @@ function valueAxis ([low, high]: [number, number], { scale, rate }: { scale: Val
     return { low: first * step / scale.factor, high: last * step / scale.factor, ticks }
 }
 
+/** Round numbers in the axis's unit, with as many digits as it takes to tell them apart: 14.81 and 14.82 GiB. */
+function valueLabels (ticks: number[], scale: ValueScale): string[] {
+    const labels = ticks.map(scale.text)
+    if (new Set(labels).size === labels.length || labels.some(l => !/^-?[\d.,]+$/.test(l))) { return labels }
+    const step = Math.abs(ticks[1] - ticks[0]) * scale.factor
+    const digits = Math.min(12, Math.max(0, -Math.floor(Math.log10(step) + 1e-9)))
+    return ticks.map(v => (v * scale.factor).toFixed(digits))
+}
+
 const TIME_STEPS = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 14_400, 21_600, 43_200, 86_400, 172_800, 604_800]
 
 /** 14:05:30, or 14:05 when seconds don't matter, or 28 Dec 14:00 over days. */
@@ -117,9 +126,10 @@ export function chartGeometry (lines: Pick<TelemetryLine, 'times' | 'values' | '
             end: { x: x(times[last]), y: y(values[last]) },
         }
     })
+    const labels = valueLabels(axis.ticks, first.scale)
     return {
         shapes, from, to, low: axis.low, high: axis.high,
-        yTicks: axis.ticks.map(v => ({ at: y(v), label: first.scale.text(v) })),
+        yTicks: axis.ticks.map((v, i) => ({ at: y(v), label: labels[i] })),
         xTicks: timeTicks(from, to, xCount),
     }
 }
