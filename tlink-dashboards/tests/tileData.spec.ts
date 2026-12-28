@@ -70,6 +70,14 @@ describe('a tile', () => {
         expect(tileTitle({ path: '/interfaces/interface[name=*]/state/counters/in-octets' })).toBe('in-octets')
         expect(tileTitle({ path: '/cpu', title: 'CPU' })).toBe('CPU')
     })
+
+    test('a name that says little gets what it is of', () => {
+        expect(tileTitle({ path: '/system/memory/state/used' })).toBe('memory used')
+        expect(tileTitle({ path: '/components/component[name=FPC0]/state/temperature/instant' })).toBe('FPC0 · temperature instant')
+        expect(tileTitle({ path: '/components/component[name=RE0]/cpu/utilization/state/avg' })).toBe('RE0 · utilization avg')
+        expect(tileTitle({ path: '/components/component[name=FPC0]/state/used' })).toBe('FPC0 · used')
+        expect(tileTitle({ path: '/interfaces/interface[name=et-0/0/1]/state/oper-status' })).toBe('et-0/0/1 · oper-status')
+    })
 })
 
 describe('limits', () => {

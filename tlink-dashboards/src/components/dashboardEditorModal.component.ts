@@ -254,6 +254,7 @@ export class DashboardEditorModalComponent implements OnInit {
         }
         const list: SuggestList = { tileId: tile.id, items: [], loading: false, problem: '', filter: '' }
         this.suggest = list
+        this.revealSuggestions()
         if (tile.source.kind === 'gnmi') {
             list.items = this.gnmiPaths(tile.source.profileId)
             return
@@ -273,7 +274,13 @@ export class DashboardEditorModalComponent implements OnInit {
             list.problem = (err as Error).message
         } finally {
             list.loading = false
+            this.revealSuggestions()
         }
+    }
+
+    /** Under the last tile they would open below the part of the dialog that is on screen. */
+    private revealSuggestions (): void {
+        setTimeout(() => this.element.nativeElement.querySelector('.suggest')?.scrollIntoView({ block: 'nearest' }))
     }
 
     /** The target's own paths first, then those that most devices have, then all that it has sent. */

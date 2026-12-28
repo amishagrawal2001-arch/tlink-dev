@@ -67,6 +67,18 @@ export function leafName (path: string): string {
     return segments.length ? segmentName(segments[segments.length - 1]) : ''
 }
 
+/** Names that say little without what they are of. */
+const VAGUE_LEAF = /^(instant|avg|min|max|used|free|reserved|physical|available|utilized|total|value|state|status|enabled)$/i
+
+/** What a chart of the path is called: `in-octets`, but `memory used` and not just `used`. */
+export function shortName (path: string): string {
+    const leaf = leafName(path)
+    if (!VAGUE_LEAF.test(leaf)) { return leaf }
+    const of = pathSegments(path).slice(0, -1).reverse().find(s => !/^(state|config)$/.test(segmentName(s)))
+    // An element with keys is named by them already.
+    return of && !pathKeys(of).length ? `${segmentName(of)} ${leaf}` : leaf
+}
+
 /** The path without its last segment. */
 export function parentPath (path: string): string {
     const segments = pathSegments(path)
