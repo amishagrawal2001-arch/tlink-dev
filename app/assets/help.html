@@ -219,7 +219,7 @@ mark.current { background: #facc15; color: #1a1a2e; }
 <tr><td><b>Remote Desktop</b></td><td>Your RDP profiles.</td></tr>
 <tr><td><b>Bookmarks</b></td><td>Saved commands. Click one to run it in the active terminal (<kbd>Ctrl+Shift+B</kbd> opens the panel).</td></tr>
 <tr><td><b>Color Templates</b></td><td>Color schemes to apply to the active tab's profile.</td></tr>
-<tr><td><b>Dashboards</b></td><td>See <a href="#telemetry">Telemetry &amp; Dashboards</a>.</td></tr>
+<tr><td><b>Telemetry</b></td><td>Your dashboards; see <a href="#telemetry">Telemetry &amp; Dashboards</a>.</td></tr>
 </table>
 
 <h3>Bottom bar</h3>
@@ -228,7 +228,7 @@ mark.current { background: #facc15; color: #1a1a2e; }
 <tr><td><b>Command window</b></td><td>A panel that sends commands to several sessions at once.</td></tr>
 <tr><td><b>Button bar</b></td><td>Shows or hides your own command buttons in terminal tabs (see <a href="#terminal">Terminal Settings</a>).</td></tr>
 <tr><td><b>Tools</b> (wrench)</td><td><b>API Client</b>, <b>gNMI</b>, <b>Prometheus</b>, <b>Telegraf endpoint</b>.</td></tr>
-<tr><td>On the right</td><td><b>Switch color scheme</b>; the Self-hosted AI status dot; <b>API Client</b>; <b>Dashboards</b>; and a gift icon when an update is available (see <a href="#updates">Updates</a>).</td></tr>
+<tr><td>On the right</td><td><b>Switch color scheme</b>; the Self-hosted AI status dot; <b>API Client</b>; <b>Telemetry</b>; and a gift icon when an update is available (see <a href="#updates">Updates</a>).</td></tr>
 </table>
 <p>The license badge (for example <b>Trial: 12d</b>) sits next to these; see <a href="#license">License</a>.</p>
 
@@ -514,7 +514,7 @@ mark.current { background: #facc15; color: #1a1a2e; }
 <p>In the profile, <b>Retention</b> keeps the values for a number of days and shows them again when you open the tab. A change of the profile takes effect in tabs that are already open.</p>
 
 <h3>Dashboards</h3>
-<p>A dashboard shows live values of several devices as tiles. The quickest way to one: open a gNMI or Collector connection, go to <b>Graphical</b>, and use <b>Add to dashboard</b> on a chart. The <b>Dashboards</b> panel is on the right; there's also a <b>Dashboards</b> button in the bottom bar.</p>
+<p>A dashboard shows live values of several devices as tiles. The quickest way to one: open a gNMI or Collector connection, go to <b>Graphical</b>, and use <b>Add to dashboard</b> on a chart. Your dashboards are in the <b>Telemetry</b> panel on the right; there's also a <b>Telemetry</b> button in the bottom bar.</p>
 <ul>
 <li><b>Add</b> in the panel starts a dashboard from scratch. For each tile, choose the source (gNMI or Collector), the profile and the path. <b>Suggest</b> lists the paths it knows and those the device has sent; type in its filter to find one, such as <code>octets et-0/0/1</code>.</li>
 <li>Counters are shown as rates (bits per second for octets). <b>Numbers as</b> changes that.</li>

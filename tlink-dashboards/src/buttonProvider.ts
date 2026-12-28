@@ -3,8 +3,8 @@ import { SidePanelService, ToolbarButtonProvider, ToolbarButton, TranslateServic
 import { DASHBOARDS_PANEL } from './sidePanelProvider'
 
 /**
- * Adds a "Dashboards" button to the toolbar. In M4.3+ the button
- * toggles the Dashboards side panel (where users browse, open, edit
+ * Adds a "Telemetry" button to the toolbar. In M4.3+ the button
+ * toggles the Telemetry side panel (where users browse, open, edit
  * and manage dashboards). The M4.1 selector-based open flow was
  * replaced by the panel; the button stays as a quick toggle.
  */
@@ -20,7 +20,7 @@ export class DashboardsButtonProvider extends ToolbarButtonProvider {
     provide (): ToolbarButton[] {
         return [{
             icon: require('./icons/dashboards.svg'),
-            title: this.translate.instant('Dashboards'),
+            title: this.translate.instant('Telemetry'),
             weight: 20,
             click: () => {
                 this.sidePanel.toggle(DASHBOARDS_PANEL)
