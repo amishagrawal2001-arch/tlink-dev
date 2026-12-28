@@ -85,7 +85,9 @@ ul.nav-tabs(ngbNav, #nav='ngbNav')
                 .header
                     .title(translate) Use the SSH login of this device
                     .description(*ngIf='sshLoginFrom') {{ 'Logs in with the username and password saved in the SSH profile' | translate }} "{{ sshLoginFrom }}".
-                    .description(*ngIf='!sshLoginFrom') {{ 'No SSH profile has this host yet.' | translate }}
+                    .description(*ngIf='!sshLoginFrom && !profile.options.useSshLogin') {{ 'No SSH profile has this host yet.' | translate }}
+                    .description.text-warning(*ngIf='!sshLoginFrom && profile.options.useSshLogin && profile.options.host') {{ 'No SSH profile has this host yet. Add one with its password, or turn this off and enter the login here.' | translate }}
+                    .description(*ngIf='!sshLoginFrom && profile.options.useSshLogin && !profile.options.host') {{ 'Enter the host first (Target tab).' | translate }}
                 toggle([(ngModel)]='profile.options.useSshLogin')
 
             ng-container(*ngIf='!profile.options.useSshLogin')

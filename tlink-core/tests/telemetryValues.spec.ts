@@ -106,6 +106,21 @@ describe('values', () => {
         expect(valueScale('/system/memory/state/used', 2 ** 34).text(2 ** 30)).toBe('1.00')
     })
 
+    test('hardware has units of its own', () => {
+        const lane = '/components/component[name=et-0/0/1]/transceiver/physical-channels/channel[index=0]/state'
+        expect(text(-3.2, `${lane}/input-power/instant`)).toBe('-3.2 dBm')
+        expect(text(7.1, `${lane}/laser-bias-current/instant`)).toBe('7.1 mA')
+        expect(text(6480, '/components/component[name=Fan Tray 0 Fan 1]/fan/state/speed')).toBe('6480 RPM')
+        expect(text(545, '/components/component[name=CHASSIS0]/state/used-power')).toBe('545 W')
+        expect(text(236, '/components/component[name=PSM0]/power-supply/state/output-power')).toBe('236 W')
+        expect(text(12.1, '/components/component[name=PSM0]/power-supply/state/output-voltage')).toBe('12.1 V')
+        // Nokia SR Linux
+        expect(text(45, '/platform/fan-tray[id=1]/fan/speed')).toBe('45 %')
+        expect(text(12, '/platform/control[slot=A]/cpu[index=all]/total/instant')).toBe('12 %')
+        expect(text(180.5, '/platform/power-supply[id=1]/input/power')).toBe('180.5 W')
+        expect(text(-2.1, '/interface[name=ethernet-1/1]/transceiver/channel[index=1]/input-power/latest-value')).toBe('-2.1 dBm')
+    })
+
     test('times and durations', () => {
         const now = 1_800_000_000_000
         expect(text((now - 34_000) * 1e6, '/interfaces/interface[name=a]/state/last-change', now)).toBe('34s ago')

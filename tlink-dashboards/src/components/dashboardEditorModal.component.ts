@@ -5,10 +5,12 @@ import { AppService, ConfigService, ProfilesService, RATE_AVERAGES, TranslateSer
 import { GnmiPathCatalogService, GnmiProfile, GnmiTelemetryBroker } from 'tlink-gnmi'
 import { CollectorPathCatalogService } from 'tlink-collector'
 import { Dashboard, DashboardTile, DashboardSourceRef, TileThreshold } from '../api'
-import { closeEmptyRows, findFreeCell, orderTiles } from '../util/layout'
+import { closeEmptyRows, findFreeCell, normalizeDashboard, orderTiles } from '../util/layout'
 import { amountText, parseAmount } from '../util/threshold'
 import { tileTitle } from '../util/tileData'
 import { DashboardsImportExportService } from '../services/dashboardsImportExport.service'
+import { ReadyDashboardsService } from '../services/readyDashboards.service'
+import type { ReadyDashboard } from '../ready/readyDashboards'
 
 interface PathSuggestion {
     path: string
@@ -54,7 +56,11 @@ export class DashboardEditorModalComponent implements OnInit {
     limitText: Record<string, string> = {}
 
     readonly tileTypes: { value: DashboardTile['type'], label: string }[] = [
-        { value: 'value', label: 'Value' }, { value: 'sparkline', label: 'Value with a line' }, { value: 'chart', label: 'Chart' },
+        { value: 'value', label: 'Value' }, { value: 'sparkline', label: 'Value with a line' }, { value: 'chart', label: 'Chart' }, { value: 'list', label: 'List' },
+    ]
+
+    readonly picks: { value: DashboardTile['pick'], label: string, ofList: string }[] = [
+        { value: undefined, label: 'Let me choose', ofList: 'By name' }, { value: 'highest', label: 'Show the highest', ofList: 'Highest first' }, { value: 'lowest', label: 'Show the lowest', ofList: 'Lowest first' },
     ]
 
     readonly displays: { value: NonNullable<DashboardTile['display']>, label: string }[] = [
@@ -87,6 +93,7 @@ export class DashboardEditorModalComponent implements OnInit {
         private readonly importExport: DashboardsImportExportService,
         private readonly element: ElementRef<HTMLElement>,
         private readonly app: AppService,
+        public readonly ready: ReadyDashboardsService,
     ) { }
 
     async ngOnInit (): Promise<void> {
@@ -94,12 +101,52 @@ export class DashboardEditorModalComponent implements OnInit {
         for (const tile of this.draft.tiles) {
             if (tile.threshold) { this.limitText[tile.id] = amountText(tile.threshold.value) }
         }
+        await this.loadProfiles()
+        for (const tile of this.draft.tiles) { this.chooseOnly(tile) }
+        this.original = JSON.stringify(this.draft)
+    }
+
+    private async loadProfiles (): Promise<void> {
         const list = await this.profilesService.getProfiles({ includeBuiltin: false })
         const options = (type: string) => list.filter(p => p.type === type && p.id && p.name).map(p => ({ id: p.id!, name: p.name }))
         this.profilesByKind = { gnmi: options('gnmi'), collector: options('collector') }
         this.profilesLoaded = true
-        for (const tile of this.draft.tiles) { this.chooseOnly(tile) }
-        this.original = JSON.stringify(this.draft)
+    }
+
+    /** Fills a new dashboard with the tiles of a ready-made one, to go on from. */
+    async startFrom (ready: ReadyDashboard): Promise<void> {
+        const made = await this.ready.create(ready)
+        // The dialog may have saved a device even when it was cancelled afterwards.
+        await this.loadProfiles()
+        if (!made) { return }
+        const { tiles } = normalizeDashboard(made)
+        Object.assign(this.draft, { name: this.draft.name.trim() || made.name, tiles })
+        for (const tile of tiles) {
+            if (tile.threshold) { this.limitText[tile.id] = amountText(tile.threshold.value) }
+        }
+    }
+
+    // ─── The device of all tiles ────────────────────────────────────
+
+    /** The kind of source that all tiles share, or null. With one tile its own fields do. */
+    get sharedKind (): DashboardSourceRef['kind'] | null {
+        const [first, ...others] = this.draft.tiles
+        return others.length && others.every(t => t.source.kind === first.source.kind) ? first.source.kind : null
+    }
+
+    /** The profile that all tiles share, or ''. */
+    get sharedProfile (): string {
+        const [first, ...others] = this.draft.tiles
+        return others.every(t => t.source.profileId === first.source.profileId) ? first.source.profileId : ''
+    }
+
+    set sharedProfile (id: string) {
+        for (const tile of this.draft.tiles) { tile.source.profileId = id }
+        this.suggest = null
+    }
+
+    isShared (id: string): boolean {
+        return !!this.sharedKind && this.profilesByKind[this.sharedKind].some(p => p.id === id)
     }
 
     /** A new dashboard, and no device whose values it could show. */
@@ -242,6 +289,7 @@ export class DashboardEditorModalComponent implements OnInit {
                     const cooldown = Math.round(Number(t.threshold.cooldownSec))
                     tile.threshold = { ...t.threshold, cooldownSec: Number.isFinite(cooldown) && cooldown > 0 ? cooldown : 60 }
                 }
+                if (!tile.pick) { delete tile.pick }
                 if (tile.source.kind === 'gnmi') {
                     const every = Math.round(Number(t.source.sampleIntervalSec))
                     if (every > 0) { tile.source.sampleIntervalSec = every } else { delete tile.source.sampleIntervalSec }

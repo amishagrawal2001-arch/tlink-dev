@@ -129,6 +129,18 @@ export function rateScale (path: string, max: number): ValueScale {
     return { unit: '/s', factor: 1, text: grouped }
 }
 
+/** What the hardware of a switch is measured in, by the end of the path (without its keys). */
+const HARDWARE_UNITS: [RegExp, string][] = [
+    [/\/(physical-channels?|optical|transceiver)\/.*(input|output)-power(\/|$)/, 'dBm'],
+    [/laser-bias-current(\/|$)/, 'mA'],
+    // Nokia has the speed in percent, and the RPM beside it.
+    [/\/fan-tray\/.*speed$/, '%'],
+    [/\/fan\/(.*\/)?speed$|\/(speed-)?rpm$/, 'RPM'],
+    [/\/state\/(used|allocated)-power$|\/power-supply\/.*(output-power|\/power|capacity)$/, 'W'],
+    [/\/power-supply\/.*[-/]voltage$/, 'V'],
+    [/\/power-supply\/.*[-/]current$/, 'A'],
+]
+
 const MEMORY = /(^|[/_-])(mem|memory|storage|filesystem|disk|swap|buffers?|partition)/i
 const MEMORY_LEAF = /(^|[_-])(used|free|available|physical|reserved|capacity|size|total|active|buffered|cached|committed|utilized)$/
 
@@ -176,10 +188,12 @@ export function valueScale (path: string, max: number): ValueScale {
     if (metric.includes('temperature')) {
         return { unit: '°C', factor: 1, text: plainNumber }
     }
+    const hardware = HARDWARE_UNITS.find(([pattern]) => pattern.test(metric))
+    if (hardware) { return { unit: hardware[1], factor: 1, text: plainNumber } }
     const statistic = /^(instant|avg|min|max)$/.test(leaf)
     if (max >= 0 && max <= 100 && (
         /(^|[_-])(utilization|percent|usage)$/.test(leaf) || leaf.startsWith('percent-') ||
-        statistic && metric.includes('utilization'))) {
+        statistic && /utilization|\/cpu\//.test(metric))) {
         return { unit: '%', factor: 1, text: plainNumber }
     }
     return { unit: '', factor: 1, text: isCounterPath(path) ? n => Math.abs(n) >= 1000 ? n.toLocaleString('en-US') : plainNumber(n) : plainNumber }

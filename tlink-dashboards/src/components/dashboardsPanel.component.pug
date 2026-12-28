@@ -29,28 +29,41 @@
             span {{ 'How dashboards work' | translate }}
         .panel-help-body(*ngIf='helpExpanded')
             p {{ 'A dashboard shows live values from your devices as tiles: numbers, small lines and charts.' | translate }}
-            p {{ 'The quickest way: open a gNMI or Collector connection and use "Add to dashboard" on one of its charts. Or click Add and pick the paths with Suggest.' | translate }}
+            p {{ 'The quickest way: open a gNMI or Collector connection and use "Add to dashboard" on one of its charts. Or start from a ready-made one below: it only needs the device, and you can change everything in it.' | translate }}
             p {{ 'Give a tile an alert, such as > 8G, and it lights up and can notify you when the value goes beyond it. Import opens a dashboard saved with Export in the editor (… → Edit).' | translate }}
 
-    .panel-empty(*ngIf='!dashboards.length')
-        .empty-head {{ 'No dashboards yet' | translate }}
-        .empty-hint {{ 'Click Add to create your first dashboard.' | translate }}
+    .panel-scroll
+        .panel-empty(*ngIf='!dashboards.length')
+            .empty-head {{ 'No dashboards yet' | translate }}
+            .empty-hint {{ 'Pick a ready-made one below, or click Add to make your own.' | translate }}
 
-    .panel-list(*ngIf='dashboards.length')
-        .panel-row(*ngFor='let d of dashboards; trackBy: trackById')
-            .row-main(role='button', tabindex='0', (click)='openDashboard(d)', (keydown.enter)='openDashboard(d)')
-                .row-name {{ d.name }}
-                .row-meta {{ tileCountLabel(d) }}
-            button.row-menu-btn(
-                type='button',
-                (click)='toggleMenu(d.id, $event)',
-                [title]="'More' | translate",
-            )
-                i.fas.fa-ellipsis-h
-            .row-menu(*ngIf='menuOpenFor === d.id', (click)='$event.stopPropagation()')
-                button.menu-item(type='button', (click)='openDashboard(d)') {{ 'Open' | translate }}
-                button.menu-item(type='button', (click)='editDashboard(d)') {{ 'Edit' | translate }}
-                button.menu-item(type='button', (click)='duplicateDashboard(d)') {{ 'Duplicate' | translate }}
-                button.menu-item(type='button', (click)='renameDashboard(d)') {{ 'Rename' | translate }}
-                .menu-sep
-                button.menu-item.menu-danger(type='button', (click)='deleteDashboard(d)') {{ 'Delete' | translate }}
+        .panel-list(*ngIf='dashboards.length')
+            .panel-row(*ngFor='let d of dashboards; trackBy: trackById')
+                .row-main(role='button', tabindex='0', (click)='openDashboard(d)', (keydown.enter)='openDashboard(d)')
+                    .row-name {{ d.name }}
+                    .row-meta {{ tileCountLabel(d) }}
+                button.row-menu-btn(
+                    type='button',
+                    (click)='toggleMenu(d.id, $event)',
+                    [title]="'More' | translate",
+                )
+                    i.fas.fa-ellipsis-h
+                .row-menu(*ngIf='menuOpenFor === d.id', (click)='$event.stopPropagation()')
+                    button.menu-item(type='button', (click)='openDashboard(d)') {{ 'Open' | translate }}
+                    button.menu-item(type='button', (click)='editDashboard(d)') {{ 'Edit' | translate }}
+                    button.menu-item(type='button', (click)='duplicateDashboard(d)') {{ 'Duplicate' | translate }}
+                    button.menu-item(type='button', (click)='renameDashboard(d)') {{ 'Rename' | translate }}
+                    .menu-sep
+                    button.menu-item.menu-danger(type='button', (click)='deleteDashboard(d)') {{ 'Delete' | translate }}
+
+        .panel-ready
+            button.panel-help-toggle(type='button', (click)='toggleReady()', [attr.aria-expanded]='readyOpen')
+                i.fas.fa-fw([class.fa-chevron-down]='readyOpen', [class.fa-chevron-right]='!readyOpen')
+                span {{ 'Ready-made dashboards' | translate }}
+            ng-container(*ngIf='readyOpen')
+                button.ready-row(*ngFor='let r of ready.all; trackBy: trackById', type='button', (click)='addReady(r)')
+                    i.fa-fw([class]='r.icon')
+                    .ready-text
+                        .row-name {{ r.name | translate }}
+                        .row-meta {{ r.hint | translate }}
+                    i.fas.fa-plus.plus

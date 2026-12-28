@@ -16,14 +16,19 @@ export interface Dashboard {
 export interface DashboardTile {
     /** Stable id unique within a dashboard. */
     id: string
-    /** Only the value, the value with a small line, or a chart. */
-    type: 'value' | 'sparkline' | 'chart'
+    /** Only the value, the value with a small line, a chart, or the names and values of all it finds. */
+    type: 'value' | 'sparkline' | 'chart' | 'list'
     /** Without one, the tile is named after its path. */
     title?: string
     /** Which profile + plugin provides the data for this tile. */
     source: DashboardSourceRef
     /** Metric path on that source. One that leaves out which interface (or CPU, …) shows them all, or a choice. */
     path: string
+    /**
+     * Which to show when there are more than fit: those with the highest (or
+     * lowest) values of the time shown. Without it the user picks one.
+     */
+    pick?: 'highest' | 'lowest'
     /** Whether a counter is shown as its rate (`auto`), the default. */
     display?: 'auto' | 'value' | 'rate'
     /** Seconds a rate is the average of; without it, from sample to sample. */

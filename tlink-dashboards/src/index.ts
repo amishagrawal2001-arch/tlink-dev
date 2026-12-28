@@ -18,6 +18,7 @@ import { DashboardsPanelComponent } from './components/dashboardsPanel.component
 import { DashboardEditorModalComponent } from './components/dashboardEditorModal.component'
 import { ImportDashboardModalComponent } from './components/importDashboardModal.component'
 import { DashboardTileComponent } from './components/dashboardTile.component'
+import { ReadyDashboardModalComponent } from './components/readyDashboardModal.component'
 
 /** Dashboards: tiles that show live values of gNMI targets and Collector sources. */
 @NgModule({
@@ -44,6 +45,7 @@ import { DashboardTileComponent } from './components/dashboardTile.component'
         DashboardEditorModalComponent,
         ImportDashboardModalComponent,
         DashboardTileComponent,
+        ReadyDashboardModalComponent,
     ],
 })
 // eslint-disable-next-line @typescript-eslint/no-extraneous-class

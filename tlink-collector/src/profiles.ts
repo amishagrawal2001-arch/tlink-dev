@@ -89,6 +89,20 @@ export class CollectorProfilesService extends QuickConnectProfileProvider<Collec
                 weight: -1,
             },
             {
+                id: 'collector:node-exporter-template',
+                type: 'collector',
+                name: this.translate.instant('Linux server (node_exporter)'),
+                icon: 'fas fa-server',
+                options: {
+                    source: 'prometheus',
+                    scrapeIntervalSec: 15,
+                    url: 'http://localhost:9100/metrics',
+                },
+                isBuiltin: true,
+                isTemplate: true,
+                weight: -1,
+            },
+            {
                 id: 'collector:influx-template',
                 type: 'collector',
                 name: this.translate.instant('InfluxDB line protocol (Telegraf push)'),
@@ -155,6 +169,7 @@ export class CollectorProfilesService extends QuickConnectProfileProvider<Collec
             return `influx · listen ${profile.options?.listenHost ?? '127.0.0.1'}:${profile.options?.listenPort ?? 8186}`
         }
         if (src === 'snmp' && profile.options) {
+            if (!profile.options.snmpHost) { return 'snmp · no agent set' }
             return `snmp · ${snmpAgentAddress({ options: profile.options as CollectorProfile['options'] })}`
         }
         return src

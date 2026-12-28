@@ -16,6 +16,8 @@ export interface TelemetryEvent {
 export type TelemetryViewMode = 'wire' | 'latest' | 'graphical'
 export type TelemetryDisplay = 'auto' | 'value' | 'rate'
 export type TelemetryOrder = 'name' | 'now' | 'peak'
+/** Which of many series to show. */
+export type TelemetryPick = 'highest' | 'lowest'
 
 export interface StreamRow {
     id: number
@@ -627,14 +629,28 @@ export class TelemetryViews {
         })
     }
 
-    /** Every series, also those without numbers, for a dashboard's tile. At most `max` of them are made. */
-    allCards (max: number): { cards: GraphCard[], total: number, metrics: number } {
-        return this.memo('all', [this.display, this.windowSec, this.now, max], () => {
+    /**
+     * Every series, also those without numbers, for a dashboard's tile. At
+     * most `max` of them are made: the first by name, or those with the
+     * highest or lowest mean in the time shown, that one first.
+     */
+    allCards (max: number, first: TelemetryPick | null = null): { cards: GraphCard[], total: number, metrics: number } {
+        return this.memo('all', [this.display, this.averageSec, this.windowSec, this.now, max, first], () => {
             const series = [...this.series.values()]
             const metrics = new Set(series.map(s => s.metric))
             const labels = this.componentNames(series.map(s => s.path))
-            const label = (s: Series) => metrics.size === 1 ? labels.get(s.path) ?? s.path : [labels.get(s.path), leafName(s.path)].filter(x => x).join(' · ')
+            const label = (s: Series) => metrics.size === 1 ? labels.get(s.path) ?? s.path
+                : pathKeys(s.path).length ? `${labels.get(s.path)} · ${leafName(s.path)}` : shortName(s.path)
             const all = series.map(s => ({ s, label: label(s) })).sort((a, b) => naturalCompare(a.label, b.label))
+            if (first) {
+                const sign = first === 'highest' ? -1 : 1
+                const means = new Map(all.map(({ s }) => {
+                    const { values } = this.lineOf(s, this.windowSec)
+                    return [s, values.length ? sign * values.reduce((sum, v) => sum + v, 0) / values.length : Infinity]
+                }))
+                // Not a difference: two that have nothing to draw are equal, not NaN.
+                all.sort((a, b) => Number(means.get(a.s)! > means.get(b.s)!) - Number(means.get(a.s)! < means.get(b.s)!))
+            }
             return { cards: all.slice(0, max).map(c => this.card(c.s, c.label)), total: all.length, metrics: metrics.size }
         })
     }

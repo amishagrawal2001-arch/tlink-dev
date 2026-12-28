@@ -1,0 +1,30 @@
+.modal-title i { margin-right: 8px; color: var(--theme-fg-more-2); }
+
+.modal-body {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+
+    p { margin: 0; }
+}
+
+label {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    margin: 0;
+    font-size: 12px;
+
+    > span { color: var(--theme-fg-more-2); }
+}
+
+.question { margin-bottom: 6px; }
+.note { color: var(--theme-fg-more-2); font-size: 12px; }
+
+.templates {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+
+    span { margin-left: 6px; }
+}

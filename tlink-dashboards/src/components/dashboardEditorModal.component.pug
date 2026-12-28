@@ -10,6 +10,8 @@
     button.btn.btn-primary(type='button', (click)='openProfiles()')
         i.fas.fa-plus
         span {{ 'Add a device' | translate }}
+    p {{ 'Or start from a ready-made dashboard, which asks for the device it needs:' | translate }}
+    ng-container(*ngTemplateOutlet='readyMade')
 
 .modal-body(*ngIf='!needsProfile')
     label.name
@@ -18,6 +20,17 @@
 
     .no-profiles(*ngIf='profilesLoaded && !profilesByKind.gnmi.length && !profilesByKind.collector.length')
         | {{ 'There is no gNMI target or Collector profile any more. Add one first: Settings → Profiles & connections → New.' | translate }}
+
+    ng-container(*ngIf='isNew && !draft.tiles.length')
+        .start {{ 'Start from a ready-made dashboard, and change what you like:' | translate }}
+        ng-container(*ngTemplateOutlet='readyMade')
+        .start {{ 'Or add your own tiles:' | translate }}
+
+    label.shared(*ngIf='sharedKind as kind')
+        span {{ 'Device of all tiles' | translate }}
+        select.form-select.form-select-sm([(ngModel)]='sharedProfile')
+            option(*ngIf='!isShared(sharedProfile)', [ngValue]='sharedProfile') {{ (sharedProfile ? 'Not among the saved profiles' : 'Several (choose one for all)') | translate }}
+            option(*ngFor='let p of profilesByKind[kind]; trackBy: trackIndex', [ngValue]='p.id') {{ p.name }}
 
     fieldset.tile(*ngFor='let tile of draft.tiles; trackBy: trackTile; let i = index')
         legend
@@ -70,6 +83,14 @@
                 span {{ 'Numbers as' | translate }}
                 select.form-select.form-select-sm([ngModel]="tile.display || 'auto'", (ngModelChange)='tile.display = $event')
                     option(*ngFor='let d of displays; trackBy: trackIndex', [ngValue]='d.value') {{ d.label | translate }}
+            label(*ngIf='tile.type === "list"')
+                span {{ 'Order' | translate }}
+                select.form-select.form-select-sm([(ngModel)]='tile.pick')
+                    option(*ngFor='let p of picks; trackBy: trackIndex', [ngValue]='p.value') {{ p.ofList | translate }}
+            label(*ngIf='tile.type !== "list"', [title]="'For a path that many ports, sensors or neighbors have' | translate")
+                span {{ 'If there are many' | translate }}
+                select.form-select.form-select-sm([(ngModel)]='tile.pick')
+                    option(*ngFor='let p of picks; trackBy: trackIndex', [ngValue]='p.value') {{ p.label | translate }}
             label(*ngIf='isRate(tile)', [title]="'A longer average evens out devices that refresh their counters only every few seconds' | translate")
                 span {{ 'Average' | translate }}
                 select.form-select.form-select-sm([ngModel]='tile.averageSec || 0', (ngModelChange)='tile.averageSec = $event || undefined')
@@ -112,3 +133,9 @@
     span.missing(*ngIf='missing') {{ missing }}
     button.btn.btn-secondary(type='button', (click)='cancel()') {{ 'Cancel' | translate }}
     button.btn.btn-primary(type='button', [disabled]='!!missing', (click)='save()') {{ 'Save' | translate }}
+
+ng-template(#readyMade)
+    .ready-made
+        button.btn.btn-sm.btn-secondary(*ngFor='let r of ready.all; trackBy: trackIndex', type='button', (click)='startFrom(r)', [title]='r.hint | translate')
+            i.fa-fw([class]='r.icon')
+            span {{ r.name | translate }}

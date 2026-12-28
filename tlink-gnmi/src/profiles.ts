@@ -4,6 +4,7 @@ import { GnmiProfileSettingsComponent } from './components/gnmiProfileSettings.c
 import { GnmiSessionTabComponent } from './components/gnmiSessionTab.component'
 import { GnmiProfile } from './api'
 import { GnmiHistoryRetentionService } from './services/historyRetention.service'
+import { readyTargets } from './readyProfiles'
 
 /**
  * Registers `gnmi` as a first-class profile type alongside SSH / RDP.
@@ -82,6 +83,7 @@ export class GnmiProfilesService extends QuickConnectProfileProvider<GnmiProfile
                 isTemplate: true,
                 weight: -1,
             },
+            ...readyTargets(text => this.translate.instant(text)),
         ]
     }
 
@@ -111,7 +113,8 @@ export class GnmiProfilesService extends QuickConnectProfileProvider<GnmiProfile
         const host = profile.options?.host
         // An empty host (the built-in template) used to show as just ":6030".
         if (!host) {
-            return 'no host set'
+            // Among other kinds of connections, "Arista EOS switch" alone doesn't tell that it's telemetry.
+            return 'gNMI · no host set'
         }
         return profile.options?.username
             ? `${profile.options.username}@${host}${port}`
