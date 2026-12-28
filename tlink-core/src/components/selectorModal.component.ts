@@ -112,7 +112,8 @@ export class SelectorModalComponent<T> {
 
     getOptionText (option: SelectorOption<T>): string {
         if (option.freeInputPattern) {
-            return option.freeInputPattern.replace('%s', this.filter)
+            // Before anything is typed: `Connect to …`, not `Connect to ""...`
+            return this.filter.trim() ? option.freeInputPattern.replace('%s', this.filter) : option.freeInputPattern.replace(/"%s"(\.\.\.)?/, '…')
         }
         return option.name
     }

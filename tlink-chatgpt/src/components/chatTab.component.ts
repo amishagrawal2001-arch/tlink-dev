@@ -4955,7 +4955,7 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
                 type: 'function',
                 'function': {
                     name: 'discover_topology',
-                    description: 'Map the cabling between the open terminals from their LLDP neighbors: the links between them, and neighbors with no open terminal. With plan: true (Junos), also plan an eBGP underlay over those links: /31 addresses, loopbacks and AS numbers, keeping what the devices already have and leaving out ports that are in use; apply it with propose_config_change and from_plan: true. Pass links instead of using LLDP when the user gives the cabling.',
+                    description: 'Map the cabling of the open terminals from their LLDP neighbors: the links between them, and neighbors with no open terminal. One terminal is enough to see what it is connected to. With plan: true (Junos), also plan an eBGP underlay over those links: /31 addresses, loopbacks and AS numbers, keeping what the devices already have and leaving out ports that are in use; apply it with propose_config_change and from_plan: true. Pass links instead of using LLDP when the user gives the cabling.',
                     parameters: {
                         type: 'object',
                         properties: {
@@ -9071,8 +9071,8 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
         if (error) {
             return { ok: false, message: error }
         }
-        if (!given.length && targets.length < 2) {
-            return { ok: false, message: 'A topology needs at least two open terminals. Open the other devices\' sessions (or open_connection), or pass links.' }
+        if (!given.length && plan && targets.length < 2) {
+            return { ok: false, message: 'An underlay plan needs at least two open terminals. Open the other devices\' sessions (or open_connection), or pass links.' }
         }
         const options: PlanOptions = {
             p2pPool: typeof args.p2p_pool === 'string' && args.p2p_pool.trim() ? args.p2p_pool.trim() : DEFAULT_PLAN_OPTIONS.p2pPool,
@@ -9112,6 +9112,7 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
             notes.push(...check.notes)
         }
         let text: string
+        let found = `${links.length} link${links.length === 1 ? '' : 's'} between the open devices`
         if (!given.length) {
             const devices: TopologyDevice[] = result.runs.filter(run => run.outputs.lldp !== undefined).map(run => {
                 const local = parseLldpLocal(run.outputs.lldpLocal)
@@ -9132,6 +9133,9 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
             const topology = buildTopology(devices)
             links = topology.links
             text = formatTopology(topology, devices.map(device => device.terminal))
+            found = devices.length === 1 && !links.length
+                ? `${topology.unmatched.length} link${topology.unmatched.length === 1 ? '' : 's'} from ${devices[0].terminal} to its neighbors`
+                : `${links.length} link${links.length === 1 ? '' : 's'} between the open devices`
         } else {
             text = [`Topology from the links given (${links.length}):`, ...links.map(link => `- ${link.a} ${link.aPort} ↔ ${link.b} ${link.bPort}`)].join('\n')
         }
@@ -9169,7 +9173,7 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
         }
         return {
             ok: true,
-            message: `${given.length || !targetNote ? '' : `${targetNote} `}${links.length} link${links.length === 1 ? '' : 's'} between the open devices${plan ? planned ? '; underlay plan ready' : '; nothing to plan' : ''}.`,
+            message: `${given.length || !targetNote ? '' : `${targetNote} `}${found}${plan ? planned ? '; underlay plan ready' : '; nothing to plan' : ''}.`,
             data: { output: [text, ...notes.map(note => `Note: ${note}`)].join('\n'), ...next },
             ...unappliedPlan ? { unappliedPlan } : {},
         }

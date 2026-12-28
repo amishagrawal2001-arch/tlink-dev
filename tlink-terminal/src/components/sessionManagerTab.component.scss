@@ -1,17 +1,17 @@
 :host {
+    min-width: 0;
     display: flex;
     flex-direction: column;
     flex: auto;
     min-height: 0;
     background: var(--theme-bg);
     color: var(--theme-fg);
-    --side-panel-tabs-clearance: 36px;
 }
 
 .session-header {
     display: flex;
     align-items: center;
-    padding: 12px calc(16px + var(--side-panel-tabs-clearance)) 12px 16px;
+    padding: 12px 16px;
     border-bottom: 1px solid var(--theme-bg-more-2);
 
     .title {
@@ -29,7 +29,7 @@
 }
 
 .session-search {
-    padding: 10px calc(16px + var(--side-panel-tabs-clearance)) 10px 16px;
+    padding: 10px 16px;
     border-bottom: 1px solid var(--theme-bg-more-2);
 
     .form-control,
@@ -49,7 +49,7 @@
     flex: 1 1 auto;
     min-height: 0;
     overflow-y: auto;
-    padding: 12px calc(16px + var(--side-panel-tabs-clearance)) 24px 16px;
+    padding: 12px 16px 24px 16px;
     display: flex;
     flex-direction: column;
     gap: 18px;
@@ -83,11 +83,11 @@
 
 .section-actions {
     display: flex;
-    gap: 6px;
+    gap: 4px;
 
     .btn {
         font-size: 11px;
-        padding: 2px 8px;
+        padding: 2px 6px;
         line-height: 1.4;
         background-color: var(--session-profile-bg);
         border-color: var(--session-profile-border);

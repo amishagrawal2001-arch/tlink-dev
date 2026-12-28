@@ -19,6 +19,8 @@ export class TelemetryViewsComponent {
     @Input() views!: TelemetryViews
     /** Where the values come from, when that is saved: only then can a dashboard find it again. */
     @Input() source: TelemetrySourceRef | null = null
+    /** How often the value at a path comes, in seconds, for what is put on a dashboard. */
+    @Input() intervalOf: ((path: string) => number | undefined) | null = null
     @Output() starToggle = new EventEmitter<string>()
     @Output() cleared = new EventEmitter<void>()
 
@@ -57,7 +59,9 @@ export class TelemetryViewsComponent {
 
     pin (card: GraphCard, event: Event): void {
         event.stopPropagation()
-        if (this.source) { this.pins?.pin(this.source, card.path, `${card.label} · ${leafName(card.path)}`) }
+        if (!this.source) { return }
+        const every = this.intervalOf?.(card.path)
+        this.pins?.pin(every ? { ...this.source, sampleIntervalSec: every } : this.source, card.path, `${card.label} · ${leafName(card.path)}`)
     }
 
     time (row: StreamRow): string {

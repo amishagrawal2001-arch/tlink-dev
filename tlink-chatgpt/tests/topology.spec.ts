@@ -108,6 +108,16 @@ describe('buildTopology', () => {
         expect(text).toContain('- spine-1 et-0/0/2:0 ↔ admin@leaf-1 et-0/0/2:0')
         expect(text).toContain('- mgmt-sw.example.net (management): spine-1 re0:mgmt-0 → ge-0/0/13')
     })
+
+    it('says what one open device is connected to', () => {
+        const [spine] = devices()
+        const text = formatTopology(buildTopology([spine]), ['spine-1'])
+        expect(text).toContain('LLDP neighbors of spine-1')
+        expect(text).toContain('re0:mgmt-0 → ge-0/0/13')
+        expect(text).toMatch(/et-0\/0\/2:0 → et-0\/0\/2:0/)
+        expect(text).not.toMatch(/0 links|without an open terminal/)
+        expect(formatTopology(buildTopology([{ ...spine, neighbors: [] }]), ['spine-1'])).toBe('spine-1 has no LLDP neighbors.')
+    })
 })
 
 describe('planUnderlay', () => {

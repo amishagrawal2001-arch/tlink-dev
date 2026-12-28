@@ -112,7 +112,7 @@
 
     //- ───────────────── Middle: what came ─────────────────
     .pane.pane-stream
-        telemetry-views([views]='views', [source]='savedSource', (starToggle)='toggleStar($event)')
+        telemetry-views([views]='views', [source]='savedSource', [intervalOf]='intervalOf', (starToggle)='toggleStar($event)')
             span(*ngIf='!subscriptions.length') Nothing is subscribed yet. Add a path on the right, or pick one from the catalog there.
             span(*ngIf='subscriptions.length && !anyRunning') All subscriptions are stopped.
             span(*ngIf='subscriptions.length && anyRunning && !trouble') Waiting for the first values…
