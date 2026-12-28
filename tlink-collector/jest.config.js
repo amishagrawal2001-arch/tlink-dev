@@ -1,11 +1,11 @@
-// Unit tests for tlink-collector's pure logic (InfluxDB line protocol and its listener).
+// Unit tests for tlink-collector's sources and broker.
 // Run from this directory: `yarn test` or `npx jest`.
 module.exports = {
     preset: 'ts-jest',
     testEnvironment: 'node',
     testMatch: ['<rootDir>/tests/**/*.spec.ts'],
     moduleNameMapper: {
-        // src/api imports a profile type from tlink-core; nothing at runtime.
+        // The few names that the sources and the broker need at runtime.
         '^tlink-core$': '<rootDir>/tests/stubs/tlink-core.ts',
     },
     transform: {

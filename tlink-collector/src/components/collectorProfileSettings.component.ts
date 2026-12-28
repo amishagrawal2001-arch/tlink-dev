@@ -1,21 +1,14 @@
 /* eslint-disable @typescript-eslint/explicit-module-boundary-types */
 import { Component, OnInit } from '@angular/core'
-import { ProfileSettingsComponent, NotificationsService } from 'tlink-core'
+import { ProfileSettingsComponent, NotificationsService, withoutCredentials } from 'tlink-core'
 import { CollectorProfile } from '../api'
 import { CollectorHistoryRetentionService } from '../services/historyRetention.service'
 import { INFLUX_DEFAULT_HOST, INFLUX_DEFAULT_PORT, influxListenAddress } from '../services/influx.service'
 import { SNMP_DEFAULT_COMMUNITY, SNMP_DEFAULT_PORT } from '../services/snmp.service'
 import { SNMP_SUBTREES } from '../services/snmpNames'
+import { metricsUrl } from '../services/prometheus.service'
 
-/**
- * New Collector Target dialog. Three tabs today: Source (data source +
- * scrape interval), Mock, Prometheus, InfluxDB OR SNMP (source-specific
- * config), and Retention (on-disk history knobs).
- *
- * Only the chosen source's tab shows, so the form doesn't carry inert
- * fields; Retention stays always-visible since it applies to every
- * source.
- */
+/** The form of a collector profile: its source, that source's own settings, and how long values are kept. */
 @Component({
     templateUrl: './collectorProfileSettings.component.pug',
     styleUrls: ['./collectorProfileSettings.component.scss'],
@@ -64,6 +57,20 @@ export class CollectorProfileSettingsComponent implements ProfileSettingsCompone
             this.profile.options.snmpPort ||= SNMP_DEFAULT_PORT
             this.profile.options.snmpCommunity ||= SNMP_DEFAULT_COMMUNITY
         }
+    }
+
+    /** A login in the URL (`user:password@`) moves to its own fields, which are kept encrypted. */
+    takeLoginFromUrl (): void {
+        const o = this.profile.options
+        const bare = withoutCredentials(o.url ?? '')
+        if (bare === (o.url ?? '')) { return }
+        try {
+            const { username, password } = metricsUrl(o.url)
+            const login = [decodeURIComponent(username), decodeURIComponent(password)]
+            o.username = o.username ?? '' ? o.username : login[0]
+            o.password = o.password ?? '' ? o.password : login[1]
+            o.url = bare
+        } catch { /* The tab says what is wrong with it. */ }
     }
 
     // ─── InfluxDB listener ──────────────────────────────────────────

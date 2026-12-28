@@ -185,6 +185,12 @@ small { font-size: 0.8em; color: var(--theme-fg-more-2); font-weight: 400; }
 
     &.head { position: sticky; top: 0; z-index: 1; }
     &:not(.head):hover { background: var(--theme-bg-more-2); }
+
+    // No line to draw: a long text gets the room.
+    &.text {
+        grid-template-columns: 18px fit-content(45%) minmax(0, 1fr) 92px 52px;
+        .spark { display: none; }
+    }
 }
 
 .group-head {
@@ -300,5 +306,6 @@ small { font-size: 0.8em; color: var(--theme-fg-more-2); font-weight: 400; }
     .stream-row { grid-template-columns: 62px minmax(0, 1fr) minmax(70px, 30%); }
     .stream-row > :nth-child(4) { display: none; }
     .latest-row { grid-template-columns: 18px minmax(0, 1fr) minmax(70px, 110px) 90px; }
+    .latest-row.text { grid-template-columns: 18px fit-content(45%) minmax(0, 1fr) 90px; }
     .latest-row > :nth-child(3), .latest-row > :nth-child(6) { display: none; }
 }

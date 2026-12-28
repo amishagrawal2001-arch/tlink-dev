@@ -1,7 +1,7 @@
 import { Injectable } from '@angular/core'
 import { isEncryptedSecret } from 'tlink-core'
 import { CollectorProfile } from '../api'
-import { CollectorHandle } from './mock.service'
+import { CollectorHandle } from './source'
 import { compileFilter } from './metricFilter'
 import { startInfluxListener } from './influxLineProtocol'
 

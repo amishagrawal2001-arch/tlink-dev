@@ -152,6 +152,7 @@ export class GnmiSessionTabComponent extends BaseTabComponent implements OnInit,
     private lastSubscriptionId = 0
     private tickTimer: ReturnType<typeof setInterval> | null = null
     private checkTimer: ReturnType<typeof setTimeout> | null = null
+    private closed = false
     private static unsavedTargets = 0
 
     constructor (injector: Injector) {
@@ -175,8 +176,6 @@ export class GnmiSessionTabComponent extends BaseTabComponent implements OnInit,
         // The tab header has already read the title in this pass.
         void Promise.resolve().then(() => this.setTitle(`gNMI · ${this.profile.name}`))
 
-        this.retention.load(this.profile, (path, ts, value) => this.views.restore(path, ts, value))
-        this.retention.prune(this.profile)
         void this.loadCapabilities()
 
         this.zone.runOutsideAngular(() => {
@@ -188,8 +187,20 @@ export class GnmiSessionTabComponent extends BaseTabComponent implements OnInit,
 
         if (this.savedState?.viewMode) { this.views.setMode(this.savedState.viewMode) }
         this.views.starred = new Set(this.profile.options.starredPaths)
-        for (const s of this.savedState?.activeSubscriptions ?? []) { this.addSpec(s, !s.paused) }
-        for (const s of this.savedSubscriptions.filter(x => x.autoStart)) { this.addSpec(s) }
+        const specs = [...this.savedState?.activeSubscriptions ?? [], ...this.savedSubscriptions.filter(x => x.autoStart)]
+        void this.begin(specs.map(s => ({ sub: this.addSpec(s, false), start: !('paused' in s && s.paused) })))
+    }
+
+    /** The kept values come first: a chart's times only go forward. */
+    private async begin (subs: { sub: ActiveSubscription, start: boolean }[]): Promise<void> {
+        await this.retention.load(this.profile, (path, ts, value) => this.views.restore(path, ts, value))
+        if (this.closed) { return }
+        for (const { sub, start } of subs) {
+            if (start && !sub.running && this.subscriptions.includes(sub)) { this.start(sub) }
+        }
+        // Adding them saved the tab with none of them running.
+        this.recoveryStateChangedHint.next()
+        this.scheduleCheck()
     }
 
     /**
@@ -218,6 +229,7 @@ export class GnmiSessionTabComponent extends BaseTabComponent implements OnInit,
     }
 
     ngOnDestroy (): void {
+        this.closed = true
         for (const sub of this.subscriptions) { this.stop(sub) }
         this.forgetSource()
         if (this.tickTimer) { clearInterval(this.tickTimer) }
@@ -227,7 +239,7 @@ export class GnmiSessionTabComponent extends BaseTabComponent implements OnInit,
 
     /** Redraws soon, once for everything that happened until then. */
     private scheduleCheck (): void {
-        if (this.checkTimer) { return }
+        if (this.checkTimer !== null || this.closed) { return }
         this.zone.runOutsideAngular(() => {
             this.checkTimer = setTimeout(() => {
                 this.checkTimer = null
@@ -247,7 +259,7 @@ export class GnmiSessionTabComponent extends BaseTabComponent implements OnInit,
     }
 
     /** Starts what was asked for, or the one that is there already: the same twice would only show everything twice. */
-    private addSpec (spec: GnmiRecoveredSubscription, start = true): void {
+    private addSpec (spec: GnmiRecoveredSubscription, start = true): ActiveSubscription {
         let sub = this.subscriptions.find(s => sameSpec(s, spec))
         if (!sub) {
             sub = { ...specOf(spec), id: ++this.lastSubscriptionId, running: false, receiveCount: 0, brokerSub: null, brokerErrorSub: null, transientErrorCount: 0 }
@@ -255,6 +267,7 @@ export class GnmiSessionTabComponent extends BaseTabComponent implements OnInit,
             this.recoveryStateChangedHint.next()
         }
         if (start && !sub.running) { this.start(sub) }
+        return sub
     }
 
     removeSubscription (sub: ActiveSubscription): void {

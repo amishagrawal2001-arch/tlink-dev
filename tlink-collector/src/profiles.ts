@@ -1,9 +1,11 @@
 import { Injectable } from '@angular/core'
-import { NewTabParameters, PartialProfile, TranslateService, QuickConnectProfileProvider } from 'tlink-core'
+import { NewTabParameters, PartialProfile, TranslateService, QuickConnectProfileProvider, withoutCredentials } from 'tlink-core'
 import { CollectorProfileSettingsComponent } from './components/collectorProfileSettings.component'
 import { CollectorSessionTabComponent } from './components/collectorSessionTab.component'
 import { CollectorProfile } from './api'
 import { snmpAgentAddress } from './services/snmp.service'
+import { metricsUrl } from './services/prometheus.service'
+import { CollectorHistoryRetentionService } from './services/historyRetention.service'
 
 /**
  * Registers 'collector' as a first-class profile type. Separate from
@@ -39,10 +41,21 @@ export class CollectorProfilesService extends QuickConnectProfileProvider<Collec
             snmpSubtrees: '',
             snmpMaxRepetitions: 25,
             snmpTimeoutMs: 3000,
+            // What isn't listed here can't be saved, or read from a saved profile.
+            savedHistoryDays: 0,
+            starredPaths: [],
         },
     }
 
-    constructor (private translate: TranslateService) { super() }
+    constructor (
+        private translate: TranslateService,
+        private history: CollectorHistoryRetentionService,
+    ) { super() }
+
+    /** Nobody could find a deleted profile's history again. */
+    deleteProfile (profile: CollectorProfile): void {
+        this.history.clearAll(profile)
+    }
 
     async getBuiltinProfiles (): Promise<PartialProfile<CollectorProfile>[]> {
         return [
@@ -135,7 +148,7 @@ export class CollectorProfilesService extends QuickConnectProfileProvider<Collec
             // An empty URL (the default) used to show as "prom · ".
             const u = profile.options?.url
             if (!u) { return 'prom · no URL set' }
-            try { return `prom · ${new URL(u).host}` } catch { return `prom · ${u}` }
+            try { return `prom · ${metricsUrl(u).host}` } catch { return `prom · ${withoutCredentials(u)}` }
         }
         if (src === 'influx') {
             return `influx · listen ${profile.options?.listenHost ?? '127.0.0.1'}:${profile.options?.listenPort ?? 8186}`

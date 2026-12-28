@@ -78,13 +78,8 @@ export interface CollectorProfileOptions {
 
     // ─── On-disk retention ─────────────────────────────────────────
     /**
-     * Days of per-sample history to persist on disk. 0 / undefined
-     * disables retention entirely (tab-scoped in-memory history only,
-     * which evaporates on tab close). N > 0 appends each numeric
-     * sample to a JSONL file under <userData>/collector-history/<id>/,
-     * one file per UTC day, and loads the last N days back on tab
-     * open. Older files are pruned automatically. Mirrors gNMI's
-     * savedHistoryDays.
+     * Days to keep the values on disk (`TelemetryHistory` in tlink-core).
+     * 0 keeps none after the tab is closed.
      */
     savedHistoryDays?: number
 
@@ -130,6 +125,8 @@ export interface CollectorSample {
     value: unknown
     /** 'update' for new/changed values; 'delete' for series that dropped. */
     kind: 'update' | 'delete'
+    /** Whether it only grows, when the source says so (SNMP types, Prometheus `# TYPE`). */
+    counter?: boolean
     /** Optional origin label — useful when the UI shows multi-target aggregates. */
     target?: string
 }

@@ -4,6 +4,7 @@ import * as http from 'http'
 import * as zlib from 'zlib'
 import { Readable } from 'stream'
 import { CollectorSample } from '../api/interfaces'
+import { CollectorHandle } from './source'
 
 /**
  * InfluxDB line protocol, received over the InfluxDB write API. Telegraf
@@ -268,10 +269,8 @@ export interface InfluxListenerOptions {
     nowNs?: () => number
 }
 
-/** A running listener: emits 'sample', 'error' and 'listening'. */
-export interface InfluxListener extends EventEmitter {
-    stop: () => void
-}
+/** While another program has the port. */
+const LISTEN_AGAIN_MS = 10_000
 
 function reply (res: http.ServerResponse, status: number, body?: unknown): void {
     res.statusCode = status
@@ -313,8 +312,8 @@ function readBody (req: http.IncomingMessage): Promise<string> {
  * bad lines is accepted (204) and the problem is reported as an error;
  * one with only bad lines is refused (400).
  */
-export function startInfluxListener (options: InfluxListenerOptions): InfluxListener {
-    const events = new EventEmitter() as InfluxListener
+export function startInfluxListener (options: InfluxListenerOptions): CollectorHandle {
+    const events = new EventEmitter() as CollectorHandle
     const nowNs = options.nowNs ?? (() => Date.now() * 1_000_000)
 
     const handleWrite = async (req: http.IncomingMessage, res: http.ServerResponse, query: URLSearchParams): Promise<void> => {
@@ -336,6 +335,7 @@ export function startInfluxListener (options: InfluxListenerOptions): InfluxList
         for (const sample of pointsToSamples(parsed.points, { receivedNs: nowNs(), target: options.target, filter: options.filter })) {
             events.emit('sample', sample)
         }
+        if (!parsed.badLines) { events.emit('good') }
         reply(res, 204)
     }
 
@@ -347,7 +347,7 @@ export function startInfluxListener (options: InfluxListenerOptions): InfluxList
             return
         }
         if (route === '/health') {
-            reply(res, 200, { name: 'tlink-collector', status: 'pass' })
+            reply(res, 200, { name: 'NexTerm', status: 'pass' })
             return
         }
         const isWrite = route === '/write' || route === '/api/v2/write'
@@ -360,6 +360,7 @@ export function startInfluxListener (options: InfluxListenerOptions): InfluxList
             return
         }
         if (!writeAllowed(req.headers.authorization, url.searchParams, options.token)) {
+            events.emit('error', new Error(`Refused a write from ${req.socket.remoteAddress ?? 'a writer'}: it didn't send this profile's token`))
             req.resume()
             reply(res, 401, { error: 'authorization failed' })
             return
@@ -374,19 +375,27 @@ export function startInfluxListener (options: InfluxListenerOptions): InfluxList
         })
     })
 
+    let again: ReturnType<typeof setTimeout> | undefined = undefined
+    const listen = (): void => {
+        again = undefined
+        server.listen(options.port, options.host)
+    }
     server.on('error', (err: Error & { code?: string }) => {
         const reason = err.code === 'EADDRINUSE'
             ? `port ${options.port} is already in use`
             : err.code === 'EACCES' ? `not allowed to use port ${options.port}` : err.message
         events.emit('error', new Error(`Can't listen on ${options.host}:${options.port}: ${reason}`))
+        if (err.code === 'EADDRINUSE' && !again) { again = setTimeout(listen, LISTEN_AGAIN_MS) }
     })
     server.on('listening', () => {
         const address = server.address()
+        events.emit('good')
         events.emit('listening', typeof address === 'object' && address ? address.port : options.port)
     })
-    server.listen(options.port, options.host)
+    listen()
 
     events.stop = () => {
+        clearTimeout(again)
         server.close()
         server.closeAllConnections()
     }

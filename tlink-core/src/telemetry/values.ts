@@ -41,6 +41,8 @@ export function isCounterPath (path: string): boolean {
         SNMP_COUNTER.test(leaf) ||
         // Prometheus: a counter's name ends in _total.
         lower.endsWith('_total') ||
+        // Telegraf's network and disk counters.
+        /(^|_)((bytes|packets)_(recv|sent)|(err|drop)_(in|out)|(read|write)_bytes)$/.test(lower) ||
         /(^|-)(octets|pkts|packets|frames|errors|discards|count)$/.test(lower)
 }
 
@@ -67,10 +69,10 @@ function digits (n: number): number {
     return abs >= 100 ? 0 : abs >= 10 ? 1 : 2
 }
 
-/** Few digits, but never "0" for a small value that isn't. */
+/** Few digits, but enough for a small value too: 0.0042, not 0. */
 export function plainNumber (n: number): string {
     if (Number.isInteger(n)) { return String(n) }
-    return Math.abs(n) >= 0.001 ? String(Number(n.toFixed(3))) : n.toPrecision(3)
+    return Math.abs(n) >= 1 ? String(Number(n.toFixed(3))) : String(Number(n.toPrecision(3)))
 }
 
 function scaled (units: string[], max: number, { factor = 1, step = 1000 } = {}): ValueScale {
@@ -94,10 +96,10 @@ export function rateScale (path: string, max: number): ValueScale {
     if (/octets$/i.test(leaf)) {
         return scaled(['bps', 'Kbps', 'Mbps', 'Gbps', 'Tbps'], max, { factor: 8 })
     }
-    if (/bytes(_total)?$/i.test(leaf)) {
+    if (/bytes(_(total|recv|sent))?$/i.test(leaf)) {
         return scaled(['B/s', 'kB/s', 'MB/s', 'GB/s', 'TB/s'], max)
     }
-    if (/(pkts|packets)(_total)?$/i.test(leaf)) {
+    if (/(pkts|packets)(_(total|recv|sent))?$/i.test(leaf)) {
         return { unit: 'pps', factor: 1, text: grouped }
     }
     if (/frames$/i.test(leaf)) {
@@ -115,6 +117,9 @@ export function valueScale (path: string, max: number): ValueScale {
     const leaf = leafName(path).toLowerCase()
     if (Math.abs(max) >= 1024 && (/[_-]bytes$/.test(leaf) || leaf === 'bytes' || MEMORY.test(metric) && MEMORY_LEAF.test(leaf))) {
         return scaled(['B', 'KiB', 'MiB', 'GiB', 'TiB', 'PiB'], max, { step: 1024 })
+    }
+    if (leaf === 'ifspeed' || leaf === 'ifhighspeed') {
+        return scaled(['bps', 'Kbps', 'Mbps', 'Gbps', 'Tbps'], max, { factor: leaf === 'ifspeed' ? 1 : 1e6 })
     }
     if (metric.includes('temperature')) {
         return { unit: '°C', factor: 1, text: plainNumber }
@@ -150,6 +155,15 @@ function perSecond (leaf: string, n: number): number | null {
     return /(^|-)(interval|duration|timeout)$/.test(leaf) && n > 1e7 ? 1e9 : null
 }
 
+/** How much a duration grew ("2s"), or null when the value isn't one. */
+export function durationChange (change: number, value: number, path: string): string | null {
+    const units = perSecond(leafName(path).toLowerCase(), value)
+    return units === null ? null : duration(change / units)
+}
+
+/** IF-MIB's numbers for the state of an interface. */
+const IF_STATUS = ['up', 'down', 'testing', 'unknown', 'dormant', 'not present', 'lower layer down']
+
 /** A sample's value as shown in tables and tiles. `now` (ms) is for "34s ago". */
 export function formatTelemetryValue (value: unknown, path: string, now = Date.now()): FormattedValue {
     if (value === null || value === undefined) { return { value: '—', unit: '' } }
@@ -165,6 +179,7 @@ export function formatTelemetryValue (value: unknown, path: string, now = Date.n
             ? { value: age(now - ms), unit: 'ago' }
             : { value: new Date(ms).toISOString().slice(0, 19).replace('T', ' '), unit: 'UTC' }
     }
+    if (/^if(oper|admin)status$/.test(leaf) && IF_STATUS[n - 1]) { return { value: IF_STATUS[n - 1], unit: `(${n})` } }
     const units = perSecond(leaf, n)
     if (units !== null) { return { value: duration(n / units), unit: '' } }
     const scale = valueScale(path, n)

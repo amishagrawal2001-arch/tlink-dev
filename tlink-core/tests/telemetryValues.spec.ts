@@ -82,7 +82,7 @@ describe('values', () => {
         expect(text(23, '/components/component[name=RE0:CPU0]/cpu/utilization/state/instant')).toBe('23 %')
         expect(text(12, '/components/component[name=PSM0]/power-supply/state/output-current/instant')).toBe('12')
         expect(text('9192', '/interfaces/interface[name=et-0/0/1]/state/mtu')).toBe('9192')
-        expect(text(1e-9, '/x/state/pre-fec-ber/instant')).toBe('1.00e-9')
+        expect(text(1e-9, '/x/state/pre-fec-ber/instant')).toBe('1e-9')
         expect(valueScale('/system/memory/state/used', 2 ** 34).text(2 ** 30)).toBe('1.00')
     })
 
@@ -99,6 +99,18 @@ describe('values', () => {
         expect(text(null, '/x')).toBe('—')
         expect(text({ a: 1 }, '/x')).toBe('{"a":1}')
         expect(text(false, '/x')).toBe('false')
+    })
+})
+
+describe('names of other sources', () => {
+    test('Telegraf\'s network counters are rates; an SNMP speed has a unit', () => {
+        expect(['bytes_recv', 'packets_sent', 'err_in', 'read_bytes'].map(f => isCounterPath(`/influx/net[interface=eth0]/${f}`))).toEqual([true, true, true, true])
+        expect(isCounterPath('/influx/cpu[cpu=cpu0]/usage_idle')).toBe(false)
+        expect(rateScale('/influx/net[interface=eth0]/bytes_recv', 2_500_000)).toMatchObject({ unit: 'MB/s' })
+        expect(text(100_000, '/snmp/ifHighSpeed[ifIndex=501]')).toBe('100 Gbps')
+        expect(text(1_000_000_000, '/snmp/ifSpeed[ifIndex=501]')).toBe('1.00 Gbps')
+        expect(text(2, '/snmp/ifOperStatus[ifIndex=501]')).toBe('down (2)')
+        expect(text(99, '/snmp/ifOperStatus[ifIndex=501]')).toBe('99')
     })
 })
 

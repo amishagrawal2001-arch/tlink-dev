@@ -2,20 +2,7 @@
 import { Injectable } from '@angular/core'
 import { EventEmitter } from 'events'
 import { CollectorProfile, CollectorSample, MockSourceConfig } from '../api'
-
-/**
- * A running mock stream — same handle shape a real Prometheus scraper
- * will produce, so downstream code doesn't have to distinguish.
- * `.stop()` clears the interval; `.on('sample', …)` receives per-metric
- * samples on the profile's scrapeIntervalSec cadence.
- *
- * Uses Node's EventEmitter (not Angular's) because we need named
- * event streams ('sample' vs 'error') — Angular's EventEmitter is a
- * single-stream Subject and doesn't fit.
- */
-export interface CollectorHandle extends EventEmitter {
-    stop: () => void
-}
+import { CollectorHandle } from './source'
 
 /**
  * Built-in Mock data source. Generates a synthetic set of metrics
@@ -51,23 +38,21 @@ export class CollectorMockService {
         // Per-series state so counters keep monotonic and gauges wander.
         const state = this.seedState(cfg)
         let tick = 0
-        const timer = setInterval(() => {
+        const emit = (): void => {
             tick += 1
             const nowNs = Date.now() * 1_000_000
             for (const sample of this.emitSamples(state, cfg, tick, nowNs, profile.name)) {
                 handle.emit('sample', sample)
             }
-        }, intervalMs)
-        // Emit one immediate sample tick so the UI shows data on the
-        // first render rather than waiting a full interval.
-        setTimeout(() => {
-            tick += 1
-            const nowNs = Date.now() * 1_000_000
-            for (const sample of this.emitSamples(state, cfg, tick, nowNs, profile.name)) {
-                handle.emit('sample', sample)
-            }
-        }, 50)
-        handle.stop = () => { clearInterval(timer) }
+            handle.emit('good')
+        }
+        const timer = setInterval(emit, intervalMs)
+        // The first values at once, not after a whole interval.
+        const first = setTimeout(emit, 50)
+        handle.stop = () => {
+            clearTimeout(first)
+            clearInterval(timer)
+        }
         return handle
     }
 

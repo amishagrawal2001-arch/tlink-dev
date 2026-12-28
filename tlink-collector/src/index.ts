@@ -9,7 +9,6 @@ import { CollectorMockService } from './services/mock.service'
 import { PrometheusCollectorService } from './services/prometheus.service'
 import { InfluxCollectorService } from './services/influx.service'
 import { SnmpCollectorService } from './services/snmp.service'
-import { CollectorValueFormatterService } from './services/valueFormatter.service'
 import { CollectorHistoryRetentionService } from './services/historyRetention.service'
 import { CollectorTelemetryBroker } from './services/telemetryBroker.service'
 import { CollectorPathCatalogService } from './services/pathCatalog.service'
@@ -19,20 +18,9 @@ import { CollectorProfileSettingsComponent } from './components/collectorProfile
 import { CollectorSessionTabComponent } from './components/collectorSessionTab.component'
 
 /**
- * tlink-collector plugin.
- *
- * M3.1: profile provider + New Target dialog + Mock source + Wire-log
- * session tab. Users can create a "Collector" profile with source =
- * mock, hit Connect, and watch a synthetic metrics stream. Proves
- * the pull-based-source architecture end-to-end.
- *
- * M3.2 will add the real Prometheus HTTP scrape service alongside
- * the Mock. M3.3 ports Latest / Graphical view modes from
- * tlink-gnmi.
- *
- * Kept sibling to tlink-gnmi, not folded in — the two data-source
- * families have different config surfaces + lifecycles + failure
- * modes. Sharing UI code can come later if the overlap grows.
+ * tlink-collector plugin: metrics from Prometheus and Telegraf pages, from
+ * writers of the InfluxDB line protocol, from SNMP v2c agents, and made-up
+ * ones. What it shows of them is shared with tlink-gnmi (tlink-core/telemetry).
  */
 @NgModule({
     imports: [
@@ -50,7 +38,6 @@ import { CollectorSessionTabComponent } from './components/collectorSessionTab.c
         InfluxCollectorService,
         SnmpCollectorService,
         CollectorProfilesService,
-        CollectorValueFormatterService,
         CollectorHistoryRetentionService,
         CollectorTelemetryBroker,
         CollectorPathCatalogService,

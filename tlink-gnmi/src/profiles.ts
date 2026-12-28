@@ -3,6 +3,7 @@ import { NewTabParameters, PartialProfile, TranslateService, QuickConnectProfile
 import { GnmiProfileSettingsComponent } from './components/gnmiProfileSettings.component'
 import { GnmiSessionTabComponent } from './components/gnmiSessionTab.component'
 import { GnmiProfile } from './api'
+import { GnmiHistoryRetentionService } from './services/historyRetention.service'
 
 /**
  * Registers `gnmi` as a first-class profile type alongside SSH / RDP.
@@ -46,7 +47,15 @@ export class GnmiProfilesService extends QuickConnectProfileProvider<GnmiProfile
         },
     }
 
-    constructor (private translate: TranslateService) { super() }
+    constructor (
+        private translate: TranslateService,
+        private history: GnmiHistoryRetentionService,
+    ) { super() }
+
+    /** Nobody could find a deleted profile's history again. */
+    deleteProfile (profile: GnmiProfile): void {
+        this.history.clearAll(profile)
+    }
 
     /**
      * Seed the "New profile" list with a gNMI template so users find
