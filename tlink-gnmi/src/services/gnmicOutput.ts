@@ -1,4 +1,4 @@
-import { GnmiEncoding, GnmiNotification, GnmiSetChange, GnmiSetResult } from '../api/interfaces'
+import { GnmiEncoding, GnmiNotification, GnmiSetChange, GnmiSetResult, GnmiStreamMode } from '../api/interfaces'
 
 /**
  * Reading gnmic's JSON output into notifications. Pure functions, shared
@@ -99,6 +99,16 @@ export function parseGetResponse (raw: string, targetName: string): GnmiNotifica
     }
     const events = Array.isArray(parsed) ? parsed : [parsed]
     return events.flatMap(event => notificationsFromEvent(event, targetName).notifications)
+}
+
+/** gnmic's config file for several subscriptions, each with its own mode and interval. */
+export function streamsConfig (streams: { name: string, path: string, streamMode: GnmiStreamMode, sampleIntervalSec: number }[]): object {
+    return { subscriptions: Object.fromEntries(streams.map(s => [s.name, {
+        paths: [s.path],
+        mode: 'stream',
+        'stream-mode': s.streamMode.toLowerCase().replace('_', '-'),
+        ...s.streamMode === 'SAMPLE' ? { 'sample-interval': `${Math.max(1, Math.round(s.sampleIntervalSec))}s` } : {},
+    }])) }
 }
 
 /** The `gnmic … get` arguments after the connection flags. */

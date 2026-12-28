@@ -1,7 +1,7 @@
 import { Component, ElementRef, EventEmitter, HostListener, Input, Optional, Output } from '@angular/core'
 import { clockLabel } from '../telemetry/chart'
 import { leafName } from '../telemetry/paths'
-import { GraphCard, LatestGroup, LatestRow, MetricChoice, StreamRow, TelemetryDisplay, TelemetryViewMode, TelemetryViews } from '../telemetry/views'
+import { GraphCard, LatestGroup, LatestRow, MetricChoice, StreamRow, TelemetryDisplay, TelemetryOrder, TelemetryViewMode, TelemetryViews } from '../telemetry/views'
 import { NotificationsService } from '../services/notifications.service'
 import { PlatformService } from '../api/platform'
 import { TelemetryPinProvider, TelemetrySourceRef } from '../api/telemetryBroker'
@@ -39,6 +39,10 @@ export class TelemetryViewsComponent {
 
     readonly displays: { value: TelemetryDisplay, label: string }[] = [
         { value: 'auto', label: 'Auto (counters as rates)' }, { value: 'value', label: 'Value' }, { value: 'rate', label: 'Rate per second' },
+    ]
+
+    readonly orders: { value: TelemetryOrder, label: string }[] = [
+        { value: 'name', label: 'Name' }, { value: 'peak', label: 'Highest first' },
     ]
 
     readonly cardSizes = [

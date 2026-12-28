@@ -1,4 +1,4 @@
-import { getArgs, joinGnmiPath, notificationsFromEvent, parseGetResponse } from '../src/services/gnmicOutput'
+import { getArgs, joinGnmiPath, notificationsFromEvent, parseGetResponse, streamsConfig } from '../src/services/gnmicOutput'
 
 describe('joinGnmiPath', () => {
     it('puts exactly one slash between prefix and path', () => {
@@ -116,4 +116,16 @@ describe('getArgs', () => {
             'get', '--path', '/system/state', '--path', '/interfaces', '--type', 'STATE', '--format', 'json',
         ])
     })
+})
+
+test('streamsConfig: each path of a connection has its own mode and interval', () => {
+    expect(streamsConfig([
+        { name: 's1', path: '/interfaces/interface/state/counters', streamMode: 'SAMPLE', sampleIntervalSec: 5 },
+        { name: 's2', path: '/system/state', streamMode: 'ON_CHANGE', sampleIntervalSec: 10 },
+        { name: 's3', path: '/lldp', streamMode: 'TARGET_DEFINED', sampleIntervalSec: 10 },
+    ])).toEqual({ subscriptions: {
+        s1: { paths: ['/interfaces/interface/state/counters'], mode: 'stream', 'stream-mode': 'sample', 'sample-interval': '5s' },
+        s2: { paths: ['/system/state'], mode: 'stream', 'stream-mode': 'on-change' },
+        s3: { paths: ['/lldp'], mode: 'stream', 'stream-mode': 'target-defined' },
+    } })
 })

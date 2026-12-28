@@ -20,6 +20,7 @@ import { GnmiHistoryRetentionService } from './services/historyRetention.service
 export class GnmiProfilesService extends QuickConnectProfileProvider<GnmiProfile> {
     id = 'gnmi'
     name = 'gNMI'
+    hasTerminal = false
     supportsQuickConnect = true
     settingsComponent = GnmiProfileSettingsComponent
     configDefaults = {

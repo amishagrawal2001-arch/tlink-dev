@@ -118,7 +118,7 @@ export function valueScale (path: string, max: number): ValueScale {
     if (Math.abs(max) >= 1024 && (/[_-]bytes$/.test(leaf) || leaf === 'bytes' || MEMORY.test(metric) && MEMORY_LEAF.test(leaf))) {
         return scaled(['B', 'KiB', 'MiB', 'GiB', 'TiB', 'PiB'], max, { step: 1024 })
     }
-    if (leaf === 'ifspeed' || leaf === 'ifhighspeed') {
+    if (leaf === 'ifspeed' || leaf === 'ifhighspeed' || leaf === 'high-speed') {
         return scaled(['bps', 'Kbps', 'Mbps', 'Gbps', 'Tbps'], max, { factor: leaf === 'ifspeed' ? 1 : 1e6 })
     }
     if (metric.includes('temperature')) {
@@ -131,6 +131,12 @@ export function valueScale (path: string, max: number): ValueScale {
         return { unit: '%', factor: 1, text: plainNumber }
     }
     return { unit: '', factor: 1, text: isCounterPath(path) ? n => Math.abs(n) >= 1000 ? n.toLocaleString('en-US') : plainNumber(n) : plainNumber }
+}
+
+/** One number of a line in the unit that fits it: "142 bps", also where the axis is in Gbps. */
+export function formatNumber (n: number, path: string, rate: boolean): FormattedValue {
+    const scale = (rate ? rateScale : valueScale)(path, Math.abs(n))
+    return { value: scale.text(n), unit: scale.unit }
 }
 
 function age (ms: number): string {

@@ -156,37 +156,6 @@ export interface GnmiSavedSubscription {
 }
 
 /**
- * A single subscription entry inside a SubscribeRequest. STREAM mode
- * subscriptions carry a sample_interval; ONCE/POLL don't.
- */
-export interface GnmiSubscription {
-    /** gNMI path — origin:elem/elem/… form, e.g. "openconfig:/interfaces/interface[name=Ethernet1]/state/counters". */
-    path: string
-    /** Sample cadence for STREAM.SAMPLE mode. Nanoseconds per gNMI spec. */
-    sampleIntervalNs?: number
-    streamMode?: GnmiStreamMode
-    /** Suppress redundant SAMPLE updates when the value hasn't changed. */
-    suppressRedundant?: boolean
-    /** Heartbeat cadence when suppressRedundant=true. Nanoseconds. */
-    heartbeatIntervalNs?: number
-}
-
-/**
- * Full request shape a caller hands to GnmiService.subscribe().
- * Kept as a plain data object (not a class) so it can be persisted
- * as JSON in saved subscriptions / dashboards later.
- */
-export interface GnmiSubscribeRequest {
-    mode: GnmiSubscribeMode
-    encoding?: GnmiEncoding
-    subscriptions: GnmiSubscription[]
-    /** Optional prefix concatenated to each subscription path. */
-    prefix?: string
-    /** When true, request only updates for the paths (no config-side data). */
-    updatesOnly?: boolean
-}
-
-/**
  * A single notification received from the target — one entry per
  * Update or Delete in a gNMI Notification message.
  */

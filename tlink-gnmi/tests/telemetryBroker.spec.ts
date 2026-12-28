@@ -8,11 +8,14 @@ jest.mock('@angular/core', () => ({ Injectable: () => () => undefined }))
 
 const REF = { kind: 'gnmi' as const, profileId: 'gnmi:1' }
 const COUNTERS = '/interfaces/interface/state/counters'
-const settle = () => new Promise(resolve => setTimeout(resolve, 5))
+const MEMORY = '/system/memory/state'
+const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
+/** Until what was asked for has been gathered and started. */
+const settle = () => wait(120)
 
 describe('GnmiTelemetryBroker', () => {
     let saved: any[]
-    let started: { target: GnmiProfile, handle: any }[]
+    let started: { target: GnmiProfile, handle: any, paths: string[], names: string[] }[]
     let broker: GnmiTelemetryBroker
     let changed: Subject<void>
 
@@ -20,12 +23,13 @@ describe('GnmiTelemetryBroker', () => {
         saved = [{ id: 'gnmi:1', type: 'gnmi', name: 'lab', options: { host: 'switch-1' } }]
         started = []
         changed = new Subject<void>()
-        const gnmi = { subscribe: (target: GnmiProfile) => {
+        const start = (target: GnmiProfile, streams: { name: string, path: string }[]) => {
             const handle: any = new EventEmitter()
-            handle.kill = jest.fn()
-            started.push({ target, handle })
+            handle.ended = new Promise<void>(resolve => { handle.kill = jest.fn(() => { setTimeout(resolve, 5) }) })
+            started.push({ target, handle, paths: streams.map(x => x.path), names: streams.map(x => x.name) })
             return handle
-        } }
+        }
+        const gnmi = { stream: start, once: (target: GnmiProfile, path: string) => start(target, [{ name: 'default', path }]) }
         const profiles = { getProfiles: async () => saved, getConfigProxyForProfile: (p: any) => ({ ...p, options: { port: 32767, ...p.options } }) }
         broker = new GnmiTelemetryBroker(gnmi as any, profiles as any, { withLogin: async (p: GnmiProfile) => p } as any, { changed$: changed } as any)
     })
@@ -35,7 +39,7 @@ describe('GnmiTelemetryBroker', () => {
         const sub = broker.observe(REF, COUNTERS).subscribe(s => got.push(s))
         await settle()
         for (const name of ['et-0/0/1', 'et-0/0/2']) {
-            started[0].handle.emit('notification', { path: `/interfaces/interface[name=${name}]/state/counters/in-octets`, timestampNs: 1, value: 5, kind: 'update', target: 'lab' })
+            started[0].handle.emit('notification', { path: `/interfaces/interface[name=${name}]/state/counters/in-octets`, timestampNs: 1, value: 5, kind: 'update', target: 'lab' }, started[0].names[0])
         }
         expect(got.map(s => s.path)).toEqual(['/interfaces/interface[name=et-0/0/1]/state/counters/in-octets', '/interfaces/interface[name=et-0/0/2]/state/counters/in-octets'])
         sub.unsubscribe()
@@ -66,16 +70,16 @@ describe('GnmiTelemetryBroker', () => {
         expect(errors).toEqual(['This gNMI target isn\'t among the saved profiles any more'])
     })
 
-    test('two watchers share one process, which ends after the last one', async () => {
+    test('two watchers of a path get the same values, until the last one leaves', async () => {
         const a = broker.observe(REF, COUNTERS).subscribe()
         const b = broker.observe(REF, COUNTERS).subscribe()
         await settle()
         expect(started).toHaveLength(1)
         a.unsubscribe()
-        await new Promise(resolve => setTimeout(resolve, 600))
+        await wait(700)
         expect(started[0].handle.kill).not.toHaveBeenCalled()
         b.unsubscribe()
-        await new Promise(resolve => setTimeout(resolve, 600))
+        await wait(700)
         expect(started[0].handle.kill).toHaveBeenCalledTimes(1)
     })
 
@@ -83,7 +87,7 @@ describe('GnmiTelemetryBroker', () => {
         const slow: { go: (list: any[]) => void } = { go: () => null };
         (broker as any).profiles.getProfiles = () => new Promise(resolve => { slow.go = resolve })
         broker.observe(REF, COUNTERS).subscribe().unsubscribe()
-        await new Promise(resolve => setTimeout(resolve, 600))
+        await wait(700)
         slow.go(saved)
         await settle()
         expect(started).toHaveLength(0)
@@ -115,21 +119,104 @@ describe('GnmiTelemetryBroker', () => {
         await settle()
         saved = [{ ...saved[0], options: { host: 'switch-1', starredPaths: ['/a'] } }]
         changed.next()
-        await new Promise(resolve => setTimeout(resolve, 350))
+        await wait(450)
         expect(started).toHaveLength(1)
 
         saved = [{ ...saved[0], options: { host: 'switch-2' } }]
         changed.next()
         changed.next()
-        await new Promise(resolve => setTimeout(resolve, 350))
+        await wait(450)
         expect(started.map(s => s.target.options.host)).toEqual(['switch-1', 'switch-2'])
         expect(started[0].handle.kill).toHaveBeenCalledTimes(1)
         // The old one still ends, and says nothing any more.
         started[0].handle.emit('error', new Error('killed'))
         started[0].handle.emit('close', 1)
-        started[1].handle.emit('notification', { path: COUNTERS, timestampNs: 1, value: 5, kind: 'update', target: 'lab' })
+        started[1].handle.emit('notification', { path: COUNTERS, timestampNs: 1, value: 5, kind: 'update', target: 'lab' }, started[1].names[0])
         expect(got).toHaveLength(1)
         expect(ended).toBe(false)
+    })
+
+    describe('one connection for all streams of a device', () => {
+        const value = (i: number, name: string, path: string) => started[i].handle.emit('notification', { path, timestampNs: 1, value: 5, kind: 'update', target: 'lab' }, name)
+
+        test('each gets its own values, and errors', async () => {
+            const got: Record<string, any[]> = { a: [], b: [] }
+            const errors: Record<string, string[]> = { a: [], b: [] }
+            broker.observe(REF, COUNTERS).subscribe(s => got.a.push(s.path))
+            broker.observe({ ...REF, sampleIntervalSec: 60 }, MEMORY).subscribe(s => got.b.push(s.path))
+            broker.observeErrors(REF, COUNTERS).subscribe(e => errors.a.push(e.message))
+            broker.observeErrors({ ...REF, sampleIntervalSec: 60 }, MEMORY).subscribe(e => errors.b.push(e.message))
+            await settle()
+            expect(started.map(s => s.paths)).toEqual([[COUNTERS, MEMORY]])
+            value(0, started[0].names[1], MEMORY + '/used')
+            started[0].handle.emit('error', Object.assign(new Error('try later'), { 'transient': true }), started[0].names[0])
+            started[0].handle.emit('error', Object.assign(new Error('lost'), { 'transient': true }))
+            expect(got).toEqual({ a: [], b: [MEMORY + '/used'] })
+            expect(errors).toEqual({ a: ['try later', 'lost'], b: ['lost'] })
+        })
+
+        test('one more or one fewer: the old connection is closed before the new one opens', async () => {
+            broker.observe(REF, COUNTERS).subscribe()
+            await settle()
+            let closed: () => void = () => null
+            started[0].handle.ended = new Promise<void>(resolve => { closed = resolve })
+            const sub = broker.observe(REF, MEMORY).subscribe()
+            await settle()
+            expect(started[0].handle.kill).toHaveBeenCalledTimes(1)
+            expect(started).toHaveLength(1)
+            closed()
+            await wait(5)
+            expect(started[1].paths).toEqual([COUNTERS, MEMORY])
+            sub.unsubscribe()
+            await wait(700)
+            expect(started.map(s => s.paths)).toEqual([[COUNTERS], [COUNTERS, MEMORY], [COUNTERS]])
+        })
+
+        test('a path the device doesn\'t have ends alone', async () => {
+            const ended: string[] = []
+            broker.observe(REF, COUNTERS).subscribe({ complete: () => ended.push('counters') })
+            broker.observe(REF, '/no/such').subscribe({ complete: () => ended.push('no') })
+            await settle()
+            started[0].handle.emit('error', new Error('not supported'), started[0].names[1])
+            await settle()
+            expect(ended).toEqual(['no'])
+            // Without it, or gnmic would ask for it every few seconds.
+            expect(started.map(s => s.paths)).toEqual([[COUNTERS, '/no/such'], [COUNTERS]])
+        })
+
+        test('a refused login ends them all, and isn\'t tried again', async () => {
+            const errors: string[] = []
+            for (const path of [COUNTERS, MEMORY]) {
+                broker.observe(REF, path).subscribe()
+                broker.observeErrors(REF, path).subscribe(e => errors.push(e.message))
+            }
+            await settle()
+            started[0].handle.emit('error', Object.assign(new Error('refused'), { login: true }), started[0].names[0])
+            await settle()
+            expect(errors).toEqual(['refused', 'refused'])
+            expect(started[0].handle.kill).toHaveBeenCalledTimes(1)
+            expect(started).toHaveLength(1)
+        })
+
+        test('two devices have one each', async () => {
+            saved.push({ id: 'gnmi:2', type: 'gnmi', name: 'lab 2', options: { host: 'switch-2' } })
+            broker.observe(REF, COUNTERS).subscribe()
+            broker.observe({ ...REF, profileId: 'gnmi:2' }, COUNTERS).subscribe()
+            await settle()
+            expect(started.map(s => s.target.options.host)).toEqual(['switch-1', 'switch-2'])
+        })
+
+        test('a deleted target goes on, also with one more path', async () => {
+            broker.observe(REF, COUNTERS).subscribe()
+            await settle()
+            saved = []
+            changed.next()
+            await wait(450)
+            expect(started).toHaveLength(1)
+            broker.observe(REF, MEMORY).subscribe()
+            await settle()
+            expect(started[1]).toMatchObject({ paths: [COUNTERS, MEMORY], target: { options: { host: 'switch-1' } } })
+        })
     })
 
     test('the end of an old process leaves its successor alone', async () => {

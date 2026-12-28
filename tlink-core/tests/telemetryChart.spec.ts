@@ -1,9 +1,9 @@
 import { chartGeometry, nearestSample } from '../src/telemetry/chart'
-import { rateScale, valueScale } from '../src/telemetry/values'
+import { formatNumber, rateScale, valueScale } from '../src/telemetry/values'
 
 const T0 = 1_800_000_000_000
 const line = (values: number[], stepSec = 10, path = '/a/in-octets', rate = true) => ({
-    values, rate, times: values.map((_, i) => T0 + i * stepSec * 1000), scale: (rate ? rateScale : valueScale)(path, Math.max(...values, 0)),
+    values, rate, times: values.map((_, i) => T0 + i * stepSec * 1000), scale: (rate ? rateScale : valueScale)(path, Math.max(...values, 0)), format: (n: number) => formatNumber(n, path, rate),
 })
 
 test('traffic starts at 0 and has round numbers in the unit shown', () => {

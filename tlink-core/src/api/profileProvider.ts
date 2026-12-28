@@ -71,6 +71,8 @@ export abstract class ProfileProvider<P extends Profile> {
     name: string
     settingsComponent?: new (...args: any[]) => ProfileSettingsComponent<P>
     configDefaults = {}
+    /** Whether its tabs are terminals, which can be cleared and logged. */
+    hasTerminal = true
 
     abstract getBuiltinProfiles (): Promise<PartialProfile<P>[]>
 

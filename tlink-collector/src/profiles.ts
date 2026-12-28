@@ -18,6 +18,7 @@ import { CollectorHistoryRetentionService } from './services/historyRetention.se
 export class CollectorProfilesService extends QuickConnectProfileProvider<CollectorProfile> {
     id = 'collector'
     name = 'Collector'
+    hasTerminal = false
     supportsQuickConnect = true
     settingsComponent = CollectorProfileSettingsComponent
     configDefaults = {

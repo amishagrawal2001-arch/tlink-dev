@@ -71,7 +71,7 @@
                     .description(translate) Connection name will be used instead
                 toggle([(ngModel)]='profile.disableDynamicTitle')
 
-            .form-line
+            .form-line(*ngIf='sessionsEnd()')
                 .header
                     .title(translate) When a session ends
                     .description(*ngIf='profile.behaviorOnSessionEnd == "auto"', translate) Only close the tab when session is explicitly terminated
@@ -83,20 +83,20 @@
                     option(*ngIf='isConnectable()', ngValue='reconnect', translate) Reconnect
                     option(ngValue='close', translate) Close
             
-            .form-line(*ngIf='isConnectable()')
+            .form-line(*ngIf='isConnectable() && profileProvider.hasTerminal')
                 .header
                     .title(translate) Clear terminal after connection
                 toggle(
                     [(ngModel)]='profile.clearServiceMessagesOnConnect',
                 )
 
-            .form-line
+            .form-line(*ngIf='profileProvider.hasTerminal')
                 .header
                     .title(translate) Session logging
                     .description(translate) Save a transcript of this session to a file
                 toggle([(ngModel)]='sessionLog.enabled')
 
-            .form-line.log-field(*ngIf='sessionLog.enabled || sessionLog.directory || sessionLog.filenameTemplate || sessionLog.append')
+            .form-line.log-field(*ngIf='profileProvider.hasTerminal && (sessionLog.enabled || sessionLog.directory || sessionLog.filenameTemplate || sessionLog.append)')
                 .header
                     .title(translate) Log directory
                     .description(translate) Leave empty to use the default session-logs folder
@@ -113,7 +113,7 @@
                         translate
                     ) Browse
 
-            .form-line.log-field(*ngIf='sessionLog.enabled || sessionLog.directory || sessionLog.filenameTemplate || sessionLog.append')
+            .form-line.log-field(*ngIf='profileProvider.hasTerminal && (sessionLog.enabled || sessionLog.directory || sessionLog.filenameTemplate || sessionLog.append)')
                 .header
                     .title(translate) Log filename template
                     .description
@@ -125,7 +125,7 @@
                     [(ngModel)]='sessionLog.filenameTemplate',
                 )
 
-            .form-line(*ngIf='sessionLog.enabled || sessionLog.directory || sessionLog.filenameTemplate || sessionLog.append')
+            .form-line(*ngIf='profileProvider.hasTerminal && (sessionLog.enabled || sessionLog.directory || sessionLog.filenameTemplate || sessionLog.append)')
                 .header
                     .title(translate) Append to existing file
                 toggle([(ngModel)]='sessionLog.append')

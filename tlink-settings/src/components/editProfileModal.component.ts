@@ -155,4 +155,9 @@ export class EditProfileModalComponent<P extends Profile> {
         return this.profileProvider instanceof ConnectableProfileProvider
     }
 
+    /** Whether "When a session ends" means something: for terminals, and for others that have a default for it (Remote Desktop). */
+    sessionsEnd (): boolean {
+        return this.profileProvider.hasTerminal || 'behaviorOnSessionEnd' in this.profileProvider.configDefaults
+    }
+
 }
