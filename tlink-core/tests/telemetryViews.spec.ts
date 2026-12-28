@@ -281,7 +281,7 @@ test('steady traffic has no change', () => {
     expect(views.cards.cards[0].delta).toEqual({ kind: 'up', label: '▲ 8.00 Mbps' })
 })
 
-test('the busiest first, by their peak in the window', () => {
+test('the busiest first, by their value now or their peak in the window', () => {
     for (let s = 0; s < 4; s++) {
         // et-0/0/1:0 grows fastest at first and rests then.
         IFS.forEach((name, i) => add(counter(name), 1e9 + (i === 2 ? Math.min(s, 1) * 1e6 : s * (i + 1) * 1000)))
@@ -290,6 +290,9 @@ test('the busiest first, by their peak in the window', () => {
     expect(views.cards.cards.map(c => c.label)).toEqual(['et-0/0/1:0', 'et-0/0/2', 'et-0/0/10'])
     views.order = 'peak'
     expect(views.cards.cards.map(c => c.label)).toEqual(['et-0/0/1:0', 'et-0/0/10', 'et-0/0/2'])
+    views.order = 'now'
+    expect(views.cards.cards.map(c => c.label)).toEqual(['et-0/0/10', 'et-0/0/2', 'et-0/0/1:0'])
+    views.order = 'peak'
     views.windowSec = 12
     expect(views.cards.cards.map(c => c.label)).toEqual(['et-0/0/10', 'et-0/0/2', 'et-0/0/1:0'])
 })

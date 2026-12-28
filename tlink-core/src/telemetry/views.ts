@@ -15,7 +15,7 @@ export interface TelemetryEvent {
 
 export type TelemetryViewMode = 'wire' | 'latest' | 'graphical'
 export type TelemetryDisplay = 'auto' | 'value' | 'rate'
-export type TelemetryOrder = 'name' | 'peak'
+export type TelemetryOrder = 'name' | 'now' | 'peak'
 
 export interface StreamRow {
     id: number
@@ -180,7 +180,7 @@ export class TelemetryViews {
     /** Seconds a rate is the average of; 0 takes it from sample to sample. */
     private averageSec = 0
     display: TelemetryDisplay = 'auto'
-    /** The charts by name, or those with the highest values first. */
+    /** The charts by name, or the highest first: by the value now, or by the peak in the time shown. */
     order: TelemetryOrder = 'name'
     expandedPath: string | null = null
     /** Show only what a subscription to this path delivers. */
@@ -617,9 +617,10 @@ export class TelemetryViews {
             const all = series.map(s => ({ s, label: labels.get(s.path) ?? s.path }))
                 .filter(c => !wanted || this.matches(c.s, wanted, c.label))
                 .sort((a, b) => naturalCompare(a.label, b.label))
-            if (this.order === 'peak') {
-                const peak = new Map(all.map(({ s }) => [s, this.lineOf(s, this.windowSec).values.reduce((max, v) => Math.max(max, Math.abs(v)), -1)]))
-                all.sort((a, b) => peak.get(b.s)! - peak.get(a.s)!)
+            if (this.order !== 'name') {
+                const from = this.order === 'now' ? -1 : 0
+                const top = new Map(all.map(({ s }) => [s, this.lineOf(s, this.windowSec).values.slice(from).reduce((max, v) => Math.max(max, Math.abs(v)), -1)]))
+                all.sort((a, b) => top.get(b.s)! - top.get(a.s)!)
             }
             const shown = all.slice(0, CARD_PAGE * this.pages)
             return { cards: shown.map(({ s, label }) => this.card(s, label)), hidden: all.length - shown.length, total: all.length }
