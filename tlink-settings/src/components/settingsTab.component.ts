@@ -294,14 +294,17 @@ export class SettingsTabComponent extends BaseTabComponent {
     }
 
     showConfigFile () {
-        this.platform.showItemInFolder(this.platform.getConfigPath()!)
+        const path = this.platform.getConfigPath()
+        if (path) {
+            this.platform.showItemInFolder(path)
+        }
     }
 
     /** The app's log (warnings and errors of every part, e.g. why a transfer stopped). */
     get logPath (): string|null {
         // Asked once: it doesn't change while the app runs
         this.cachedLogPath ??= this.platform.getLogPath() ?? ''
-        return this.cachedLogPath || null
+        return this.cachedLogPath === '' ? null : this.cachedLogPath
     }
 
     private cachedLogPath: string|undefined
@@ -556,6 +559,8 @@ export class SettingsTabComponent extends BaseTabComponent {
         const d = this.endDay(iso)
         if (Number.isNaN(d.getTime())) {return iso}
         const pretty = d.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })
+        // The same count as in the bar below it and in the bottom bar.
+        if (this.licenseSvc.isLocalTrial) {return `${pretty} · ${this.licenseSvc.trialLeft} left`}
         const days = this.daysUntilEndDate()
         if (days === null) {return pretty}
         if (days < 0) {return `${pretty} · expired ${Math.abs(days)}d ago`}

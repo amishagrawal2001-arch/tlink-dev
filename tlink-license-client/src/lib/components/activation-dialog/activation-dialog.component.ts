@@ -285,7 +285,13 @@ export class ActivationDialogComponent implements OnChanges {
         // explicit truthy check (says the change entry can be undef),
         // so we bracket-access and coerce.
         // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
-        if (changes['visible']?.currentValue && !this.deviceFingerprint) {
+        if (!changes['visible']?.currentValue) {return}
+        // It opens as new: after a sign-out it still said "Activation successful".
+        this.message = ''
+        this.success = false
+        this.password = ''
+        this.offlineMode = false
+        if (!this.deviceFingerprint) {
             void this.loadFingerprint()
         }
     }
