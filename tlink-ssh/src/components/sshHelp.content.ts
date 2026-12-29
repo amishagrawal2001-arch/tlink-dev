@@ -3,102 +3,92 @@ import { HelpContent } from './helpModal.component'
 /**
  * Curated quick-reference content for the SSH tab's help dialog.
  *
- * The full guide lives in tlink-ssh/README.md (GitHub-rendered);
- * this is the in-app surface — searchable, organized for "how do I
- * do X" rather than novel-length explanation. Keep entries short:
- * each item should answer one question.
+ * The full guide is app/assets/help.html (the button at the bottom opens
+ * it); this is searchable and organized for "how do I do X". Keep entries
+ * short: each answers one question, with the names the app shows.
  */
 export const SSH_HELP_CONTENT: HelpContent = {
     title: 'SSH — quick reference',
-    tagline: 'Press ? to reopen this any time the SSH tab is focused.',
+    tagline: 'Short answers. The user guide has each of them step by step.',
+    guide: 'ssh',
     sections: [
         {
             title: 'Connect + reconnect',
             icon: 'plug',
             items: [
-                { label: 'Reconnect this session', howto: 'Toolbar ↻ icon, or hotkey "Restart current SSH session"', keywords: 'reconnect restart redo' },
-                { label: 'Auto-reconnect on drop', howto: 'Profile → Behavior on session end → reconnect', detail: 'Throttled to 5 reconnects in a 10 s window before giving up.', keywords: 'auto reconnect retry' },
-                { label: 'Connect through a jump host', howto: 'Profile → Jump host → pick another SSH profile', detail: 'Each hop authenticates independently.', keywords: 'jump bastion proxy' },
-                { label: 'Reuse an authenticated session', howto: 'Profile → Reuse session = on', detail: 'New tabs to the same host attach to the existing connection — no re-auth.', keywords: 'multiplex reuse' },
+                { label: 'Reconnect this session', howto: 'Toolbar ↻ icon', keywords: 'reconnect restart redo' },
+                { label: 'Reconnect by itself after a drop', howto: 'Profile → General → When a session ends → Reconnect', detail: 'Tries again after 1 second, then less often, up to every 30 seconds. It waits for a key after 5 sessions in a row that ended within 10 seconds of the login, and stops when the server refuses the login.', keywords: 'auto reconnect retry drop' },
+                { label: 'Check the sign-in without opening a tab', howto: 'Profile → General → Test Connection → Test', detail: 'Says what was tried when it fails.', keywords: 'test connection check login' },
+                { label: 'Save the password', howto: 'Profile → General → Password → Set password → Save', detail: 'It\'s stored encrypted.', keywords: 'password save login' },
+                { label: 'Connect through a jump host', howto: 'Profile → General → Connection → Jump host → pick another SSH profile', keywords: 'jump bastion proxy' },
+                { label: 'One login for several tabs', howto: 'Profile → Advanced → Reuse session for multiple tabs', detail: 'New tabs of this profile use the open connection, without signing in again.', keywords: 'multiplex reuse' },
+                { label: 'Hide the login banner', howto: 'Profile → Advanced → Skip MoTD/banner', keywords: 'banner motd message of the day' },
             ],
         },
         {
             title: 'Status + health',
             icon: 'heartbeat',
             items: [
-                { label: 'What the status dot means', howto: 'Green = open + healthy · Yellow = stale (no data) · Red = closed', keywords: 'status dot color health' },
-                { label: 'When does "stale" trigger', howto: '3× keepaliveInterval since the last byte', detail: 'At 6× we send an explicit keepalive probe; failure declares the session dead.', keywords: 'stale keepalive timeout' },
-                { label: 'Tune the keepalive interval', howto: 'Profile → Keepalive interval (ms)', detail: 'Lower = quicker detection but more network. Default 5000.', keywords: 'keepalive timeout tuning' },
-                { label: 'See session duration / bandwidth', howto: 'Toolbar shows clock + Rx/Tx after the first 10 s', keywords: 'duration bandwidth bytes' },
+                { label: 'What the status dot means', howto: 'Green = connected · Yellow = nothing printed for a while · Red = disconnected', detail: 'Yellow comes after three keep-alive intervals without output, 15 seconds by default, so an idle session turns yellow too.', keywords: 'status dot color health stale' },
+                { label: 'Notice a dead connection sooner or later', howto: 'Profile → Advanced → Keep Alive Interval (Milliseconds) and Max Keep Alive Count', detail: 'By default every 5000 ms, and the connection counts as lost after 10 without an answer. 0 turns it off.', keywords: 'keepalive timeout tuning' },
+                { label: 'Session time and traffic', howto: 'The clock and the arrows in the toolbar', detail: 'Received / sent.', keywords: 'duration bandwidth bytes' },
             ],
         },
         {
             title: 'Network-vendor snippets',
             icon: 'bolt',
             items: [
-                { label: 'Open the snippet picker', howto: 'Toolbar ⚡ icon, or hotkey "ssh-snippets"', keywords: 'snippet picker bolt' },
-                { label: 'Auto-detected vendor', howto: 'Pre-selected with a "(detected)" hint', detail: '14 platforms watched: JUNOS, IOS-XR/XE, NX-OS, EOS, SR OS, FortiOS, PAN-OS, MikroTik, macOS, *BSD, Linux.', keywords: 'detect vendor platform' },
-                { label: 'Override the platform', howto: 'Use the dropdown at the top of the picker', keywords: 'override platform' },
-                { label: 'Why does the snippet not auto-run?', howto: 'It\'s staged at the prompt without a newline', detail: 'You review/tweak then press Enter. Surprise-execute on a router is hostile.', keywords: 'safety newline auto-run' },
-                { label: 'Search inside the picker', howto: 'Type in the search box; ↑↓ Enter Esc nav', keywords: 'search filter find' },
+                { label: 'Look up a show command', howto: 'Toolbar ⚡ icon → type a word, such as bgp → click a command', detail: 'With the keys: ↑ ↓ to move, Enter to pick, Esc to close.', keywords: 'snippet picker bolt search filter find' },
+                { label: 'Which system it shows', howto: 'The one NexTerm detected, marked "(detected)"', detail: 'It knows JUNOS, IOS, IOS-XE, IOS-XR, NX-OS, EOS, SR OS, FortiOS, PAN-OS, RouterOS, macOS, FreeBSD, OpenBSD and Linux. Pick another one in the list next to the search box.', keywords: 'detect vendor platform override' },
+                { label: 'The command isn\'t run', howto: 'It\'s typed at the prompt: check it, then press Enter', keywords: 'safety newline auto-run' },
             ],
         },
         {
-            title: 'SFTP browser',
-            icon: 'folder-tree',
+            title: 'Files (SFTP)',
+            icon: 'folder',
             items: [
-                { label: 'Open the SFTP panel', howto: 'Toolbar SFTP icon (folder marked SFTP)', keywords: 'sftp file browser' },
-                { label: 'Upload from local', howto: 'Drag-drop a file or folder into the panel', keywords: 'sftp upload drag drop' },
-                { label: 'Rename / delete / new dir', howto: 'Right-click any entry', keywords: 'sftp rename delete create' },
-                { label: 'Jump to a path', howto: 'Edit the path bar at the top of the panel', keywords: 'sftp cd path navigate' },
-                { label: 'Close SFTP without disconnecting', howto: 'X icon in the SFTP panel header', detail: 'The SSH session keeps running.', keywords: 'sftp close' },
+                { label: 'Open the files of the device', howto: 'Toolbar SFTP icon (folder marked SFTP)', detail: 'Works on switches without a file server too: NexTerm then uses the device\'s shell.', keywords: 'sftp file browser scp' },
+                { label: 'Get a file', howto: 'Click the file → choose where to save it', keywords: 'sftp download get' },
+                { label: 'Send files', howto: 'Drag files or folders onto the panel, or Upload files / Upload folder', keywords: 'sftp upload drag drop send' },
+                { label: 'New folder, delete, download a folder', howto: 'Right-click any entry', detail: 'Also Edit locally and Copy full path.', keywords: 'sftp delete create directory edit' },
+                { label: 'Go to a path', howto: 'Path button at the top of the panel → type it → Enter', keywords: 'sftp cd path navigate' },
+                { label: 'When the connection drops', howto: 'The copy waits, and goes on where it stopped', detail: 'If it stops for good, it stays in the list with Retry.', keywords: 'sftp resume retry interrupted' },
+                { label: 'Close the files, keep the session', howto: '× at the top right of the panel', keywords: 'sftp close' },
             ],
         },
         {
             title: 'Port forwarding',
             icon: 'plug',
             items: [
-                { label: 'Open the forwarding manager', howto: 'Toolbar 🔌 icon', detail: 'Available on desktop builds only.', keywords: 'port forward tunnel' },
-                { label: 'Local forward (localhost:N → remote:N)', howto: 'Forwarding modal → Local tab', keywords: 'local forward' },
-                { label: 'Remote forward (reverse tunnel)', howto: 'Forwarding modal → Remote tab', keywords: 'remote reverse forward' },
-                { label: 'Dynamic / SOCKS proxy', howto: 'Forwarding modal → Dynamic tab', keywords: 'socks dynamic proxy' },
+                { label: 'Reach a port behind the server', howto: 'Toolbar plug icon (Ports) → Local → 127.0.0.1 : port here → target : port → Forward port', detail: 'Then use 127.0.0.1 and that port on this computer.', keywords: 'local port forward tunnel' },
+                { label: 'Let the server reach a port here', howto: 'Ports → Remote', keywords: 'remote reverse forward' },
+                { label: 'SOCKS proxy through the server', howto: 'Ports → Dynamic', keywords: 'socks dynamic proxy' },
+                { label: 'Forward with every connection', howto: 'Profile → Ports', keywords: 'permanent forward profile' },
             ],
         },
         {
             title: 'Session log',
             icon: 'file-alt',
             items: [
-                { label: 'Enable session logging', howto: 'Profile → Session log → enable', detail: 'Output appended to a per-session file with timestamps in the filename.', keywords: 'log session record' },
-                { label: 'Open the log directory', howto: 'Toolbar 📂 icon (folder-open)', keywords: 'log directory open' },
-                { label: 'Open this session\'s log file', howto: 'Toolbar 📄 icon', detail: 'If logging isn\'t configured yet, this opens the settings modal directly.', keywords: 'log file open' },
-                { label: 'Strip ANSI escapes', howto: 'Profile → Session log → strip ANSI', detail: 'Useful when grep-ing the log later.', keywords: 'log ansi escape strip' },
+                { label: 'Keep a log', howto: 'Toolbar page icon (Session log file) → Enable session logging → OK', detail: 'Or on the profile: General → Session logging.', keywords: 'log session record' },
+                { label: 'Open this session\'s log', howto: 'Toolbar page icon again', keywords: 'log file open' },
+                { label: 'See all logs', howto: 'Toolbar folder icon (Session log directory)', keywords: 'log directory open' },
             ],
         },
         {
-            title: 'AI integration',
-            icon: 'robot',
+            title: 'AI Chat',
+            icon: 'comments',
             items: [
-                { label: 'Ask AI about selected output', howto: 'Select text in the terminal → toolbar 🤖', detail: 'Visible only when the AI Assistant plugin is loaded.', keywords: 'ai assistant analyze ask' },
-                { label: 'Auto-prompt on errors', howto: 'Automatic — toast appears with "Click to ask AI"', detail: 'Triggered by patterns like "permission denied" / "command not found" / "Traceback" / etc. Throttled to one toast per 10 s.', keywords: 'ai error detect notify' },
+                { label: 'Explain the output', howto: 'Select it → Cmd+Shift+X (Ctrl+Shift+X)', detail: 'Without a selection it explains the last command.', keywords: 'ai assistant analyze ask explain error' },
+                { label: 'Suggest a command', howto: 'Cmd+Shift+G (Ctrl+Shift+G)', keywords: 'ai suggest command generate' },
+                { label: 'Ask about this device', howto: 'AI Chat in the left dock → type your question', detail: 'Last cmd, Output and Selection under the message box attach what this terminal shows.', keywords: 'ai chat ask question output' },
             ],
         },
         {
-            title: 'Banner handling',
-            icon: 'flag',
-            items: [
-                { label: 'Why is the banner toast truncated?', howto: 'Long banners are summarized for the toast', detail: 'Decorative-only lines are dropped, runs of #/=/- collapse to ellipses, capped at 3 lines / 240 chars. Full banner is in the terminal scroll-back.', keywords: 'banner truncate summary toast' },
-            ],
-        },
-        {
-            title: 'Hotkeys',
+            title: 'Keyboard shortcuts',
             icon: 'keyboard',
             items: [
-                { label: 'restart-ssh-session', howto: 'Reconnect this tab', keywords: 'hotkey reconnect' },
-                { label: 'launch-winscp', howto: 'Launch WinSCP for this session (Windows only)', keywords: 'hotkey winscp' },
-                { label: 'ssh-snippets', howto: 'Open the network-vendor snippet picker', keywords: 'hotkey snippets' },
-                { label: 'ssh-help', howto: 'Open this help dialog', keywords: 'hotkey help ?' },
-                { label: 'home / end', howto: 'Send the Home/End key sequences', detail: 'Useful where the OS rebinds these.', keywords: 'hotkey home end' },
-                { label: 'Rebind a hotkey', howto: 'Settings → Hotkeys → search for the id', keywords: 'rebind change hotkey' },
+                { label: 'Give an action a key', howto: 'Settings → Hotkeys → search for its name → Add...', detail: 'These have none until you add one: Restart current SSH session, Open network-vendor snippet picker, Open SSH tab help, and on Windows Launch WinSCP for current SSH session.', keywords: 'hotkey rebind change shortcut winscp restart help' },
             ],
         },
     ],

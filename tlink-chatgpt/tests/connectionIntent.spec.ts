@@ -51,8 +51,8 @@ describe('parseHostTargets (ssh)', () => {
         })
 
         it('extracts a host from "open ssh connection to X"', () => {
-            expect(parseHostTargets('open ssh connection to xai-qfx5240-01', 'ssh'))
-                .toEqual(['xai-qfx5240-01'])
+            expect(parseHostTargets('open ssh connection to site-switch5240-01', 'ssh'))
+                .toEqual(['site-switch5240-01'])
         })
 
         it('extracts a host from "ssh to X"', () => {
@@ -256,7 +256,7 @@ describe('isBareConnectionSyntax', () => {
 
     it.each([
         'router1',
-        'xai-qfx5240-01',
+        'site-switch5240-01',
         '10.0.0.5',
         'ssh-router1',
         'router-ssh',
@@ -343,7 +343,7 @@ describe('local intent routing — questions and pastes are not commands', () =>
 describe('local intent routing — explicit commands still work', () => {
     it.each([
         ['close ssh connection', 'ssh'],
-        ['close ssh connection to xai-qfx5240-01', 'ssh'],
+        ['close ssh connection to site-switch5240-01', 'ssh'],
         ['close all ssh connections', 'ssh'],
         ['close all connections', 'ssh'],
         ['disconnect router1', 'ssh'],
@@ -368,7 +368,7 @@ describe('local intent routing — explicit commands still work', () => {
         ['connect to r1', 'ssh'],
         ['connect to spine', 'ssh'],
         ['open connection to r1', 'ssh'],
-        ['reconnect ssh connection to xai-qfx5240-01', 'ssh'],
+        ['reconnect ssh connection to site-switch5240-01', 'ssh'],
         ['please ssh to r1', 'ssh'],
         ['could you open ssh to r1?', 'ssh'],
     ])('%p → connect %s', (prompt, protocol) => {
@@ -410,7 +410,7 @@ describe('maskTypedCredentials', () => {
 
     it('leaves a prompt without a password unchanged', () => {
         expect(maskTypedCredentials('ssh r1 user admin')).toBe('ssh r1 user admin')
-        expect(maskTypedCredentials('open ssh connection to xai-qfx5240-01')).toBe('open ssh connection to xai-qfx5240-01')
+        expect(maskTypedCredentials('open ssh connection to site-switch5240-01')).toBe('open ssh connection to site-switch5240-01')
     })
 
     it('does not change the username or host when masking', () => {

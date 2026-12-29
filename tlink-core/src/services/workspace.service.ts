@@ -7,6 +7,7 @@ import { TabRecoveryService } from './tabRecovery.service'
 import { AppService } from './app.service'
 import { Logger, LogService } from './log.service'
 import { CodeEditorTabComponent } from '../components/codeEditorTab.component'
+import { SplitTabComponent } from '../components/splitTab.component'
 import { PlatformService } from '../api/platform'
 import { TlinkLicenseService } from '../../../tlink-license-client/src/lib/tlink-license.service'
 
@@ -14,6 +15,7 @@ import { TlinkLicenseService } from '../../../tlink-license-client/src/lib/tlink
 export class WorkspaceService {
     logger: Logger
 
+    // eslint-disable-next-line @typescript-eslint/max-params
     private constructor (
         private config: ConfigService,
         private tabRecovery: TabRecoveryService,
@@ -35,7 +37,7 @@ export class WorkspaceService {
      * Ensure workspaces array exists in config
      */
     private ensureWorkspacesConfig (): void {
-        if (!this.config.store || !this.config.store.workspaces) {
+        if (!this.config.store?.workspaces) {
             if (!this.config.store) {
                 this.logger.warn('Config store not ready, cannot ensure workspaces config')
                 return
@@ -49,7 +51,7 @@ export class WorkspaceService {
      */
     getWorkspaces (): Workspace[] {
         this.ensureWorkspacesConfig()
-        if (!this.config.store || !this.config.store.workspaces) {
+        if (!this.config.store?.workspaces) {
             return []
         }
         return (this.config.store.workspaces as Workspace[]).map(w => ({
@@ -70,10 +72,11 @@ export class WorkspaceService {
     /**
      * Save current workspace state
      */
-    async saveWorkspace (name: string, description?: string, shared: boolean = false, teamId?: string): Promise<Workspace> {
+    // eslint-disable-next-line @typescript-eslint/max-params
+    async saveWorkspace (name: string, description?: string, shared = false, teamId?: string): Promise<Workspace> {
         this.ensureWorkspacesConfig()
-        
-        if (!this.config.store || !this.config.store.workspaces) {
+
+        if (!this.config.store?.workspaces) {
             throw new Error('Config store not ready, cannot save workspace')
         }
 
@@ -150,7 +153,7 @@ export class WorkspaceService {
             return null
         }
 
-        if (!this.config.store || !this.config.store.workspaces) {
+        if (!this.config.store?.workspaces) {
             throw new Error('Config store not ready, cannot update workspace')
         }
 
@@ -180,7 +183,7 @@ export class WorkspaceService {
             return false
         }
 
-        if (!this.config.store || !this.config.store.workspaces) {
+        if (!this.config.store?.workspaces) {
             throw new Error('Config store not ready, cannot delete workspace')
         }
 
@@ -192,9 +195,39 @@ export class WorkspaceService {
     }
 
     /**
-     * Load a workspace (restore tabs and state)
+     * Loading a workspace closes every open tab: with sessions open, or an
+     * editor that isn't saved, the user decides first.
      */
-    async loadWorkspace (id: string): Promise<boolean> {
+    private async mayCloseTabs (name: string): Promise<boolean> {
+        const tabs = this.app.tabs.flatMap(tab => tab instanceof SplitTabComponent ? tab.getAllTabs() : [tab])
+        const hasSession = (tab: any): boolean => !!tab.session?.open
+        const sessions = tabs.filter(hasSession).length
+        if (sessions) {
+            const { response } = await this.platform.showMessageBox({
+                type: 'warning',
+                message: `Load the workspace "${name}"?`,
+                detail: `This closes all open tabs and ends ${sessions === 1 ? 'the open session' : `the ${sessions} open sessions`} in them.`,
+                buttons: ['Load workspace', 'Cancel'],
+                defaultId: 0,
+                cancelId: 1,
+            })
+            if (response !== 0) {
+                return false
+            }
+        }
+        for (const tab of tabs) {
+            if (!hasSession(tab) && !await tab.canClose()) {
+                return false
+            }
+        }
+        return true
+    }
+
+    /**
+     * Load a workspace (restore tabs and state). Null when the user keeps
+     * the open tabs instead.
+     */
+    async loadWorkspace (id: string): Promise<boolean | null> {
         const workspace = this.getWorkspace(id)
         if (!workspace) {
             this.logger.error('Workspace not found:', id)
@@ -214,6 +247,10 @@ export class WorkspaceService {
                 buttons: ['OK'],
             }).catch(() => { /* non-fatal */ })
             return false
+        }
+
+        if (!await this.mayCloseTabs(workspace.name)) {
+            return null
         }
 
         // Close all current tabs
@@ -287,7 +324,7 @@ export class WorkspaceService {
      */
     async importFromUrl (urlOrData: string): Promise<Workspace | null> {
         try {
-            let workspaceData: any
+            let workspaceData: any = null
 
             // Handle tlink://workspace/ protocol
             if (urlOrData.startsWith('tlink://workspace/')) {
@@ -296,9 +333,9 @@ export class WorkspaceService {
                 workspaceData = JSON.parse(json)
             } else if (urlOrData.startsWith('data:')) {
                 // Handle data URL
-                const base64Match = urlOrData.match(/data:[^;]*;base64,(.+)/)
-                if (base64Match) {
-                    const json = decodeURIComponent(escape(atob(base64Match[1])))
+                const comma = urlOrData.indexOf(',')
+                if (urlOrData.slice(0, comma).endsWith(';base64')) {
+                    const json = decodeURIComponent(escape(atob(urlOrData.slice(comma + 1))))
                     workspaceData = JSON.parse(json)
                 }
             } else {
@@ -324,9 +361,9 @@ export class WorkspaceService {
                 isTemplate: false,
             }
 
-            if (!this.config.store || !this.config.store.workspaces) {
+            if (!this.config.store?.workspaces) {
                 this.ensureWorkspacesConfig()
-                if (!this.config.store || !this.config.store.workspaces) {
+                if (!this.config.store?.workspaces) {
                     throw new Error('Config store not ready, cannot import workspace')
                 }
             }
@@ -388,9 +425,9 @@ export class WorkspaceService {
                 isTemplate: false,
             }
 
-            if (!this.config.store || !this.config.store.workspaces) {
+            if (!this.config.store?.workspaces) {
                 this.ensureWorkspacesConfig()
-                if (!this.config.store || !this.config.store.workspaces) {
+                if (!this.config.store?.workspaces) {
                     throw new Error('Config store not ready, cannot import workspace from JSON')
                 }
             }

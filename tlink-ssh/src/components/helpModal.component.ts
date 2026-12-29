@@ -42,6 +42,8 @@ export interface HelpContent {
     title: string
     /** Short tagline shown under the search box. Optional. */
     tagline?: string
+    /** The chapter of the user guide on it (the h2's id), for the button at the bottom. */
+    guide?: string
     sections: HelpSection[]
 }
 
@@ -59,6 +61,17 @@ export class HelpModalComponent implements OnInit {
     ngOnInit (): void {
         // No-op — input fields are set on the modalRef.componentInstance
         // before the modal renders, so we don't need to defer anything.
+    }
+
+    /** The user guide's chapter, in the guide window. */
+    openGuide (): void {
+        try {
+            const { ipcRenderer } = require('electron')
+            ipcRenderer.send('open-help-window', this.content.guide)
+        } catch {
+            // No guide window outside the desktop app
+        }
+        this.close()
     }
 
     visibleSections (): HelpSection[] {

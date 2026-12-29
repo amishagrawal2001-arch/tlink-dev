@@ -1909,7 +1909,7 @@ export class AppRootComponent implements OnInit {
                     const success = await this.workspaceService.loadWorkspace(workspace.id)
                     if (success) {
                         this.notifications.notice(this.translate.instant('Workspace loaded: {name}', { name: workspace.name }))
-                    } else {
+                    } else if (success === false) {
                         this.notifications.error(this.translate.instant('Failed to load workspace'))
                     }
                 },

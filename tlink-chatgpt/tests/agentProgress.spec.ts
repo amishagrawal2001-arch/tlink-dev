@@ -70,7 +70,7 @@ describe('asksToRunCommands', () => {
 describe('announcesNextStep', () => {
     // Endings of real-switch answers from llama3.1:8b, each with no tool call.
     it('spots a reply that ends by announcing the next command', () => {
-        expect(announcesNextStep('The Junos version is 25.2X100-D20.6-EVO.\n\nTo get the uptime, I\'ll call another command:')).toBe(true)
+        expect(announcesNextStep('The Junos version is 24.4X50-D10.6-EVO.\n\nTo get the uptime, I\'ll call another command:')).toBe(true)
         expect(announcesNextStep('5 alarms are active.\n\nTo further investigate, I will check recent errors in the logs using the command "show log messages".')).toBe(true)
         expect(announcesNextStep('ae1 is down. Let me run show lacp interfaces next.')).toBe(true)
         expect(announcesNextStep('Next, I\'ll look at the LACP state.')).toBe(true)

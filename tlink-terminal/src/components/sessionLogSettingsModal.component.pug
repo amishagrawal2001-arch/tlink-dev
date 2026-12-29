@@ -5,10 +5,11 @@
 .modal-body
     .form-check.mb-3
         input.form-check-input(
+            id='sessionLogEnabled',
             type='checkbox',
             [(ngModel)]='enabled'
         )
-        label.form-check-label(translate) Enable session logging
+        label.form-check-label(for='sessionLogEnabled', translate) Enable session logging
 
     .mb-3
         label.form-label(translate) Log directory
@@ -41,11 +42,12 @@
 
     .form-check
         input.form-check-input(
+            id='sessionLogAppend',
             type='checkbox',
             [(ngModel)]='append',
             [disabled]='!enabled'
         )
-        label.form-check-label(translate) Append to existing file
+        label.form-check-label(for='sessionLogAppend', translate) Append to existing file
 
 .modal-footer
     button.btn.btn-secondary((click)='cancel()', translate) Cancel

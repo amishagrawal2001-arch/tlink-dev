@@ -11,6 +11,7 @@ export class TerminalConfigProvider extends ConfigProvider {
     defaults = {
         hotkeys: {
             'copy-current-path': [],
+            'toggle-recording': [],
         },
         terminal: {
             frontend: 'xterm-webgl',

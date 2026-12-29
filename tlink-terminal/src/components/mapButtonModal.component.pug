@@ -15,16 +15,18 @@
                 option(*ngFor='let option of actionOptions', [ngValue]='option.value') {{option.label}}
             .form-check.mt-3
                 input.form-check-input(
+                    id='mapButtonNoTooltip',
                     type='checkbox',
                     [(ngModel)]='model.disableTooltip'
                 )
-                label.form-check-label(translate) Disable tooltip
+                label.form-check-label(for='mapButtonNoTooltip', translate) Disable tooltip
             .form-check.mt-2
                 input.form-check-input(
+                    id='mapButtonEnter',
                     type='checkbox',
                     [(ngModel)]='model.appendEnter'
                 )
-                label.form-check-label(translate) Append Enter
+                label.form-check-label(for='mapButtonEnter', translate) Append Enter
             .mt-3
                 button.btn.btn-secondary.btn-sm(type='button', (click)='browseFile()', translate) Attach script file
                 input.form-control.d-none(

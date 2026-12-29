@@ -58,6 +58,17 @@ describe('reading the guide', () => {
         expect(htmlToText('<p>a &amp; b &#9888; &#x41; &nbsp;c</p><p>d</p>')).toBe('a & b ⚠ A c\nd')
     })
 
+    test('steps keep their numbers, lists inside and after them their dashes', () => {
+        expect(htmlToText('<ol><li>Open it</li><li>Pick:<ul><li>this</li><li>that</li></ul></li><li>Save</li></ol><ul><li>Note</li></ul><ol><li>Again</li></ol>'))
+            .toBe('1. Open it\n2. Pick:\n- this\n- that\n3. Save\n- Note\n1. Again')
+    })
+
+    test('the list of links to the steps is left out', () => {
+        const index = '<div class="steps-index"><h2 id="steps">Step by Step</h2><div class="section"><table><tr><td>Everything</td></tr></table></div></div>'
+        const chunks = parseGuide(SAMPLE.replace('<h2 id="ssh">', `${index}\n<h2 id="ssh">`))
+        expect(chunks.map(c => c.sectionId)).toEqual(['ssh', 'ssh', 'serial'])
+    })
+
     test('a long section is cut at line ends', () => {
         const rows = Array.from({ length: 80 }, (_, i) => `<tr><td>Row ${i}</td><td>${'x'.repeat(30)}</td></tr>`).join('')
         const chunks = parseGuide(`<div class="content"><h2 id="big">Big</h2><table>${rows}</table></div>`)
@@ -197,6 +208,40 @@ describe('the real user guide', () => {
         expect(links('where do I enter my license key?')).toEqual(['License › Activate'])
         expect(links('what does the Agent switch do?')).toEqual(['AI Chat agent mode'])
         expect(links('how do I split the terminal?')).toEqual(['Getting Started › Bottom bar', 'Tabs and Panes'])
+    })
+
+    // What the films show, asked the way people ask: the first link is the steps for it.
+    test.each([
+        ['how do I save a connection', 'Getting Started › Save a connection'],
+        ['how do I create an ssh connection', 'SSH › Create a connection'],
+        ['how do I split a tab', 'Tabs and Panes › Split a tab'],
+        ['color a tab', 'Tabs and Panes › Color, rename or duplicate a tab'],
+        ['send a command to several devices', 'Tabs and Panes › Send one command to several devices'],
+        ['keep a log of a session', 'SSH › Keep a log of a session'],
+        ['forward a port', 'SSH › Port forwarding'],
+        ['how do I download a file from a switch', 'SFTP › Download and upload files'],
+        ['let the ai check my devices', 'AI Chat agent mode › Let the AI check your devices'],
+        ['how do I send an api request', 'API Client › Send a request'],
+        ['sign in to an api with a token', 'API Client › Sign in and reuse the token'],
+        ['test the response of an api', 'API Client › Test the response'],
+        ['import a postman collection', 'API Client › Import, or copy as code'],
+        ['websocket live events', 'API Client › Watch live events'],
+        ['install the self hosted ai server', 'Self-hosted AI › Install and start the server'],
+        ['invite a colleague to my ai server', 'Self-hosted AI › Invite someone'],
+        ['install the ai server on a remote linux server', 'Self-hosted AI › Install on a remote server'],
+        ['how do I share a terminal session', 'Session Sharing › Share session (one tab)'],
+        ['open a shared session link', 'Session Sharing › Open shared session link'],
+        ['stop sharing', 'Session Sharing › Stop sharing'],
+        ['give a device its own colors', 'Terminal Settings › Give a device its own colors'],
+        ['highlight a word in the output', 'Output Highlighting › Highlight a word'],
+        ['bookmark a command', 'Getting Started › Bookmark a command'],
+        ['save the open tabs as a workspace', 'Workspaces, Vault and Backups › Save the open tabs as a workspace'],
+        ['keep passwords in the vault', 'Workspaces, Vault and Backups › Keep passwords in the Vault'],
+        ['restore a backup', 'Workspaces, Vault and Backups › Back up and restore'],
+        ['change a keyboard shortcut', 'Keyboard Shortcuts › Change a keyboard shortcut'],
+        ['install a plugin', 'Workspaces, Vault and Backups › Add a plugin'],
+    ])('%s → %s', (question, title) => {
+        expect(links(question)[0]).toBe(title)
     })
 
     test('an unrelated question finds nothing', () => {

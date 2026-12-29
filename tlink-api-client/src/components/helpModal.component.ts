@@ -47,8 +47,8 @@ const SECTIONS: HelpSection[] = [
         items: [
             { label: 'Focus URL bar', howto: shortcut('L'), keywords: 'url focus jump' },
             { label: 'Use a variable', howto: '{{varName}} in URL / headers / body / auth', detail: 'Resolved at send-time. Active env wins; global env is fallback.', keywords: 'env variable substitute template' },
-            { label: 'Switch active environment', howto: 'Click the layer-group icon in the URL bar', keywords: 'env environment switch dev staging prod' },
-            { label: 'Manage environments', howto: 'Env tab', detail: 'Add / edit / delete envs and their variables. Mark a value as secret to dot it out.', keywords: 'env environment manage edit secret' },
+            { label: 'Switch active environment', howto: 'Click the environment button to the right of the method', keywords: 'env environment switch dev staging prod' },
+            { label: 'Manage environments', howto: 'Env tab → "New environment name..." → Enter → Add variable', detail: 'The eye next to a value hides it, for passwords and tokens.', keywords: 'env environment manage edit secret' },
             { label: '"N unresolved" chip in URL bar', howto: 'Means a {{token}} did not resolve', detail: 'Hover for the list. Add the var in Env tab.', keywords: 'unresolved missing env' },
         ],
     },
@@ -57,10 +57,10 @@ const SECTIONS: HelpSection[] = [
         icon: 'fa-file-code',
         items: [
             { label: 'JSON / text', howto: 'Body tab → pick type → edit', keywords: 'json text body' },
-            { label: 'urlencoded', howto: 'Body tab → urlencoded → key=value lines', detail: 'One pair per line, or & joined.', keywords: 'urlencoded form key value' },
-            { label: 'form-data with files', howto: 'Body tab → form-data → "Add file field" → pick file', keywords: 'multipart form-data file upload' },
-            { label: 'GraphQL split editor', howto: 'Body tab → graphql → query + variables panes', detail: 'Optional operation name. Serialized to JSON at send.', keywords: 'graphql query variables operation' },
-            { label: 'Binary body', howto: 'Body tab → binary → pick file', detail: 'Raw bytes go on the wire.', keywords: 'binary raw upload' },
+            { label: 'URL-encoded form', howto: 'Body tab → URL-encoded → key=value lines', detail: 'One pair per line, or & joined.', keywords: 'urlencoded form key value' },
+            { label: 'Form with files', howto: 'Body tab → Form data → "Add file field" → pick file', keywords: 'multipart form-data file upload' },
+            { label: 'GraphQL split editor', howto: 'Body tab → GraphQL → query + variables panes', detail: 'Optional operation name. Serialized to JSON at send.', keywords: 'graphql query variables operation' },
+            { label: 'Binary body', howto: 'Body tab → Binary → pick file', detail: 'Raw bytes go on the wire.', keywords: 'binary raw upload' },
         ],
     },
     {
@@ -80,10 +80,10 @@ const SECTIONS: HelpSection[] = [
         title: 'Tests + scripts',
         icon: 'fa-vial',
         items: [
-            { label: 'Add an assertion', howto: 'Tests tab → Add → pick kind (status / header / body-contains / JSON path)', detail: 'Pass/fail pills render above the response.', keywords: 'assert assertion test verify check' },
+            { label: 'Add an assertion', howto: 'Tests tab → Status, Header, Body contains or JSON path → enter the expected value', detail: 'JSON path: devices[0].name or devices.length. The results show above the response.', keywords: 'assert assertion test verify check' },
             { label: 'Pre-request script', howto: 'Pre tab → JavaScript', detail: 'tlink.req.headers.set, tlink.env.set/get, tlink.log. 2s budget.', keywords: 'pre script javascript before' },
             { label: 'Post-response script', howto: 'Post tab → JavaScript', detail: 'tlink.res.json/status/headers, tlink.env.set, tlink.log.', keywords: 'post script javascript after' },
-            { label: 'Auto-extract value to env', howto: 'Extract tab → Add → name + source + JSON path', detail: 'Solves login → call chaining without scripts.', keywords: 'extract chain login token' },
+            { label: 'Auto-extract value to env', howto: 'Extract tab → Add extractor → variable name + body, header or status + path', detail: 'For a token: send the login request, then use {{token}} on the Auth tab of the next one. Needs an active environment.', keywords: 'extract chain login token' },
         ],
     },
     {
@@ -100,9 +100,9 @@ const SECTIONS: HelpSection[] = [
         title: 'Collections + history',
         icon: 'fa-folder',
         items: [
-            { label: 'Save current request', howto: 'Coll tab → pick collection → +', detail: `Or ${shortcut('S')} to jump straight to the Coll tab.`, keywords: 'save collection store' },
-            { label: 'Add folder to a collection', howto: 'Coll tab → folder-plus icon on the collection', keywords: 'folder organize' },
-            { label: 'Move request to folder', howto: 'Per-row dropdown', keywords: 'folder move organize' },
+            { label: 'Save current request', howto: 'Coll tab → + on the collection → Request name → Save', detail: `Or ${shortcut('S')} to jump straight to the Coll tab.`, keywords: 'save collection store' },
+            { label: 'Add folder to a collection', howto: 'Coll tab → Add folder (the folder with a plus) on the collection', keywords: 'folder organize' },
+            { label: 'Move request to folder', howto: 'Coll tab → Move to folder, on the request', keywords: 'folder move organize' },
             { label: 'Reorder requests', howto: '↑ / ↓ buttons on each row', keywords: 'reorder sort move' },
             { label: 'Re-run from history', howto: 'Hist tab → click any row', detail: 'Auto-logged on every send (capped 100, persists across restarts, encrypted for this computer).', keywords: 'history rerun replay' },
             { label: 'Clear history', howto: 'Hist tab → trash icon at top', keywords: 'history clear delete' },
@@ -139,8 +139,8 @@ const SECTIONS: HelpSection[] = [
         icon: 'fa-bolt',
         items: [
             { label: 'Toggle realtime mode', howto: '⋮ overflow → Enable realtime (WS/SSE)', detail: 'Response area becomes a bidirectional frame timeline.', keywords: 'websocket sse realtime' },
-            { label: 'Connect a WebSocket', howto: 'wss:// URL → Connect → type message + Send', keywords: 'websocket connect wss' },
-            { label: 'Subscribe to SSE', howto: 'https:// URL → Connect (SSE mode)', keywords: 'sse server-sent events stream' },
+            { label: 'Connect a WebSocket', howto: 'WebSocket → ws:// or wss:// address → Connect → type a message → Enter', keywords: 'websocket connect wss' },
+            { label: 'Subscribe to SSE', howto: 'SSE → http:// or https:// address → Connect', keywords: 'sse server-sent events stream' },
             { label: 'Clear frame log', howto: 'Clear button on the realtime toolbar', keywords: 'frames clear realtime' },
         ],
     },
@@ -191,6 +191,17 @@ export class HelpModalComponent {
             || (it.detail?.toLowerCase().includes(q) ?? false)
             || (it.keywords?.toLowerCase().includes(q) ?? false)
             || sectionTitle.toLowerCase().includes(q)
+    }
+
+    /** The user guide's chapter on the API client, in the guide window. */
+    openGuide (): void {
+        try {
+            const { ipcRenderer } = require('electron')
+            ipcRenderer.send('open-help-window', 'api-client')
+        } catch {
+            // No guide window outside the desktop app
+        }
+        this.close()
     }
 
     close (): void {

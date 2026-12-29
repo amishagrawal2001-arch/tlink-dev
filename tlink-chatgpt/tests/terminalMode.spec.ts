@@ -144,7 +144,7 @@ describe('adaptCommandWithFilters', () => {
     })
 })
 
-// The Junos CLI doesn't take ' as a quote (QFX5230, 25.2X100-D20.6-EVO):
+// The Junos CLI doesn't take ' as a quote (checked on a real switch):
 // `match 'Junos: 25'` → "syntax error: 25'", `match 'Junos'` → no lines.
 describe('junosQuotes', () => {
     it('puts single-quoted Junos text in double quotes', () => {
