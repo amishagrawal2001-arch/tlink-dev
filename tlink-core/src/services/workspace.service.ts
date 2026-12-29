@@ -333,9 +333,9 @@ export class WorkspaceService {
                 workspaceData = JSON.parse(json)
             } else if (urlOrData.startsWith('data:')) {
                 // Handle data URL
-                const base64Match = /data:[^;]*;base64,(.+)/.exec(urlOrData)
-                if (base64Match) {
-                    const json = decodeURIComponent(escape(atob(base64Match[1])))
+                const comma = urlOrData.indexOf(',')
+                if (urlOrData.slice(0, comma).endsWith(';base64')) {
+                    const json = decodeURIComponent(escape(atob(urlOrData.slice(comma + 1))))
                     workspaceData = JSON.parse(json)
                 }
             } else {

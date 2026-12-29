@@ -57,36 +57,43 @@ function decodeEntities (text: string): string {
     })
 }
 
-/** The steps of an ordered list, with their numbers: the order is part of the answer. */
-function numberSteps (html: string): string {
-    const lists: { ordered: boolean, step: number }[] = []
-    return html.replace(/<(\/?)(ol|ul|li)\b[^>]*>/gi, (tag, close: string, name: string) => {
-        const list = lists.length ? lists[lists.length - 1] : undefined
-        if (name.toLowerCase() !== 'li') {
-            if (close) {
-                lists.pop()
-            } else {
-                lists.push({ ordered: name.toLowerCase() === 'ol', step: 0 })
-            }
-            return tag
-        }
-        if (close || !list?.ordered) {
-            return tag
-        }
-        list.step++
-        return `\n${list.step}. `
-    })
-}
-
 /** HTML to readable lines: table cells joined with " | ", list items with "- ", steps with their number. */
 export function htmlToText (html: string): string {
-    const text = numberSteps(html)
-        .replace(/<(script|style)[\s\S]*?<\/\1>/gi, '')
-        .replace(/<br\s*\/?>/gi, '\n')
-        .replace(/<li[^>]*>/gi, '\n- ')
-        .replace(/<\/t[dh]>/gi, ' | ')
-        .replace(/<\/(p|li|tr|pre|div|table|ul|ol|h\d)>/gi, '\n')
-        .replace(/<[^>]+>/g, '')
+    const lists: { ordered: boolean, step: number }[] = []
+    const tags = /<(\/?)([a-z][a-z0-9]*\b|!)[^<>]*>/gi
+    let text = ''
+    let last = 0
+    let hidden = ''
+    for (let match = tags.exec(html); match; match = tags.exec(html)) {
+        const closes = match[1] === '/'
+        const name = match[2].toLowerCase()
+        if (hidden) {
+            hidden = closes && name === hidden ? '' : hidden
+            last = tags.lastIndex
+            continue
+        }
+        text += html.slice(last, match.index)
+        last = tags.lastIndex
+        if (name === 'ol' || name === 'ul') {
+            if (closes) {
+                lists.pop()
+            } else {
+                lists.push({ ordered: name === 'ol', step: 0 })
+            }
+        }
+        if (!closes && (name === 'script' || name === 'style')) {
+            hidden = name
+        } else if (!closes && name === 'li') {
+            const list = lists.length ? lists[lists.length - 1] : undefined
+            // The order of steps is part of the answer.
+            text += list?.ordered ? `\n${++list.step}. ` : '\n- '
+        } else if (closes && /^t[dh]$/.test(name)) {
+            text += ' | '
+        } else if (name === 'br' || closes && /^(p|li|tr|pre|div|table|ul|ol|h\d)$/.test(name)) {
+            text += '\n'
+        }
+    }
+    text += hidden ? '' : html.slice(last)
     return decodeEntities(text)
         .split('\n')
         .map(line => line.replace(/[ \t]+/g, ' ').replace(/(\s*\|\s*)+$/, '').trim())
