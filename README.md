@@ -12,7 +12,12 @@
   <a href="https://github.com/amishagrawal2001-arch/tlink-dev/actions/workflows/build.yml"><img alt="Build" src="https://github.com/amishagrawal2001-arch/tlink-dev/actions/workflows/build.yml/badge.svg?branch=main"></a>
 </p>
 
-> **This is a personal project.** It isn't offered for use by others, and there is no support for it. The code can be seen here, but NexTerm's own code isn't open source. It may not be copied, reverse engineered, or given to AI tools to copy or rebuild it: see [LICENSE](LICENSE).
+NexTerm is a commercial product from [Tyllink](https://www.tyllink.net/products/tyllink-nexterm). It runs on macOS, Windows and Linux and comes with a 30-day free trial.
+
+- **Try or buy it:** [NexTerm on tyllink.net](https://www.tyllink.net/products/tyllink-nexterm)
+- **Questions and support:** [contact Tyllink](https://www.tyllink.net/contact)
+
+> The code can be seen here, but NexTerm's own code isn't open source. It may not be copied, reverse engineered, or given to AI tools to copy or rebuild it: see [LICENSE](LICENSE).
 
 ![AI Chat finding a link that is down on lab switches](docs/screenshot-ai-chat-health.png)
 
