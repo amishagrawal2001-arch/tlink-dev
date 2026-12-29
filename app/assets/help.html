@@ -561,8 +561,38 @@ show agent sensors</pre>
 <tr><td><b>Auth</b></td><td><b>Log in with</b></td><td><b>The SSH login of this device</b> when an SSH profile has the same host; otherwise <b>Username and password</b></td></tr>
 <tr><td><b>Security</b></td><td><b>Transport</b></td><td><b>TLS &middot; skip cert verification</b>, because the switch made its certificate itself</td></tr>
 </table>
-<p><b>Set up the device</b> in the <b>Target</b> tab has the commands of step 1 with the host and port you entered, and a <b>Copy</b> button for each step.</p>
+<p><b>Set up the device</b> in the <b>Target</b> tab has the commands of step 1 with the host and port you entered, and a <b>Copy</b> button for each step. NexTerm can also enter them for you: see <a href="#telemetry-push">Push it to the device</a>.</p>
 <img class="narrow" src="guide/telemetry-profile.png" alt="The profile of switch-1 with a successful connection test and the commands to set up the device">
+
+<h3 id="telemetry-push">Instead of step 1: push it to the device</h3>
+<p><b>Push to the device</b>, below the commands, logs in to the device over SSH and does step 1, the test and the final <code>commit</code> for you. It uses the SSH profile with the same host, or else the username and password under <b>Auth</b>.</p>
+<ol>
+<li>Choose <b>Encrypted</b> or <b>Not encrypted (lab)</b>, then click <b>Push to the device</b>. NexTerm shows what would change. Nothing has changed yet. Lines with a minus are removed: check that nothing else uses them.</li>
+<li><b>Apply it</b> puts it on the device on trial. <b>Cancel</b> leaves everything as it was.</li>
+<li>NexTerm tests telemetry. When it works, the change is made permanent, and the profile gets the <b>Transport</b> that goes with it. Click <b>Save</b>.</li>
+<li>When it doesn't work, it says why, and you choose: <b>Test again</b>, <b>Keep it anyway</b> or <b>Undo it now</b>. If you do nothing, the device goes back by itself.</li>
+</ol>
+<p>For example, a switch that streamed without encryption shows this:</p>
+<pre>[edit system services extension-service request-response grpc]
+-      clear-text {
+-          port 32767;
+-      }
++      ssl {
++          port 32767;
++          local-certificate nexterm;
++          use-pki;
++          hot-reloading;
++      }</pre>
+<table>
+<tr><th>Device</th><th>Goes back by itself after</th><th>Good to know</th></tr>
+<tr><td>Juniper Junos</td><td>5 minutes</td><td>Makes the certificate too, if there is none named <code>nexterm</code>.</td></tr>
+<tr><td>Arista EOS</td><td>5 minutes</td><td>Makes the certificate too. Keeping it also saves the running configuration.</td></tr>
+<tr><td>Cisco IOS XR</td><td>5 minutes</td><td>There is no <b>Undo it now</b>: wait for the router. The form for 26.4.1 and later is chosen by the router's release.</td></tr>
+<tr><td>Cisco NX-OS</td><td>never</td><td>NexTerm goes back to a checkpoint instead, so leave it open until it's done. Keeping it also saves the running configuration.</td></tr>
+<tr><td>Nokia SR Linux</td><td>10 minutes</td><td>For TLS, make the certificate and its TLS profile yourself first. Keeping it also saves the configuration.</td></tr>
+<tr><td>Nokia SR OS</td><td>5 minutes</td><td>For TLS, make the TLS profile yourself first. Keeping it also saves the configuration.</td></tr>
+</table>
+<p>NexTerm changes nothing when somebody else has the configuration open or has changes that aren't committed, when the user may not configure the device, or when the device refuses a line: it shows what the device said. <b>Show what was sent</b> has every command and answer. It doesn't work through a jump host, and it never enters a password for <code>enable</code>.</p>
 
 <h3>Step 3: Test the connection</h3>
 <p>Click <b>Test Connection</b> in the <b>Target</b> tab. When it works, it says something like:</p>
@@ -929,7 +959,7 @@ curl http://localhost:9100/metrics</pre>
 <tr><td><b>Changes</b></td><td><b>Allow changes (gNMI Set)</b>: off unless you turn it on.</td></tr>
 </table>
 <p>There are ready-made targets for <b>Juniper Junos</b>, <b>Arista EOS</b>, <b>Cisco IOS XR</b>, <b>Cisco NX-OS</b> and <b>Nokia SR Linux</b> under Profiles &amp; connections &rarr; <b>New profile</b>. Enter the host; the port, the login of the SSH profile with the same host, and subscriptions for ports, CPU, memory and temperatures are filled in, and you can change them.</p>
-<p>gNMI must be turned on in the device. <b>Set up the device</b> in the <b>Target</b> tab has the configuration for it: by vendor, with the port and the name of this target, encrypted or (for a lab) not, each step with a <b>Copy</b> button. It opens by itself when the connection test finds that nothing listens on the port. When a device was away, NexTerm is back a few seconds after it answers again.</p>
+<p>gNMI must be turned on in the device. <b>Set up the device</b> in the <b>Target</b> tab has the configuration for it: by vendor, with the port and the name of this target, encrypted or (for a lab) not, each step with a <b>Copy</b> button. It opens by itself when the connection test finds that nothing listens on the port. <b>Push to the device</b> enters the configuration over SSH: it shows the changes first, and keeps them when telemetry works; see <a href="#telemetry-push">Push it to the device</a>. When a device was away, NexTerm is back a few seconds after it answers again.</p>
 <p>The gNMI tab has three parts:</p>
 <ul>
 <li><b>RPC</b> builds a request: <b>Subscribe</b> in STREAM (sampled or <b>ON_CHANGE</b>), ONCE or POLL mode (asks again at the interval you set), with paths from <b>Add path</b> and its catalog. <b>Get</b> reads a path once. Junos answers it only with its configuration, whose own paths begin with <code>juniper:</code> (<code>juniper:/system/services</code>); to read a live value once, use ONCE. <b>Capabilities</b> shows what the device supports. When the profile allows changes, <b>Change&hellip;</b> sets a value at the path (update, replace or delete): <b>Review change</b> shows the current value next to the new one, and nothing is sent until <b>Apply change</b>. Every change is written to the change log (the clock icon).</li>

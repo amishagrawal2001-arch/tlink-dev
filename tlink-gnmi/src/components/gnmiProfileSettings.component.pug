@@ -7,6 +7,7 @@ ul.nav-tabs(ngbNav, #nav='ngbNav')
                 input.form-control(
                     type='text',
                     placeholder='device.example.com',
+                    [disabled]='pushing',
                     [(ngModel)]='profile.options.host'
                 )
 
@@ -15,12 +16,14 @@ ul.nav-tabs(ngbNav, #nav='ngbNav')
                 input.form-control(
                     type='number',
                     placeholder='e.g. 6030 (Arista) · 57400 (IOS XR, Nokia) · 50051 (NX-OS) · 32767 (Junos)',
+                    [disabled]='pushing',
                     [(ngModel)]='profile.options.port'
                 )
 
             .mb-3
                 label(translate) Vendor
                 select.form-control(
+                    [disabled]='pushing',
                     [(ngModel)]='profile.options.vendor',
                     (ngModelChange)='onVendorChange()'
                 )
@@ -85,12 +88,12 @@ ul.nav-tabs(ngbNav, #nav='ngbNav')
                     span(translate) Set up the device
                     small.text-muted(translate) the configuration it needs to stream
                 .setup-body(*ngIf='setupOpen')
-                    .btn-group.btn-group-sm.mb-2(role='group')
-                        button.btn(type='button', [class.btn-secondary]='encrypted', [class.btn-outline-secondary]='!encrypted', [attr.aria-pressed]='encrypted', (click)='setupEncrypted = true', translate) Encrypted
-                        button.btn(type='button', [class.btn-secondary]='!encrypted', [class.btn-outline-secondary]='encrypted', [attr.aria-pressed]='!encrypted', (click)='setupEncrypted = false', translate) Not encrypted (lab)
-                    .btn-group.btn-group-sm.mb-2.ms-2(*ngIf='loginCanBeOff', role='group')
-                        button.btn(type='button', [class.btn-secondary]='asksForLogin', [class.btn-outline-secondary]='!asksForLogin', [attr.aria-pressed]='asksForLogin', (click)='setupLogin = true', translate) With login
-                        button.btn(type='button', [class.btn-secondary]='!asksForLogin', [class.btn-outline-secondary]='asksForLogin', [attr.aria-pressed]='!asksForLogin', (click)='setupLogin = false', translate) No login (lab)
+                    .btn-group.btn-group-sm.mb-2.me-2(*ngIf='encryptionCanBeOff', role='group')
+                        button.btn(type='button', [disabled]='pushing', [class.btn-secondary]='encrypted', [class.btn-outline-secondary]='!encrypted', [attr.aria-pressed]='encrypted', (click)='setupEncrypted = true', translate) Encrypted
+                        button.btn(type='button', [disabled]='pushing', [class.btn-secondary]='!encrypted', [class.btn-outline-secondary]='encrypted', [attr.aria-pressed]='!encrypted', (click)='setupEncrypted = false', translate) Not encrypted (lab)
+                    .btn-group.btn-group-sm.mb-2(*ngIf='loginCanBeOff', role='group')
+                        button.btn(type='button', [disabled]='pushing', [class.btn-secondary]='asksForLogin', [class.btn-outline-secondary]='!asksForLogin', [attr.aria-pressed]='asksForLogin', (click)='setupLogin = true', translate) With login
+                        button.btn(type='button', [disabled]='pushing', [class.btn-secondary]='!asksForLogin', [class.btn-outline-secondary]='asksForLogin', [attr.aria-pressed]='!asksForLogin', (click)='setupLogin = false', translate) No login (lab)
                     ng-container(*ngFor='let step of s.steps; trackBy: trackIndex')
                         .setup-step
                             span {{ step.title | translate }}
@@ -98,6 +101,15 @@ ul.nav-tabs(ngbNav, #nav='ngbNav')
                                 i.fas.fa-copy.me-1
                                 span(translate) Copy
                         pre {{ step.commands }}
+                    gnmi-device-push(
+                        [push]='push',
+                        [loginFrom]='pushLoginFrom',
+                        [host]='profile.options.host',
+                        [warnings]='pushWarnings',
+                        [first]='s.first ?? ""',
+                        [settings]='pushSettings',
+                        (start)='startPush()'
+                    )
                     ng-container(*ngIf='s.check')
                         .setup-step
                             span(translate) Check it on the device

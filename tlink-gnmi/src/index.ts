@@ -14,6 +14,7 @@ import { GnmiTelemetryBroker } from './services/telemetryBroker.service'
 import { GnmiProfilesService } from './profiles'
 import { GnmiRecoveryProvider } from './recoveryProvider'
 import { GnmiProfileSettingsComponent } from './components/gnmiProfileSettings.component'
+import { GnmiDevicePushComponent } from './components/gnmiDevicePush.component'
 import { GnmiSessionTabComponent } from './components/gnmiSessionTab.component'
 
 /**
@@ -51,6 +52,7 @@ import { GnmiSessionTabComponent } from './components/gnmiSessionTab.component'
         GnmiProfilesService,
     ],
     declarations: [
+        GnmiDevicePushComponent,
         GnmiProfileSettingsComponent,
         GnmiSessionTabComponent,
     ],
