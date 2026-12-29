@@ -1,5 +1,5 @@
 import { Injectable } from '@angular/core'
-import { ConfigService, PartialProfile, ProfilesService } from 'tlink-core'
+import { ConfigService, isEncryptedSecret, PartialProfile, ProfilesService } from 'tlink-core'
 import { PasswordStorageService, SSHProfile } from 'tlink-ssh'
 import { GnmiProfile } from '../api'
 
@@ -42,6 +42,9 @@ export class GnmiLoginService {
             throw new Error(`No SSH profile has the host ${target.options.host}. Add one, or enter the login in this target's Auth settings.`)
         }
         const password = await this.passwords.loadPassword(ssh)
+        if (!password && isEncryptedSecret(ssh.options.password)) {
+            throw new Error(`NexTerm can't read the saved password of the SSH profile "${ssh.name}": the system keychain refused access. Restart NexTerm and allow access when your system asks.`)
+        }
         if (!password) {
             throw new Error(`The SSH profile "${ssh.name}" has no saved password. Save it there, or enter the login in this target's Auth settings.`)
         }

@@ -11,7 +11,7 @@ import { PlatformService } from '../api/platform'
 import { HostAppService } from '../api/hostApp'
 import { Vault, VaultService } from './vault.service'
 import { serializeFunction } from '../utils'
-import { mapSecretPaths, mapSecretPathsUnfiltered, openSecret, profileSecretOptionKeys, sealSecret, SecretCipher, stripProfileSecrets, stripSavedTabSecrets } from '../secrets'
+import { isEncryptedSecret, keychainRefused, mapSecretPaths, mapSecretPathsUnfiltered, openSecret, profileSecretOptionKeys, sealSecret, SecretCipher, stripProfileSecrets, stripSavedTabSecrets } from '../secrets'
 import { PartialProfileGroup, ProfileGroup } from '../api/profileProvider'
 import { fixDoubleBoundSplitKeys } from '../splitHotkeys'
 const deepmerge = require('deepmerge')
@@ -159,6 +159,12 @@ export class ConfigService {
     private secretCipher: SecretCipher
     private servicesCache: Record<string, Function[]>|null = null // eslint-disable-line @typescript-eslint/ban-types
 
+    /**
+     * The OS keychain refused the app when the config was loaded: the saved
+     * passwords and keys are still there, but can't be used until a restart.
+     */
+    secretsLocked = false
+
     get changed$ (): Observable<void> { return this.changed }
 
     /** @hidden */
@@ -227,7 +233,13 @@ export class ConfigService {
         }
         this._store = await this.maybeDecryptConfig(this._store)
         // API keys and tokens: encrypted in the file, plain in memory.
-        mapSecretPathsUnfiltered(this._store, this.secretPaths, value => openSecret(this.secretCipher, value))
+        let unreadable = 0
+        mapSecretPathsUnfiltered(this._store, this.secretPaths, value => {
+            const opened = openSecret(this.secretCipher, value)
+            unreadable += isEncryptedSecret(opened) ? 1 : 0
+            return opened
+        })
+        this.secretsLocked = keychainRefused(this.secretCipher, unreadable)
         const versionBefore = this._store.version ?? 0
         this.migrate(this._store)
         // A migration that removes data from the file has to reach it: save once.

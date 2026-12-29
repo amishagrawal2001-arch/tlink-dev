@@ -1,4 +1,4 @@
-import { ENCRYPTED_SECRET_PREFIX, isEncryptedSecret, mapSecretPaths, mapSecretPathsUnfiltered, openSecret, profileSecretOptionKeys, readableSecret, restoreProfileSecrets, sealSecret, SecretCipher, stripProfileSecrets, stripSavedTabSecrets, withoutProfileSecrets } from '../src/secrets'
+import { ENCRYPTED_SECRET_PREFIX, isEncryptedSecret, keychainRefused, mapSecretPaths, mapSecretPathsUnfiltered, openSecret, profileSecretOptionKeys, readableSecret, restoreProfileSecrets, sealSecret, SecretCipher, stripProfileSecrets, stripSavedTabSecrets, withoutProfileSecrets } from '../src/secrets'
 
 /** Reversible stand-in for safeStorage: base64 of the reversed text. */
 const cipher: SecretCipher = {
@@ -34,6 +34,16 @@ describe('sealSecret / openSecret', () => {
         expect(openSecret(unavailable, sealed)).toBe(sealed)
         // ...and saving it again writes the same ciphertext back.
         expect(sealSecret(cipher, openSecret(unavailable, sealed))).toBe(sealed)
+    })
+})
+
+describe('keychainRefused', () => {
+    test('only when saved values are unreadable and nothing can be encrypted either', () => {
+        expect(keychainRefused(unavailable, 3)).toBe(true)
+        // Encrypted on another computer: the keychain here works.
+        expect(keychainRefused(cipher, 3)).toBe(false)
+        // Nothing saved, or a Linux session without a keyring.
+        expect(keychainRefused(unavailable, 0)).toBe(false)
     })
 })
 

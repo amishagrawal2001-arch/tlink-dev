@@ -54,7 +54,9 @@ export function canSelfUpdate (platform: string, env: Record<string, string | un
 @Injectable()
 export class ElectronUpdaterService extends UpdaterService {
     private logger: Logger
+    /** Windows and Linux: whether the version found last downloaded, and what settles it. */
     private downloaded: Promise<boolean>
+    private settleDownload: (ok: boolean) => void
     private electronUpdaterAvailable = true
     private updateURL: string|null = null
     /** macOS: the version being downloaded, and whether it downloaded. */
@@ -146,6 +148,7 @@ export class ElectronUpdaterService extends UpdaterService {
     }
 
     async update (): Promise<void> {
+        await this.lookForNewer()
         if (this.macUpdate) {
             await this.installMacUpdate(this.macUpdate.downloaded)
         } else if (this.download?.state === 'failed' && this.download.retry && this.macRelease) {
@@ -171,10 +174,22 @@ export class ElectronUpdaterService extends UpdaterService {
                     defaultId: 0,
                     cancelId: 1,
                 },
-            )).response === 0) {
-                await this.downloaded
+            )).response === 0 && await this.downloaded) {
                 this.electron.ipcRenderer.send('updater:quit-and-install')
             }
+        }
+    }
+
+    /**
+     * Before Update installs a version that was downloaded up to 12 hours
+     * ago: a newer one, if there is one by now, is downloaded and installed
+     * instead. When the check fails, the downloaded version is what there is.
+     */
+    private async lookForNewer (): Promise<void> {
+        if (this.download?.state === 'ready') {
+            const before = this.lastCheckResult
+            await this.check()
+            this.lastCheckResult = before
         }
     }
 
@@ -299,8 +314,13 @@ export class ElectronUpdaterService extends UpdaterService {
             if (info?.version) {
                 this.updateVersion$.next(info.version)
             }
-            if (this.download?.state !== 'ready') {
-                this.setDownload({ version: String(info?.version ?? ''), state: 'downloading' })
+            const version = String(info?.version ?? '')
+            if (this.download?.state !== 'ready' || this.download.version !== version) {
+                if (this.download?.state === 'ready') {
+                    // A newer one replaces the version that was waiting here.
+                    this.expectDownload()
+                }
+                this.setDownload({ version, state: 'downloading' })
             }
             this.updateAvailable$.next(true)
             void this.fetchReleaseNotes()
@@ -320,19 +340,30 @@ export class ElectronUpdaterService extends UpdaterService {
         })
 
         this.electron.ipcRenderer.on('updater:error', (_event, err) => {
+            if (this.download?.state === 'ready') {
+                // Only this check failed: Update can still install what is here.
+                this.logger.warn('Update check failed', err)
+                return
+            }
             this.logger.warn('Electron updater failed, using GitHub releases', err)
             this.electronUpdaterAvailable = false
+            this.settleDownload(false)
             if (this.download?.state === 'downloading') {
                 // Update then opens the release page (checkLatestRelease); say why first.
                 this.setDownload({ version: this.download.version, state: 'failed', error: downloadErrorText(err) })
             }
         })
 
+        this.expectDownload()
+        this.electron.ipcRenderer.on('updater:update-downloaded', () => {
+            this.setDownload({ version: this.updateVersion$.value, state: 'ready' })
+            this.settleDownload(true)
+        })
+    }
+
+    private expectDownload (): void {
         this.downloaded = new Promise<boolean>(resolve => {
-            this.electron.ipcRenderer.once('updater:update-downloaded', () => {
-                this.setDownload({ version: this.updateVersion$.value, state: 'ready' })
-                resolve(true)
-            })
+            this.settleDownload = resolve
         })
     }
 
