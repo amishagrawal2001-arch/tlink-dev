@@ -35,7 +35,10 @@ function server (login: string[], log: string[] = []): () => Promise<RemoteComma
                 child.stdout!.on('end', () => ended$.next())
             },
             async write (data) {
-                await new Promise<void>(resolve => { child!.stdin!.write(data, () => resolve()) })
+                // Fails like the real one: a write that "worked" after the end would never let the end be seen
+                await new Promise<void>((resolve, reject) => {
+                    child!.stdin!.write(data, error => error ? reject(new Error('Failed to send data to channel')) : resolve())
+                })
             },
             async eof () { child!.stdin!.end() },
             async close () {
