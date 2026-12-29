@@ -333,8 +333,13 @@ export class ProfilesSettingsTabComponent extends BaseComponent {
         }[this.profilesService.providerForProfile(profile)?.id ?? ''] ?? 'warning'
     }
 
+    /** A filter shows its matches in closed groups too; without it the group is as the user left it. */
+    isGroupOpen (group: PartialProfileGroup<CollapsableProfileGroup>): boolean {
+        return !!this.filter || !group.collapsed
+    }
+
     toggleGroupCollapse (group: PartialProfileGroup<CollapsableProfileGroup>): void {
-        if (group.profiles?.length === 0) {
+        if (this.filter || group.profiles?.length === 0) {
             return
         }
         group.collapsed = !group.collapsed

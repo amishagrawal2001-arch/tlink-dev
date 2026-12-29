@@ -203,7 +203,9 @@ export class SessionManagerTabComponent extends BaseTabComponentRuntime {
 
     toggleGroup (group: SessionProfileGroup): void {
         group.collapsed = !group.collapsed
-        this.collapsedByGroupId[group.id ?? ''] = group.collapsed ?? false
+        if (!this.normalizedFilter) {
+            this.collapsedByGroupId[group.id ?? ''] = group.collapsed
+        }
     }
 
     openGroupContextMenu (event: MouseEvent, group: SessionProfileGroup): void {
@@ -1011,7 +1013,7 @@ export class SessionManagerTabComponent extends BaseTabComponentRuntime {
                     filtered.push({
                         ...group,
                         profiles,
-                        collapsed: this.collapsedByGroupId[group.id ?? ''] ?? group.collapsed ?? false,
+                        collapsed: false,
                     })
                 }
             }
