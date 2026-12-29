@@ -205,7 +205,9 @@ describe('the real user guide', () => {
     test('the links under an answer', () => {
         expect(links('how do I open a serial connection?')[0]).toBe('Serial › Create a profile')
         expect(links('how do I report a bug')).toEqual(['Report a Problem'])
-        expect(links('where do I enter my license key?')).toEqual(['License › Activate'])
+        expect(links('where do I enter my license key?')).toEqual(['License › Activate your license'])
+        expect(links('how do I activate a computer without internet?')[0]).toBe('License › Activate without internet')
+        expect(links('how do I use my license on another computer?')).toContain('License › Move your license to another computer')
         expect(links('what does the Agent switch do?')).toEqual(['AI Chat agent mode'])
         expect(links('how do I split the terminal?')).toEqual(['Getting Started › Bottom bar', 'Tabs and Panes'])
     })

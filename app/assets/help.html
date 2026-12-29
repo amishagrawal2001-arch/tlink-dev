@@ -209,6 +209,7 @@ mark.current { background: #facc15; color: #1a1a2e; }
 <tr><td><b>Self-hosted AI</b></td><td><a href="#tabby-start">Install and start the server</a> &middot; <a href="#tabby-sign-in">Sign in</a> &middot; <a href="#tabby-models">Pick the models</a> &middot; <a href="#tabby-ask">Ask it in AI Chat</a> &middot; <a href="#tabby-invite">Invite someone</a> &middot; <a href="#tabby-remote">Install on a remote server</a> &middot; <a href="#own-model">Use your own model</a></td></tr>
 <tr><td><b>Session Sharing</b></td><td><a href="#share-one">Share a session</a> &middot; <a href="#share-open">Open a shared session</a> &middot; <a href="#share-all">Share all sessions</a> &middot; <a href="#share-stop">Stop sharing</a></td></tr>
 <tr><td><b>Look and feel</b></td><td><a href="#color-templates">Give a device its own colors</a> &middot; <a href="#highlight-rule">Highlight a word</a> &middot; <a href="#bookmarks">Bookmark a command</a></td></tr>
+<tr><td><b>License</b></td><td><a href="#license-install">Install and open NexTerm</a> &middot; <a href="#license-activate">Activate your license</a> &middot; <a href="#license-move">Move it to another computer</a> &middot; <a href="#license-code">Activate without internet</a></td></tr>
 <tr><td><b>Safe and in order</b></td><td><a href="#workspaces">Save the open tabs</a> &middot; <a href="#vault">Keep passwords in the Vault</a> &middot; <a href="#backups">Back up and restore</a> &middot; <a href="#change-shortcut">Change a keyboard shortcut</a> &middot; <a href="#plugins">Add a plugin</a> &middot; <a href="#updates">Update NexTerm</a> &middot; <a href="#report">Report a problem</a></td></tr>
 </table>
 </div>
@@ -1762,14 +1763,35 @@ model_id = "/Users/me/models/my-model"</pre>
 
 <h2 id="license">License</h2>
 <div class="section">
-<p>A 30-day trial starts by itself the first time NexTerm opens. Until a paid license is active, <b>Sign in to activate</b> appears each time NexTerm starts; close it with &times; to keep using the trial.</p>
-<h3>Activate</h3>
-<ul>
-<li><b>Sign in</b> with your account's email and password.</li>
-<li><b>Have an activation code?</b> is for computers that can't reach the license server. Copy <b>Your device fingerprint</b>, send it to your administrator, paste the code they send back, and click <b>Activate</b>.</li>
-<li><b>Get a license</b> opens the NexTerm website.</li>
-</ul>
-<p>The badge in the bottom bar (for example <b>Trial: 12d</b>) shows the license; its menu signs in or out of this device and opens <b>License settings&hellip;</b>. <b>Settings &rarr; License</b> shows the status, the days left, this device's fingerprint, and offline activation.</p>
+<p>A 30-day trial starts by itself the first time NexTerm opens; it needs no account. Until a paid license is active, <b>Sign in to activate</b> appears each time NexTerm starts; close it with &times; to keep using the trial.</p>
+<h3 id="license-install">Install and open NexTerm</h3>
+<ol>
+<li>On a Mac, open the downloaded file and drag NexTerm to <b>Applications</b>. On Windows, run the installer.</li>
+<li>Open NexTerm.</li>
+<li>If your Mac says that it couldn't check NexTerm, click <b>Done</b>. Open <b>System Settings &rarr; Privacy &amp; Security</b>, scroll down to <b>Security</b>, click <b>Open Anyway</b>, and confirm with your password. You do this once.</li>
+</ol>
+<h3 id="license-activate">Activate your license</h3>
+<ol>
+<li>In <b>Sign in to activate</b>, enter the email and the password of the account that has your license. If you closed that window, click the license badge in the bottom bar (for example <b>Trial: 12d</b>) and choose <b>Sign in to activate</b>.</li>
+<li>Click <b>Sign in</b>. The window closes, and the badge shows your license: <b>Individual</b> or <b>Team</b>.</li>
+<li>To check it, click the badge and choose <b>License settings&hellip;</b>. It shows your account, the kind of license and the day it ends.</li>
+</ol>
+<p>The license stays active when you restart NexTerm. <b>Get a license</b>, in the same window, opens the NexTerm website.</p>
+<h3 id="license-move">Move your license to another computer</h3>
+<p>Your license works on one computer at a time. To move it:</p>
+<ol>
+<li>On the other computer, <a href="#license-install">install and open NexTerm</a>.</li>
+<li>In <b>Sign in to activate</b> there, sign in with the same account. The license moves to that computer, and this one is signed out.</li>
+</ol>
+<p>To free this computer without signing in on another one, click the license badge and choose <b>Sign out of this device</b>.</p>
+<h3 id="license-code">Activate without internet</h3>
+<ol>
+<li>In <b>Sign in to activate</b>, click <b>Have an activation code?</b></li>
+<li>Next to <b>Your device fingerprint</b>, click <b>Copy</b>, and send it to your administrator from a computer that has internet.</li>
+<li>Paste the code you get back under <b>Activation code</b>. It works only on this computer.</li>
+<li>Click <b>Activate</b>.</li>
+</ol>
+<p><b>Settings &rarr; License</b> has the same fields: the fingerprint, and <b>I have an activation code</b>.</p>
 <h3>When it ends</h3>
 <p>When the trial or license ends, tabs that are already open keep working, and so does Settings. New sessions can't be opened until you sign in again: click <b>Reactivate</b> in the bottom bar. The tabs of your last session are kept, and open again once you have signed in.</p>
 <h3>Without the license server</h3>

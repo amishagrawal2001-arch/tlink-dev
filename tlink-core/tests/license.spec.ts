@@ -9,10 +9,14 @@
 import * as crypto from 'crypto'
 
 const decorator = () => (): void => undefined
-jest.mock('@angular/core', () => ({ Injectable: decorator, Inject: decorator, Optional: decorator, InjectionToken: class {} }))
+jest.mock('@angular/core', () => ({
+    Injectable: decorator, Inject: decorator, Optional: decorator, InjectionToken: class {},
+    Component: decorator, Input: decorator, Output: decorator, EventEmitter: class { emit (): void { /* nobody listens */ } },
+}))
 
 import { TlinkLicenseService } from '../../tlink-license-client/src/lib/tlink-license.service'
 import { LicenseTokenStorageService } from '../../tlink-license-client/src/lib/services/tokenStorage.service'
+import { ActivationDialogComponent } from '../../tlink-license-client/src/lib/components/activation-dialog/activation-dialog.component'
 import { licenseKind, refreshRetryDelayMs, serverTime } from '../../tlink-license-client/src/lib/license-policy'
 
 const HOUR = 3600e3
@@ -282,7 +286,11 @@ describe('without a keychain', () => {
     test('a new install runs on the trial, and has one start date', async () => {
         keytar = broken
         g.fetch = offline
-        expect(await open().bootstrap()).toBe('active')
+        const first = open()
+        expect(await first.bootstrap()).toBe('active')
+        expect(first.trialLeft).toBe('30 days')
+        at(1.7 * DAY)
+        expect(first.trialLeft).toBe('28 days')
         at(29.5 * DAY)
         const last = open()
         expect(await last.bootstrap()).toBe('active')
@@ -429,4 +437,16 @@ test('an empty server address means the default one', () => {
     const s = open()
     s.serverUrl = '  '
     expect(s.serverUrl).toBe('https://license.test/api/v1')
+})
+
+test('the sign-in window opens without the answer of the last time', async () => {
+    g.fetch = reply(valid())
+    const dialog = new ActivationDialogComponent(open())
+    dialog.email = 'me@example.net'
+    dialog.password = 'x'
+    await dialog.activate()
+    expect(dialog.message).toBe('Activation successful')
+    dialog.offlineMode = true
+    dialog.ngOnChanges({ visible: { currentValue: true } } as any)
+    expect([dialog.message, dialog.success, dialog.offlineMode, dialog.email]).toEqual(['', false, false, 'me@example.net'])
 })

@@ -891,9 +891,9 @@ export class TlinkLicenseService implements OnDestroy {
     }
 
     /**
-     * Whole days left in the local trial, or 0 if not on trial / expired.
-     * Floor (not ceil) so "1d left" never over-promises: if only 40 minutes
-     * remain, we show 0 and let the UI nudge with "less than a day".
+     * Days left in the local trial, to the nearest day, so that a new trial
+     * says 30. 0 on the last day (the UI shows the hours then), and when not
+     * on a trial.
      */
     get trialDaysRemaining (): number {
         // A secondary instance (another plugin's bundle) mirrors the primary
@@ -902,7 +902,8 @@ export class TlinkLicenseService implements OnDestroy {
         if (this.proxy) {return this.proxy.trialDaysRemaining}
         if (!this.trialStartAt) {return 0}
         const endMs = this.trialStartAt + this.config.trialDurationDays * 24 * 60 * 60 * 1000
-        return Math.max(0, Math.floor((endMs - Date.now()) / (24 * 60 * 60 * 1000)))
+        const days = (endMs - Date.now()) / (24 * 60 * 60 * 1000)
+        return days < 1 ? 0 : Math.round(days)
     }
 
     /** Trial time left, for the UI: "12 days", "1 day", and "5 hours" on the last day. */
