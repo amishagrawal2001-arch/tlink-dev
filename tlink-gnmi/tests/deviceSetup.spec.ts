@@ -73,3 +73,31 @@ test('the documentation says the same (UPDATE_DOCS=1 writes it)', () => {
         expect(now).toBe(wanted)
     }
 })
+
+// ─── The user guide, app/assets/help.html ───────────────────────────
+
+const escaped = (text: string) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+
+function guideSetup (vendor: typeof VENDORS[number][0], way: string): string {
+    const { steps, check, notes } = deviceSetup({ vendor }, way === 'encrypted', way !== 'nologin')!
+    const block = (title: string, commands: string) => `<p>${escaped(title)}:</p>\n<pre>${escaped(commands)}</pre>`
+    return ['', ...steps.map(s => block(s.title, s.commands)), ...check ? [block('Check it on the device', check)] : [], '<ul>', ...notes.map(n => `<li>${escaped(n)}</li>`), '</ul>', ''].join('\n')
+}
+
+test('the user guide says the same (UPDATE_DOCS=1 writes it)', () => {
+    const file = path.join(__dirname, '../../app/assets/help.html')
+    const now = fs.readFileSync(file, 'utf8')
+    const seen: string[] = []
+    const wanted = now.replace(/(<!-- setup:([a-z-]+):(encrypted|clear|nologin) -->)[\s\S]*?(<!-- \/setup -->)/g, (_, start, vendor, way, end) => {
+        seen.push(`${vendor}:${way}`)
+        return start + guideSetup(vendor, way) + end
+    })
+    expect(new Set(seen)).toEqual(new Set(VENDORS.flatMap(([v]) => [
+        `${v}:encrypted`, ...v === 'cisco-nxos' ? [] : [`${v}:clear`], ...loginCanBeOff(v) ? [`${v}:nologin`] : [],
+    ])))
+    if (process.env.UPDATE_DOCS) {
+        fs.writeFileSync(file, wanted)
+    } else {
+        expect(now).toBe(wanted)
+    }
+})

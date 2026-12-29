@@ -180,6 +180,13 @@ describe('the real user guide', () => {
         ['how do I update NexTerm to the new version', 'updates'],
         ['why does macOS ask for my keychain password after an update', 'updates'],
         ['find what is wrong on my switches', 'agent'],
+        ['how do I set up telemetry', 'telemetry-setup'],
+        ['what do I configure on a juniper switch for gnmi', 'telemetry-setup'],
+        ['arista gnmi configuration', 'telemetry-setup'],
+        ['how do I add an alert to a dashboard', 'telemetry-setup'],
+        ['read a switch over snmp', 'telemetry-setup'],
+        ['telemetry without a login', 'telemetry-setup'],
+        ['what does a dashboard show', 'telemetry'],
     ])('%s → %s', (question, section) => {
         expect(top(question)).toContain(section)
     })

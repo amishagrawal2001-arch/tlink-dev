@@ -3,7 +3,8 @@
 NexTerm reads live values from switches and routers over gNMI. The device must
 have gNMI turned on. The same commands are in the gNMI profile: **Target →
 Set up the device**, there with the address and port of that profile, and a
-**Copy** button.
+**Copy** button. The user guide in the app (**Help & User Guide → Set Up
+Telemetry**) goes through it step by step, up to a dashboard with an alert.
 
 ## In short
 

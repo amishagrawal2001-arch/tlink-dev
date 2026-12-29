@@ -4,6 +4,9 @@ A dashboard shows live values of several devices on one page, as tiles, with
 alerts. The values come from gNMI targets and Collector profiles
 (Prometheus / Telegraf, InfluxDB line protocol, SNMP).
 
+The user guide in the app (**Help & User Guide → Set Up Telemetry**) has an
+example from the switch's configuration to a dashboard with an alert.
+
 ## The first dashboard
 
 Ready-made, in the **Telemetry** panel on the right:

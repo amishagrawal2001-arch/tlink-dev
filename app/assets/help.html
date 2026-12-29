@@ -58,6 +58,7 @@ body {
     margin-left: 200px;
     padding: 24px 32px;
     flex: 1;
+    min-width: 0;
     max-width: 900px;
 }
 h1 { color: #a5c7ff; font-size: 26px; margin-bottom: 4px; }
@@ -80,7 +81,8 @@ pre {
     font-family: 'SF Mono', monospace;
     font-size: 12px;
     line-height: 1.5;
-    overflow-x: auto;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
 }
 kbd {
     background: rgba(255,255,255,0.1);
@@ -121,6 +123,7 @@ a:hover { text-decoration: underline; }
 ul, ol { margin: 5px 0 5px 22px; font-size: 13px; line-height: 1.7; }
 li { margin: 2px 0; }
 td { vertical-align: top; }
+td code { overflow-wrap: anywhere; }
 [hidden] { display: none !important; }
 /* Search */
 .search-box { padding: 0 12px 8px; }
@@ -143,6 +146,8 @@ td { vertical-align: top; }
 .search-results .r-snippet { display: block; font-size: 11px; font-weight: 400; color: rgba(255,255,255,0.55); line-height: 1.45; }
 .search-results .r-snippet b { color: #e0e0e0; }
 .search-results a.selected { background: rgba(59,130,246,0.14); border-left-color: #3b82f6; }
+.content img { display: block; width: 100%; height: auto; margin: 8px 0; border: 1px solid rgba(255,255,255,0.12); border-radius: 6px; }
+.content img.narrow { max-width: 520px; }
 mark { background: rgba(250,204,21,0.3); color: inherit; border-radius: 2px; padding: 0 1px; }
 mark.current { background: #facc15; color: #1a1a2e; }
 </style>
@@ -165,6 +170,7 @@ mark.current { background: #facc15; color: #1a1a2e; }
     <a href="#telnet">Telnet</a>
     <a href="#serial">Serial</a>
     <a href="#api-client">API Client</a>
+    <a href="#telemetry-setup">Set Up Telemetry</a>
     <a href="#telemetry">Telemetry &amp; Dashboards</a>
     <a href="#terminal">Terminal Settings</a>
     <a href="#highlighting">Output Highlighting</a>
@@ -482,9 +488,437 @@ mark.current { background: #facc15; color: #1a1a2e; }
 </div>
 <a href="#" class="back-top">&uarr; Back to top</a>
 
+<h2 id="telemetry-setup">Set Up Telemetry</h2>
+<div class="section">
+<p>How to set up telemetry, from a switch that doesn't stream yet to a dashboard with an alert:</p>
+<ol>
+<li>Turn on streaming (gNMI) on the device.</li>
+<li>Add the device in NexTerm, with a ready-made profile.</li>
+<li>Test the connection.</li>
+<li>Open the profile and watch live values.</li>
+<li>Make a dashboard in the <b>Telemetry</b> panel.</li>
+<li>Add an alert.</li>
+</ol>
+<p>The example is a Juniper switch, <code>switch-1.example.net</code>. The other vendors work the same way; only the commands of step 1 differ, and they are <a href="#telemetry-commands">further down</a>. All names, addresses and users here are examples: use your own.</p>
+
+<h3>What you need</h3>
+<ul>
+<li>The device's name or address, reachable from this computer, with nothing in between that blocks the gNMI port.</li>
+<li>A user on the device. If you already have an SSH profile for it with a saved password, NexTerm uses that login.</li>
+<li>The right to change the device's configuration, once, to turn streaming on.</li>
+</ul>
+<table>
+<tr><th>Device</th><th>Usual gNMI port</th><th>Ready-made profile</th></tr>
+<tr><td>Juniper Junos, Junos OS Evolved</td><td>32767</td><td>Juniper Junos switch or router</td></tr>
+<tr><td>Arista EOS</td><td>6030</td><td>Arista EOS switch</td></tr>
+<tr><td>Cisco IOS XR</td><td>57400</td><td>Cisco IOS XR router</td></tr>
+<tr><td>Cisco NX-OS</td><td>50051</td><td>Cisco NX-OS switch</td></tr>
+<tr><td>Nokia SR Linux</td><td>57400</td><td>Nokia SR Linux switch</td></tr>
+<tr><td>Nokia SR OS</td><td>57400</td><td>gNMI target, with the vendor Nokia SR OS</td></tr>
+</table>
+<p>A device without gNMI can be read <a href="#telemetry-snmp">over SNMP</a>. To look around without any device, use the ready-made dashboard <b>Sample data</b>.</p>
+
+<h3>Step 1: Turn on gNMI on the device (Juniper Junos: encrypted)</h3>
+<p>Connect to the switch over SSH and enter these commands. They are for an encrypted connection, with a certificate that the switch makes itself.</p>
+<!-- setup:juniper-junos:encrypted -->
+<p>Make a certificate (operational mode):</p>
+<pre>request security pki generate-key-pair certificate-id nexterm size 2048 type rsa
+request security pki local-certificate generate-self-signed certificate-id nexterm subject "CN=switch-1.example.net" domain-name switch-1.example.net</pre>
+<p>Turn on streaming (configuration mode):</p>
+<pre>edit system services extension-service request-response grpc
+delete clear-text
+set ssl port 32767
+set ssl local-certificate nexterm
+set ssl use-pki
+set ssl hot-reloading
+set max-connections 10
+set grpc-keep-alive 60
+top
+commit confirmed 5</pre>
+<p>Check it on the device:</p>
+<pre>show system connections | match 32767
+show agent sensors</pre>
+<ul>
+<li>Type "commit" within 5 minutes once the connection test works; otherwise the device goes back by itself.</li>
+<li>max-connections is 5 unless set, for all collectors together. grpc-keep-alive clears connections whose other end is gone; they count too.</li>
+<li>When the management port has its own routing instance, add "set routing-instance mgmt_junos" before "top".</li>
+<li>"delete clear-text" ends the access without TLS: other collectors that use it must change to TLS too. When there was none it says "statement not found": that is fine.</li>
+<li>use-pki needs Junos OS Evolved 22.2R1 or a Junos of that time. Before, the certificate is one of "security certificates local".</li>
+</ul>
+<!-- /setup -->
+
+<h3>Step 2: Add the device in NexTerm</h3>
+<ol>
+<li>Open <b>Settings &rarr; Profiles &amp; connections</b> and click <b>New &rarr; New profile</b>.</li>
+<li>Choose <b>Juniper Junos switch or router</b>. The form opens with most of it filled in.</li>
+<li>Fill in the rest:</li>
+</ol>
+<table>
+<tr><th>Tab</th><th>Field</th><th>Example</th></tr>
+<tr><td></td><td><b>Name</b></td><td><code>switch-1</code></td></tr>
+<tr><td><b>Target</b></td><td><b>Host</b></td><td><code>switch-1.example.net</code>, or an address such as <code>192.0.2.10</code></td></tr>
+<tr><td><b>Target</b></td><td><b>Port</b>, <b>Vendor</b>, <b>Encoding</b></td><td><code>32767</code>, Juniper Junos, JSON_IETF: already filled in</td></tr>
+<tr><td><b>Auth</b></td><td><b>Log in with</b></td><td><b>The SSH login of this device</b> when an SSH profile has the same host; otherwise <b>Username and password</b></td></tr>
+<tr><td><b>Security</b></td><td><b>Transport</b></td><td><b>TLS &middot; skip cert verification</b>, because the switch made its certificate itself</td></tr>
+</table>
+<p><b>Set up the device</b> in the <b>Target</b> tab has the commands of step 1 with the host and port you entered, and a <b>Copy</b> button for each step.</p>
+<img class="narrow" src="guide/telemetry-profile.png" alt="The profile of switch-1 with a successful connection test and the commands to set up the device">
+
+<h3>Step 3: Test the connection</h3>
+<p>Click <b>Test Connection</b> in the <b>Target</b> tab. When it works, it says something like:</p>
+<pre>Connected  gNMI 0.8.0  3 models  JSON, JSON_IETF &middot; 73ms</pre>
+<p>Now make the change on the switch permanent: type <code>commit</code> within the 5 minutes. Then click <b>Save</b> in NexTerm. When the test fails, it says why; see <a href="#telemetry-problems">If it doesn't work</a>.</p>
+
+<h3>Step 4: Watch live values</h3>
+<p>Open the profile. A ready-made one starts five subscriptions by itself: interface counters and CPU load every 10 seconds; link state, memory and temperatures every 30. Choose <b>Graphical</b> above the values and a <b>Metric</b>, such as <code>in-octets</code>: every interface has a chart, in bits per second.</p>
+<p>To watch something else, for example one port, enter this on the right under <b>RPC</b>:</p>
+<table>
+<tr><td><b>Mode</b></td><td><b>STREAM</b></td></tr>
+<tr><td><b>Sub-mode</b></td><td><b>SAMPLE</b> (or <b>ON_CHANGE</b> for states, when the device supports it)</td></tr>
+<tr><td><b>Sample interval (s)</b></td><td><code>10</code></td></tr>
+<tr><td><b>Add path</b></td><td><code>/interfaces/interface[name=et-0/0/0]/state/counters</code></td></tr>
+</table>
+<p>Click <b>Subscribe</b>. The star of a subscription saves it; a saved one marked <b>Auto</b> starts whenever you open the device.</p>
+
+<h3>Step 5: Make a dashboard</h3>
+<ol>
+<li>Click <b>Telemetry</b> on the right edge of the window.</li>
+<li>Under <b>Ready-made dashboards</b>, click <b>Switch overview</b>.</li>
+<li>Choose <code>switch-1</code> as the device and click <b>Create</b>. The first values come within seconds, a rate after the second value.</li>
+</ol>
+<img src="guide/telemetry-dashboard.png" alt="The dashboard Switch overview of switch-1: busiest ports, CPU load, memory, errors and temperatures">
+<p>To add a tile of your own, click <b>Edit</b>, then <b>Add tile</b>:</p>
+<table>
+<tr><th>Field</th><th>Example: traffic into one port</th><th>Example: state of all ports</th></tr>
+<tr><td><b>Title</b></td><td>Uplink et-0/0/0, in</td><td>Link state</td></tr>
+<tr><td><b>Show</b></td><td>Chart</td><td>List</td></tr>
+<tr><td><b>Source</b>, <b>Profile</b></td><td>gNMI, <code>switch-1</code></td><td>gNMI, <code>switch-1</code></td></tr>
+<tr><td><b>Every (seconds)</b></td><td>10</td><td>30</td></tr>
+<tr><td><b>Path</b></td><td><code>/interfaces/interface[name=et-0/0/0]/state/counters/in-octets</code></td><td><code>/interfaces/interface/state/oper-status</code></td></tr>
+<tr><td><b>Average</b></td><td>30 seconds</td><td>&ndash;</td></tr>
+</table>
+<p>A path without <code>[name=&hellip;]</code> means all interfaces. <b>Suggest</b> lists the paths, so you don't have to type them.</p>
+
+<h3>Step 6: Add an alert</h3>
+<p>In <b>Edit</b>, click <b>Add an alert</b> in the tile. For the uplink above: <b>Alert when</b> <code>&gt;</code> <code>8G</code>, <b>Severity</b> Warning, <b>Notify me</b> on, and <b>At most every (seconds)</b> <code>300</code>. Then click <b>Save</b>. The limit is in the unit shown beside it. More examples:</p>
+<table>
+<tr><th>To be told about</th><th>Tile path</th><th>Alert when</th></tr>
+<tr><td>A busy CPU</td><td><code>/components/component/cpu/utilization/state/instant</code></td><td><code>&gt; 80</code></td></tr>
+<tr><td>A hot sensor</td><td><code>/components/component/state/temperature/instant</code></td><td><code>&gt; 70</code></td></tr>
+<tr><td>New input errors on any port</td><td><code>/interfaces/interface/state/counters/in-errors</code></td><td><code>&gt; 0</code></td></tr>
+</table>
+<p>Alerts work while the dashboard is open. A state such as <code>UP</code> or <code>DOWN</code> is text and can't have a limit.</p>
+
+<h3 id="telemetry-paths">Paths for telemetry</h3>
+<table>
+<tr><th>What</th><th>Juniper, Arista, Cisco (OpenConfig)</th><th>Nokia SR Linux</th></tr>
+<tr><td>All counters of the ports</td><td><code>/interfaces/interface/state/counters</code></td><td><code>/interface/statistics</code></td></tr>
+<tr><td>Link state</td><td><code>/interfaces/interface/state/oper-status</code></td><td><code>/interface/oper-state</code></td></tr>
+<tr><td>CPU load</td><td><code>/components/component/cpu/utilization/state/instant</code></td><td><code>/platform/control/cpu[index=all]/total/instant</code></td></tr>
+<tr><td>Memory</td><td><code>/system/memory/state</code></td><td><code>/platform/control/memory</code></td></tr>
+<tr><td>Temperatures</td><td><code>/components/component/state/temperature/instant</code></td><td><code>/platform/control/temperature/instant</code></td></tr>
+</table>
+<p>Not every device has every path. When one stays empty, look at what the device sends: subscribe to a shorter path, such as <code>/interfaces/interface/state</code>, and open <b>Latest</b>.</p>
+
+<h3 id="telemetry-commands">Juniper Junos: not encrypted (lab)</h3>
+<p>In the profile, choose <b>Insecure (plaintext gRPC)</b> under <b>Security</b>. The password can then be read on the network. The encrypted form is in step 1.</p>
+<!-- setup:juniper-junos:clear -->
+<p>Turn on streaming (configuration mode):</p>
+<pre>edit system services extension-service request-response grpc
+set clear-text port 32767
+set max-connections 10
+set grpc-keep-alive 60
+top
+commit confirmed 5</pre>
+<p>Check it on the device:</p>
+<pre>show system connections | match 32767
+show agent sensors</pre>
+<ul>
+<li>Type "commit" within 5 minutes once the connection test works; otherwise the device goes back by itself.</li>
+<li>max-connections is 5 unless set, for all collectors together. grpc-keep-alive clears connections whose other end is gone; they count too.</li>
+<li>When the management port has its own routing instance, add "set routing-instance mgmt_junos" before "top".</li>
+</ul>
+<!-- /setup -->
+
+<h3>Arista EOS: encrypted</h3>
+<!-- setup:arista:encrypted -->
+<p>Make a certificate:</p>
+<pre>security pki certificate generate self-signed nexterm.crt key nexterm.key generate rsa 2048 parameters common-name switch-1.example.net</pre>
+<p>Turn on streaming (configuration mode):</p>
+<pre>management security
+   ssl profile nexterm
+      certificate nexterm.crt key nexterm.key
+management api gnmi
+   transport grpc default
+      ssl profile nexterm
+      port 6030</pre>
+<p>Check it on the device:</p>
+<pre>show management api gnmi</pre>
+<ul>
+<li>When the management port is in a VRF, add "vrf MGMT" (its name) below "transport grpc default".</li>
+<li>For paths of EOS itself (eos_native:/Sysdb/…), add "provider eos-native" below "management api gnmi".</li>
+<li>Save it with "write memory" once the connection test works.</li>
+</ul>
+<!-- /setup -->
+
+<h3>Arista EOS: not encrypted (lab)</h3>
+<!-- setup:arista:clear -->
+<p>Turn on streaming (configuration mode):</p>
+<pre>management api gnmi
+   transport grpc default
+      port 6030</pre>
+<p>Check it on the device:</p>
+<pre>show management api gnmi</pre>
+<ul>
+<li>When the management port is in a VRF, add "vrf MGMT" (its name) below "transport grpc default".</li>
+<li>For paths of EOS itself (eos_native:/Sysdb/…), add "provider eos-native" below "management api gnmi".</li>
+<li>Save it with "write memory" once the connection test works.</li>
+</ul>
+<!-- /setup -->
+
+<h3>Cisco IOS XR: encrypted</h3>
+<!-- setup:cisco-iosxr:encrypted -->
+<p>Up to IOS XR 26.3 (configuration mode):</p>
+<pre>grpc
+ port 57400
+ address-family ipv4
+commit</pre>
+<p>From IOS XR 26.4.1, which refuses the form above:</p>
+<pre>grpc
+ server nexterm
+  port 57400
+  address-family ipv4
+  ssl-profile-id system_default_profile
+  services GNMI
+commit</pre>
+<p>Check it on the device:</p>
+<pre>show grpc</pre>
+<ul>
+<li>The router makes its own certificate.</li>
+<li>A client certificate instead of a password (up to IOS XR 26.3): "tls-mutual" and "certificate-authentication" below "grpc". The common name of the certificate is the user.</li>
+<li>When the management port is in a VRF, add "vrf MGMT" (its name) below "grpc".</li>
+</ul>
+<!-- /setup -->
+
+<h3>Cisco IOS XR: not encrypted (lab)</h3>
+<!-- setup:cisco-iosxr:clear -->
+<p>Turn on streaming (configuration mode):</p>
+<pre>grpc
+ port 57400
+ no-tls
+ address-family ipv4
+commit</pre>
+<p>Check it on the device:</p>
+<pre>show grpc</pre>
+<ul>
+<li>Up to IOS XR 26.3. From 26.4.1 use the encrypted form.</li>
+<li>When the management port is in a VRF, add "vrf MGMT" (its name) below "grpc".</li>
+</ul>
+<!-- /setup -->
+
+<h3>Cisco NX-OS</h3>
+<!-- setup:cisco-nxos:encrypted -->
+<p>Turn on streaming (configuration mode):</p>
+<pre>feature openconfig
+feature grpc
+grpc port 50051
+grpc gnmi max-concurrent-calls 16</pre>
+<p>Make a certificate that lasts (on a computer):</p>
+<pre>openssl req -x509 -newkey rsa:2048 -nodes -days 365 -subj "/CN=switch-1.example.net" -keyout nexterm.key -out nexterm.pem
+openssl pkcs12 -export -out nexterm.pfx -inkey nexterm.key -in nexterm.pem -certfile nexterm.pem</pre>
+<p>Use it (copy nexterm.pfx to bootflash: first):</p>
+<pre>crypto ca trustpoint nexterm
+exit
+crypto ca import nexterm pkcs12 bootflash:nexterm.pfx &lt;its password&gt;
+grpc certificate nexterm</pre>
+<p>Check it on the device:</p>
+<pre>show grpc gnmi service statistics</pre>
+<ul>
+<li>NX-OS always encrypts. Its own certificate is valid for one day, then gRPC stops: hence the second and third step.</li>
+<li>A client certificate instead of a password: "grpc client root certificate &lt;trustpoint of your CA&gt;".</li>
+<li>gRPC listens in the management VRF. For the ports of the switch itself: "grpc use-vrf default".</li>
+<li>Save it with "copy running-config startup-config" once the connection test works.</li>
+</ul>
+<!-- /setup -->
+
+<h3>Nokia SR Linux: encrypted</h3>
+<!-- setup:nokia-srlinux:encrypted -->
+<p>Make a certificate (it prints a key and a certificate):</p>
+<pre>tools system tls generate-self-signed common-name switch-1.example.net</pre>
+<p>Put them into a TLS profile (candidate mode):</p>
+<pre>/ system tls server-profile nexterm key "&lt;the key&gt;"
+/ system tls server-profile nexterm certificate "&lt;the certificate&gt;"
+/ system tls server-profile nexterm authenticate-client false</pre>
+<p>Turn on streaming (candidate mode):</p>
+<pre>/ system grpc-server mgmt admin-state enable
+/ system grpc-server mgmt network-instance mgmt
+/ system grpc-server mgmt port 57400
+/ system grpc-server mgmt tls-profile nexterm
+/ system grpc-server mgmt services [ gnmi ]
+commit stay</pre>
+<p>Check it on the device:</p>
+<pre>info from state system grpc-server mgmt</pre>
+<ul>
+<li>Before SR Linux 24.3.1 this is under "system gnmi-server".</li>
+</ul>
+<!-- /setup -->
+
+<h3>Nokia SR Linux: not encrypted (lab)</h3>
+<!-- setup:nokia-srlinux:clear -->
+<p>Turn on streaming (candidate mode):</p>
+<pre>/ system grpc-server mgmt admin-state enable
+/ system grpc-server mgmt network-instance mgmt
+/ system grpc-server mgmt port 57400
+/ system grpc-server mgmt services [ gnmi ]
+commit stay</pre>
+<p>Check it on the device:</p>
+<pre>info from state system grpc-server mgmt</pre>
+<ul>
+<li>When this server has a TLS profile already: "delete / system grpc-server mgmt tls-profile".</li>
+<li>Before SR Linux 24.3.1 this is under "system gnmi-server".</li>
+</ul>
+<!-- /setup -->
+
+<h3>Nokia SR OS: encrypted</h3>
+<!-- setup:nokia-sros:encrypted -->
+<p>Turn on streaming (MD-CLI, edit-config private):</p>
+<pre>/configure system grpc tls-server-profile "nexterm"
+/configure system grpc gnmi admin-state enable
+/configure system grpc admin-state enable
+commit</pre>
+<ul>
+<li>The user needs access to gRPC: "/configure system security user-params local-user user "NAME" access grpc true".</li>
+<li>The TLS profile with the router's certificate is under "/configure system security tls server-tls-profile".</li>
+</ul>
+<!-- /setup -->
+
+<h3>Nokia SR OS: not encrypted (lab)</h3>
+<!-- setup:nokia-sros:clear -->
+<p>Turn on streaming (MD-CLI, edit-config private):</p>
+<pre>/configure system grpc allow-unsecure-connection
+/configure system grpc gnmi admin-state enable
+/configure system grpc admin-state enable
+commit</pre>
+<ul>
+<li>The user needs access to gRPC: "/configure system security user-params local-user user "NAME" access grpc true".</li>
+</ul>
+<!-- /setup -->
+
+<h3>Without a login (lab)</h3>
+<p>Junos and SR Linux can stream without asking for a username and password. In the profile, choose <b>No login</b> for <b>Log in with</b> in the <b>Auth</b> tab. Use this only in a lab: everyone who reaches the port can read the device then, and may change its configuration. On the other systems there is no such setting; Cisco IOS XR and NX-OS take a client certificate instead of a password (<b>mTLS</b> in the <b>Security</b> tab).</p>
+<p>Juniper Junos:</p>
+<!-- setup:juniper-junos:nologin -->
+<p>Turn on streaming (configuration mode):</p>
+<pre>edit system services extension-service request-response grpc
+set clear-text port 32767
+set skip-authentication
+set max-connections 10
+set grpc-keep-alive 60
+top
+commit confirmed 5</pre>
+<p>Check it on the device:</p>
+<pre>show system connections | match 32767
+show agent sensors</pre>
+<ul>
+<li>Everyone who reaches this port can then read the device, and may change its configuration. Let only this computer in, by an access list for the port.</li>
+<li>Junos OS Evolved: in a release without the fix for CVE-2026-102012, everyone who reaches the port can also stop gRPC. The Juniper advisory JSA112250 has the fixed releases; there is none for 23.4X100.</li>
+<li>The CLI may not offer "skip-authentication" with Tab: type it in full. To ask for a login again: "delete system services extension-service request-response grpc skip-authentication".</li>
+<li>Type "commit" within 5 minutes once the connection test works; otherwise the device goes back by itself.</li>
+<li>max-connections is 5 unless set, for all collectors together. grpc-keep-alive clears connections whose other end is gone; they count too.</li>
+<li>When the management port has its own routing instance, add "set routing-instance mgmt_junos" before "top".</li>
+</ul>
+<!-- /setup -->
+<p>Nokia SR Linux:</p>
+<!-- setup:nokia-srlinux:nologin -->
+<p>Turn on streaming (candidate mode):</p>
+<pre>/ system grpc-server mgmt admin-state enable
+/ system grpc-server mgmt network-instance mgmt
+/ system grpc-server mgmt port 57400
+/ system grpc-server mgmt services [ gnmi ]
+/ system grpc-server mgmt metadata-authentication false
+commit stay</pre>
+<p>Check it on the device:</p>
+<pre>info from state system grpc-server mgmt</pre>
+<ul>
+<li>Everyone who reaches this port can then read the device, and may change its configuration. Let only this computer in, by an access list for the port.</li>
+<li>To ask for a login again: "/ system grpc-server mgmt metadata-authentication true".</li>
+<li>When this server has a TLS profile already: "delete / system grpc-server mgmt tls-profile".</li>
+<li>Before SR Linux 24.3.1 this is under "system gnmi-server".</li>
+</ul>
+<!-- /setup -->
+
+<h3>For production</h3>
+<ul>
+<li><b>A user that can only read.</b> NexTerm changes a device over gNMI only when its profile allows it, but the device should decide. On Junos (configuration mode), for example, with the user <code>telemetry</code>:</li>
+</ul>
+<pre>edit system login
+set class telemetry permissions view
+set class telemetry deny-grpc-rpc-regexps "/gnmi.gNMI/Set"
+set user telemetry class telemetry
+set user telemetry authentication plain-text-password</pre>
+<p>The last line asks for the password. After it, enter <code>top</code> and <code>commit confirmed 5</code>, test the connection with this user, and enter <code>commit</code>.</p>
+<ul>
+<li><b>Checked certificates.</b> Have the device's certificate signed by your own CA. Then choose <b>TLS (default)</b> as the <b>Transport</b> and enter the CA's file under <b>CA certificate bundle (PEM)</b>, such as <code>/Users/me/certs/ca.pem</code>. When you connect by address and the certificate has only the name, enter that name under <b>TLS server name</b>.</li>
+<li><b>An access list</b> on the device that lets only your collectors reach the port.</li>
+<li><b>NTP</b> on the device. Values are drawn at the time the device says, so a wrong clock moves them out of the chart.</li>
+<li><b>10 seconds for counters, 30 for temperatures and states</b> are enough. Many devices refresh their counters only every few seconds.</li>
+<li><b>History:</b> <b>On-disk history retention (days)</b> in the <b>Security</b> tab keeps the values, for example <code>7</code>, and shows them again when you open the device.</li>
+</ul>
+
+<h3 id="telemetry-snmp">Example: SNMP instead of gNMI</h3>
+<p>For a device without gNMI. Turn on SNMP with a community of your own that can only read, here <code>nexterm-ro</code>, for this computer, here <code>192.0.2.50</code>. On Junos (configuration mode):</p>
+<pre>set snmp community nexterm-ro authorization read-only
+set snmp community nexterm-ro clients 192.0.2.50/32
+commit confirmed 5</pre>
+<p>On Arista EOS or Cisco NX-OS (configuration mode):</p>
+<pre>snmp-server community nexterm-ro ro</pre>
+<ol>
+<li><b>Settings &rarr; Profiles &amp; connections &rarr; New &rarr; New profile</b>, then <b>SNMP v2c agent</b>.</li>
+<li>In the <b>SNMP</b> tab: <b>Agent address</b> <code>192.0.2.10</code>, <b>Port</b> <code>161</code>, <b>Community</b> <code>nexterm-ro</code>. Click <b>Save</b>.</li>
+<li>In the <b>Telemetry</b> panel, click <b>SNMP switch</b>, choose the profile and click <b>Create</b>.</li>
+</ol>
+<p>NexTerm then reads the names, states and counters of the interfaces every 30 seconds. <b>Scrape interval (s)</b> changes that, and <b>What to walk</b> adds other tables, by their numeric OID. When nothing comes, check the community first: a wrong one looks like no answer at all. SNMP v2c sends the community unencrypted, so use it only on a management network.</p>
+
+<h3>Example: a Linux server</h3>
+<p>On the server, install node_exporter (Debian, Ubuntu) and look at what it offers:</p>
+<pre>sudo apt install prometheus-node-exporter
+curl http://localhost:9100/metrics</pre>
+<ol>
+<li><b>New profile &rarr; Linux server (node_exporter)</b>. In the <b>Prometheus</b> tab, enter the <b>Endpoint URL</b>: <code>http://server-1.example.net:9100/metrics</code>. Click <b>Save</b>.</li>
+<li>In the <b>Telemetry</b> panel, click <b>Linux server</b>, choose the profile and click <b>Create</b>.</li>
+</ol>
+
+<h3>Example: Telegraf sends to NexTerm</h3>
+<ol>
+<li><b>New profile &rarr; InfluxDB line protocol (Telegraf push)</b>. In the <b>InfluxDB</b> tab, <b>Listen address</b> <code>127.0.0.1</code> takes values from this computer only. For other computers use <code>0.0.0.0</code> and set a <b>Token</b>.</li>
+<li>Add what the form shows under <b>Telegraf output</b> to <code>telegraf.conf</code>, and restart Telegraf:</li>
+</ol>
+<pre>[[outputs.influxdb]]
+  urls = ["http://127.0.0.1:8186"]
+  skip_database_creation = true</pre>
+<ol start="3">
+<li>Open the profile. The values come as soon as Telegraf sends, every 10 seconds unless you changed it.</li>
+</ol>
+
+<h3 id="telemetry-problems">If it doesn't work</h3>
+<table>
+<tr><th>What it says</th><th>What to do</th></tr>
+<tr><td>Nothing listens on this port</td><td>gNMI isn't turned on, or has another port. Do step 1, and compare the port.</td></tr>
+<tr><td>No answer in time</td><td>A firewall or access list is in between, or the address is wrong.</td></tr>
+<tr><td>The device doesn't use TLS on this port</td><td>Choose <b>Insecure (plaintext gRPC)</b> under <b>Security</b>, or turn on TLS on the device.</td></tr>
+<tr><td>The device's certificate isn't trusted</td><td>Choose <b>TLS &middot; skip cert verification</b> for a certificate the device made itself, or enter your CA's file.</td></tr>
+<tr><td>The device refused the login</td><td>Check the username and password in the <b>Auth</b> tab. NexTerm doesn't try a refused login again by itself, so that the account isn't locked.</td></tr>
+<tr><td>The device dropped the connection at once</td><td>It may ask for no login: choose <b>No login</b> in the <b>Auth</b> tab. Or its access list doesn't let this computer in.</td></tr>
+<tr><td>The device takes no more gNMI connections</td><td>Close another collector, or allow more (Junos: <code>max-connections</code>).</td></tr>
+<tr><td>Nothing has come yet</td><td>The device doesn't have this path, or no such interface. Try a shorter path, or <b>Suggest</b> in a tile.</td></tr>
+<tr><td>A rate zigzags</td><td>The device refreshes its counters slowly. Use an interval of 10 seconds or more, and an <b>Average</b> of 30 seconds or longer.</td></tr>
+</table>
+</div>
+<a href="#" class="back-top">&uarr; Back to top</a>
+
 <h2 id="telemetry">Telemetry &amp; Dashboards</h2>
 <div class="section">
-<p>Stream live data from network devices, and show it on dashboards.</p>
+<p>Stream live data from network devices, and show it on dashboards. For the first device, follow <a href="#telemetry-setup">Set Up Telemetry</a>, step by step with an example.</p>
 
 <h3>gNMI</h3>
 <p><b>Tools &rarr; gNMI</b> starts a new gNMI target profile; you can also create one under Profiles &amp; connections. Its tabs:</p>
