@@ -49,8 +49,8 @@ export function deviceSetup ({ vendor, host, port }: Pick<GnmiProfileOptions, 'v
     const isAddress = /^[\d.]+$|:/.test(name)
     switch (vendor) {
         case 'juniper-junos': {
-            // Short lines: what matters is at their end.
-            const grpc = 'edit system services extension-service request-response grpc'
+            // With TLS there are many: short lines, what matters is at their end.
+            const service = 'system services extension-service request-response grpc'
             const common = [...login ? [] : ['set skip-authentication'], 'set max-connections 10', 'set grpc-keep-alive 60', 'top', 'commit confirmed 5']
             return {
                 steps: encrypted ? [
@@ -59,7 +59,7 @@ export function deviceSetup ({ vendor, host, port }: Pick<GnmiProfileOptions, 'v
                         `request security pki local-certificate generate-self-signed certificate-id nexterm subject "CN=${name}" ${isAddress ? name.includes(':') ? 'ipv6-address' : 'ip-address' : 'domain-name'} ${name}`,
                     ) },
                     { title: 'Turn on streaming (configuration mode)', commands: lines(
-                        grpc,
+                        `edit ${service}`,
                         'delete clear-text',
                         `set ssl port ${p}`,
                         'set ssl local-certificate nexterm',
@@ -67,7 +67,20 @@ export function deviceSetup ({ vendor, host, port }: Pick<GnmiProfileOptions, 'v
                         'set ssl hot-reloading',
                         ...common,
                     ) },
-                ] : [{ title: 'Turn on streaming (configuration mode)', commands: lines(grpc, `set clear-text port ${p}`, ...common) }],
+                ] : [
+                    { title: 'Turn on streaming (configuration mode)', commands: lines(
+                        `set ${service} clear-text port ${p}`,
+                        ...login ? [] : [`set ${service} skip-authentication`],
+                        `set ${service} max-connections 10`,
+                        `set ${service} grpc-keep-alive 60`,
+                        'commit confirmed 5',
+                    ) },
+                    ...login ? [] : [{ title: 'Only if other tools in the lab need NETCONF, or SSH as root (telemetry needs neither)', commands: lines(
+                        'set system services netconf ssh',
+                        'set system services ssh root-login allow',
+                        'commit confirmed 5',
+                    ) }],
+                ],
                 check: lines(`show system connections | match ${p}`, 'show agent sensors'),
                 notes: [
                     ...login ? [] : [
@@ -77,7 +90,9 @@ export function deviceSetup ({ vendor, host, port }: Pick<GnmiProfileOptions, 'v
                     ],
                     'Type "commit" within 5 minutes once the connection test works; otherwise the device goes back by itself.',
                     'max-connections is 5 unless set, for all collectors together. grpc-keep-alive clears connections whose other end is gone; they count too.',
-                    'When the management port has its own routing instance, add "set routing-instance mgmt_junos" before "top".',
+                    encrypted
+                        ? 'When the management port has its own routing instance, add "set routing-instance mgmt_junos" before "top".'
+                        : `When the management port has its own routing instance, add "set ${service} routing-instance mgmt_junos".`,
                     ...encrypted ? ['"delete clear-text" ends the access without TLS: other collectors that use it must change to TLS too. When there was none it says "statement not found": that is fine.', 'use-pki needs Junos OS Evolved 22.2R1 or a Junos of that time. Before, the certificate is one of "security certificates local".'] : [],
                 ],
             }

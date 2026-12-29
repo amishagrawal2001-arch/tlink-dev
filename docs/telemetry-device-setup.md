@@ -3,7 +3,8 @@
 NexTerm reads live values from switches and routers over gNMI. The device must
 have gNMI turned on. The same commands are in the gNMI profile: **Target →
 Set up the device**, there with the address and port of that profile, and a
-**Copy** button.
+**Copy** button. The user guide in the app (**Help & User Guide → Set Up
+Telemetry**) goes through it step by step, up to a dashboard with an alert.
 
 ## In short
 
@@ -91,11 +92,9 @@ show agent sensors
 Turn on streaming (configuration mode):
 
 ```
-edit system services extension-service request-response grpc
-set clear-text port 32767
-set max-connections 10
-set grpc-keep-alive 60
-top
+set system services extension-service request-response grpc clear-text port 32767
+set system services extension-service request-response grpc max-connections 10
+set system services extension-service request-response grpc grpc-keep-alive 60
 commit confirmed 5
 ```
 
@@ -108,19 +107,25 @@ show agent sensors
 
 - Type "commit" within 5 minutes once the connection test works; otherwise the device goes back by itself.
 - max-connections is 5 unless set, for all collectors together. grpc-keep-alive clears connections whose other end is gone; they count too.
-- When the management port has its own routing instance, add "set routing-instance mgmt_junos" before "top".
+- When the management port has its own routing instance, add "set system services extension-service request-response grpc routing-instance mgmt_junos".
 
 ### No login and not encrypted, for a lab
 
 Turn on streaming (configuration mode):
 
 ```
-edit system services extension-service request-response grpc
-set clear-text port 32767
-set skip-authentication
-set max-connections 10
-set grpc-keep-alive 60
-top
+set system services extension-service request-response grpc clear-text port 32767
+set system services extension-service request-response grpc skip-authentication
+set system services extension-service request-response grpc max-connections 10
+set system services extension-service request-response grpc grpc-keep-alive 60
+commit confirmed 5
+```
+
+Only if other tools in the lab need NETCONF, or SSH as root (telemetry needs neither):
+
+```
+set system services netconf ssh
+set system services ssh root-login allow
 commit confirmed 5
 ```
 
@@ -136,7 +141,7 @@ show agent sensors
 - The CLI may not offer "skip-authentication" with Tab: type it in full. To ask for a login again: "delete system services extension-service request-response grpc skip-authentication".
 - Type "commit" within 5 minutes once the connection test works; otherwise the device goes back by itself.
 - max-connections is 5 unless set, for all collectors together. grpc-keep-alive clears connections whose other end is gone; they count too.
-- When the management port has its own routing instance, add "set routing-instance mgmt_junos" before "top".
+- When the management port has its own routing instance, add "set system services extension-service request-response grpc routing-instance mgmt_junos".
 
 ## Arista EOS
 

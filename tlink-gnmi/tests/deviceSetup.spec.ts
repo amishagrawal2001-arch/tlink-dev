@@ -35,9 +35,15 @@ test('without TLS there is no certificate', () => {
 test('without a login only where the device has that, and it says what it opens', () => {
     const without = (vendor: GnmiProfileOptions['vendor'], encrypted: boolean) => deviceSetup({ vendor }, encrypted, false)!
     for (const encrypted of [true, false]) {
-        expect(without('juniper-junos', encrypted).steps.at(-1)!.commands).toMatch(/grpc\n[\s\S]*\nset skip-authentication\n[\s\S]*\ntop\ncommit confirmed 5$/)
         expect(without('nokia-srlinux', encrypted).steps.at(-1)!.commands).toMatch(/metadata-authentication false\ncommit stay$/)
     }
+    expect(without('juniper-junos', true).steps.at(-1)!.commands).toMatch(/grpc\n[\s\S]*\nset skip-authentication\n[\s\S]*\ntop\ncommit confirmed 5$/)
+    // Whole lines: they work wherever one is in the configuration mode.
+    const service = 'set system services extension-service request-response grpc'
+    expect(without('juniper-junos', false).steps[0].commands).toBe([`${service} clear-text port 32767`, `${service} skip-authentication`, `${service} max-connections 10`, `${service} grpc-keep-alive 60`, 'commit confirmed 5'].join('\n'))
+    // Root over SSH isn't part of telemetry, and never of the usual setup.
+    expect(without('juniper-junos', false).steps[1]).toMatchObject({ title: expect.stringContaining('telemetry needs neither'), commands: expect.stringContaining('ssh root-login allow') })
+    expect(all({ vendor: 'juniper-junos' }, false)).not.toMatch(/root-login|netconf/)
     expect(without('juniper-junos', false).notes.join()).toMatch(/Everyone who reaches this port[\s\S]*CVE-2026-102012/)
     for (const vendor of ['juniper-junos', 'arista', 'cisco-iosxr', 'cisco-nxos', 'nokia-srlinux', 'nokia-sros'] as const) {
         expect(all({ vendor })).not.toMatch(/skip-auth|metadata-auth/)
@@ -67,6 +73,34 @@ test('the documentation says the same (UPDATE_DOCS=1 writes it)', () => {
     const marker = '<!-- From here on made from tlink-gnmi/src/deviceSetup.ts by its test. -->\n'
     const now = fs.readFileSync(file, 'utf8')
     const wanted = now.split(marker)[0] + marker + '\n' + VENDORS.map(([v, name]) => section(v, name)).join('\n')
+    if (process.env.UPDATE_DOCS) {
+        fs.writeFileSync(file, wanted)
+    } else {
+        expect(now).toBe(wanted)
+    }
+})
+
+// ─── The user guide, app/assets/help.html ───────────────────────────
+
+const escaped = (text: string) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+
+function guideSetup (vendor: typeof VENDORS[number][0], way: string): string {
+    const { steps, check, notes } = deviceSetup({ vendor }, way === 'encrypted', way !== 'nologin')!
+    const block = (title: string, commands: string) => `<p>${escaped(title)}:</p>\n<pre>${escaped(commands)}</pre>`
+    return ['', ...steps.map(s => block(s.title, s.commands)), ...check ? [block('Check it on the device', check)] : [], '<ul>', ...notes.map(n => `<li>${escaped(n)}</li>`), '</ul>', ''].join('\n')
+}
+
+test('the user guide says the same (UPDATE_DOCS=1 writes it)', () => {
+    const file = path.join(__dirname, '../../app/assets/help.html')
+    const now = fs.readFileSync(file, 'utf8')
+    const seen: string[] = []
+    const wanted = now.replace(/(<!-- setup:([a-z-]+):(encrypted|clear|nologin) -->)[\s\S]*?(<!-- \/setup -->)/g, (_, start, vendor, way, end) => {
+        seen.push(`${vendor}:${way}`)
+        return start + guideSetup(vendor, way) + end
+    })
+    expect(new Set(seen)).toEqual(new Set(VENDORS.flatMap(([v]) => [
+        `${v}:encrypted`, ...v === 'cisco-nxos' ? [] : [`${v}:clear`], ...loginCanBeOff(v) ? [`${v}:nologin`] : [],
+    ])))
     if (process.env.UPDATE_DOCS) {
         fs.writeFileSync(file, wanted)
     } else {
