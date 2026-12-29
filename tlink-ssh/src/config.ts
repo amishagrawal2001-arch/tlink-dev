@@ -16,6 +16,8 @@ export class SSHConfigProvider extends ConfigProvider {
         hotkeys: {
             'restart-ssh-session': [],
             'launch-winscp': [],
+            'ssh-snippets': [],
+            'ssh-help': [],
         },
     }
 

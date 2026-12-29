@@ -116,7 +116,7 @@ export function splitShellFilters (command: string): { junos: string, shell: str
 
 /**
  * A Junos CLI command with its single-quoted text in double quotes. The CLI
- * doesn't take `'` as a quote (checked on a QFX5230, 25.2X100-EVO):
+ * doesn't take `'` as a quote (checked on a real switch):
  * `match 'input errors'` is a syntax error, and `match 'error'` silently
  * matches nothing, which reads as "no errors". Only text without `"`, `$`,
  * backticks, `\` or `!` is requoted, so a shell (and the safety check)

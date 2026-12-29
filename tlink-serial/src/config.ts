@@ -8,6 +8,8 @@ export class SerialConfigProvider extends ConfigProvider {
                 'Alt-K',
             ],
             'restart-serial-session': [],
+            'serial-snippets': [],
+            'serial-help': [],
         },
     }
 

@@ -124,6 +124,7 @@ ul, ol { margin: 5px 0 5px 22px; font-size: 13px; line-height: 1.7; }
 li { margin: 2px 0; }
 td { vertical-align: top; }
 td code { overflow-wrap: anywhere; }
+.tools code { white-space: nowrap; }
 [hidden] { display: none !important; }
 /* Search */
 .search-box { padding: 0 12px 8px; }
@@ -162,6 +163,7 @@ mark.current { background: #facc15; color: #1a1a2e; }
     <div class="search-status" id="search-status" role="status" aria-live="polite" hidden></div>
     <div class="search-results" id="search-results" hidden></div>
     <div id="guide-nav">
+    <a href="#steps">Step by Step</a>
     <a href="#getting-started">Getting Started</a>
     <a href="#tabs">Tabs and Panes</a>
     <a href="#ssh">SSH</a>
@@ -180,6 +182,7 @@ mark.current { background: #facc15; color: #1a1a2e; }
     <a href="#tabby">Self-hosted AI</a>
     <a href="#own-model">Use your own model</a>
     <a href="#sharing">Session Sharing</a>
+    <a href="#order">Workspaces, Vault and Backups</a>
     <a href="#updates">Updates</a>
     <a href="#license">License</a>
     <a href="#report">Report a Problem</a>
@@ -191,13 +194,50 @@ mark.current { background: #facc15; color: #1a1a2e; }
 <h1>NexTerm User Guide</h1>
 <p class="subtitle">AI-Enhanced Terminal for DevOps & Network Engineers</p>
 
+<div class="steps-index">
+<h2 id="steps">Step by Step</h2>
+<div class="section">
+<p>What do you want to do? Each link goes to numbered steps.</p>
+<table>
+<tr><td><b>Connections</b></td><td><a href="#open-connection">Open a connection</a> &middot; <a href="#save-connection">Save a connection</a> &middot; <a href="#ssh-create">SSH</a> &middot; <a href="#telnet-create">Telnet</a> &middot; <a href="#serial-create">Serial</a> &middot; <a href="#rdp-create">Windows desktop (RDP)</a></td></tr>
+<tr><td><b>Tabs</b></td><td><a href="#split-tab">Split a tab</a> &middot; <a href="#color-tab">Color, rename or duplicate a tab</a> &middot; <a href="#command-window">Send one command to several devices</a></td></tr>
+<tr><td><b>SSH tools</b></td><td><a href="#ssh-log">Keep a log of a session</a> &middot; <a href="#ssh-ports">Forward a port</a> &middot; <a href="#ssh-snippets">Look up a show command</a></td></tr>
+<tr><td><b>Files</b></td><td><a href="#sftp-steps">Download and upload files</a></td></tr>
+<tr><td><b>AI Chat</b></td><td><a href="#ai-first">Ask your first question</a> &middot; <a href="#agent-first">Let the AI check your devices</a> &middot; <a href="#agent-config">Change a configuration, with your approval</a></td></tr>
+<tr><td><b>Telemetry</b></td><td><a href="#telemetry-setup">Set it up from start to finish</a> &middot; <a href="#telemetry-push">Turn it on in the device</a> &middot; <a href="#telemetry-dashboard">Make a dashboard</a> &middot; <a href="#telemetry-alert">Add an alert</a></td></tr>
+<tr><td><b>API Client</b></td><td><a href="#api-send">Send a request</a> &middot; <a href="#api-variables">Use variables</a> &middot; <a href="#api-sign-in">Sign in and reuse the token</a> &middot; <a href="#api-tests">Test the response</a> &middot; <a href="#api-collections">Save requests</a> &middot; <a href="#api-import">Import, or copy as code</a> &middot; <a href="#api-realtime">Watch live events</a></td></tr>
+<tr><td><b>Self-hosted AI</b></td><td><a href="#tabby-start">Install and start the server</a> &middot; <a href="#tabby-sign-in">Sign in</a> &middot; <a href="#tabby-models">Pick the models</a> &middot; <a href="#tabby-ask">Ask it in AI Chat</a> &middot; <a href="#tabby-invite">Invite someone</a> &middot; <a href="#tabby-remote">Install on a remote server</a> &middot; <a href="#own-model">Use your own model</a></td></tr>
+<tr><td><b>Session Sharing</b></td><td><a href="#share-one">Share a session</a> &middot; <a href="#share-open">Open a shared session</a> &middot; <a href="#share-all">Share all sessions</a> &middot; <a href="#share-stop">Stop sharing</a></td></tr>
+<tr><td><b>Look and feel</b></td><td><a href="#color-templates">Give a device its own colors</a> &middot; <a href="#highlight-rule">Highlight a word</a> &middot; <a href="#bookmarks">Bookmark a command</a></td></tr>
+<tr><td><b>Safe and in order</b></td><td><a href="#workspaces">Save the open tabs</a> &middot; <a href="#vault">Keep passwords in the Vault</a> &middot; <a href="#backups">Back up and restore</a> &middot; <a href="#change-shortcut">Change a keyboard shortcut</a> &middot; <a href="#plugins">Add a plugin</a> &middot; <a href="#updates">Update NexTerm</a> &middot; <a href="#report">Report a problem</a></td></tr>
+</table>
+</div>
+</div>
+
 <h2 id="getting-started">Getting Started</h2>
 <div class="section">
-<h3>Open a connection</h3>
-<p>Click <kbd>+</kbd> (<b>New connection</b>) in the tab bar. The list has AI Chat and the API Client, and shows your saved profiles as you type. Type an address such as <code>admin@192.0.2.10</code> and pick <b>Connect to &hellip; (SSH)</b>, or Telnet or another protocol, to connect without saving a profile. The protocol chosen under <b>Settings &rarr; Profiles &amp; connections &rarr; Advanced &rarr; Default &ldquo;Connect to&rdquo; type</b> comes first. <kbd>Cmd+E</kbd> (<kbd>Ctrl+Shift+E</kbd> on Windows and Linux) opens the same list. The button next to it (<b>New terminal</b>) opens a shell on this computer.</p>
+<h3 id="open-connection">Open a connection</h3>
+<p>For a quick look at a device, without saving it:</p>
+<ol>
+<li>Click <kbd>+</kbd> (<b>New connection</b>) in the tab bar, or press <kbd>Cmd+E</kbd> (<kbd>Ctrl+Shift+E</kbd> on Windows and Linux).</li>
+<li>Type the address, with your user name in front if you like: <code>admin@192.0.2.10</code>.</li>
+<li>Pick <b>Connect to &hellip; (SSH)</b>, or Telnet or another protocol. The one chosen under <b>Settings &rarr; Profiles &amp; connections &rarr; Advanced &rarr; Default &ldquo;Connect to&rdquo; type</b> comes first.</li>
+<li>The first time, SSH shows the device's host key: choose <b>Accept and remember key</b> if it's the right device. Then enter your password if you're asked.</li>
+</ol>
+<p>The same list has AI Chat and the API Client, and shows your saved profiles as you type. The button next to it (<b>New terminal</b>) opens a shell on this computer.</p>
+
+<h3 id="save-connection">Save a connection</h3>
+<ol>
+<li>Click <b>Profiles &amp; connections</b> in the left dock (or open <b>Settings &rarr; Profiles &amp; connections</b>).</li>
+<li>Click <b>New &rarr; New profile</b> and pick a template: <b>SSH connection</b>, <b>Telnet session</b>, <b>Serial connection</b>, <b>RDP connection</b>&hellip;</li>
+<li>Enter a <b>Name</b> and, to keep your devices sorted, a <b>Group</b>.</li>
+<li>Fill in the address and the sign-in. The fields depend on the kind of connection: see <a href="#ssh-create">SSH</a>, <a href="#telnet-create">Telnet</a>, <a href="#serial-create">Serial</a> or <a href="#rdp-create">RDP</a>.</li>
+<li>Click <b>Save</b>.</li>
+</ol>
+<p>To open it: click <b>Session Manager</b> on the right edge and double-click the name. Or press <kbd>Ctrl+P</kbd>, type part of the name and press <kbd>Enter</kbd>. <b>New &rarr; New profile Group</b> makes an empty folder.</p>
 
 <h3>Profiles</h3>
-<p>Saved connections live in <b>Settings &rarr; Profiles &amp; connections</b>, also opened by <b>Profiles &amp; connections</b> in the left dock. <b>New &rarr; New profile</b> asks for a template (<b>SSH connection</b>, <b>Telnet session</b>, <b>Serial connection</b>, <b>RDP connection</b>&hellip;); <b>New &rarr; New profile Group</b> makes a folder. Every connection profile also has:</p>
+<p>Every saved connection is a profile. Besides its address and sign-in, each one has:</p>
 <table>
 <tr><td><b>When a session ends</b></td><td><b>Auto</b>, <b>Keep</b> (the tab stays open), <b>Reconnect</b> or <b>Close</b>.</td></tr>
 <tr><td><b>Clear terminal after connection</b></td><td>Clears the connection messages once the session opens.</td></tr>
@@ -228,10 +268,18 @@ mark.current { background: #facc15; color: #1a1a2e; }
 <tr><td><b>Telemetry</b></td><td>Your dashboards; see <a href="#telemetry">Telemetry &amp; Dashboards</a>.</td></tr>
 </table>
 
+<h3 id="bookmarks">Bookmark a command</h3>
+<ol>
+<li>Click <b>Bookmarks</b> on the right edge, or press <kbd>Ctrl+Shift+B</kbd>.</li>
+<li>Click <b>Add</b>. Enter a <b>Label</b> and the <b>Command</b>, for example <code>show interfaces terse</code>, and a <b>Category</b> if you like. Click <b>Save</b>.</li>
+<li>To use it, open the tab of the device, then click the bookmark.</li>
+</ol>
+<p>The command runs at once, without another <kbd>Enter</kbd>, so bookmark only commands that are safe to run. The pen changes a bookmark, the trash can deletes it.</p>
+
 <h3>Bottom bar</h3>
 <table>
 <tr><td><b>Split active session</b></td><td><b>Split right</b>, <b>Split down</b>, <b>Split left</b>, <b>Split up</b>, and <b>Equalize pane sizes</b>.</td></tr>
-<tr><td><b>Command window</b></td><td>A panel that sends commands to several sessions at once.</td></tr>
+<tr><td><b>Command window</b></td><td>A panel that sends commands to several sessions at once (<a href="#command-window">how to use it</a>).</td></tr>
 <tr><td><b>Button bar</b></td><td>Shows or hides your own command buttons in terminal tabs (see <a href="#terminal">Terminal Settings</a>).</td></tr>
 <tr><td><b>Tools</b> (wrench)</td><td><b>API Client</b>, <b>gNMI</b>, <b>Prometheus</b>, <b>Telegraf endpoint</b>.</td></tr>
 <tr><td>On the right</td><td><b>Switch color scheme</b>; the Self-hosted AI status dot; <b>API Client</b>; <b>Telemetry</b>; and a gift icon when an update is available (see <a href="#updates">Updates</a>).</td></tr>
@@ -244,12 +292,10 @@ mark.current { background: #facc15; color: #1a1a2e; }
 <h3>Other settings</h3>
 <table>
 <tr><td><b>Appearance</b>, <b>Window</b></td><td>Font, cursor, background, tab position and size, window frame and opacity. <b>Dock the terminal</b> (Window) snaps the window to a side of the screen; <kbd>Ctrl+Space</kbd> shows and hides it from any app.</td></tr>
-<tr><td><b>Workspaces</b></td><td>Save the open tabs and layout to reopen later.</td></tr>
-<tr><td><b>Backup &amp; Restore</b></td><td><b>Create Backup Now</b>, <b>Import Backup</b>, and automatic backups (off by default).</td></tr>
-<tr><td><b>Vault</b></td><td><b>Set master passphrase</b> makes an encrypted store for passwords and key passphrases. With <b>Encrypt config file</b> on, all of NexTerm's settings are kept there too, and NexTerm asks for the passphrase every time it starts.</td></tr>
+<tr><td><b>Workspaces</b>, <b>Vault</b>, <b>Backup &amp; Restore</b></td><td>Save the open tabs, keep passwords in an encrypted store, and back up your settings: see <a href="#order">Workspaces, Vault and Backups</a>.</td></tr>
 <tr><td><b>Config sync</b></td><td>Keeps your settings the same on several computers, through a NexTerm Web server you run (<b>Sync host</b> and <b>Secret sync token</b>). Its <b>Advanced</b> tab lists the settings that always stay on this computer.</td></tr>
-<tr><td><b>Plugins</b></td><td>Search for plugins and install, update, turn off or remove them. Changes take effect after a restart. Plugins come from the public npm registry and can do anything NexTerm can, so install only ones you trust.</td></tr>
-<tr><td><b>Hotkeys</b></td><td>Change any keyboard shortcut.</td></tr>
+<tr><td><b>Plugins</b></td><td>Add, update, turn off or remove plugins (<a href="#plugins">how to add one</a>).</td></tr>
+<tr><td><b>Hotkeys</b></td><td>Change any keyboard shortcut (<a href="#change-shortcut">how to</a>).</td></tr>
 <tr><td><b>Config file</b></td><td>The settings as YAML, for direct edits (<b>Save and apply</b>).</td></tr>
 </table>
 <p>The search box at the top of Settings finds a page by name.</p>
@@ -276,13 +322,46 @@ mark.current { background: #facc15; color: #1a1a2e; }
 <tr><td>Type into all panes</td><td><kbd>Cmd+Shift+I</kbd> / <kbd>Ctrl+Shift+I</kbd>; into every tab: <kbd>Cmd+Option+Shift+I</kbd> / <kbd>Ctrl+Alt+Shift+I</kbd></td></tr>
 <tr><td>Panes to tabs and back</td><td>Split a tab's panes into separate tabs: <kbd>Cmd+Shift+.</kbd> / <kbd>Ctrl+Shift+.</kbd>; combine all tabs into this one: <kbd>Cmd+Shift+,</kbd> / <kbd>Ctrl+Shift+,</kbd></td></tr>
 </table>
+
+<h3 id="split-tab">Split a tab</h3>
+<ol>
+<li>Click the tab you want to split.</li>
+<li>In the bottom bar, click <b>Split active session</b> and choose <b>Split right</b>, <b>Split down</b>, <b>Split left</b> or <b>Split up</b>. A second session to the same device opens next to the first.</li>
+<li>Click a pane to type in it. Drag the line between the panes to resize them, or choose <b>Equalize pane sizes</b> in the same menu.</li>
+</ol>
+<p>To see two different devices next to each other, open both in tabs, then combine the tabs: <kbd>Cmd+Shift+,</kbd> / <kbd>Ctrl+Shift+,</kbd>.</p>
+
+<h3 id="color-tab">Color, rename or duplicate a tab</h3>
+<ol>
+<li>Right-click the tab.</li>
+<li>Choose <b>Color</b> and a color, for example red for production devices.</li>
+<li>Or choose <b>Rename</b>, type the new name and press <kbd>Enter</kbd>.</li>
+<li>Or choose <b>Duplicate</b> to open a second session to the same device in a tab of its own.</li>
+</ol>
+
+<h3 id="command-window">Send one command to several devices</h3>
+<ol>
+<li>Open a tab for each device. For <b>visible sessions</b>, split a tab so that you see them all.</li>
+<li>In the bottom bar, click <b>Command window</b>.</li>
+<li>Type the command. <kbd>Enter</kbd> starts a new line, so you can enter several commands, one per line.</li>
+<li>Click the target button until it says where the commands should go: <b>Send command to active session</b>, <b>Send command to visible sessions</b> or <b>Send command to all sessions</b>. The line below shows the target and how many of its sessions are connected.</li>
+<li>Click <b>Send</b> (the paper plane).</li>
+</ol>
+<p>Check the target before you send: with all sessions, the commands run on every device you have open.</p>
 </div>
 <a href="#" class="back-top">&uarr; Back to top</a>
 
 <h2 id="ssh">SSH</h2>
 <div class="section">
-<h3>Create a connection</h3>
-<p><b>Settings &rarr; Profiles &amp; connections &rarr; New &rarr; New profile &rarr; SSH connection</b>. Enter the <b>Host</b>, the <b>Port</b> (22) and the <b>Username</b> (leave it empty to be asked each time), then pick the <b>Authentication method</b>:</p>
+<h3 id="ssh-create">Create a connection</h3>
+<ol>
+<li>Click <b>Profiles &amp; connections</b> in the left dock, then <b>New &rarr; New profile &rarr; SSH connection</b>.</li>
+<li>Enter a <b>Name</b>, and a <b>Group</b> if you like.</li>
+<li>Enter the <b>Host</b>, for example <code>switch-1.example.net</code>, the <b>Port</b> (22) and the <b>Username</b>. Leave the user name empty to be asked each time.</li>
+<li>Pick the <b>Authentication method</b> (the table below). For a password: <b>Password</b>, then <b>Set password</b> (it needs the user name). For a key: <b>Key</b>, then <b>Add a private key</b>. If you're not sure, leave <b>Auto</b>.</li>
+<li>Open <b>Test Connection</b> and click <b>Test</b>. It says whether the sign-in works, or what was tried.</li>
+<li>Click <b>Save</b>. The connection is now in the <b>Session Manager</b> on the right: double-click it to connect.</li>
+</ol>
 <table>
 <tr><td><b>Auto</b></td><td>Tries the methods in turn: first the keys you added to the connection, then its saved password, then the <code>id_&hellip;</code> keys in your <code>.ssh</code> folder, your SSH agent and the server's questions. You can change the order on the profile's <b>Advanced</b> tab, under <b>Authentication Order</b> (shown only with Auto).</td></tr>
 <tr><td><b>Password</b></td><td><b>Set password</b> saves it, encrypted. Otherwise you're asked when connecting, with a box to remember it. A saved password is removed if the server refuses it and the login fails; a connection test never removes it. <b>Set password</b> and <b>Forget</b> take effect when you save the profile.</td></tr>
@@ -302,7 +381,7 @@ mark.current { background: #facc15; color: #1a1a2e; }
 <p>Move the pointer to the top of an SSH tab to show its toolbar; the pin keeps it showing. It has the session's duration and traffic, and:</p>
 <table>
 <tr><td><span class="badge badge-green">&bull;</span> <span class="badge badge-orange">&bull;</span> <span class="badge badge-red">&bull;</span></td><td>Health. Green: connected and output is arriving. Yellow: connected, but nothing has been printed for a while (about 15 seconds with the default keep-alive), so an idle session turns yellow too. Red: disconnected.</td></tr>
-<tr><td><b>Session log directory</b>, <b>Session log file</b></td><td>Shown when the profile has session logging on.</td></tr>
+<tr><td><b>Session log directory</b> (folder), <b>Session log file</b> (page)</td><td>Open the folder with the logs, and this session's log. If the session isn't logged yet, the second one opens the log settings (<a href="#ssh-log">below</a>).</td></tr>
 <tr><td><b>Reconnect</b></td><td>Connects again.</td></tr>
 <tr><td><b>SFTP</b> (the folder marked SFTP)</td><td>Opens the file browser (see <a href="#sftp">SFTP</a>).</td></tr>
 <tr><td><b>Ports</b> (plug)</td><td>Port forwarding (below).</td></tr>
@@ -310,8 +389,34 @@ mark.current { background: #facc15; color: #1a1a2e; }
 <tr><td><b>Help</b></td><td>Help for this kind of tab.</td></tr>
 </table>
 
-<h3>Port forwarding</h3>
-<p><b>Ports</b> opens <b>Forwarded ports</b>: <b>Local</b>, <b>Remote</b>, or <b>Dynamic</b> (a SOCKS proxy). Forwards that should start with every connection go on the profile's <b>Ports</b> tab.</p>
+<h3 id="ssh-log">Keep a log of a session</h3>
+<ol>
+<li>In the SSH tab's toolbar, click <b>Session log file</b> (the page).</li>
+<li>Turn on <b>Enable session logging</b>.</li>
+<li>Choose a <b>Log directory</b>, or leave it empty for the folder <code>session-logs</code> next to NexTerm's settings. Change the <b>Log filename template</b> if you like.</li>
+<li>Click <b>OK</b>.</li>
+</ol>
+<p>For a saved connection, this is kept for the next sessions too: it's the <b>Session logging</b> switch on the profile's General tab. Click <b>Session log file</b> again to open the log, or <b>Session log directory</b> (the folder) to see all of them. A log holds everything the session prints, so keep it as safe as the device's output.</p>
+
+<h3 id="ssh-ports">Port forwarding</h3>
+<p>To open a web page or service that only the device, or a server behind it, can reach:</p>
+<ol>
+<li>In the SSH tab's toolbar, click <b>Ports</b> (the plug).</li>
+<li>Choose <b>Local</b>.</li>
+<li>On the left, enter the address and port on this computer: <code>127.0.0.1</code> and, for example, <code>8443</code>. On the right, enter the target as the server sees it: <code>127.0.0.1</code> and <code>443</code> for the server itself.</li>
+<li>Click <b>Forward port</b>.</li>
+<li>Open <code>https://127.0.0.1:8443</code> in your browser.</li>
+</ol>
+<p><b>Remote</b> works the other way round: a port on the server leads to this computer. <b>Dynamic</b> is a SOCKS proxy through the server. The trash can ends a forward, and closing the connection ends them all. If other computers on your network could use a forward, NexTerm says so: enter <code>127.0.0.1</code> on the left to keep it to this computer. Forwards that should start with every connection go on the profile's <b>Ports</b> tab.</p>
+
+<h3 id="ssh-snippets">Look up a show command</h3>
+<ol>
+<li>In the tab's toolbar, click <b>Network snippets</b> (the lightning bolt). Telnet and serial tabs have it too.</li>
+<li>Check the system at the top. NexTerm marks the one it detected with <b>(detected)</b>; pick another one if it's wrong.</li>
+<li>Type a word to filter the list, for example <code>bgp</code>.</li>
+<li>Click a command. It's typed at the prompt, but not run.</li>
+<li>Change it if you need to, then press <kbd>Enter</kbd>.</li>
+</ol>
 
 <h3>Host keys</h3>
 <p>Connecting to a host whose key isn't known yet shows <b>Host key verification</b>: <b>Accept and remember key</b>, <b>Accept just this once</b>, or <b>Disconnect</b>. <b>Settings &rarr; SSH</b> has <b>Verify host keys when connecting</b> and the <b>Known hosts</b> list, where you can remove a key.</p>
@@ -330,6 +435,21 @@ mark.current { background: #facc15; color: #1a1a2e; }
 <li>Click <b>Open SFTP</b> in the left dock and pick a saved SSH profile.</li>
 <li>Click <b>Open SFTP</b> on a profile in <b>Settings &rarr; Profiles &amp; connections</b>.</li>
 </ul>
+<h3 id="sftp-steps">Download and upload files</h3>
+<p>To download a file from the device:</p>
+<ol>
+<li>Open the panel in one of the ways above.</li>
+<li>Go to the file's folder: click the folders, or click <b>Path</b>, type the path and press <kbd>Enter</kbd>.</li>
+<li>Click the file, then choose where to save it. For a whole folder, right-click it &rarr; <b>Download directory</b>.</li>
+</ol>
+<p>To upload files to the device:</p>
+<ol>
+<li>Go to the folder on the device where they should go.</li>
+<li>Drag the files or folders onto the panel, or click <b>Upload files</b> or <b>Upload folder</b>.</li>
+<li>If a file of that name is already there, choose whether to replace it.</li>
+</ol>
+<p>The transfer shows under the file list. If the network breaks, it waits and goes on by itself where it stopped.</p>
+<h3>Everything in the panel</h3>
 <table>
 <tr><th>Action</th><th>How</th></tr>
 <tr><td>Download a file</td><td>Click it, then choose where to save it. It's saved as <code><i>name</i>.part</code> until it's complete, so a file of the same name stays as it was if the download stops.</td></tr>
@@ -337,8 +457,8 @@ mark.current { background: #facc15; color: #1a1a2e; }
 <tr><td>Edit a file</td><td>Right-click &rarr; <b>Edit locally</b> opens it in your computer's text editor; each save uploads it again.</td></tr>
 <tr><td>Create a directory</td><td><b>Create directory</b> (<kbd>+</kbd>), or from the right-click menu.</td></tr>
 <tr><td>Other actions</td><td>Right-click: <b>Download directory</b>, <b>Delete</b>, <b>Copy full path</b>.</td></tr>
-<tr><td>Move around</td><td>Click the path to type one; <b>Go up</b> opens the parent directory.</td></tr>
-<tr><td>Bookmarks</td><td>The star bookmarks the current directory; <b>Bookmarks</b> lists them. Each SSH profile has its own.</td></tr>
+<tr><td>Move around</td><td>Click a folder to open it, a part of the path at the top to go back to it, or <b>Path</b> to type one. <b>Go up</b> opens the parent directory.</td></tr>
+<tr><td>Bookmarks</td><td><b>Save</b> (the star) bookmarks the current directory; <b>Bookmarks</b> lists them. Each SSH profile has its own.</td></tr>
 <tr><td>Filter</td><td><b>Filter</b>, then type; <kbd>Esc</kbd> clears it.</td></tr>
 </table>
 <h3>Transfers</h3>
@@ -371,8 +491,15 @@ mark.current { background: #facc15; color: #1a1a2e; }
 <div class="section">
 <p>Connect to Windows desktops, or to Linux desktops that run xrdp.</p>
 
-<h3>Create a profile</h3>
-<p><b>New &rarr; New profile &rarr; RDP connection</b>: the host, the port (<code>3389</code>), <b>Username</b>, <b>Domain</b> (optional) and <b>Password</b>. Leave the password empty to use the one saved with <b>Save to Keychain</b>; <b>Clear Saved</b> removes it. <b>Test Connection</b> checks that the computer answers on that port. <b>Export Profile</b> and <b>Import Profile</b> move a profile between computers.</p>
+<h3 id="rdp-create">Create a profile</h3>
+<ol>
+<li>Click <b>Profiles &amp; connections</b> in the left dock, then <b>New &rarr; New profile &rarr; RDP connection</b>.</li>
+<li>Enter a <b>Name</b>, the host and the port (<code>3389</code>).</li>
+<li>Enter the <b>Username</b>, the <b>Domain</b> if there is one, and the <b>Password</b>. Click <b>Save to Keychain</b> to keep the password there; leave the field empty from then on. <b>Clear Saved</b> removes it.</li>
+<li>Click <b>Test Connection</b>: it checks that the computer answers on that port.</li>
+<li>Click <b>Save</b>, then double-click the profile in the <b>Remote Desktop</b> panel on the right.</li>
+</ol>
+<p><b>Export Profile</b> and <b>Import Profile</b> move a profile between computers.</p>
 
 <h3>Which client</h3>
 <p>The <b>RDP Client</b> setting decides where the desktop appears:</p>
@@ -401,8 +528,13 @@ mark.current { background: #facc15; color: #1a1a2e; }
 <div class="section">
 <p>Plain-text connections for devices that still use Telnet, such as switches, routers and console servers. <b>Nothing is encrypted</b>, passwords included: use it only on networks you trust.</p>
 
-<h3>Create a profile</h3>
-<p><b>New &rarr; New profile &rarr; Telnet session</b>: the host and port (<code>23</code>). For a device that expects a plain TCP connection, use <b>Raw socket connection</b> instead.</p>
+<h3 id="telnet-create">Create a profile</h3>
+<ol>
+<li>Click <b>Profiles &amp; connections</b> in the left dock, then <b>New &rarr; New profile &rarr; Telnet session</b>. For a device that expects a plain TCP connection, pick <b>Raw socket connection</b> instead.</li>
+<li>Enter a <b>Name</b>, the host and the port (<code>23</code>).</li>
+<li>To be signed in by itself, fill in the <b>Login scripts</b> tab (below).</li>
+<li>Click <b>Save</b>, then double-click the profile in the <b>Session Manager</b>.</li>
+</ol>
 
 <h3>Auto-login</h3>
 <p>The profile's <b>Login scripts</b> tab answers prompts for you. Add a line with <b>New item</b>: when the output shows the <b>Expect</b> text, NexTerm types the <b>Send</b> text and presses Enter.</p>
@@ -430,8 +562,15 @@ mark.current { background: #facc15; color: #1a1a2e; }
 <div class="section">
 <p>Connect to anything on a serial port or USB-serial adapter: console ports on network gear, microcontrollers, lab instruments. NexTerm uses your operating system's serial drivers.</p>
 
-<h3>Create a profile</h3>
-<p>The ports NexTerm finds are already listed as <b>Serial: &lt;name&gt;</b> under <b>Built-in Connections</b> in the right panel. For your own settings: <b>New &rarr; New profile &rarr; Serial connection</b>.</p>
+<h3 id="serial-create">Create a profile</h3>
+<p>The ports NexTerm finds are already listed as <b>Serial: &lt;name&gt;</b> under <b>Built-in Connections</b> in the right panel: double-click one to open it. For a serial connection with your own settings:</p>
+<ol>
+<li>Plug in the adapter, and connect it to the device's console port.</li>
+<li>Click <b>Profiles &amp; connections</b> in the left dock, then <b>New &rarr; New profile &rarr; Serial connection</b>.</li>
+<li>Enter a <b>Name</b>, pick the port under <b>Device</b>, and the <b>Baud rate</b> of the device (often 9600).</li>
+<li>Click <b>Save</b>, then double-click the profile in the <b>Session Manager</b>.</li>
+<li>Press <kbd>Enter</kbd> to make the device print its prompt.</li>
+</ol>
 <table>
 <tr><th>Field</th><th>Tab</th><th>Typical value</th></tr>
 <tr><td><b>Device</b></td><td>General</td><td>The port. The suggestions are the ports found when the profile editor opened.</td></tr>
@@ -462,29 +601,86 @@ mark.current { background: #facc15; color: #1a1a2e; }
 <div class="section">
 <p>An HTTP client for trying out device and service APIs. Open it with the <b>globe icon</b> in the left dock, or <b>Tools</b> (the wrench in the bottom bar) &rarr; <b>API Client</b>.</p>
 
-<h3>Send a request</h3>
-<p>Pick the method (GET, POST, PUT, DELETE, PATCH, HEAD or OPTIONS), enter the URL, and click <b>Send</b>. <kbd>Enter</kbd> in the URL field, or <kbd>Cmd+Enter</kbd> anywhere in the tab, sends too.</p>
+<h3 id="api-send">Send a request</h3>
+<ol>
+<li>Click the globe in the left dock.</li>
+<li>Pick the method: GET, POST, PUT, DELETE, PATCH, HEAD or OPTIONS.</li>
+<li>Enter the address, for example <code>http://inventory.example.net/api/devices</code>.</li>
+<li>For a request that sends data, choose its type on the <b>Body</b> tab (<b>JSON</b>, <b>Text</b>, <b>URL-encoded</b>, <b>Form data</b>, <b>GraphQL</b> or <b>Binary</b>) and enter it. Your own headers go on the <b>Headers</b> tab.</li>
+<li>Click <b>Send</b>, or press <kbd>Enter</kbd> in the address field (<kbd>Cmd+Enter</kbd> / <kbd>Ctrl+Enter</kbd> anywhere in the tab). <b>Cancel</b> stops a request that takes too long.</li>
+</ol>
+<p>The response appears on the right with its status, time and size, as <b>Body</b>, <b>Preview</b> (for images), <b>Headers</b> or <b>Raw</b>. The magnifier (<kbd>Cmd+F</kbd> / <kbd>Ctrl+F</kbd>) finds text in it, and <b>Copy</b> and <b>Save as file</b> are next to it.</p>
 <p>Redirects are followed. A redirect to another site doesn't get your sign-in, API key or client certificate.</p>
-<p>The response appears on the right with its status, time and size, as <b>Body</b>, <b>Preview</b> (for images), <b>Headers</b> or <b>Raw</b>. <b>Find in response</b> (<kbd>Cmd+F</kbd>), copy and <b>Save as file</b> are above it.</p>
+
+<h3 id="api-variables">Use variables</h3>
+<p>An environment is a set of variables, for example one for the test network and one for production. The same request then works in both.</p>
+<ol>
+<li>On the <b>Env</b> tab, type a name in <b>New environment name...</b> and press <kbd>Enter</kbd>.</li>
+<li>Click <b>Add variable</b>. Enter a name, such as <code>host</code>, and its value, such as <code>inventory.example.net</code>. The eye hides a value, for passwords and tokens.</li>
+<li>Click the environment button to the right of the method, and pick the environment.</li>
+<li>Use the variable in double braces: <code>http://{{host}}/api/devices</code>. It works in the address, headers, body and sign-in.</li>
+</ol>
+<p>If a variable isn't set, NexTerm shows how many are <b>unresolved</b> next to the address; hold the pointer over it to see which.</p>
+
+<h3 id="api-sign-in">Sign in and reuse the token</h3>
+<p>For an API where you sign in first and then send a token with each request:</p>
+<ol>
+<li>Pick an environment, as above. The token is kept there.</li>
+<li>Make the sign-in request: method <b>POST</b>, the login address, and on the <b>Body</b> tab <b>JSON</b> with the user name and password, as the API's documentation says.</li>
+<li>On the <b>Extract</b> tab, click <b>Add extractor</b>. Enter the variable's name, such as <code>token</code>, leave <b>body</b>, and enter where the token is in the answer, such as <code>access_token</code>.</li>
+<li>Click <b>Send</b>. The token is now a variable.</li>
+<li>Make the request you wanted. On its <b>Auth</b> tab, choose <b>Bearer</b> and enter <code>{{token}}</code>. Click <b>Send</b>.</li>
+</ol>
+<p>When the token runs out, send the sign-in request again. <b>Auth</b> also has <b>Basic</b>, <b>API Key</b>, <b>OAuth 2.0</b> (<b>Get new token</b>) and <b>AWS SigV4</b>.</p>
+
+<h3 id="api-tests">Test the response</h3>
+<ol>
+<li>On the <b>Tests</b> tab, click <b>Status</b> and enter the expected value: <code>200</code>.</li>
+<li>To check a value in a JSON answer, click <b>JSON path</b>. Enter where it is under <b>target</b>, such as <code>devices.length</code> or <code>devices[0].name</code>, and the value it should have under <b>expected</b>.</li>
+<li><b>Header</b> checks a header, <b>Body contains</b> checks for a text.</li>
+<li>Click <b>Send</b>. The results show above the answer, and are checked again with every send.</li>
+</ol>
 
 <h3>The request tabs</h3>
 <table>
-<tr><td><b>Headers</b>, <b>Body</b>, <b>Auth</b></td><td>Body: JSON, text, a form (with files), GraphQL or a binary file. Auth: Bearer, Basic, API Key, OAuth 2.0 (<b>Get new token</b>) or AWS SigV4.</td></tr>
-<tr><td><b>Tests</b></td><td>Checks on the response (the status, a header, text in the body, a JSON path); the results show with the response.</td></tr>
+<tr><td><b>Headers</b>, <b>Body</b>, <b>Auth</b></td><td>What the request sends, and how it signs in (above).</td></tr>
+<tr><td><b>Tests</b></td><td>Checks on the response (above).</td></tr>
 <tr><td><b>Pre</b>, <b>Post</b></td><td>Scripts that run before the request is sent and after the response arrives.</td></tr>
-<tr><td><b>Extract</b></td><td>Copies values from the response into the active environment.</td></tr>
+<tr><td><b>Extract</b></td><td>Copies values from the response into the active environment, such as a token (above).</td></tr>
 <tr><td><b>Net</b></td><td>Cookies, an HTTP proxy, <b>Ignore TLS certificate errors</b>, and a client certificate, key or custom CA.</td></tr>
 <tr><td><b>Coll</b></td><td>Collections (below).</td></tr>
 <tr><td><b>Cookies</b></td><td>The cookies servers have set, also on a redirect such as a sign-in. They go along with every later request to the same site, unless cookies are off under <b>Net</b>. You can add, change and delete them here.</td></tr>
-<tr><td><b>Hist</b></td><td>The requests you've sent; click one to load it again.</td></tr>
-<tr><td><b>Env</b></td><td>Environments: sets of variables you use as <code>{{name}}</code> in the URL, headers and body. Pick the active one with the button next to the method.</td></tr>
+<tr><td><b>Hist</b></td><td>The last 100 requests you've sent; click one to load it again.</td></tr>
+<tr><td><b>Env</b></td><td>Environments and their variables (above).</td></tr>
 </table>
 
-<h3>Collections</h3>
-<p>On the <b>Coll</b> tab, type a name under <b>New collection name...</b> and press <kbd>Enter</kbd>. The <kbd>+</kbd> on a collection (<b>Save current request here</b>) saves the open request into it under a name you choose. Each collection can have folders, and saved requests can be renamed and reordered. Click a saved request to load it.</p>
+<h3 id="api-collections">Collections</h3>
+<p>To save a request and use it again:</p>
+<ol>
+<li>On the <b>Coll</b> tab, type a name in <b>New collection name...</b> and press <kbd>Enter</kbd>.</li>
+<li>Click <kbd>+</kbd> on the collection (<b>Save current request here</b>), enter a <b>Request name</b> and click <b>Save</b>.</li>
+<li>Click the saved request to load it, then <b>Send</b>.</li>
+<li>For a bigger collection, click <b>Add folder</b> and put requests into it with <b>Move to folder</b>.</li>
+</ol>
+<p>Saved requests can be renamed and moved up and down.</p>
 
-<h3>More</h3>
-<p>The &vellip; menu has <b>Import cURL…</b>, <b>Import Postman v2.1…</b> and <b>Import OpenAPI 3.x…</b>; <b>Copy as cURL</b>, fetch, axios, Python or Go; and <b>Enable realtime (WS/SSE)</b> for WebSocket and server-sent events. Press <kbd>?</kbd> for a quick reference.</p>
+<h3 id="api-import">Import, or copy as code</h3>
+<ol>
+<li>Click <b>&vellip;</b> at the end of the address line.</li>
+<li>Choose <b>Import cURL…</b>, <b>Import Postman v2.1…</b> or <b>Import OpenAPI 3.x…</b>.</li>
+<li>Paste the command or the file's text and click <b>Import</b>. A cURL command fills in the open request; the others become a collection on the <b>Coll</b> tab.</li>
+</ol>
+<p>The other way round, the same menu copies the open request to the clipboard: <b>Copy as cURL</b>, fetch, axios, Python or Go.</p>
+
+<h3 id="api-realtime">Watch live events</h3>
+<ol>
+<li>In the <b>&vellip;</b> menu, choose <b>Enable realtime (WS/SSE)</b>.</li>
+<li>Choose <b>WebSocket</b> or <b>SSE</b> (server-sent events) and enter the address, such as <code>ws://inventory.example.net/events</code>.</li>
+<li>Click <b>Connect</b>. Every message appears as it arrives.</li>
+<li>With WebSocket you can answer: type a message and press <kbd>Enter</kbd>.</li>
+<li>Click <b>Disconnect</b> when you're done. <b>Clear</b> empties the list.</li>
+</ol>
+<p>Press <kbd>?</kbd> in the API Client, outside a text field, for a quick reference.</p>
 </div>
 <a href="#" class="back-top">&uarr; Back to top</a>
 
@@ -509,7 +705,7 @@ mark.current { background: #facc15; color: #1a1a2e; }
 </ul>
 <table>
 <tr><th>Device</th><th>Usual gNMI port</th><th>Ready-made profile</th></tr>
-<tr><td>Juniper Junos, Junos OS Evolved</td><td>32767</td><td>Juniper Junos switch or router</td></tr>
+<tr><td>Juniper Junos</td><td>32767</td><td>Juniper Junos switch or router</td></tr>
 <tr><td>Arista EOS</td><td>6030</td><td>Arista EOS switch</td></tr>
 <tr><td>Cisco IOS XR</td><td>57400</td><td>Cisco IOS XR router</td></tr>
 <tr><td>Cisco NX-OS</td><td>50051</td><td>Cisco NX-OS switch</td></tr>
@@ -610,7 +806,7 @@ show agent sensors</pre>
 </table>
 <p>Click <b>Subscribe</b>. The star of a subscription saves it; a saved one marked <b>Auto</b> starts whenever you open the device.</p>
 
-<h3>Step 5: Make a dashboard</h3>
+<h3 id="telemetry-dashboard">Step 5: Make a dashboard</h3>
 <ol>
 <li>Click <b>Telemetry</b> on the right edge of the window.</li>
 <li>Under <b>Ready-made dashboards</b>, click <b>Switch overview</b>.</li>
@@ -629,7 +825,7 @@ show agent sensors</pre>
 </table>
 <p>A path without <code>[name=&hellip;]</code> means all interfaces. <b>Suggest</b> lists the paths, so you don't have to type them.</p>
 
-<h3>Step 6: Add an alert</h3>
+<h3 id="telemetry-alert">Step 6: Add an alert</h3>
 <p>In <b>Edit</b>, click <b>Add an alert</b> in the tile. For the uplink above: <b>Alert when</b> <code>&gt;</code> <code>8G</code>, <b>Severity</b> Warning, <b>Notify me</b> on, and <b>At most every (seconds)</b> <code>300</code>. Then click <b>Save</b>. The limit is in the unit shown beside it. More examples:</p>
 <table>
 <tr><th>To be told about</th><th>Tile path</th><th>Alert when</th></tr>
@@ -999,7 +1195,16 @@ curl http://localhost:9100/metrics</pre>
 <div class="section">
 <h3>Color scheme</h3>
 <p><b>Settings &rarr; Color scheme</b> has 190+ schemes, including Dracula, Nord, One Dark, Catppuccin and GitHub, with separate <b>Dark mode</b> and <b>Light mode</b> tabs. <b>Edit</b> changes the foreground, background, cursor, selection and all 16 ANSI colors.</p>
-<p><b>Switch color scheme</b> in the bottom bar (or <kbd>Cmd+Shift+L</kbd> / <kbd>Ctrl+Shift+L</kbd>) cycles between <b>From system</b>, <b>Always dark</b> and <b>Always light</b>. To give one profile its own scheme, use the <b>Color Templates</b> panel on the right.</p>
+<p><b>Switch color scheme</b> in the bottom bar (or <kbd>Cmd+Shift+L</kbd> / <kbd>Ctrl+Shift+L</kbd>) cycles between <b>From system</b>, <b>Always dark</b> and <b>Always light</b>.</p>
+
+<h3 id="color-templates">Give a device its own colors</h3>
+<p>For example, a red background for production, so that you never mix up two terminals:</p>
+<ol>
+<li>Open the device's tab.</li>
+<li>Click <b>Color Templates</b> on the right edge. Check that <b>Profile</b> shows this device.</li>
+<li>Scroll through the color schemes, or type a name in <b>Filter by name</b>.</li>
+<li>Click <b>Apply</b> on the one you like. The open terminal changes at once, and the device keeps these colors.</li>
+</ol>
 
 <h3>Links in the output</h3>
 <p>Click a web address (<code>https://&hellip;</code> or <code>www.&hellip;</code>) to open it in your browser. For an IP address, or a file on this computer in a local terminal, hold <kbd>Cmd</kbd> (macOS) or <kbd>Ctrl</kbd> (Windows, Linux) and click; an IP address opens as <code>http://</code> with its port, and a file asks first. To need a key for web addresses too, choose one under <b>Settings &rarr; Terminal &rarr; Require a key to click links</b>.</p>
@@ -1019,7 +1224,14 @@ curl http://localhost:9100/metrics</pre>
 <tr><td><span style="color:#f59e0b;font-weight:700;">Errors: 5</span>, <span style="color:#f59e0b;font-weight:700;">Drops: 3</span></td><td>Orange: interface counters that aren't zero</td></tr>
 <tr><td><span style="color:#62a0ea;font-weight:700;">IPv4 and IPv6 addresses</span>, <span style="color:#62a0ea;font-weight:700;">et-0/0/1</span></td><td>Blue: addresses, and interface names such as <code>et-</code>, <code>xe-</code>, <code>ge-</code></td></tr>
 </table>
-<p>Add your own rules below it: a regular expression, its flags, and any color (click the swatch). Output that a program already colors is left as it is. The built-in rules can't be removed; to stop highlighting, turn the setting off.</p>
+<h3 id="highlight-rule">Highlight a word</h3>
+<ol>
+<li>Open <b>Settings &rarr; Terminal</b> and find <b>Output keyword highlighting</b>. Its rules are listed below it.</li>
+<li>Click <b>Add</b>. A new rule appears at the end of the list.</li>
+<li>Enter the word, or a regular expression such as <code>\bflap(ped|ping)?\b</code>. The flags <code>gi</code> mean: every place, in upper or lower case.</li>
+<li>Click the colored square and pick a color.</li>
+</ol>
+<p>&times; removes a rule, the built-in ones too, and <b>Reset</b> brings the original rules back (your own are removed). Output that a program already colors is left as it is.</p>
 </div>
 <a href="#" class="back-top">&uarr; Back to top</a>
 
@@ -1051,13 +1263,33 @@ curl http://localhost:9100/metrics</pre>
 <tr><td>AI Chat</td><td><kbd>Cmd+Shift+A</kbd></td><td><kbd>Ctrl+Shift+O</kbd></td></tr>
 <tr><td>AI: suggest a command / explain</td><td><kbd>Cmd+Shift+G</kbd> / <kbd>Cmd+Shift+X</kbd></td><td><kbd>Ctrl+Shift+G</kbd> / <kbd>Ctrl+Shift+X</kbd></td></tr>
 </table>
-<p>Change any of them in <b>Settings &rarr; Hotkeys</b>. A key used as a shortcut doesn't reach the shell: for example, <kbd>Ctrl+P</kbd> opens the command palette instead of recalling the previous shell command. Remove or change the shortcut if you need the key in the shell. <kbd>Ctrl+Space</kbd> works in every app, so it may clash with the macOS shortcut for switching input languages.</p>
+<h3 id="change-shortcut">Change a keyboard shortcut</h3>
+<ol>
+<li>Open <b>Settings &rarr; Hotkeys</b>.</li>
+<li>Type part of the name in <b>Search hotkeys</b>, for example <code>split</code>. You can also type the keys, to see what they do now.</li>
+<li>Click <b>Add...</b> next to the action.</li>
+<li>Press the new keys when it says <b>Press the key now</b>.</li>
+<li>To take an old shortcut away, click the &times; on it.</li>
+</ol>
+<p>A key used as a shortcut doesn't reach the shell: for example, <kbd>Ctrl+P</kbd> opens the command palette instead of recalling the previous shell command. Remove or change the shortcut if you need the key in the shell. <kbd>Ctrl+Space</kbd> works in every app, so it may clash with the macOS shortcut for switching input languages.</p>
 </div>
 <a href="#" class="back-top">&uarr; Back to top</a>
 
 <h2 id="ai">AI Chat</h2>
 <div class="section">
 <p><b>AI Chat</b> is the app's AI assistant. Open it from the <b>AI Chat</b> icon in the left dock, the <b>AI Chat</b> profile, or its shortcut (<kbd>Cmd+Shift+A</kbd> on macOS, <kbd>Ctrl+Shift+O</kbd> on Windows/Linux). One AI Chat tab serves the whole window; it follows the terminal you're working in.</p>
+<h3 id="ai-first">Ask your first question</h3>
+<ol>
+<li>Open a terminal to the device or devices you want to ask about.</li>
+<li>Click <b>AI Chat</b> in the left dock.</li>
+<li>Click the gear at the top of the chat. Under <b>Active profile</b>, pick who answers: <b>Ollama (Local)</b> or <b>Self-hosted AI</b> run on your own computer or server; <b>OpenAI</b>, <b>Anthropic</b>, <b>Google Gemini</b> and <b>Groq</b> run in the cloud.</li>
+<li>For a cloud one, enter your <b>API key</b> and click <b>Save profile</b>. <b>Test connection</b> checks it.</li>
+<li>Click <b>Close settings</b> (&times;).</li>
+<li>Type your question, for example <i>What does this output mean?</i>, and press <kbd>Enter</kbd>.</li>
+</ol>
+<p>To let the AI run the show commands itself, see <a href="#agent-first">Let the AI check your devices</a>.</p>
+
+<h3>Profiles, conversations and shortcuts</h3>
 <p><b>Providers:</b> each AI Chat profile picks a provider and model &mdash; OpenAI, Anthropic, Google Gemini, Groq, any OpenAI-compatible server (vLLM, LM Studio&hellip;), Ollama (local), Self-hosted AI, or NexTerm Agentic. A new profile starts from what you set for that provider under <b>Settings &rarr; AI Assistant &rarr; Providers</b>.</p>
 <p><b>Ready profiles:</b> AI Chat comes with a profile for Ollama (Local), Self-hosted AI, OpenAI, Anthropic, Google Gemini and Groq, each with its provider's address and a current model. Pick one under <b>Active profile</b>; a cloud one needs only its API key (settings &rarr; Provider &rarr; API key). A ready profile you delete doesn't come back.</p>
 <p><b>Conversations per device:</b> each terminal's device (its SSH host, or its profile) keeps its own conversation history. Switching terminals shows that device's latest conversation; the picker in the header lists older ones, and <kbd>+</kbd> starts a new one.</p>
@@ -1119,8 +1351,17 @@ curl http://localhost:9100/metrics</pre>
 <div class="section">
 <p>With <b>Agent mode</b> on (the <b>Agent</b> switch in the header, or settings &rarr; Provider), the AI can act on your terminals instead of only suggesting commands: it plans, runs read-only commands, reads their output and reports back. It works with OpenAI, OpenAI-compatible servers, Groq, Anthropic, NexTerm Agentic and Ollama (with a model that supports tool calls, such as <code>qwen2.5-coder</code> or <code>llama3.1</code>), and with Self-hosted AI when its server passes chat on to such a model (see <a href="#own-model">Use your own model</a>); not with Google Gemini. Pick a model of 8B or more: small ones (4B and under) often call the wrong tool or make up device names, and the header shows <b>&#9888; Small model</b> when the model's name says it's that small. Offering fewer MCP tools helps too. With Ollama, AI Chat asks for a context window that holds each request (up to what the model takes); Ollama's own default, 4,096 tokens, cut agent requests short so the model missed its instructions.</p>
 
+<h3 id="agent-first">Let the AI check your devices</h3>
+<ol>
+<li>Open a terminal to each device and sign in.</li>
+<li>Open <b>AI Chat</b> and turn on <b>Agent</b> at the top.</li>
+<li>The first time: in the settings (the gear), on the <b>Context</b> tab, turn on <b>Allow Run from suggestion cards</b>. To let it run show commands without asking each time, also turn on <b>Run allowlisted commands without prompt</b> on the <b>Provider</b> tab. Save each tab.</li>
+<li>Ask in your own words, for example <i>What's wrong on these devices?</i></li>
+<li>Watch its steps: it runs show commands in your terminals, reads the answers, and tells you what it found. <b>Stop</b> ends it at any time.</li>
+</ol>
+
 <h3>What it can do</h3>
-<table>
+<table class="tools">
 <tr><th>Tool</th><th>What it does</th></tr>
 <tr><td><code>list_terminal_targets</code>, <code>select_terminal_target</code></td><td>See the open terminals and pick one.</td></tr>
 <tr><td><code>run_terminal_command</code>, <code>run_on_terminals</code></td><td>Run a command in one terminal, or the same command in several, and read the output. The agent is told which terminals are open. If it names one that isn't and you didn't name a device, the command runs on the terminal selected in the header, and the step says so; a device you named that isn't open is reported as not open.</td></tr>
@@ -1154,7 +1395,16 @@ curl http://localhost:9100/metrics</pre>
 </ul>
 
 <h3 id="agent-config">Configuration changes (Junos, EOS, Cisco)</h3>
-<p>Turn on <b>Allow configuration changes (Junos, EOS, Cisco)</b> (settings &rarr; Provider, under Agent mode; off by default) to let the agent change the configuration of Junos OS and Junos OS Evolved, Arista EOS, and Cisco IOS / IOS XE, NX-OS (10.1 or later) and IOS XR devices. Unless you turn on <b>Commit changes without asking</b> (below), nothing changes without you:</p>
+<p>Turn on <b>Allow configuration changes (Junos, EOS, Cisco)</b> (settings &rarr; Provider, under Agent mode; off by default) to let the agent change the configuration of Junos OS and Junos OS Evolved, Arista EOS, and Cisco IOS / IOS XE, NX-OS (10.1 or later) and IOS XR devices. Unless you turn on <b>Commit changes without asking</b> (below), nothing changes without you.</p>
+<p>In short:</p>
+<ol>
+<li>Turn on <b>Allow configuration changes (Junos, EOS, Cisco)</b> and save the profile.</li>
+<li>Say what you want, for example <i>Set the description of et-0/0/1 to &ldquo;to switch-2&rdquo;</i> or <i>Set up an eBGP underlay between them</i>.</li>
+<li>Read the card of each device: it shows exactly what would change.</li>
+<li>Click <b>Approve and commit</b>, or <b>Approve all</b> for all the cards; <b>Cancel</b> changes nothing.</li>
+<li>Wait for the agent's checks. If everything is up, the change is kept. If not, or if nobody confirms it, the device goes back by itself.</li>
+</ol>
+<p>What happens at each step:</p>
 <ol>
 <li>The agent reads the current configuration, then proposes the lines in the device's own syntax (Junos <code>set</code> / <code>delete</code> statements; on the others, configuration-mode lines such as <code>interface Ethernet1</code>, <code>description &hellip;</code>, <code>exit</code>) with a one-line summary.</li>
 <li>AI Chat checks them and shows a card. On Junos and EOS it loads the lines on the device once and shows the difference the device computed, with nothing committed yet; that session stays open until you answer (on Junos it locks the configuration, so nobody else commits meanwhile). NX-OS and IOS XR also type the lines into a configuration session that commits nothing yet; IOS XR shows the difference it computed. IOS has no preview, and NX-OS shows no difference before the commit, so their cards show the lines, and the difference once they're applied.</li>
@@ -1207,16 +1457,30 @@ curl http://localhost:9100/metrics</pre>
 
 <p><b>Why use it:</b> your prompts and code never leave your machine or private server. A good fit when your organization doesn't allow sending code to cloud AI services.</p>
 
-<h3>Install and start the server</h3>
-<p>Open <b>Settings &rarr; Self-hosted AI</b>:</p>
-<p>&nbsp;&nbsp;&bull; <b>Install via NexTerm</b> (Homebrew on a Mac with Apple silicon; the Windows package or Docker on Windows; Docker on Linux), then <b>Start server</b>. It listens on <code>http://localhost:8080</code>, reached only from this computer. The server's Docker image needs an NVIDIA GPU runtime, so macOS uses Homebrew only. The server has no build for Intel Macs: there, run it on another computer, or use Ollama.</p>
-<p>&nbsp;&nbsp;&bull; <b>Start server</b>, <b>Stop server</b> and <b>Restart server</b> act on whichever install this computer has: the Homebrew service, the Docker container (on Linux and Windows), the Windows package, or on Linux the server from <b>Install by hand</b> in <code>~/tabby</code>.</p>
-<p>&nbsp;&nbsp;&bull; <b>Install by hand</b> (folded, at the end of the server card) has the installs as commands to copy into a terminal, for macOS, Linux or Windows (the Windows ones are for PowerShell): it starts on this computer's system, and the others are for running the server on another computer (then enter that computer's address under <b>Current URL</b> and sign in). Linux has the server's own download (x86-64; tick <b>NVIDIA graphics card</b> for the CUDA build) and Docker. The commands start the server with the models picked under <b>Models</b>.</p>
-<p>&nbsp;&nbsp;&bull; <b>Install on a remote server</b> runs it in Docker on a Linux server you're connected to in an SSH tab, and forwards it to <code>http://localhost:18080</code> here.</p>
-<p>&nbsp;&nbsp;&bull; The status line shows whether it's running, and the dot in the bottom-right toolbar shows the same; clicking the dot opens this page.</p>
+<h3 id="tabby-start">Install and start the server</h3>
+<ol>
+<li>Open <b>Settings &rarr; Self-hosted AI</b>. The first line says whether a server is running.</li>
+<li>Click <b>Install via NexTerm</b>. It uses Homebrew on a Mac with Apple silicon, the Windows package or Docker on Windows, and Docker on Linux.</li>
+<li>If it isn't running yet when that's done, click <b>Start server</b>.</li>
+<li>Wait until the first line says that it's running. A new server takes a while to load its models.</li>
+</ol>
+<p>Next, <a href="#tabby-sign-in">create an account</a>, <a href="#tabby-models">pick the models</a> and <a href="#tabby-ask">ask it something</a>.</p>
+<ul>
+<li>The server listens on <code>http://localhost:8080</code>, reached only from this computer.</li>
+<li>Its Docker image needs an NVIDIA GPU runtime, so macOS uses Homebrew only. There's no build for Intel Macs: there, run it on another computer, or use Ollama.</li>
+<li><b>Start server</b>, <b>Stop server</b> and <b>Restart server</b> act on whichever install this computer has: the Homebrew service, the Docker container (on Linux and Windows), the Windows package, or on Linux the server from <b>Install by hand</b> in <code>~/tabby</code>.</li>
+<li><b>Install by hand</b> (folded, at the end of the server card) has the installs as commands to copy into a terminal, for macOS, Linux or Windows (the Windows ones are for PowerShell): it starts on this computer's system, and the others are for running the server on another computer (then enter that computer's address under <b>Current URL</b> and sign in). Linux has the server's own download (x86-64; tick <b>NVIDIA graphics card</b> for the CUDA build) and Docker. The commands start the server with the models picked under <b>Models</b>.</li>
+<li>The dot in the bottom-right toolbar shows whether the server is running, too; clicking it opens this page.</li>
+</ul>
 
-<h3>Pick the models</h3>
-<p>Under <b>Models</b>, the server has a model for each of three jobs:</p>
+<h3 id="tabby-models">Pick the models</h3>
+<ol>
+<li>Under <b>Models</b>, find the chat model marked &#9733;: it's the one that suits this computer. Click <b>Use it</b>.</li>
+<li>If it isn't there yet, click <b>Install</b> to download it. The list shows how big each model is, and the page adds up the memory the server needs with it.</li>
+<li>Click <b>Apply model config</b>.</li>
+<li>Click <b>Restart server</b>. Wait until it says that the server is running.</li>
+</ol>
+<p>The server has a model for each of three jobs:</p>
 <table>
 <tr><td><b>Chat model</b></td><td>Writes the answers in AI Chat and the AI Assistant: the one that matters most in NexTerm. Larger models answer better, but need more memory and answer more slowly. &#9733; marks the one recommended for this computer: on a Mac it depends on the memory (Qwen2.5-Coder-7B-Instruct with 16&ndash;24 GB); on Windows and Linux it's a small one (Qwen2.5-Coder-1.5B-Instruct) that answers quickly on the processor. <b>Use it</b> picks it.</td></tr>
 <tr><td><b>Completion</b></td><td>Code suggestions as you type, in an editor (VS Code, JetBrains) with the Tabby extension connected to the server. NexTerm doesn't use it, so a small one is fine.</td></tr>
@@ -1226,23 +1490,60 @@ curl http://localhost:9100/metrics</pre>
 <p><b>Remove a model</b> with &times; on it under <b>Installed models</b>: that deletes its files. A model picked under <b>Active server models</b>, or still in the server's config, can't be removed until you pick another one, <b>Apply model config</b> and <b>Restart server</b>. If the server is using the model's files (Windows), <b>Stop server</b> first.</p>
 <p>The server keeps its models, config and accounts in <code>~/.tlinkAI</code>. Older versions used <code>~/.tabby</code>: the app moves it to <code>~/.tlinkAI</code> and leaves a link in its place.</p>
 
-<h3>Sign in</h3>
-<p>Once the server has an account, every request needs its API token. You don't copy it by hand: sign in on the Self-hosted AI page.</p>
-<p>&nbsp;&nbsp;&bull; <b>A new server</b> has no account yet: the page offers <b>Create account and sign in</b>. The first account becomes the server's admin. The email is only the account's name; no mail is sent.</p>
-<p>&nbsp;&nbsp;&bull; <b>Otherwise</b>, sign in with the account's email and password.</p>
-<p>&nbsp;&nbsp;&bull; <b>New to a server that has accounts?</b> You need an invitation from its admin. Choose <b>I have an invitation</b> under the sign-in fields, then enter the email the invitation was made for, the code (or the whole invite link), a name and a password.</p>
+<h3 id="tabby-sign-in">Sign in</h3>
+<p>A new server has no account yet. The first one becomes the server's admin:</p>
+<ol>
+<li>On the Self-hosted AI page, enter an email and a password. The email is only the account's name; no mail is sent.</li>
+<li>Click <b>Create account and sign in</b>.</li>
+</ol>
+<p>On a server that has accounts, sign in with your account's email and password. If you don't have one yet, you need an invitation from the server's admin:</p>
+<ol>
+<li>Click <b>I have an invitation</b> under the sign-in fields.</li>
+<li>Enter the email the invitation was made for, the code (or the whole invite link), a name and a password.</li>
+</ol>
+<p>Once the server has an account, every request needs its API token. You don't copy it by hand: signing in fetches it.</p>
 <p>The app saves the server's API token (encrypted) for the AI Assistant and for the AI Chat profiles that use that server, including a profile you switch to Self-hosted AI later; the password isn't saved. After changing the server URL, sign in again: each server has its own token.</p>
 
 <h3>The API token</h3>
 <p>Once signed in, the page shows which account you use, with two buttons:</p>
-<p>&nbsp;&nbsp;&bull; <b>Copy token</b> copies the API token, for a code editor extension or anything else that uses the server. Treat it like a password: anyone with it can use your server.</p>
-<p>&nbsp;&nbsp;&bull; <b>New token</b> replaces it (for example if it leaked) after you enter your password. The old token stops working everywhere; the AI Assistant and AI Chat get the new one, anything else needs it pasted again.</p>
+<ul>
+<li><b>Copy token</b> copies the API token, for a code editor extension or anything else that uses the server. Treat it like a password: anyone with it can use your server.</li>
+<li><b>New token</b> replaces it (for example if it leaked) after you enter your password. The old token stops working everywhere; the AI Assistant and AI Chat get the new one, anything else needs it pasted again.</li>
+</ul>
 
-<h3>Invite someone</h3>
-<p>Every account after the first needs an invitation. Signed in as the server's admin, choose <b>Invite someone</b>, enter the person's email and your own password (the server takes invitations only after a sign-in), then <b>Create invitation</b>.</p>
-<p>&nbsp;&nbsp;&bull; <b>Copy code</b> or <b>Copy message</b> (the code with the steps and the server's address), and send it to them. The code works once, and only with that email. Inviting the same email again shows the same code.</p>
-<p>&nbsp;&nbsp;&bull; The page shows how many accounts the server's license allows; the free edition allows 5.</p>
-<p>&nbsp;&nbsp;&bull; <code>localhost</code> works only on the server's own computer: someone on another computer needs its network address.</p>
+<h3 id="tabby-ask">Ask it in AI Chat</h3>
+<ol>
+<li>Click <b>AI Chat</b> in the left dock.</li>
+<li>Click the gear, and under <b>Active profile</b> pick <b>Self-hosted AI</b>.</li>
+<li>Click <b>Test connection</b>: it says whether the server answers, and with which model.</li>
+<li>Click <b>Close settings</b> (&times;), type your question and press <kbd>Enter</kbd>.</li>
+</ol>
+
+<h3 id="tabby-invite">Invite someone</h3>
+<p>Every account after the first needs an invitation:</p>
+<ol>
+<li>Sign in on the Self-hosted AI page as the server's admin, and click <b>Invite someone</b>.</li>
+<li>Enter the person's email and your own password (the server takes invitations only after a sign-in).</li>
+<li>Click <b>Create invitation</b>.</li>
+<li>Click <b>Copy message</b> (the code with the steps and the server's address) or <b>Copy code</b>, and send it to them.</li>
+<li>They open <b>Settings &rarr; Self-hosted AI</b>, enter the server's address under <b>Current URL</b>, and click <b>I have an invitation</b>.</li>
+</ol>
+<ul>
+<li>The code works once, and only with that email. Inviting the same email again shows the same code.</li>
+<li>The page shows how many accounts the server's license allows; the free edition allows 5.</li>
+<li><code>localhost</code> works only on the server's own computer: someone on another computer needs its network address.</li>
+</ul>
+
+<h3 id="tabby-remote">Install on a remote server</h3>
+<p>For a Linux server with Docker, best with an NVIDIA graphics card:</p>
+<ol>
+<li>Connect to the server in an SSH tab.</li>
+<li>On the Self-hosted AI page, open <b>Install on a remote server</b> and choose that server.</li>
+<li>Click <b>Check server</b>. NexTerm looks at its system, Docker and graphics card, and suggests models that fit.</li>
+<li>Read the command shown below: it's what NexTerm will run there.</li>
+<li>Click <b>Install the AI server</b> and confirm.</li>
+</ol>
+<p>The server listens on its own machine only. NexTerm reaches it through the SSH connection, at <code>http://localhost:18080</code> on this computer, so keep that SSH tab open while you use it.</p>
 
 <h3>Use it</h3>
 <table>
@@ -1299,16 +1600,25 @@ For an adapter, start from its base model instead: <code>FROM llama3.1:8b</code>
 </ol>
 
 <h3>With an OpenAI-compatible server</h3>
-<p>Pick the <b>OpenAI-compatible</b> provider and enter the server's <b>Base URL</b> (for example <code>http://192.0.2.10:8000/v1</code>), the model's name as the server knows it, and an API key if the server asks for one. AI Chat sends a key only over <code>https://</code>, unless the server is on this computer.</p>
+<ol>
+<li>In AI Chat, click the gear. Next to <b>Active profile</b>, click <b>+ Add</b>.</li>
+<li>Pick the <b>OpenAI-compatible</b> provider.</li>
+<li>Enter the server's <b>Base URL</b> (for example <code>http://192.0.2.10:8000/v1</code>), the model's name as the server knows it, and an API key if the server asks for one.</li>
+<li>Click <b>Save profile</b>, then <b>Test connection</b>.</li>
+</ol>
+<p>AI Chat sends a key only over <code>https://</code>, unless the server is on this computer.</p>
 <p>For Agent mode the server has to accept tool calls: vLLM needs <code>--enable-auto-tool-choice</code> and a <code>--tool-call-parser</code> that matches the model, and llama.cpp's <code>llama-server</code> needs <code>--jinja</code>. Give the model at least 16,384 tokens of context (vLLM <code>--max-model-len 16384</code>, <code>llama-server -c 16384</code>).</p>
 
 <h3>With Self-hosted AI</h3>
-<p><b>Pass chat on to your model server</b> (works with Agent mode). On <b>Settings &rarr; Self-hosted AI</b>, under <b>Models</b>, set <b>Chat</b> to <b>Your own model server (Ollama, vLLM&hellip;)</b>, then enter:</p>
-<ul>
-<li><b>Server address</b>: <code>http://localhost:11434/v1</code> for Ollama on the same computer. An address without a path gets <code>/v1</code>. If the AI server runs in Docker, <code>localhost</code> is the container itself: use the host's address (<code>host.docker.internal</code> with Docker Desktop).</li>
-<li><b>Model name</b>: as the model server knows it (<code>ollama list</code> shows Ollama's). To put your own model on that Ollama, upload it from an AI Chat profile whose <b>Ollama</b> provider points at the same server (see <b>With Ollama</b> above).</li>
-</ul>
-<p>Then <b>Apply model config</b> and <b>Restart server</b>. The server keeps its own completion and embedding models. In AI Chat, the Self-hosted AI profile's model can stay <code>default</code>: AI Chat asks for the model the server passes chat on to. <b>Test connection</b> then says the chat model is passed on to another server.</p>
+<p><b>Pass chat on to your model server</b> (works with Agent mode). For a model server you already run, such as Ollama:</p>
+<ol>
+<li>Open <b>Settings &rarr; Self-hosted AI</b>. Under <b>Models</b>, set <b>Chat</b> to <b>Your own model server (Ollama, vLLM&hellip;)</b>.</li>
+<li>Enter the <b>Server address</b>: <code>http://localhost:11434/v1</code> for Ollama on the same computer. An address without a path gets <code>/v1</code>. If the AI server runs in Docker, <code>localhost</code> is the container itself: use the host's address (<code>host.docker.internal</code> with Docker Desktop).</li>
+<li>Enter the <b>Model name</b> as the model server knows it (<code>ollama list</code> shows Ollama's). To put your own model on that Ollama, upload it from an AI Chat profile whose <b>Ollama</b> provider points at the same server (see <b>With Ollama</b> above).</li>
+<li>Click <b>Apply model config</b>, then <b>Restart server</b>.</li>
+<li>In AI Chat, pick the <b>Self-hosted AI</b> profile, and turn on the <b>Agent</b> switch if the model can call tools.</li>
+</ol>
+<p>The server keeps its own completion and embedding models. In AI Chat, the Self-hosted AI profile's model can stay <code>default</code>: AI Chat asks for the model the server passes chat on to. <b>Test connection</b> then says the chat model is passed on to another server.</p>
 <p>When the server passes chat on to Ollama, Ollama decides the model's context, and its default (4,096 tokens on many computers) is too small for Agent mode: in our tests the requests were cut short and the model lost the question. Create the model with <code>PARAMETER num_ctx 16384</code> (above), or start Ollama with <code>OLLAMA_CONTEXT_LENGTH=16384</code>. With AI Chat's own <b>Ollama</b> provider this isn't needed: AI Chat asks Ollama for enough context itself.</p>
 <p><b>Run the model in the server itself</b> (regular chat only). Put the GGUF file in a folder laid out the way the server expects:</p>
 <pre>my-model/
@@ -1336,34 +1646,94 @@ model_id = "/Users/me/models/my-model"</pre>
 <p>The <b>plug icon</b> in the left dock (<b>Start session sharing server</b>) starts the server. While it runs, the icon becomes a power button and its tooltip says <b>Session sharing server running on port &hellip; (click to stop)</b>; click it again to stop the server. Stopping it ends every share.</p>
 <p>You don't have to start it first: sharing a session while the server is off asks <b>Start Server</b>. The server picks a free port each time it starts, and it stops when NexTerm quits.</p>
 
-<h3>Share session (one tab)</h3>
-<p>Right-click a terminal tab &rarr; <b>Share session</b>, then pick a mode:</p>
+<h3 id="share-one">Share session (one tab)</h3>
+<ol>
+<li>Right-click the terminal's tab and choose <b>Share session</b>. If the server isn't running, click <b>Start Server</b>.</li>
+<li>Choose <b>Read-only</b> or <b>Interactive</b> (the table below).</li>
+<li>The link is now on the clipboard: paste it into a chat or an email to the other person.</li>
+</ol>
 <table>
 <tr><td><b>Read-only</b></td><td>Viewers can only see the terminal output.</td></tr>
 <tr><td><b>Interactive</b></td><td>Viewers can also send input to the terminal.</td></tr>
 </table>
-<p>The link is copied to the clipboard and shown in <b>Share Terminal Session</b>, with a <b>Copy</b> button and the mode. Send it to the other person.</p>
-<p>While a tab is shared, its right-click menu has:</p>
+<p>The window <b>Share Terminal Session</b> shows the link and the mode, with a <b>Copy</b> button. The other person sees what's printed from the moment they join. While a tab is shared, its right-click menu has:</p>
 <table>
 <tr><td><b>Copy share link</b></td><td>Copies the link again.</td></tr>
 <tr><td><b>View sharing details</b></td><td>The link, the mode, and how many viewers are connected.</td></tr>
 <tr><td><b>Stop sharing</b></td><td>Ends this share; its link stops working.</td></tr>
 </table>
 
-<h3>Share all open sessions</h3>
-<p>The <b>share icon</b> in the left dock (<b>Share all open sessions</b>), or the same item in a terminal tab's right-click menu, shares every open terminal (up to 32) at once, in one mode, with one link. The other person gets a tab for each session. A session that was already shared stays shared as it was (same link, same mode), so its viewers aren't cut off.</p>
+<h3 id="share-all">Share all open sessions</h3>
+<ol>
+<li>Click the <b>share icon</b> in the left dock (<b>Share all open sessions</b>), or choose the same item in a terminal tab's right-click menu.</li>
+<li>Choose <b>Read-only</b> or <b>Interactive</b>. It applies to all of them.</li>
+<li>Send the link to the other person. They get a tab for each session.</li>
+</ol>
+<p>This shares every open terminal (up to 32), so look at what's open first. A session that was already shared stays shared as it was (same link, same mode), so its viewers aren't cut off.</p>
 
-<h3>Open shared session link</h3>
-<p>The <b>link icon</b> in the left dock (<b>Open shared session link</b>) asks for the link; if one is on the clipboard, it's filled in. Links start with <code>tlink://share/</code>. Clicking such a link in another app, such as email or chat, also opens it in NexTerm.</p>
+<h3 id="share-open">Open shared session link</h3>
+<p>On the other person's computer:</p>
+<ol>
+<li>Copy the link. It starts with <code>tlink://share/</code>.</li>
+<li>Click the <b>link icon</b> in NexTerm's left dock (<b>Open shared session link</b>). The link is already filled in from the clipboard.</li>
+<li>Confirm. The shared session opens in a tab of its own.</li>
+</ol>
+<p>Clicking the link in another app, such as email or chat, also opens it in NexTerm.</p>
 <ul>
 <li>Each shared session opens as a tab with the name of the shared one and the mode, such as <b>switch-1 (Read-only)</b>; a link to several sessions opens a tab for each. Opening a link that's already open switches to its tab.</li>
 <li>If the connection drops, the tab says so: right-click it &rarr; <b>Reconnect shared session</b>, or open the same link again.</li>
 <li>Closing the tab disconnects only you; the shared terminal keeps running.</li>
 </ul>
 
+<h3 id="share-stop">Stop sharing</h3>
+<ol>
+<li>Right-click the shared tab. <b>View sharing details</b> shows how many people are watching.</li>
+<li>Choose <b>Stop sharing</b>. The link stops working at once.</li>
+<li>To end every share, click the power button in the left dock: it stops the server.</li>
+</ol>
+
 <h3>Safety</h3>
 <p>Anyone who has the link and can reach your computer can watch the session, and with <b>Interactive</b> type into it as you. Send links privately, use <b>Read-only</b> unless they need to type, and <b>Stop sharing</b> (or stop the server) when you're done.</p>
 <p>The server listens on all of the computer's network connections, and the link uses this computer's network address. Don't run it on a network you don't trust, such as public Wi-Fi.</p>
+</div>
+<a href="#" class="back-top">&uarr; Back to top</a>
+
+<h2 id="order">Workspaces, Vault and Backups</h2>
+<div class="section">
+<h3 id="workspaces">Save the open tabs as a workspace</h3>
+<ol>
+<li>Open the tabs you want to come back to, and arrange them.</li>
+<li>Open <b>Settings &rarr; Workspaces</b> and click <b>Save Current Workspace</b>.</li>
+<li>Enter a <b>Workspace name</b>, for example <code>Morning check</code>, and confirm.</li>
+<li>To open it again, click <b>Load workspace</b> (the triangle) next to its name.</li>
+</ol>
+<p>Loading a workspace closes the tabs that are open now. If sessions are open in them, NexTerm asks first. The other icons copy it as a link or as JSON for someone else, or delete it; <b>Import from URL</b> adds one from such a link.</p>
+
+<h3 id="vault">Keep passwords in the Vault</h3>
+<p>The Vault is an encrypted store for passwords and key passphrases, behind one master passphrase.</p>
+<ol>
+<li>Open <b>Settings &rarr; Vault</b> and click <b>Set master passphrase</b>.</li>
+<li>Enter a passphrase and click <b>Set passphrase</b>. Keep it somewhere safe: nobody can recover it if you forget it.</li>
+<li>From now on, passwords you save are kept in the Vault as well, and the page lists them. NexTerm asks for the passphrase when it opens the Vault.</li>
+</ol>
+<p>With <b>Encrypt config file</b> on, all of NexTerm's settings are kept there too, and NexTerm asks for the passphrase every time it starts. <b>Options</b> has <b>Change the master passphrase</b> and <b>Erase the Vault</b>, which deletes everything in it.</p>
+
+<h3 id="backups">Back up and restore</h3>
+<ol>
+<li>Open <b>Settings &rarr; Backup &amp; Restore</b> and click <b>Create Backup Now</b>. The backup appears in the list below.</li>
+<li>For backups without thinking about it, turn on <b>Enable automatic backups</b>, and set <b>Backup interval (minutes)</b> and <b>Retention period (days)</b>.</li>
+<li>To keep a copy somewhere else, click <b>Export backup to file</b> next to a backup. <b>Import Backup</b> brings it back, also on another computer.</li>
+<li>To go back to a backup, click <b>Restore this backup</b> next to it and confirm. It replaces your current settings. Then restart NexTerm.</li>
+</ol>
+<p>Saved passwords are encrypted for this computer: after restoring a backup on another computer, enter them again there.</p>
+
+<h3 id="plugins">Add a plugin</h3>
+<ol>
+<li>Open <b>Settings &rarr; Plugins</b> and click <b>Available</b>.</li>
+<li>Search for what you need, and click <b>Get</b> next to it.</li>
+<li>Restart NexTerm.</li>
+</ol>
+<p><b>Installed</b> has the ones you have, to turn off or remove; <b>Updates</b> shows new versions. Plugins come from the public npm registry and can do anything NexTerm can, so install only ones you trust.</p>
 </div>
 <a href="#" class="back-top">&uarr; Back to top</a>
 

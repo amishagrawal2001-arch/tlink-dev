@@ -46,8 +46,10 @@ export class CommandWindowTabComponent extends BaseTabComponentRuntime {
         this.setupTerminalTracking()
     }
 
-    get connectedCount (): number {
-        return this.terminalTargets.filter(tab => tab.session?.open).length
+    /** The sessions the command goes to, and how many of them are connected. */
+    get targetCounts (): string {
+        const targets = this.resolveTargets()
+        return `${targets.filter(tab => tab.session?.open).length} / ${targets.length}`
     }
 
     get targetStatusLabel (): string {

@@ -107,6 +107,7 @@
     .help-empty-detail { font-size: 10px; opacity: 0.7; }
 
     kbd {
+        color: inherit;
         background: var(--bs-tertiary-bg, rgba(128, 128, 128, 0.1));
         border: 1px solid var(--bs-border-color);
         border-radius: 3px;
@@ -121,6 +122,7 @@
     opacity: 0.85;
 
     kbd {
+        color: inherit;
         background: var(--bs-tertiary-bg, rgba(128, 128, 128, 0.1));
         border: 1px solid var(--bs-border-color);
         border-radius: 3px;

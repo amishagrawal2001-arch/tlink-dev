@@ -33,8 +33,8 @@
             .help-item-detail(*ngIf='it.detail') {{it.detail}}
 
 .modal-footer
-    .help-footer-hint
-        | Press
-        kbd.mx-1 ?
-        | from anywhere in the tab to reopen this dialog.
-    button.btn.btn-sm.btn-secondary.ms-auto((click)='close()') Close
+    .help-footer-hint A key for this window: Settings → Hotkeys.
+    button.btn.btn-sm.btn-primary.ms-auto(*ngIf='content.guide', (click)='openGuide()', title='Step by step, in the user guide')
+        i.fas.fa-book.me-1
+        | User guide
+    button.btn.btn-sm.btn-secondary([class.ms-auto]='!content.guide', (click)='close()') Close

@@ -45,7 +45,7 @@ const OTHER_SHELL_PROMPTS = [
 ]
 
 // This device's own Junos version, from its login banner
-// (`--- JUNOS 25.2X100-D20.6-EVO Linux …`) or `show version` (`Junos: 23.4R2.13`).
+// (`--- JUNOS 24.4X50-D10.6-EVO Linux …`) or `show version` (`Junos: 23.4R2.13`).
 // Line-anchored, so a neighbour's "System Description: … JUNOS 21.4R3" in
 // LLDP output doesn't count.
 const JUNOS_VERSION_LINE = /^(?:---\s*)?JUNOS\s+([0-9][\w.-]*)|^Junos:\s+([0-9][\w.-]*)/i
@@ -120,7 +120,7 @@ export function detectDeviceOs (output: string): DeviceOs | null {
         }
         const junos = JUNOS_VERSION_LINE.exec(line)
         if (junos) {
-            // The match ends with the version, e.g. 25.2X100-D20.6-EVO.
+            // The match ends with the version, e.g. 24.4X50-D10.6-EVO.
             return /EVO/i.test(junos[0]) ? 'evo' : 'junos'
         }
         if (IOS_XR_LINE.test(line)) {

@@ -6,7 +6,7 @@ describe('detectDeviceInfo — hostname', () => {
             'Warning: Permanently added \'qfx-01\' (ED25519) to the list of known hosts.',
             'Password:',
             'Last login: Thu Dec  3 21:30:02 2026 from 10.1.1.9',
-            '--- JUNOS 25.2X100-D20.6-EVO Linux (none) built 2025-08-14 18:02:11 UTC',
+            '--- JUNOS 24.4X50-D10.6-EVO Linux (none) built 2025-08-14 18:02:11 UTC',
             '[vrf:none] root@qfx-01:~# ',
         ].join('\n')
         expect(detectDeviceInfo(output).hostname).toBe('qfx-01')
@@ -35,7 +35,7 @@ describe('detectDeviceInfo — hostname', () => {
 
 describe('detectDeviceInfo — Junos version', () => {
     it('reads the login banner and show version', () => {
-        expect(detectDeviceInfo('--- JUNOS 25.2X100-D20.6-EVO Linux (none) built 2025').junosVersion).toBe('25.2X100-D20.6-EVO')
+        expect(detectDeviceInfo('--- JUNOS 24.4X50-D10.6-EVO Linux (none) built 2025').junosVersion).toBe('24.4X50-D10.6-EVO')
         expect(detectDeviceInfo('Hostname: r1\nModel: qfx5120-48y\nJunos: 23.4R2.13\n').junosVersion).toBe('23.4R2.13')
     })
 
@@ -58,7 +58,7 @@ describe('BAD_DEVICE_LABEL', () => {
 describe('detectDeviceOs', () => {
     it.each([
         ['Junos login banner', '--- JUNOS 23.4R2.13 Kernel 64-bit  JNPR-12.1-20231011\nadmin@r1> ', 'junos'],
-        ['EVO login banner', '--- JUNOS 25.2X100-D20.6-EVO Linux (none) built 2025-08-14\n[vrf:none] root@qfx-01:~# ', 'evo'],
+        ['EVO login banner', '--- JUNOS 24.4X50-D10.6-EVO Linux (none) built 2025-08-14\n[vrf:none] root@qfx-01:~# ', 'evo'],
         ['Junos show version', 'Hostname: r1\nModel: mx204\nJunos: 23.4R2.13\n', 'junos'],
         ['ONIE prompt', 'Info: Fetching http://10.0.0.1/onie-installer ...\nONIE:/ # ', 'onie'],
         ['IOS show version', 'Cisco IOS Software, C2960X Software (C2960X-UNIVERSALK9-M), Version 15.2(7)E8\nrouter1#', 'ios'],

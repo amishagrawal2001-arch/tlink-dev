@@ -57,9 +57,30 @@ function decodeEntities (text: string): string {
     })
 }
 
-/** HTML to readable lines: table cells joined with " | ", list items with "- ". */
+/** The steps of an ordered list, with their numbers: the order is part of the answer. */
+function numberSteps (html: string): string {
+    const lists: { ordered: boolean, step: number }[] = []
+    return html.replace(/<(\/?)(ol|ul|li)\b[^>]*>/gi, (tag, close: string, name: string) => {
+        const list = lists.length ? lists[lists.length - 1] : undefined
+        if (name.toLowerCase() !== 'li') {
+            if (close) {
+                lists.pop()
+            } else {
+                lists.push({ ordered: name.toLowerCase() === 'ol', step: 0 })
+            }
+            return tag
+        }
+        if (close || !list?.ordered) {
+            return tag
+        }
+        list.step++
+        return `\n${list.step}. `
+    })
+}
+
+/** HTML to readable lines: table cells joined with " | ", list items with "- ", steps with their number. */
 export function htmlToText (html: string): string {
-    const text = html
+    const text = numberSteps(html)
         .replace(/<(script|style)[\s\S]*?<\/\1>/gi, '')
         .replace(/<br\s*\/?>/gi, '\n')
         .replace(/<li[^>]*>/gi, '\n- ')
@@ -99,6 +120,8 @@ export function parseGuide (html: string): GuideChunk[] {
     const content = html
         .slice(start < 0 ? 0 : start, end < 0 ? html.length : end)
         .replace(/<a[^>]*class="back-top"[^>]*>[\s\S]*?<\/a>/gi, '')
+        // The list of links to the steps would match every question.
+        .replace(/<div class="steps-index">[\s\S]*?<\/div>\s*<\/div>/gi, '')
     const chunks: GuideChunk[] = []
     let sectionId = ''
     let sectionTitle = ''

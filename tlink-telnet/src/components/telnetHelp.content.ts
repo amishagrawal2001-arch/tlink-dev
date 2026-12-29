@@ -1,54 +1,53 @@
 import { HelpContent } from 'tlink-ssh'
 
-/** In-app quick-reference for the Telnet tab. Full guide in README. */
+/** In-app quick-reference for the Telnet tab. The full guide is app/assets/help.html. */
 export const TELNET_HELP_CONTENT: HelpContent = {
     title: 'Telnet — quick reference',
-    tagline: 'Reuses the SSH plugin\'s vendor-detection + snippet packs.',
+    tagline: 'Short answers. The user guide has each of them step by step.',
+    guide: 'telnet',
     sections: [
         {
             title: 'Connect + reconnect',
             icon: 'plug',
             items: [
-                { label: 'Reconnect this session', howto: 'Toolbar ↻ icon, or hotkey "Restart current Telnet session"', keywords: 'reconnect restart redo' },
-                { label: 'Adjust line endings / CRLF', howto: 'Profile → Input processing', keywords: 'crlf line ending input' },
-                { label: 'Login scripts', howto: 'Profile → Login scripts → text to send on connect', detail: 'Sent after the telnet protocol negotiation settles.', keywords: 'login script auto send' },
+                { label: 'Reconnect this session', howto: 'Toolbar → Reconnect', keywords: 'reconnect restart redo' },
+                { label: 'Reconnect by itself after a drop', howto: 'Profile → General → When a session ends → Reconnect', detail: 'Tries again after 1 second, then less often, up to every 30 seconds.', keywords: 'auto reconnect retry drop' },
+                { label: 'Sign in by itself', howto: 'Profile → Login scripts → New item → Expect (the prompt) and Send (what to type)', detail: 'One line for the user name, one for the password.', keywords: 'login script auto send password' },
+                { label: 'Every character appears twice', howto: 'Profile → General → Input mode → Normal', detail: 'Local echo, the default, shows what you type; the device does so too.', keywords: 'echo double characters' },
+                { label: 'Line endings', howto: 'Profile → General → Input newlines and Output newlines', detail: 'For example Force CRLF.', keywords: 'crlf line ending input output' },
             ],
         },
         {
             title: 'Network-vendor snippets',
             icon: 'bolt',
             items: [
-                { label: 'Open the snippet picker', howto: 'Toolbar ⚡ icon, or hotkey "telnet-snippets"', keywords: 'snippet picker bolt' },
-                { label: 'Auto-detected vendor', howto: 'Pre-selected with a "(detected)" hint', detail: '14 platforms watched: JUNOS, IOS-XR/XE, NX-OS, EOS, SR OS, FortiOS, PAN-OS, MikroTik, macOS, *BSD, Linux.', keywords: 'detect vendor platform' },
-                { label: 'Override the platform', howto: 'Use the dropdown at the top of the picker', keywords: 'override platform' },
-                { label: 'Why does the snippet not auto-run?', howto: 'It\'s staged at the prompt without a newline', detail: 'You review/tweak then press Enter. Surprise-execute on a router is hostile.', keywords: 'safety newline auto-run' },
+                { label: 'Look up a show command', howto: 'Toolbar ⚡ icon → type a word, such as bgp → click a command', detail: 'With the keys: ↑ ↓ to move, Enter to pick, Esc to close.', keywords: 'snippet picker bolt search filter find' },
+                { label: 'Which system it shows', howto: 'The one NexTerm detected, marked "(detected)"', detail: 'It knows JUNOS, IOS, IOS-XE, IOS-XR, NX-OS, EOS, SR OS, FortiOS, PAN-OS, RouterOS, macOS, FreeBSD, OpenBSD and Linux. Pick another one in the list next to the search box.', keywords: 'detect vendor platform override' },
+                { label: 'The command isn\'t run', howto: 'It\'s typed at the prompt: check it, then press Enter', keywords: 'safety newline auto-run' },
             ],
         },
         {
             title: 'Telnet protocol details',
             icon: 'cog',
             items: [
-                { label: 'What terminal type do we advertise?', howto: 'XTERM-256COLOR', detail: 'Sent when the server asks via IAC SB TERMINAL-TYPE.', keywords: 'terminal type xterm' },
-                { label: 'Resize behavior', howto: 'Window size negotiated on connect + on every resize', keywords: 'resize window size' },
-                { label: 'When does the protocol layer activate?', howto: 'On the first IAC byte from the server', detail: 'Servers that send raw bytes (no IAC) are treated as plain TCP — useful for testing custom services.', keywords: 'iac protocol raw tcp' },
+                { label: 'Terminal type', howto: 'XTERM-256COLOR, when the server asks', keywords: 'terminal type xterm' },
+                { label: 'Window size', howto: 'Sent on connect and whenever you resize the tab', keywords: 'resize window size' },
+                { label: 'A device that isn\'t a Telnet server', howto: 'New profile → Raw socket connection', detail: 'A Telnet profile works with it too: the protocol starts only when the server uses it.', keywords: 'iac protocol raw tcp' },
             ],
         },
         {
-            title: 'Hotkeys',
+            title: 'Keyboard shortcuts',
             icon: 'keyboard',
             items: [
-                { label: 'restart-telnet-session', howto: 'Reconnect this tab', keywords: 'hotkey reconnect' },
-                { label: 'telnet-snippets', howto: 'Open the network-vendor snippet picker', keywords: 'hotkey snippets' },
-                { label: 'telnet-help', howto: 'Open this help dialog', keywords: 'hotkey help ?' },
-                { label: 'Rebind a hotkey', howto: 'Settings → Hotkeys → search for the id', keywords: 'rebind change hotkey' },
+                { label: 'Give an action a key', howto: 'Settings → Hotkeys → search for its name → Add...', detail: 'These have none until you add one: Restart current Telnet session, Open network-vendor snippet picker (Telnet), Open Telnet tab help.', keywords: 'hotkey rebind change shortcut restart help' },
             ],
         },
         {
             title: 'Limitations',
             icon: 'exclamation-triangle',
             items: [
-                { label: 'No keepalive', howto: 'Telnet doesn\'t have one', detail: 'NAT/firewall idle-timeouts will silently kill long-lived sessions. Use SSH for anything production.', keywords: 'keepalive idle disconnect' },
-                { label: 'No encryption', howto: 'Plaintext on the wire', detail: 'Anyone on the path sees credentials + commands. Local lab use only.', keywords: 'encryption plaintext security' },
+                { label: 'No keep-alive', howto: 'A firewall may end a session that is idle for long', detail: 'Use SSH where the device has it.', keywords: 'keepalive idle disconnect' },
+                { label: 'No encryption', howto: 'Anyone on the way sees passwords and commands', detail: 'Use it only on networks you trust.', keywords: 'encryption plaintext security' },
             ],
         },
     ],

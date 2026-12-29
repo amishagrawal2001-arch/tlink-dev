@@ -11898,7 +11898,7 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
                 if (this.activeTerminal?.profile?.type === protocol) {
                     return this.reconnectTerminalTabs([this.activeTerminal], protocol)
                 }
-                this.appendMessage('assistant', `Tell me which ${protocol.toUpperCase()} connection to reconnect. Example: "reconnect ssh connection to xai-qfx5240-01".`)
+                this.appendMessage('assistant', `Tell me which ${protocol.toUpperCase()} connection to reconnect. Example: "reconnect ssh connection to switch-1".`)
                 return true
             }
             this.appendMessage('assistant', 'Tell me which group or profile to open. Example: "open ssh connection for device in group/profile FA_UNIT".')
@@ -11971,7 +11971,7 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
             if (this.activeTerminal?.profile?.type === protocol) {
                 return this.disconnectTerminalTabs([this.activeTerminal], protocol)
             }
-            this.appendMessage('assistant', `Tell me which ${protocol.toUpperCase()} connection to close. Example: "close ssh connection to xai-qfx5240-01" or "close all ssh connections".`)
+            this.appendMessage('assistant', `Tell me which ${protocol.toUpperCase()} connection to close. Example: "close ssh connection to switch-1" or "close all ssh connections".`)
             return true
         }
 

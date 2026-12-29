@@ -1,6 +1,5 @@
 import { Component, Injector } from '@angular/core'
 import { NgbModal } from '@ng-bootstrap/ng-bootstrap'
-import { marker as _ } from '@biesbjerg/ngx-translate-extract-marker'
 import {
     BaseTabComponent as CoreBaseTabComponent,
     WorkspaceService,
@@ -12,6 +11,7 @@ import {
 } from 'tlink-core'
 
 // Guard against missing core export
+// eslint-disable-next-line @typescript-eslint/no-unnecessary-condition, @typescript-eslint/no-extraneous-class -- the typings say defined; the fallback is for when the runtime export isn't
 const BaseTabComponent: any = CoreBaseTabComponent ?? class {}
 
 @Component({
@@ -23,6 +23,7 @@ export class WorkspaceSettingsTabComponent extends BaseTabComponent {
     workspaces: Workspace[] = []
     selectedWorkspace: Workspace | null = null
 
+    // eslint-disable-next-line @typescript-eslint/max-params
     constructor (
         injector: Injector,
         private workspaceService: WorkspaceService,
@@ -49,7 +50,7 @@ export class WorkspaceSettingsTabComponent extends BaseTabComponent {
 
         try {
             const result = await modal.result
-            if (result && result.value && result.value.trim()) {
+            if (result?.value?.trim()) {
                 const workspace = await this.workspaceService.saveWorkspace(
                     result.value.trim(),
                     '',
@@ -70,7 +71,7 @@ export class WorkspaceSettingsTabComponent extends BaseTabComponent {
             this.notifications.notice(
                 this.translate.instant('Workspace loaded: {name}', { name: workspace.name }),
             )
-        } else {
+        } else if (success === false) {
             this.notifications.error(this.translate.instant('Failed to load workspace'))
         }
     }
@@ -111,7 +112,7 @@ export class WorkspaceSettingsTabComponent extends BaseTabComponent {
 
         try {
             const result = await modal.result
-            if (result && result.value && result.value.trim()) {
+            if (result?.value?.trim()) {
                 const workspace = await this.workspaceService.importFromUrl(result.value.trim())
                 if (workspace) {
                     this.notifications.notice(
