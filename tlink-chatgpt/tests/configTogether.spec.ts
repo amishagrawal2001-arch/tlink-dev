@@ -1,4 +1,4 @@
-import { joinTitles, partlyCommittedStep, sortTogether, togetherTitles, TogetherOutcome } from '../src/utils/configTogether'
+import { cardSummary, joinTitles, partlyCommittedStep, sortTogether, togetherTitles, TogetherOutcome } from '../src/utils/configTogether'
 
 const COMMITTED = 'Check it now with read-only commands, then call confirm_config_change to keep it, or rollback_config_change.'
 
@@ -66,5 +66,28 @@ describe('partlyCommittedStep', () => {
         expect(step).toContain('not on lab-leaf-1.')
         expect(step).not.toContain('cancelled')
         expect(step).toContain('checks ["bgp"] and targets ["lab-spine-1"]')
+    })
+})
+
+describe('cardSummary', () => {
+    const titles = ['switch-1', 'switch-2', 'switch-10', 'switch-3.example.net'], fallback = 'Underlay links and BGP (from the plan)'
+    const card = (summary: unknown, title: string) => cardSummary(summary, { title, titles }, fallback)
+
+    it('keeps what the model wrote about this device, or about no device', () => {
+        expect(card('Configure BGP for switch-1 (AS 65101).', 'switch-1')).toBe('Configure BGP for switch-1 (AS 65101).')
+        expect(card(' eBGP underlay ', 'switch-2')).toBe('eBGP underlay')
+        expect(card('Links between switch-1 and switch-2', 'switch-2')).toBe('Links between switch-1 and switch-2')
+        expect(card('Configure switch-3', 'switch-3.example.net')).toBe('Configure switch-3')
+    })
+
+    it('does not put a summary about another device on the card', () => {
+        expect(card('Configure BGP for switch-1 (AS 65101).', 'switch-2')).toBe(fallback)
+        expect(card('Configure BGP for switch-10', 'switch-1')).toBe(fallback)
+        expect(card('Configure BGP for SWITCH-3.', 'switch-1')).toBe(fallback)
+    })
+
+    it('has a text of its own without a summary', () => {
+        expect(card(undefined, 'switch-1')).toBe(fallback)
+        expect(card('  ', 'switch-1')).toBe(fallback)
     })
 })

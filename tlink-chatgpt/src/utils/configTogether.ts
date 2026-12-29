@@ -71,3 +71,23 @@ export function partlyCommittedStep (sorted: TogetherSorted, kind: 'plan' | 'rem
     const cancelled = declined.length ? ` The user cancelled ${joinTitles(declined)}: don't propose ${declined.length === 1 ? 'it' : 'them'} again unless they ask.` : ''
     return `Committed together on ${joinTitles(committed)}; not on ${joinTitles([...declined, ...failed])}.${cancelled} Now run check_network_health with checks ${checks} and targets ${JSON.stringify(committed)}, then call confirm_config_change for the ones that are fine, or rollback_config_change.`
 }
+
+/** Whether a text names this device: its whole name, or the part before the domain. */
+function namesDevice (text: string, title: string): boolean {
+    const short = /^[\d.]+$/.test(title) ? title : title.split('.')[0]
+    return [title, short].some(name => {
+        const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+        return !!name && new RegExp(`(^|[^\\w.-])${escaped}(?![\\w-])`, 'i').test(text)
+    })
+}
+
+/**
+ * The line on a device's card: what the model wrote, unless that is about
+ * another device only. One call covers every planned device, and its summary
+ * ("Configure interfaces and BGP for switch-1 (AS 65101)") stood on all cards.
+ */
+export function cardSummary (given: unknown, { title, titles }: { title: string, titles: string[] }, fallback: string): string {
+    const summary = typeof given === 'string' ? given.trim() : ''
+    const another = titles.some(other => other !== title && namesDevice(summary, other))
+    return summary && (!another || namesDevice(summary, title)) ? summary : fallback
+}

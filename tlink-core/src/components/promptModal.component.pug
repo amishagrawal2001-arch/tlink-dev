@@ -1,12 +1,6 @@
 .modal-header
     h5.modal-title {{ prompt || 'Enter value' }}
-    button.btn.btn-sm.btn-link.p-0(
-        type='button',
-        (click)='cancel()',
-        aria-label='Close',
-        style='width: 24px; height: 24px; display: flex; align-items: center; justify-content: center;'
-    )
-        i.fas.fa-times
+    button.btn-close(type='button', (click)='cancel()', aria-label='Close')
 .modal-body
     .input-group(*ngIf='secondaryPrompt')
         input.form-control(

@@ -68,20 +68,22 @@ export class SSHShellSession extends BaseSession {
 
         this.loginScriptProcessor?.executeUnconditionalScripts()
 
-        this.shell.data$.subscribe(data => {
-            this.lastDataTime = Date.now()
-            this.emitOutput(Buffer.from(data))
-        })
-
         // Network-vendor detection — feed early session output into
         // NetworkPlatformService. Service self-bounds: stops scanning
         // once it matches OR after the buffer/timeout caps. The
         // BaseSession's output$ emits decoded UTF-8 strings (ANSI is
         // stripped inside feedOutput), so this picks up the MOTD /
-        // banner / prompt regardless of the shell type.
+        // banner / prompt regardless of the shell type. Before the data
+        // subscription: the first lines may be there already and pass
+        // through it at once (one login in eight wasn't recognized).
         if (this.platformService) {
             this.platformService.attach(this.platformSessionId, this.output$)
         }
+
+        this.shell.data$.subscribe(data => {
+            this.lastDataTime = Date.now()
+            this.emitOutput(Buffer.from(data))
+        })
 
         this.shell.eof$.subscribe(() => {
             this.logger.info('Shell session ended')

@@ -87,9 +87,9 @@ export class TabManagementContextMenu extends TabContextMenuItemProvider {
                     }[dir],
                     commandLabel: {
                         r: this.translate.instant('Split to the right'),
-                        b: this.translate.instant('Split to the down'),
+                        b: this.translate.instant('Split to the bottom'),
                         l: this.translate.instant('Split to the left'),
-                        t: this.translate.instant('Split to the up'),
+                        t: this.translate.instant('Split to the top'),
                     }[dir],
                     click: () => {
                         (tab.parent as SplitTabComponent).splitTab(tab, dir)

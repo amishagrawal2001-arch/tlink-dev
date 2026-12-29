@@ -327,7 +327,14 @@ export class XTermFrontend extends Frontend {
     }
 
     focus (): void {
-        setTimeout(() => this.xterm.focus())
+        setTimeout(() => {
+            // A window opened from the bar above the terminal (Ports) keeps the
+            // keyboard: what is typed there must not reach the device behind it.
+            // One that is closing has lost its "show" class already.
+            if (!document.querySelector('ngb-modal-window.show')) {
+                this.xterm.focus()
+            }
+        })
     }
 
     async write (data: string): Promise<void> {

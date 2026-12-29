@@ -1,11 +1,10 @@
-import deepClone from 'clone-deep'
-import deepEqual from 'deep-equal'
 import { v4 as uuidv4 } from 'uuid'
 import * as yaml from 'js-yaml'
 import { Observable, Subject, AsyncSubject, lastValueFrom } from 'rxjs'
 import { Injectable, Inject } from '@angular/core'
 import { TranslateService } from '@ngx-translate/core'
 import { ConfigProvider } from '../api/configProvider'
+import { ConfigProxy } from '../configProxy'
 import { keepLocalOnly } from '../configSyncPolicy'
 import { PlatformService } from '../api/platform'
 import { HostAppService } from '../api/hostApp'
@@ -16,6 +15,8 @@ import { PartialProfileGroup, ProfileGroup } from '../api/profileProvider'
 import { fixDoubleBoundSplitKeys } from '../splitHotkeys'
 const deepmerge = require('deepmerge')
 
+export { ConfigProxy }
+
 // eslint-disable-next-line @typescript-eslint/explicit-module-boundary-types
 export const configMerge = (a, b) => deepmerge(a, b, { arrayMerge: (_d, s) => s }) // eslint-disable-line @typescript-eslint/no-var-requires
 
@@ -23,115 +24,6 @@ export const configMerge = (a, b) => deepmerge(a, b, { arrayMerge: (_d, s) => s 
 export const configMergeByDefault = (a, b) => deepmerge(a, b) // eslint-disable-line @typescript-eslint/no-var-requires
 
 const LATEST_VERSION = 1
-
-function isStructuralMember (v) {
-    return v instanceof Object && !(v instanceof Array) &&
-        Object.keys(v).length > 0 && !v.__nonStructural
-}
-
-function isNonStructuralObjectMember (v): boolean {
-    return v instanceof Object && (v instanceof Array || v.__nonStructural)
-}
-
-/** @hidden */
-export class ConfigProxy {
-    constructor (real: Record<string, any>, defaults: Record<string, any>) {
-        for (const key in defaults) {
-            if (isStructuralMember(defaults[key])) {
-                if (!real[key]) {
-                    real[key] = {}
-                }
-                const proxy = new ConfigProxy(real[key], defaults[key])
-                Object.defineProperty(
-                    this,
-                    key,
-                    {
-                        enumerable: true,
-                        configurable: false,
-                        get: () => proxy,
-                        // Structural members were previously getter-only, which
-                        // meant `profile.terminalColorScheme = newScheme` (used
-                        // by the color-templates panel) threw "which has only
-                        // a getter". Assign onto the SAME underlying object so
-                        // the nested proxy's closure over real[key] still sees
-                        // the new fields — reassigning real[key] would orphan
-                        // the proxy.
-                        set: (value: any) => {
-                            const target = real[key]
-                            for (const existingKey of Object.keys(target)) {
-                                Reflect.deleteProperty(target, existingKey)
-                            }
-                            if (value && typeof value === 'object') {
-                                Object.assign(target, value)
-                            }
-                        },
-                    },
-                )
-            } else {
-                Object.defineProperty(
-                    this,
-                    key,
-                    {
-                        enumerable: true,
-                        configurable: false,
-                        get: () => this.__getValue(key),
-                        set: (value) => {
-                            this.__setValue(key, value)
-                        },
-                    },
-                )
-            }
-        }
-
-        this.__getValue = (key: string) => { // eslint-disable-line @typescript-eslint/unbound-method
-            if (real[key] !== undefined) {
-                return real[key]
-            } else {
-                if (isNonStructuralObjectMember(defaults[key])) {
-                    // The object might be modified outside
-                    real[key] = this.__getDefault(key)
-                    delete real[key].__nonStructural
-                    return real[key]
-                }
-                return this.__getDefault(key)
-            }
-        }
-
-        this.__getDefault = (key: string) => { // eslint-disable-line @typescript-eslint/unbound-method
-            return deepClone(defaults[key])
-        }
-
-        this.__setValue = (key: string, value: any) => { // eslint-disable-line @typescript-eslint/unbound-method
-            if (deepEqual(value, this.__getDefault(key))) {
-                // eslint-disable-next-line @typescript-eslint/no-dynamic-delete
-                delete real[key]
-            } else {
-                real[key] = value
-            }
-        }
-
-        this.__cleanup = () => { // eslint-disable-line @typescript-eslint/unbound-method
-            // Trigger removal of default values
-            for (const key in defaults) {
-                if (isStructuralMember(defaults[key])) {
-                    this[key].__cleanup()
-                } else {
-                    const v = this.__getValue(key)
-                    this.__setValue(key, v)
-                }
-            }
-        }
-    }
-
-    // eslint-disable-next-line @typescript-eslint/explicit-module-boundary-types, @typescript-eslint/no-empty-function
-    __getValue (_key: string): any { }
-    // eslint-disable-next-line @typescript-eslint/explicit-module-boundary-types, @typescript-eslint/no-empty-function
-    __setValue (_key: string, _value: any) { }
-    // eslint-disable-next-line @typescript-eslint/explicit-module-boundary-types, @typescript-eslint/no-empty-function
-    __getDefault (_key: string): any { }
-    // eslint-disable-next-line @typescript-eslint/explicit-module-boundary-types, @typescript-eslint/no-empty-function
-    __cleanup () { }
-}
 
 @Injectable({ providedIn: 'root' })
 export class ConfigService {

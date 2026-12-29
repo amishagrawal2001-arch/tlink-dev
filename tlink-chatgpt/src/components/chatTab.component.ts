@@ -32,7 +32,7 @@ import { checkCliConfigLines, cliErrors, cliPromptKind, cliWarnings, CONFIG_PLAT
 import { checkConfigLines, clampConfirmMinutes, cliCommand, COMMIT_CONFIRM_DEFAULT_MINUTES, COMMIT_CONFIRM_MAX_MINUTES, commitCheckResult, commitComment, commitConfirmedResult, commitResult, CONFIG_COMPARE_COMMAND, CONFIG_MAX_LINES, CONFIG_TOOL_NAMES, configStepCommands, ConfigStep, diffStats, extractCompare, junosPromptKind, loadErrors, loadSection, sessionError, stageCommands, stagePath } from '../utils/junosConfig'
 import { onlyWrittenToolCalls, parseWholeReplyToolCalls, startsWithToolCall, trailingTextToolCall, withoutToolNames, writtenToolCallNames } from '../utils/inlineToolCall'
 import { NO_FINAL_ANSWER_NOTE, expiredChangesNote, incompleteCallNote, pendingChangeNote, planLeftNote, repeatedCallNote, replayedAssistantContent, roundLimitNote, withoutAgentNotes, withoutCopiedAppNotes, withoutRetriedQuestions, writtenCallNote } from '../utils/agentNotes'
-import { joinTitles, partlyCommittedStep, sortTogether, togetherTitles } from '../utils/configTogether'
+import { cardSummary, joinTitles, partlyCommittedStep, sortTogether, togetherTitles } from '../utils/configTogether'
 import { interpretRawCompletion } from '../utils/rawCompletion'
 import { adaptCommandWithFilters, currentPromptLine, FULL_SCREEN_NOT_SENT, isShellPrompt, showsFullScreenProgram } from '../utils/terminalMode'
 import { describeTerminal, listOpenTerminals, matchTerminalTarget, meansEveryDevice, OpenTerminal, skippableTargets, userNamedTarget } from '../utils/terminalTargetMatch'
@@ -6864,7 +6864,7 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
         // Asked to remove it: the kept underlay's delete lines, even while the plan is still open on other devices.
         const keptRemoval = this.removalAsked ? this.keptPlanRemoval.get(target.title) ?? [] : []
         if (keptRemoval.length) {
-            const summary = typeof args.summary === 'string' && args.summary.trim() ? args.summary : 'Remove the underlay (kept plan)'
+            const summary = cardSummary(args.summary, { title: target.title, titles: [...this.keptPlanRemoval.keys()] }, 'Remove the underlay (kept plan)')
             return { args: { ...args, target: target.title, targets: undefined, from_plan: undefined, lines: keptRemoval, summary }, removal: target.title }
         }
         // Committed already (with the plan's other devices) and waiting for the check: not sent twice.
@@ -6887,7 +6887,7 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
             // Asked to remove a kept underlay, llama3.1:8b called this with from_plan on each switch.
             const removal = this.keptPlanRemoval.get(target.title) ?? []
             if (removal.length && this.removalAsked) {
-                const summary = typeof args.summary === 'string' && args.summary.trim() ? args.summary : 'Remove the underlay (kept plan)'
+                const summary = cardSummary(args.summary, { title: target.title, titles: [...this.keptPlanRemoval.keys()] }, 'Remove the underlay (kept plan)')
                 return { args: { ...args, target: target.title, targets: undefined, from_plan: undefined, lines: removal, summary }, removal: target.title }
             }
             if (removal.length) {
@@ -6895,7 +6895,7 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
             }
             return { error: `Nothing is planned for ${target.title}. To plan an underlay, run discover_topology with plan: true first. To remove configuration, read it (show configuration ... | display set) and pass the delete lines in lines, without from_plan.` }
         }
-        const summary = typeof args.summary === 'string' && args.summary.trim() ? args.summary : 'Underlay links and BGP (discover_topology plan)'
+        const summary = cardSummary(args.summary, { title: target.title, titles: [...this.topologyPlan.keys()] }, 'Underlay links and BGP (from the plan)')
         return { args: { ...args, target: target.title, targets: undefined, lines, summary }, planned: target.title }
     }
 
