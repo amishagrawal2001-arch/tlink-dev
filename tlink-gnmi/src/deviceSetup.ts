@@ -26,14 +26,23 @@ export const USUAL_PORTS: Partial<Record<Vendor, number>> = {
     'nokia-sros': 57400,
 }
 
+/** Those that can stream without asking for a username and password. */
+const LOGIN_CAN_BE_OFF: Vendor[] = ['juniper-junos', 'nokia-srlinux']
+
+export function loginCanBeOff (vendor: GnmiProfileOptions['vendor']): boolean {
+    return !!vendor && LOGIN_CAN_BE_OFF.includes(vendor)
+}
+
+const OPEN_TO_ALL = 'Everyone who reaches this port can then read the device, and may change its configuration. Let only this computer in, by an access list for the port.'
+
 const lines = (...all: string[]) => all.join('\n')
 
 /**
  * The configuration for a vendor, with the port and the name of the device
- * filled in. `encrypted` is with TLS; without it is for a lab. Null for a
- * vendor it doesn't know.
+ * filled in. `encrypted` is with TLS; without it is for a lab, and so is
+ * `login` false (where the device has that). Null for a vendor it doesn't know.
  */
-export function deviceSetup ({ vendor, host, port }: Pick<GnmiProfileOptions, 'vendor' | 'port'> & { host?: string }, encrypted: boolean): DeviceSetup | null {
+export function deviceSetup ({ vendor, host, port }: Pick<GnmiProfileOptions, 'vendor' | 'port'> & { host?: string }, encrypted: boolean, login = true): DeviceSetup | null {
     const p = port ?? USUAL_PORTS[vendor ?? 'other']
     const given = host?.trim().replace(/^\[(.*)\]$/, '$1')
     const name = given ? given : 'switch-1.example.net'
@@ -42,7 +51,7 @@ export function deviceSetup ({ vendor, host, port }: Pick<GnmiProfileOptions, 'v
         case 'juniper-junos': {
             // Short lines: what matters is at their end.
             const grpc = 'edit system services extension-service request-response grpc'
-            const common = ['set max-connections 10', 'set grpc-keep-alive 60', 'top', 'commit confirmed 5']
+            const common = [...login ? [] : ['set skip-authentication'], 'set max-connections 10', 'set grpc-keep-alive 60', 'top', 'commit confirmed 5']
             return {
                 steps: encrypted ? [
                     { title: 'Make a certificate (operational mode)', commands: lines(
@@ -61,6 +70,11 @@ export function deviceSetup ({ vendor, host, port }: Pick<GnmiProfileOptions, 'v
                 ] : [{ title: 'Turn on streaming (configuration mode)', commands: lines(grpc, `set clear-text port ${p}`, ...common) }],
                 check: lines(`show system connections | match ${p}`, 'show agent sensors'),
                 notes: [
+                    ...login ? [] : [
+                        OPEN_TO_ALL,
+                        'Junos OS Evolved: in a release without the fix for CVE-2026-102012, everyone who reaches the port can also stop gRPC. The Juniper advisory JSA112250 has the fixed releases; there is none for 23.4X100.',
+                        'The CLI may not offer "skip-authentication" with Tab: type it in full. To ask for a login again: "delete system services extension-service request-response grpc skip-authentication".',
+                    ],
                     'Type "commit" within 5 minutes once the connection test works; otherwise the device goes back by itself.',
                     'max-connections is 5 unless set, for all collectors together. grpc-keep-alive clears connections whose other end is gone; they count too.',
                     'When the management port has its own routing instance, add "set routing-instance mgmt_junos" before "top".',
@@ -99,7 +113,7 @@ export function deviceSetup ({ vendor, host, port }: Pick<GnmiProfileOptions, 'v
                 ],
                 check: 'show grpc',
                 notes: [
-                    ...encrypted ? ['The router makes its own certificate.'] : ['Up to IOS XR 26.3. From 26.4.1 use the encrypted form.'],
+                    ...encrypted ? ['The router makes its own certificate.', 'A client certificate instead of a password (up to IOS XR 26.3): "tls-mutual" and "certificate-authentication" below "grpc". The common name of the certificate is the user.'] : ['Up to IOS XR 26.3. From 26.4.1 use the encrypted form.'],
                     'When the management port is in a VRF, add "vrf MGMT" (its name) below "grpc".',
                 ],
             }
@@ -118,6 +132,7 @@ export function deviceSetup ({ vendor, host, port }: Pick<GnmiProfileOptions, 'v
                 check: 'show grpc gnmi service statistics',
                 notes: [
                     'NX-OS always encrypts. Its own certificate is valid for one day, then gRPC stops: hence the second and third step.',
+                    'A client certificate instead of a password: "grpc client root certificate <trustpoint of your CA>".',
                     'gRPC listens in the management VRF. For the ports of the switch itself: "grpc use-vrf default".',
                     'Save it with "copy running-config startup-config" once the connection test works.',
                 ],
@@ -137,11 +152,12 @@ export function deviceSetup ({ vendor, host, port }: Pick<GnmiProfileOptions, 'v
                     { title: 'Turn on streaming (candidate mode)', commands: lines(
                         `${server} admin-state enable`, `${server} network-instance mgmt`, `${server} port ${p}`,
                         ...encrypted ? [`${server} tls-profile nexterm`] : [],
-                        `${server} services [ gnmi ]`, 'commit stay',
+                        `${server} services [ gnmi ]`, ...login ? [] : [`${server} metadata-authentication false`], 'commit stay',
                     ) },
                 ],
                 check: 'info from state system grpc-server mgmt',
                 notes: [
+                    ...login ? [] : [OPEN_TO_ALL, `To ask for a login again: "${server} metadata-authentication true".`],
                     ...encrypted ? [] : ['When this server has a TLS profile already: "delete / system grpc-server mgmt tls-profile".'],
                     'Before SR Linux 24.3.1 this is under "system gnmi-server".',
                 ],

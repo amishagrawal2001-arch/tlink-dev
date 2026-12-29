@@ -408,6 +408,9 @@ describe('GnmiLoginService', () => {
     })
 
     test('stays out of it when not asked', async () => {
+        // Not even what is still saved.
+        const none = (await service([ssh('lab-spine-1', 'pw')]).withLogin(target({ noLogin: true, username: 'me', password: 'old' }))).options
+        expect([none.host, none.username, none.password]).toEqual(['lab-spine-1', undefined, undefined])
         const own = target({ useSshLogin: false, username: 'me' })
         expect(await service([ssh('lab-spine-1', 'pw')]).withLogin(own)).toBe(own)
     })

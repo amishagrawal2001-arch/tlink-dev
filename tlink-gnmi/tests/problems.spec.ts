@@ -6,7 +6,7 @@ const line = (err: string) => `time=2026-12-28T16:58:29.992+05:30 level=INFO msg
 describe('what gnmic logs', () => {
     test('a refused login is final: trying again could lock the account', () => {
         expect(problemFromLog(line('rpc error: code = Unauthenticated desc = JGrpcServer: Session not authenticated/authorized')))
-            .toEqual({ message: 'The device refused the login. Check the username and password in the Auth settings.', final: true, login: true, badPath: false, cancelled: false, lost: false, subscription: 'default-1' })
+            .toEqual({ message: 'The device refused the login: it wants a valid username and password. Check them in the Auth settings.', final: true, login: true, badPath: false, cancelled: false, lost: false, subscription: 'default-1' })
     })
 
     test('a lost connection isn\'t: gnmic connects again', () => {

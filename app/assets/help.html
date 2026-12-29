@@ -490,7 +490,7 @@ mark.current { background: #facc15; color: #1a1a2e; }
 <p><b>Tools &rarr; gNMI</b> starts a new gNMI target profile; you can also create one under Profiles &amp; connections. Its tabs:</p>
 <table>
 <tr><td><b>Target</b></td><td>Host, port, vendor (Arista EOS, Cisco IOS-XR, Cisco NX-OS, Juniper Junos, Nokia SR Linux, Nokia SR OS or Other), encoding, <b>Test Connection</b>, and <b>Set up the device</b>.</td></tr>
-<tr><td><b>Auth</b></td><td><b>Use the SSH login of this device</b> logs in with the username and password of the SSH profile that has the same host. Or enter a username and password for this target.</td></tr>
+<tr><td><b>Auth</b></td><td><b>Log in with</b>: a username and password entered here, <b>The SSH login of this device</b> (that of the SSH profile with the same host), or <b>No login</b> for a device that asks for none, as some labs have it, or that knows this computer by its client certificate. A device without a login can be read, and maybe changed, by everyone who reaches the port.</td></tr>
 <tr><td><b>Security</b></td><td>TLS, mutual TLS, TLS without checking the certificate, or no TLS (the password then travels unencrypted), with the certificate files. <b>On-disk history retention</b> keeps the received values for some days.</td></tr>
 <tr><td><b>Changes</b></td><td><b>Allow changes (gNMI Set)</b>: off unless you turn it on.</td></tr>
 </table>
