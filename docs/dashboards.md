@@ -130,20 +130,14 @@ device are cheaper as one tile with several lines.
 
 Under Profiles & connections, **New profile** has targets for Juniper Junos,
 Arista EOS, Cisco IOS XR, Cisco NX-OS and Nokia SR Linux. They have the usual
-port, TLS without checking the certificate, and subscriptions for the ports,
+port, TLS with the certificate checked, and subscriptions for the ports,
 CPU, memory and temperatures that start when the tab opens. They log in like
 the SSH profile of the same host. Everything in them can be changed.
 
 The device must have gNMI turned on, and the port may differ from the usual
-one:
-
-| | Port | |
-|---|---|---|
-| Juniper Junos | 32767 | `system services extension-service request-response grpc` |
-| Arista EOS | 6030 | `management api gnmi` |
-| Cisco IOS XR | 57400 | `grpc` |
-| Cisco NX-OS | 50051 | `feature grpc` and `feature openconfig` |
-| Nokia SR Linux | 57400 | `system grpc-server` |
+one. **Set up the device** in the profile (Target tab) has the configuration to
+copy, by vendor; the same is in
+[Set up a device for telemetry](telemetry-device-setup.md).
 
 **Linux server (node_exporter)** and **SNMP v2c agent** are there for the
 Collector.

@@ -14,7 +14,7 @@ ul.nav-tabs(ngbNav, #nav='ngbNav')
                 label(translate) Port
                 input.form-control(
                     type='number',
-                    placeholder='e.g. 6030 (Arista) · 57400 (Cisco/Nokia) · 32767 (Junos)',
+                    placeholder='e.g. 6030 (Arista) · 57400 (IOS XR, Nokia) · 50051 (NX-OS) · 32767 (Junos)',
                     [(ngModel)]='profile.options.port'
                 )
 
@@ -26,6 +26,7 @@ ul.nav-tabs(ngbNav, #nav='ngbNav')
                 )
                     option(value='arista') Arista EOS
                     option(value='cisco-iosxr') Cisco IOS-XR
+                    option(value='cisco-nxos') Cisco NX-OS
                     option(value='juniper-junos') Juniper Junos
                     option(value='nokia-srlinux') Nokia SR Linux
                     option(value='nokia-sros') Nokia SR OS
@@ -77,6 +78,36 @@ ul.nav-tabs(ngbNav, #nav='ngbNav')
                             i.fas.fa-lightbulb.me-1
                             | {{ testResult.hint }}
                         .test-err-body.mt-1 {{ testResult.message }}
+
+            .device-setup.mb-3(*ngIf='setup as s')
+                button.setup-title(type='button', (click)='setupOpen = !setupOpen', [attr.aria-expanded]='setupOpen')
+                    i.fas.fa-fw([class.fa-chevron-right]='!setupOpen', [class.fa-chevron-down]='setupOpen')
+                    span(translate) Set up the device
+                    small.text-muted(translate) the configuration it needs to stream
+                .setup-body(*ngIf='setupOpen')
+                    .btn-group.btn-group-sm.mb-2(role='group')
+                        button.btn(type='button', [class.btn-secondary]='encrypted', [class.btn-outline-secondary]='!encrypted', [attr.aria-pressed]='encrypted', (click)='setupEncrypted = true', translate) Encrypted
+                        button.btn(type='button', [class.btn-secondary]='!encrypted', [class.btn-outline-secondary]='encrypted', [attr.aria-pressed]='!encrypted', (click)='setupEncrypted = false', translate) Not encrypted (lab)
+                    ng-container(*ngFor='let step of s.steps; trackBy: trackIndex')
+                        .setup-step
+                            span {{ step.title | translate }}
+                            button.btn.btn-link.btn-sm(type='button', (click)='copy(step.commands)', [title]='"Copy" | translate')
+                                i.fas.fa-copy.me-1
+                                span(translate) Copy
+                        pre {{ step.commands }}
+                    ng-container(*ngIf='s.check')
+                        .setup-step
+                            span(translate) Check it on the device
+                            button.btn.btn-link.btn-sm(type='button', (click)='copy(s.check)', [title]='"Copy" | translate')
+                                i.fas.fa-copy.me-1
+                                span(translate) Copy
+                        pre {{ s.check }}
+                    ul
+                        li {{ 'In this profile, choose under Security:' | translate }} #[strong {{ matchingSecurity }}]
+                        li(*ngIf='encrypted', translate) For production, have the certificate signed by your own CA and choose TLS with that CA.
+                        li(*ngIf='!encrypted', translate) The password can then be read on the network.
+                        li(*ngFor='let note of s.notes; trackBy: trackIndex') {{ note | translate }}
+                        li(translate) Let this computer reach the port in the access lists of the device, and have its clock set by NTP.
 
     li(ngbNavItem)
         a(ngbNavLink, translate) Auth

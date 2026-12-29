@@ -1,7 +1,8 @@
 /* eslint-disable @typescript-eslint/explicit-module-boundary-types */
 import { Component, OnInit } from '@angular/core'
-import { ProfileSettingsComponent, NotificationsService } from 'tlink-core'
+import { NotificationsService, PlatformService, ProfileSettingsComponent, TranslateService } from 'tlink-core'
 import { GnmiProfile } from '../api'
+import { deviceSetup, DeviceSetup, USUAL_PORTS } from '../deviceSetup'
 import { GnmiService } from '../services/gnmi.service'
 import { GnmiLoginService } from '../services/login.service'
 import { GnmiHistoryRetentionService } from '../services/historyRetention.service'
@@ -47,19 +48,14 @@ export class GnmiProfileSettingsComponent implements ProfileSettingsComponent<Gn
     clearHistoryConfirming = false
     private clearConfirmTimer: ReturnType<typeof setTimeout> | null = null
 
-    /**
-     * Vendor-labeled default ports so a user picking "arista" gets 6030
-     * without having to remember. Another vendor's default is replaced
-     * too (a new target starts with Arista's); any other port is the
-     * user's own choice and stays.
-     */
-    private static readonly VENDOR_DEFAULT_PORTS: Record<string, number> = {
-        arista: 6030,
-        'cisco-iosxr': 57400,
-        'juniper-junos': 32767,
-        'nokia-srlinux': 57400,
-        'nokia-sros': 57400,
-    }
+    /** What to configure on the device is shown. */
+    setupOpen = false
+    /** With TLS or, for a lab, without. Null: as this profile has it. */
+    setupEncrypted: boolean | null = null
+    /** The port that came with a vendor. */
+    private vendorPort = 6030
+    private setupOf = ''
+    private lastSetup: DeviceSetup | null = null
 
     // eslint-disable-next-line @typescript-eslint/max-params
     constructor (
@@ -67,19 +63,58 @@ export class GnmiProfileSettingsComponent implements ProfileSettingsComponent<Gn
         private login: GnmiLoginService,
         private notifications: NotificationsService,
         private retention: GnmiHistoryRetentionService,
+        private platform: PlatformService,
+        private translate: TranslateService,
     ) { }
 
     ngOnInit (): void {
+        this.vendorPort = USUAL_PORTS[this.profile.options.vendor ?? 'other'] ?? this.vendorPort
         this.refreshHistorySize()
     }
 
+    /**
+     * Another vendor, another port. Only that of the vendor before is replaced
+     * (a new target starts with Arista's); any other is the user's own and
+     * stays, also when it is what a third vendor uses: 50051 is common.
+     */
     onVendorChange (): void {
         const { port, vendor } = this.profile.options
-        const defaults = GnmiProfileSettingsComponent.VENDOR_DEFAULT_PORTS
-        const usual = defaults[vendor ?? ''] as number | undefined
-        if (usual && (!port || Object.values(defaults).includes(port))) {
+        const usual = USUAL_PORTS[vendor ?? 'other']
+        if (usual && (!port || port === this.vendorPort)) {
             this.profile.options.port = usual
+            this.vendorPort = usual
         }
+    }
+
+    // ─── What the device needs ──────────────────────────────────────
+
+    get encrypted (): boolean {
+        return this.setupEncrypted ?? this.profile.options.security !== 'insecure'
+    }
+
+    /** The same object until something in it changes. */
+    get setup (): DeviceSetup | null {
+        const { vendor, host, port } = this.profile.options
+        const of = JSON.stringify([vendor, host, port, this.encrypted])
+        if (of !== this.setupOf) {
+            this.setupOf = of
+            this.lastSetup = deviceSetup(this.profile.options, this.encrypted)
+        }
+        return this.lastSetup
+    }
+
+    /** What to choose under Security for a device that is set up like this. */
+    get matchingSecurity (): string {
+        return this.encrypted ? 'TLS · skip cert verification' : 'Insecure (plaintext gRPC)'
+    }
+
+    trackIndex (index: number): number {
+        return index
+    }
+
+    copy (commands: string): void {
+        this.platform.setClipboard({ text: commands })
+        this.notifications.info(this.translate.instant('Copied'))
     }
 
     /** The SSH profile whose login would be used, by name. */
@@ -116,6 +151,8 @@ export class GnmiProfileSettingsComponent implements ProfileSettingsComponent<Gn
                 hint: hintFor(message),
                 latencyMs: Date.now() - startedAt,
             }
+            // It answers, but not with gNMI.
+            if (/connection refused/i.test(message)) { this.setupOpen = true }
         } finally {
             this.testing = false
         }

@@ -1,7 +1,7 @@
 import { Dashboard, DashboardSourceRef, DashboardTile, TileThreshold } from '../api'
 
 /** A path that most devices have, or by vendor. A device whose vendor has null goes without the tile. */
-type ReadyPath = string | { usual: string, 'nokia-srlinux': string | null } // eslint-disable-line @typescript-eslint/no-type-alias
+type ReadyPath = string | { usual: string, 'nokia-srlinux': string | null, 'juniper-junos'?: null } // eslint-disable-line @typescript-eslint/no-type-alias
 
 interface ReadyTile extends Pick<DashboardTile, 'type' | 'pick' | 'display' | 'averageSec' | 'w' | 'h'> {
     title: string
@@ -39,7 +39,7 @@ const HIGHEST = { type: 'chart' as const, pick: 'highest' as const }
 const ERRORS = { ...HIGHEST, averageSec: 60, alert: { op: '>' as const, value: 0, severity: 'warning' as const } }
 
 /** A counter of all ports. */
-const port = (counter: string, srlinux: string | null = counter): ReadyPath => ({
+const port = (counter: string, srlinux: string | null = counter): Exclude<ReadyPath, string> => ({
     usual: `/interfaces/interface/state/counters/${counter}`, 'nokia-srlinux': srlinux && `/interface/statistics/${srlinux}`,
 })
 const BGP = '/network-instances/network-instance/protocols/protocol/bgp/neighbors/neighbor'
@@ -70,7 +70,9 @@ export const READY_DASHBOARDS: ReadyDashboard[] = [
             { ...ERRORS, title: 'Input errors', path: port('in-errors', 'in-error-packets') },
             { ...ERRORS, title: 'Output errors', path: port('out-errors', 'out-error-packets') },
             { type: 'list', title: 'Link state', path: { usual: '/interfaces/interface/state/oper-status', 'nokia-srlinux': '/interface/oper-state' }, every: 30, h: 3 },
-            { ...ERRORS, title: 'Frames with a bad checksum', path: port('in-fcs-errors', 'in-fcs-error-packets') },
+            // Junos refuses it, and what it sends instead (ethernet/state/counters/in-crc-errors) is 0 whatever the port
+            // has counted. A tile that says "no errors" must be right. Its "Input errors" include these frames.
+            { ...ERRORS, title: 'Frames with a bad checksum', path: { ...port('in-fcs-errors', 'in-fcs-error-packets'), 'juniper-junos': null } },
             { type: 'list', pick: 'highest', title: 'Link changes', path: port('carrier-transitions'), display: 'value', every: 30, h: 2 },
             { ...ERRORS, title: 'Dropped on input', path: port('in-discards', 'in-discarded-packets'), alert: undefined },
         ],
@@ -152,9 +154,16 @@ export function isTemplateFor (ready: ReadyDashboard, id: string): boolean {
     return ready.templates.some(t => t === id || t.endsWith('-') && id.startsWith(t))
 }
 
+/** The device that a new dashboard is most likely for: the only one, or that of the newest dashboard. */
+export function likelyDevice<T extends ReadyDevice> (devices: T[], dashboards: Pick<Dashboard, 'tiles'>[]): T | null {
+    const used = [...dashboards].reverse().flatMap(d => d.tiles.map(t => t.source.profileId))
+    return devices.length === 1 ? devices[0] : devices.find(d => d.id === used.find(id => devices.some(x => x.id === id))) ?? null
+}
+
 /** The path of a tile for a device of this vendor; null when it has none. */
 function pathFor (path: ReadyPath, vendor: string | undefined): string | null {
-    return typeof path === 'string' ? path : vendor === 'nokia-srlinux' ? path[vendor] : path.usual
+    if (typeof path === 'string') { return path }
+    return vendor === 'nokia-srlinux' ? path[vendor] : vendor === 'juniper-junos' && path[vendor] === null ? null : path.usual
 }
 
 /** An ordinary dashboard for this device. The tiles get their places when it is shown, in this order. */

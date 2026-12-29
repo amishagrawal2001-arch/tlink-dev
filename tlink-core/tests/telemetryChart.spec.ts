@@ -34,6 +34,15 @@ test('the axis of points in time shows times, that of a duration its unit', () =
     expect([uptime.scale.unit, uptime.scale.text(864_000)]).toEqual(['d', '10'])
 })
 
+test('what is counted has whole numbers', () => {
+    const ticks = (values: number[], path = '/x/prefixes/received') => chartGeometry([line(values, 10, path, false)])!.yTicks.map(t => t.label)
+    expect(ticks([2, 2])).toEqual(['1', '2', '3'])
+    expect(ticks([1, 2])).toEqual(['1', '2'])
+    expect(ticks([0, 0])).toEqual(['0', '1'])
+    expect(ticks([0, 40])).toEqual(['0', '10', '20', '30', '40'])
+    expect(ticks([-1.5, -1.2], '/x/optical-channel/input-power/instant')).toEqual(['-1.5', '-1.4', '-1.3', '-1.2'])
+})
+
 test('a steady value is a flat line inside the plot', () => {
     const { shapes, high, low } = chartGeometry([line([41, 41, 41], 10, '/x/temperature/instant', false)])!
     expect(low).toBeLessThan(41)

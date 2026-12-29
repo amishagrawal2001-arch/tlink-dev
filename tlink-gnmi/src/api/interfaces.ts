@@ -58,7 +58,7 @@ export type GnmiStreamMode = 'TARGET_DEFINED' | 'ON_CHANGE' | 'SAMPLE'
 export interface GnmiProfileOptions {
     /** Target host or IP. Required. */
     host: string
-    /** Target port. Common: 6030 (Arista), 57400 (Nokia/Cisco), 32767 (Junos). */
+    /** Target port. Common: 6030 (Arista), 57400 (Nokia/IOS XR), 50051 (NX-OS), 32767 (Junos). */
     port?: number
     /** Username for gNMI auth. Optional — some setups use cert-only auth. */
     username?: string
@@ -81,7 +81,7 @@ export interface GnmiProfileOptions {
     /** Default encoding requested from the target. */
     encoding?: GnmiEncoding
     /** Vendor label — used to preselect known-good defaults / capability hints. */
-    vendor?: 'arista' | 'cisco-iosxr' | 'juniper-junos' | 'nokia-srlinux' | 'nokia-sros' | 'other'
+    vendor?: 'arista' | 'cisco-iosxr' | 'cisco-nxos' | 'juniper-junos' | 'nokia-srlinux' | 'nokia-sros' | 'other'
     /** Free-form gRPC dial timeout in ms. Default 10000. */
     timeoutMs?: number
 

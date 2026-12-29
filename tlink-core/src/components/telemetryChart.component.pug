@@ -1,7 +1,9 @@
 .legend(*ngIf='lines.length > 1')
     span.key(*ngFor='let s of lines; index as i; trackBy: trackIndex')
         span.swatch([style.background]='"var(--chart-" + (i + 1) + ")"')
-        span.name([title]='s.label') {{ s.label }}
+        //- Cut off at its start: "CHASSIS0:FPC0:" is the same for all.
+        span.name([title]='s.label'): bdi {{ s.label }}
+        span.now(*ngIf='latest[i]') {{ latest[i] }}
 .chart(*ngIf='geometry as g')
     .y-axis(*ngIf='size === "full"')
         .y-label(*ngFor='let t of g.yTicks; trackBy: trackIndex', [style.top.%]='t.at') {{ t.label }}

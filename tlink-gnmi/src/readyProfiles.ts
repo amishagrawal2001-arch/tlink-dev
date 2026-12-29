@@ -23,7 +23,7 @@ const TARGETS: ReadyTarget[] = [
     { id: 'junos', name: 'Juniper Junos switch or router', vendor: 'juniper-junos', port: 32767, watch: OPENCONFIG },
     { id: 'arista', name: 'Arista EOS switch', vendor: 'arista', port: 6030, watch: OPENCONFIG },
     { id: 'iosxr', name: 'Cisco IOS XR router', vendor: 'cisco-iosxr', port: 57400, watch: OPENCONFIG },
-    { id: 'nxos', name: 'Cisco NX-OS switch', vendor: 'other', port: 50051, watch: OPENCONFIG },
+    { id: 'nxos', name: 'Cisco NX-OS switch', vendor: 'cisco-nxos', port: 50051, watch: OPENCONFIG },
     {
         id: 'srlinux', name: 'Nokia SR Linux switch', vendor: 'nokia-srlinux', port: 57400,
         watch: [

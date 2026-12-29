@@ -34,17 +34,18 @@ function niceStep (span: number, count: number): number {
 }
 
 /** The axis for these values, in the unit shown: round ends, and ticks on round numbers. */
-function valueAxis ([low, high]: [number, number], { scale, rate }: { scale: ValueScale, rate: boolean }, count: number): { low: number, high: number, ticks: number[] } {
+function valueAxis ([low, high]: [number, number], { scale, rate, whole }: { scale: ValueScale, rate: boolean, whole: boolean }, count: number): { low: number, high: number, ticks: number[] } {
     let a = low * scale.factor
     let b = high * scale.factor
     // Traffic is judged by its size, so its axis starts at 0; a temperature by its changes.
     if (rate && a > 0) { a = 0 }
     if (a === b) {
-        const room = Math.abs(a) * 0.1 || 1
+        const room = Math.max(Math.abs(a) * 0.1, whole || !a ? 1 : 0)
         b += room
         a = a === 0 || rate ? Math.min(0, a) : a - room
     }
-    const step = niceStep(b - a, count)
+    // There is no half a BGP session.
+    const step = Math.max(niceStep(b - a, count), whole ? 1 : 0)
     const first = Math.floor(a / step + 1e-9)
     const last = Math.ceil(b / step - 1e-9)
     const ticks: number[] = []
@@ -105,7 +106,8 @@ export function chartGeometry (lines: Pick<TelemetryLine, 'times' | 'values' | '
     }
     const first = lines.find(l => l.values.length)
     if (!first) { return null }
-    const axis = valueAxis([low, high], first, yCount)
+    const whole = lines.every(l => !l.rate && l.values.every(v => Number.isInteger(v * first.scale.factor)))
+    const axis = valueAxis([low, high], { ...first, whole }, yCount)
     const x = (t: number) => to === from ? 100 : (t - from) / (to - from) * 100
     const y = (v: number) => 100 - (v - axis.low) / (axis.high - axis.low) * 100
     const n = (v: number) => String(Math.round(v * 100) / 100)

@@ -62,6 +62,45 @@
         i.fa-lightbulb { color: #d29922; }
     }
 
+    // What to configure on the device, folded until asked for.
+    .device-setup {
+        border: 1px solid var(--theme-bg-less);
+        border-radius: 6px;
+
+        .setup-title {
+            display: flex;
+            align-items: baseline;
+            gap: 6px;
+            width: 100%;
+            padding: 8px 12px;
+            border: 0;
+            background: none;
+            color: var(--theme-fg);
+            text-align: left;
+        }
+        .setup-body { padding: 0 12px 4px; font-size: 13px; }
+        .setup-step {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+
+            .btn { flex: none; padding: 0; }
+        }
+        pre {
+            margin: 4px 0 12px;
+            padding: 8px 10px;
+            white-space: pre-wrap;
+            overflow-wrap: anywhere;
+            border-radius: 4px;
+            background: var(--theme-bg-more);
+            color: var(--theme-fg);
+            font-size: 12px;
+            user-select: text;
+        }
+        ul { padding-left: 18px; color: var(--theme-fg-more); }
+    }
+
     // Retention status strip — sits under the days-input field. Same
     // visual weight as .test-result strips so the eye reads them as
     // sibling status displays, not a new UI concept.
