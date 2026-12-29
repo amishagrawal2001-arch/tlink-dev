@@ -2,7 +2,7 @@
 import { Component, OnInit } from '@angular/core'
 import { NotificationsService, PlatformService, ProfileSettingsComponent, TranslateService } from 'tlink-core'
 import { GnmiProfile } from '../api'
-import { deviceSetup, DeviceSetup, USUAL_PORTS } from '../deviceSetup'
+import { deviceSetup, DeviceSetup, loginCanBeOff, USUAL_PORTS } from '../deviceSetup'
 import { GnmiService } from '../services/gnmi.service'
 import { GnmiLoginService } from '../services/login.service'
 import { GnmiHistoryRetentionService } from '../services/historyRetention.service'
@@ -52,6 +52,8 @@ export class GnmiProfileSettingsComponent implements ProfileSettingsComponent<Gn
     setupOpen = false
     /** With TLS or, for a lab, without. Null: as this profile has it. */
     setupEncrypted: boolean | null = null
+    /** The device asks for a login or, for a lab, for none. Null: as this profile has it. */
+    setupLogin: boolean | null = null
     /** The port that came with a vendor. */
     private vendorPort = 6030
     private setupOf = ''
@@ -92,13 +94,21 @@ export class GnmiProfileSettingsComponent implements ProfileSettingsComponent<Gn
         return this.setupEncrypted ?? this.profile.options.security !== 'insecure'
     }
 
+    get loginCanBeOff (): boolean {
+        return loginCanBeOff(this.profile.options.vendor)
+    }
+
+    get asksForLogin (): boolean {
+        return !this.loginCanBeOff || (this.setupLogin ?? !this.profile.options.noLogin)
+    }
+
     /** The same object until something in it changes. */
     get setup (): DeviceSetup | null {
         const { vendor, host, port } = this.profile.options
-        const of = JSON.stringify([vendor, host, port, this.encrypted])
+        const of = JSON.stringify([vendor, host, port, this.encrypted, this.asksForLogin])
         if (of !== this.setupOf) {
             this.setupOf = of
-            this.lastSetup = deviceSetup(this.profile.options, this.encrypted)
+            this.lastSetup = deviceSetup(this.profile.options, this.encrypted, this.asksForLogin)
         }
         return this.lastSetup
     }
@@ -117,6 +127,24 @@ export class GnmiProfileSettingsComponent implements ProfileSettingsComponent<Gn
         this.notifications.info(this.translate.instant('Copied'))
     }
 
+    /** Three ways, one question. What the others have stays saved. */
+    get loginWith (): 'own' | 'ssh' | 'none' {
+        const { noLogin, useSshLogin } = this.profile.options
+        return noLogin ? 'none' : useSshLogin ? 'ssh' : 'own'
+    }
+
+    set loginWith (how: 'own' | 'ssh' | 'none') {
+        this.profile.options.noLogin = how === 'none'
+        if (how !== 'none') { this.profile.options.useSshLogin = how === 'ssh' }
+    }
+
+    /** A new connection that is dropped at once has another reason than one that was up. */
+    private hintForTest (message: string): string {
+        return !this.profile.options.noLogin && /error reading from server|connection reset|transport is closing/i.test(message)
+            ? 'The device dropped the connection at once. If it asks for no login (Junos: skip-authentication), choose "No login" in the Auth settings.'
+            : hintFor(message)
+    }
+
     /** The SSH profile whose login would be used, by name. */
     get sshLoginFrom (): string | null {
         return this.login.sshProfileFor(this.profile)?.name ?? null
@@ -125,7 +153,7 @@ export class GnmiProfileSettingsComponent implements ProfileSettingsComponent<Gn
     /** Whether a password would cross the network readable by others. */
     get passwordInClear (): boolean {
         const o = this.profile.options
-        return o.security === 'insecure' && (o.useSshLogin === true || !!o.password)
+        return o.security === 'insecure' && !o.noLogin && (o.useSshLogin === true || !!o.password)
     }
 
     async testConnection (): Promise<void> {
@@ -148,7 +176,7 @@ export class GnmiProfileSettingsComponent implements ProfileSettingsComponent<Gn
             this.testResult = {
                 success: false,
                 message: plainProblem(message),
-                hint: hintFor(message),
+                hint: this.hintForTest(message),
                 latencyMs: Date.now() - startedAt,
             }
             // It answers, but not with gNMI.

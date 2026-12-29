@@ -104,7 +104,7 @@ export class GnmiChangeLogService {
             time: new Date().toISOString(),
             target: profile.name,
             address: o.port ? `${o.host}:${o.port}` : o.host,
-            username: o.username ?? undefined,
+            username: o.noLogin ? undefined : o.username ?? undefined,
             ...line,
         }
         fs.mkdirSync(this.rootDir(), { recursive: true, mode: 0o700 })

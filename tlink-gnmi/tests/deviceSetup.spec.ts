@@ -1,7 +1,7 @@
 import * as fs from 'fs'
 import * as path from 'path'
 import { GnmiProfileOptions } from '../src/api'
-import { deviceSetup, USUAL_PORTS } from '../src/deviceSetup'
+import { deviceSetup, loginCanBeOff, USUAL_PORTS } from '../src/deviceSetup'
 import { readyTargets } from '../src/readyProfiles'
 
 const all = (options: Partial<GnmiProfileOptions>, encrypted = true) => deviceSetup(options, encrypted)!.steps.map(s => s.commands).join('\n')
@@ -32,6 +32,20 @@ test('without TLS there is no certificate', () => {
     }
 })
 
+test('without a login only where the device has that, and it says what it opens', () => {
+    const without = (vendor: GnmiProfileOptions['vendor'], encrypted: boolean) => deviceSetup({ vendor }, encrypted, false)!
+    for (const encrypted of [true, false]) {
+        expect(without('juniper-junos', encrypted).steps.at(-1)!.commands).toMatch(/grpc\n[\s\S]*\nset skip-authentication\n[\s\S]*\ntop\ncommit confirmed 5$/)
+        expect(without('nokia-srlinux', encrypted).steps.at(-1)!.commands).toMatch(/metadata-authentication false\ncommit stay$/)
+    }
+    expect(without('juniper-junos', false).notes.join()).toMatch(/Everyone who reaches this port[\s\S]*CVE-2026-102012/)
+    for (const vendor of ['juniper-junos', 'arista', 'cisco-iosxr', 'cisco-nxos', 'nokia-srlinux', 'nokia-sros'] as const) {
+        expect(all({ vendor })).not.toMatch(/skip-auth|metadata-auth/)
+        expect(loginCanBeOff(vendor)).toBe(['juniper-junos', 'nokia-srlinux'].includes(vendor))
+        if (!loginCanBeOff(vendor)) { expect(without(vendor, true)).toEqual(deviceSetup({ vendor }, true)) }
+    }
+})
+
 // ─── docs/telemetry-device-setup.md ─────────────────────────────────
 
 const VENDORS: [NonNullable<GnmiProfileOptions['vendor']>, string][] = [
@@ -41,11 +55,11 @@ const VENDORS: [NonNullable<GnmiProfileOptions['vendor']>, string][] = [
 
 function section (vendor: typeof VENDORS[number][0], name: string): string {
     const block = (commands: string) => '```\n' + commands + '\n```\n'
-    const variant = (title: string, encrypted: boolean) => {
-        const { steps, check, notes } = deviceSetup({ vendor }, encrypted)!
+    const variant = (title: string, encrypted: boolean, login = true) => {
+        const { steps, check, notes } = deviceSetup({ vendor }, encrypted, login)!
         return [`### ${title}\n`, ...steps.map(s => `${s.title}:\n\n${block(s.commands)}`), ...check ? [`Check it on the device:\n\n${block(check)}`] : [], notes.map(n => `- ${n}`).join('\n') + '\n'].join('\n')
     }
-    return [`## ${name}\n`, variant('Encrypted', true), ...vendor === 'cisco-nxos' ? [] : [variant('Not encrypted, for a lab', false)]].join('\n')
+    return [`## ${name}\n`, variant('Encrypted', true), ...vendor === 'cisco-nxos' ? [] : [variant('Not encrypted, for a lab', false)], ...loginCanBeOff(vendor) ? [variant('No login and not encrypted, for a lab', false, false)] : []].join('\n')
 }
 
 test('the documentation says the same (UPDATE_DOCS=1 writes it)', () => {

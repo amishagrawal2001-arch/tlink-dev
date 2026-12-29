@@ -32,6 +32,10 @@ export class GnmiLoginService {
 
     /** The target with the login to use. The password stays in memory only. */
     async withLogin (target: GnmiProfile): Promise<GnmiProfile> {
+        if (target.options.noLogin) {
+            // What is saved here stays, but isn't sent: Junos drops a login when it asks for none.
+            return { ...target, options: { ...target.options, username: undefined, password: undefined } }
+        }
         if (!target.options.useSshLogin) { return target }
         const ssh = this.sshProfileFor(target)
         if (!ssh) {

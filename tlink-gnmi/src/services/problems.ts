@@ -22,7 +22,7 @@ export function hintFor (message: string): string {
         return 'Nothing listens on this port. Check the port, and that gNMI is turned on on the device: "Set up the device" in its profile has the configuration.'
     }
     if (m.includes('code = unauthenticated') || m.includes('invalid credentials') || m.includes('authentication failed')) {
-        return 'The device refused the login. Check the username and password in the Auth settings.'
+        return 'The device refused the login: it wants a valid username and password. Check them in the Auth settings.'
     }
     // Junos: `max-connections`, 5 unless it is set.
     if (m.includes('connection limit reached') || m.includes('too many connections')) {
@@ -41,7 +41,7 @@ export function hintFor (message: string): string {
     // Junos resets like this when it has `skip-authentication` and a login
     // is sent, or when its access list doesn't let this computer in.
     if (m.includes('server preface')) {
-        return 'The device accepted the connection, then dropped it. Check that it lets this computer in. A Junos device with skip-authentication wants no username and password.'
+        return 'The device accepted the connection, then dropped it. Check that it lets this computer in. A Junos device with skip-authentication wants no username and password: choose "No login" in the Auth settings.'
     }
     if (m.includes('error reading from server') || m.includes('connection reset') || m.includes('transport is closing')) {
         return 'The connection was lost.'

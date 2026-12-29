@@ -40,6 +40,7 @@ export class GnmiProfilesService extends QuickConnectProfileProvider<GnmiProfile
             clientKeyPath: null,
             tlsServerName: null,
             useSshLogin: false,
+            noLogin: false,
             // An option that isn't listed here can't be read or saved: the
             // form and the tab see the profile through these defaults.
             savedSubscriptions: [],
@@ -116,7 +117,7 @@ export class GnmiProfilesService extends QuickConnectProfileProvider<GnmiProfile
             // Among other kinds of connections, "Arista EOS switch" alone doesn't tell that it's telemetry.
             return 'gNMI · no host set'
         }
-        return profile.options?.username
+        return profile.options?.username && !profile.options.noLogin
             ? `${profile.options.username}@${host}${port}`
             : `${host}${port}`
     }
@@ -203,7 +204,7 @@ export class GnmiProfilesService extends QuickConnectProfileProvider<GnmiProfile
     intoQuickConnectString (profile: GnmiProfile): string | null {
         if (!profile.options.host) { return null }
         const port = profile.options.port ? `:${profile.options.port}` : ''
-        return profile.options.username
+        return profile.options.username && !profile.options.noLogin
             ? `${profile.options.username}@${profile.options.host}${port}`
             : `${profile.options.host}${port}`
     }

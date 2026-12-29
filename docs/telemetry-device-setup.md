@@ -31,6 +31,12 @@ Try it on one device first.
   `permissions view` and `deny-grpc-rpc-regexps "/gnmi.gNMI/Set"`; on Arista a
   role that permits `OpenConfig.Get`, with `authorization requests` below the
   transport.
+- **Without a login** only in a lab. Junos and SR Linux can stream without
+  asking for a username and password; then choose **No login** under **Auth** in
+  the profile. Everyone who reaches the port can read the device then, and may
+  change its configuration. The documentation of the others has no such setting.
+  Cisco IOS XR and NX-OS take a client certificate instead of a password: choose
+  **mTLS** under **Security** and **No login** under **Auth**.
 - **Let only the collectors in**: an access list for the port that has their
   addresses.
 - **Allow enough connections.** NexTerm uses one for each device, whatever it
@@ -100,6 +106,34 @@ show system connections | match 32767
 show agent sensors
 ```
 
+- Type "commit" within 5 minutes once the connection test works; otherwise the device goes back by itself.
+- max-connections is 5 unless set, for all collectors together. grpc-keep-alive clears connections whose other end is gone; they count too.
+- When the management port has its own routing instance, add "set routing-instance mgmt_junos" before "top".
+
+### No login and not encrypted, for a lab
+
+Turn on streaming (configuration mode):
+
+```
+edit system services extension-service request-response grpc
+set clear-text port 32767
+set skip-authentication
+set max-connections 10
+set grpc-keep-alive 60
+top
+commit confirmed 5
+```
+
+Check it on the device:
+
+```
+show system connections | match 32767
+show agent sensors
+```
+
+- Everyone who reaches this port can then read the device, and may change its configuration. Let only this computer in, by an access list for the port.
+- Junos OS Evolved: in a release without the fix for CVE-2026-102012, everyone who reaches the port can also stop gRPC. The Juniper advisory JSA112250 has the fixed releases; there is none for 23.4X100.
+- The CLI may not offer "skip-authentication" with Tab: type it in full. To ask for a login again: "delete system services extension-service request-response grpc skip-authentication".
 - Type "commit" within 5 minutes once the connection test works; otherwise the device goes back by itself.
 - max-connections is 5 unless set, for all collectors together. grpc-keep-alive clears connections whose other end is gone; they count too.
 - When the management port has its own routing instance, add "set routing-instance mgmt_junos" before "top".
@@ -188,6 +222,7 @@ show grpc
 ```
 
 - The router makes its own certificate.
+- A client certificate instead of a password (up to IOS XR 26.3): "tls-mutual" and "certificate-authentication" below "grpc". The common name of the certificate is the user.
 - When the management port is in a VRF, add "vrf MGMT" (its name) below "grpc".
 
 ### Not encrypted, for a lab
@@ -247,6 +282,7 @@ show grpc gnmi service statistics
 ```
 
 - NX-OS always encrypts. Its own certificate is valid for one day, then gRPC stops: hence the second and third step.
+- A client certificate instead of a password: "grpc client root certificate <trustpoint of your CA>".
 - gRPC listens in the management VRF. For the ports of the switch itself: "grpc use-vrf default".
 - Save it with "copy running-config startup-config" once the connection test works.
 
@@ -305,6 +341,30 @@ Check it on the device:
 info from state system grpc-server mgmt
 ```
 
+- When this server has a TLS profile already: "delete / system grpc-server mgmt tls-profile".
+- Before SR Linux 24.3.1 this is under "system gnmi-server".
+
+### No login and not encrypted, for a lab
+
+Turn on streaming (candidate mode):
+
+```
+/ system grpc-server mgmt admin-state enable
+/ system grpc-server mgmt network-instance mgmt
+/ system grpc-server mgmt port 57400
+/ system grpc-server mgmt services [ gnmi ]
+/ system grpc-server mgmt metadata-authentication false
+commit stay
+```
+
+Check it on the device:
+
+```
+info from state system grpc-server mgmt
+```
+
+- Everyone who reaches this port can then read the device, and may change its configuration. Let only this computer in, by an access list for the port.
+- To ask for a login again: "/ system grpc-server mgmt metadata-authentication true".
 - When this server has a TLS profile already: "delete / system grpc-server mgmt tls-profile".
 - Before SR Linux 24.3.1 this is under "system gnmi-server".
 

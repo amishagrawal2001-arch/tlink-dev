@@ -88,6 +88,9 @@ ul.nav-tabs(ngbNav, #nav='ngbNav')
                     .btn-group.btn-group-sm.mb-2(role='group')
                         button.btn(type='button', [class.btn-secondary]='encrypted', [class.btn-outline-secondary]='!encrypted', [attr.aria-pressed]='encrypted', (click)='setupEncrypted = true', translate) Encrypted
                         button.btn(type='button', [class.btn-secondary]='!encrypted', [class.btn-outline-secondary]='encrypted', [attr.aria-pressed]='!encrypted', (click)='setupEncrypted = false', translate) Not encrypted (lab)
+                    .btn-group.btn-group-sm.mb-2.ms-2(*ngIf='loginCanBeOff', role='group')
+                        button.btn(type='button', [class.btn-secondary]='asksForLogin', [class.btn-outline-secondary]='!asksForLogin', [attr.aria-pressed]='asksForLogin', (click)='setupLogin = true', translate) With login
+                        button.btn(type='button', [class.btn-secondary]='!asksForLogin', [class.btn-outline-secondary]='asksForLogin', [attr.aria-pressed]='!asksForLogin', (click)='setupLogin = false', translate) No login (lab)
                     ng-container(*ngFor='let step of s.steps; trackBy: trackIndex')
                         .setup-step
                             span {{ step.title | translate }}
@@ -105,31 +108,36 @@ ul.nav-tabs(ngbNav, #nav='ngbNav')
                     ul
                         li {{ 'In this profile, choose under Security:' | translate }} #[strong {{ matchingSecurity }}]
                         li(*ngIf='encrypted', translate) For production, have the certificate signed by your own CA and choose TLS with that CA.
-                        li(*ngIf='!encrypted', translate) The password can then be read on the network.
+                        li(*ngIf='!encrypted && asksForLogin', translate) The password can then be read on the network.
+                        li(*ngIf='!asksForLogin') {{ 'And under Auth, for "Log in with":' | translate }} #[strong(translate) No login]
+                        li(*ngIf='loginWith === "none" && !loginCanBeOff', translate) The documentation of this system has no way to turn the login off. Without a password, only a client certificate may do.
                         li(*ngFor='let note of s.notes; trackBy: trackIndex') {{ note | translate }}
                         li(translate) Let this computer reach the port in the access lists of the device, and have its clock set by NTP.
 
     li(ngbNavItem)
         a(ngbNavLink, translate) Auth
         ng-template(ngbNavContent)
-            .form-line
-                .header
-                    .title(translate) Use the SSH login of this device
-                    .description(*ngIf='sshLoginFrom') {{ 'Logs in with the username and password saved in the SSH profile' | translate }} "{{ sshLoginFrom }}".
-                    .description(*ngIf='!sshLoginFrom && !profile.options.useSshLogin') {{ 'No SSH profile has this host yet.' | translate }}
-                    .description.text-warning(*ngIf='!sshLoginFrom && profile.options.useSshLogin && profile.options.host') {{ 'No SSH profile has this host yet. Add one with its password, or turn this off and enter the login here.' | translate }}
-                    .description(*ngIf='!sshLoginFrom && profile.options.useSshLogin && !profile.options.host') {{ 'Enter the host first (Target tab).' | translate }}
-                toggle([(ngModel)]='profile.options.useSshLogin')
+            .mb-3
+                label(translate) Log in with
+                select.form-control([(ngModel)]='loginWith')
+                    option(value='own', translate) Username and password
+                    option(value='ssh', translate) The SSH login of this device
+                    option(value='none', translate) No login
+                ng-container(*ngIf='loginWith === "ssh"')
+                    small.form-text.text-muted(*ngIf='sshLoginFrom') {{ 'The username and password saved in the SSH profile' | translate }} "{{ sshLoginFrom }}".
+                    small.form-text.text-warning(*ngIf='!sshLoginFrom && profile.options.host', translate) No SSH profile has this host yet. Add one with its password, or enter the login here.
+                    small.form-text.text-muted(*ngIf='!sshLoginFrom && !profile.options.host', translate) Enter the host first (Target tab).
+                small.form-text.text-muted(*ngIf='loginWith === "own" && sshLoginFrom') {{ 'The SSH profile' | translate }} "{{ sshLoginFrom }}" {{ 'has this host too: its login can be used instead.' | translate }}
+                small.form-text.text-muted(*ngIf='loginWith === "none"', translate) No username and password are sent. For a device that asks for none, or one that knows this computer by its client certificate (Security tab, mTLS).
 
-            ng-container(*ngIf='!profile.options.useSshLogin')
-                .mb-3.mt-3
+            ng-container(*ngIf='loginWith === "own"')
+                .mb-3
                     label(translate) Username
                     input.form-control(
                         type='text',
                         autocomplete='username',
                         [(ngModel)]='profile.options.username'
                     )
-                    small.form-text.text-muted(translate) Leave blank when using client-certificate auth only.
 
                 .mb-3
                     label(translate) Password
@@ -146,6 +154,10 @@ ul.nav-tabs(ngbNav, #nav='ngbNav')
                         )
                             i.fas([class.fa-eye]='!showPassword', [class.fa-eye-slash]='showPassword')
                     small.form-text.text-muted(translate) Saved encrypted with this profile.
+
+            .alert.alert-warning.mt-3(*ngIf='loginWith === "none" && profile.options.security !== "mtls"')
+                i.fas.fa-exclamation-triangle.me-2
+                span(translate) When a device asks for no login, everyone who reaches its gNMI port can read it, and may change its configuration. Use this only in a lab, with an access list for the port.
 
             .alert.alert-warning.mt-3(*ngIf='passwordInClear')
                 i.fas.fa-exclamation-triangle.me-2

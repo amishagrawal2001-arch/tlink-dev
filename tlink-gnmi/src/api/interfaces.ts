@@ -66,6 +66,11 @@ export interface GnmiProfileOptions {
     password?: string
     /** Log in with what the SSH profile of the same host has saved, instead of the two above. */
     useSshLogin?: boolean
+    /**
+     * Send no username and password: the device asks for none, or knows this
+     * computer by its client certificate. Goes before all of the above.
+     */
+    noLogin?: boolean
 
     /** TLS / mTLS / insecure. See GnmiSecurity docstring. */
     security?: GnmiSecurity
