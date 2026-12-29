@@ -101,8 +101,8 @@ interface Series {
     /** The subscription a counter follows, and how often others brought it since that one last did. */
     source?: string
     elsewhere: Map<string, number>
-    /** Whether the last sample took the place of the one before, see `early`. */
-    replaced: boolean
+    /** A sample that came too early to tell a rate, and how soon after the one before. See `tooEarly`. */
+    early?: { value: number, time: number, gap: number }
     /** The last line made of it. The same object again tells the chart that nothing changed. */
     drawn?: { key: string, line: TelemetryLine }
 }
@@ -241,7 +241,7 @@ export class TelemetryViews {
         const { path, value, source } = event
         let s = this.series.get(path)
         if (!s) {
-            s = { path, metric: metricOf(path), counter: isCounterPath(path), value, previous: value, seenAt, updates: 0, varies: false, values: [], times: [], round: this.roundOf(path, source), source, elsewhere: new Map(), replaced: false }
+            s = { path, metric: metricOf(path), counter: isCounterPath(path), value, previous: value, seenAt, updates: 0, varies: false, values: [], times: [], round: this.roundOf(path, source), source, elsewhere: new Map() }
             this.series.set(path, s)
         }
         s.counter = event.counter ?? s.counter
@@ -266,12 +266,17 @@ export class TelemetryViews {
             return true
         }
         s.varies ||= s.values.length > 0 && number !== s.values[0]
-        s.replaced = this.early(s, number, time)
-        if (s.replaced) {
-            s.values[last] = number
-            s.times[last] = time
-            return true
+        if (this.tooEarly(s, number, time)) {
+            const gap = time - (s.early?.time ?? s.times[last])
+            if (!s.early || gap < MIN_INTERVAL_MS * 0.9 || Math.abs(gap - s.early.gap) > gap / 10) {
+                s.early = { value: number, time, gap }
+                return true
+            }
+            // Twice after the same time: the interval is shorter now.
+            s.values.push(s.early.value)
+            s.times.push(s.early.time)
         }
+        s.early = undefined
         if (s.counter && s.times.length === 2 && time - s.times[1] > 2 * (s.times[1] - s.times[0])) {
             // The stream started twice; the first interval was too short to tell a rate.
             s.values.shift()
@@ -295,16 +300,18 @@ export class TelemetryViews {
      * Whether a counter came far sooner than usual. A stream that starts again
      * (another path was added) sends everything at once, but the device may have
      * read the counter only once in the meantime: a rate of so short a time
-     * would be 0, or far too high. Never twice in a row, so that a shorter
-     * interval is soon the usual one.
+     * would be 0, or far too high. Streams may start several times in a moment
+     * (two dashboards were opened), so the time counts from the last sample
+     * that wasn't early.
      */
-    private early (s: Series, value: number, time: number): boolean {
+    private tooEarly (s: Series, value: number, time: number): boolean {
         const { times, values } = s
         const n = times.length
-        if (!s.counter || !n || s.replaced || value < values[n - 1]) { return false }
+        if (!s.counter || !n || value < values[n - 1]) { return false }
         if (n === 1) { return time - times[0] < MIN_INTERVAL_MS }
-        const usual = Math.min(times[n - 1] - times[n - 2], n > 2 ? times[n - 2] - times[n - 3] : Infinity)
-        return time - times[n - 1] < usual / 2
+        // The middle one of three: one after a pause, or after a start, is not the usual one.
+        const intervals = times.slice(-4).map((x, i, all) => x - all[i - 1]).slice(1).sort((a, b) => a - b)
+        return time - times[n - 1] < intervals[(intervals.length - 1) >> 1] * 0.75
     }
 
     /**

@@ -457,6 +457,17 @@ describe('a stream that starts again', () => {
         expect(rates().length).toBe(7)
     })
 
+    test.each([[10_000, 750, 300], [10_000, 4800, 300], [10_000, 700, 1100], [2000, 700, 300], [2000, 100, 1100]])('and again right after that (every %i ms, after %i and %i ms)', (every, first, second) => {
+        for (const ms of [0, every, every, every, first, second, every, every, every]) {
+            later(ms)
+            bring()
+        }
+        // The device reads its counters every 2 s, so one interval may hold a reading more.
+        const allowed = 1 + 2000 / Math.max(every, 1500)
+        expect(Math.max(...rates())).toBeLessThan(125_000 * Math.min(allowed, 1.7))
+        expect(Math.min(...rates())).toBeGreaterThan(60_000)
+    })
+
     test('also right at the beginning', () => {
         for (const ms of [0, 300]) {
             later(ms)
