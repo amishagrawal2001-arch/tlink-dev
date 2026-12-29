@@ -1,7 +1,6 @@
 .modal-header
     h5.modal-title {{ isEditing ? 'Edit Bookmark' : 'Add Bookmark' }}
-    button.close(type='button', (click)='dismiss()')
-        span &times;
+    button.btn-close(type='button', (click)='dismiss()', aria-label='Close')
 
 .modal-body
     .form-group

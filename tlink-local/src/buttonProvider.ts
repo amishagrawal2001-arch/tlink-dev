@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/explicit-module-boundary-types */
 import { Injectable } from '@angular/core'
 import { NgbModal } from '@ng-bootstrap/ng-bootstrap'
-import { ToolbarButtonProvider, ToolbarButton, TranslateService, ProfilesService, SelectorService, PartialProfile, Profile } from 'tlink-core'
+import { ConfigService, ToolbarButtonProvider, ToolbarButton, TranslateService, ProfilesService, SelectorService, PartialProfile, Profile } from 'tlink-core'
 import { TerminalService } from './services/terminal.service'
 // NB: TerminalTabComponent + AppService removed along with the
 // active-profile weighting below — "New connection" is now a launcher,
@@ -19,6 +19,7 @@ export class ButtonProvider extends ToolbarButtonProvider {
         private selector: SelectorService,
         private translate: TranslateService,
         private ngbModal: NgbModal,
+        private config: ConfigService,
     ) {
         super()
     }
@@ -139,12 +140,11 @@ export class ButtonProvider extends ToolbarButtonProvider {
                         const quickConnectProvider: any = provider
                         if (typeof quickConnectProvider.quickConnect === 'function') {
                             options.push({
-                                name: this.translate.instant('Quick connect'),
+                                name: `${this.translate.instant('Quick connect')} (${provider.name.toUpperCase()})`,
                                 freeInputPattern: `${this.translate.instant('Connect to "%s"...')} (${provider.name.toUpperCase()})`,
                                 icon: 'fas fa-arrow-right',
-                                description: `(${provider.name.toUpperCase()})`,
                                 result: undefined,
-                                weight: 100,
+                                weight: provider.id === this.config.store.defaultQuickConnectProvider ? 99 : 100,
                                 callback: async (query?: string) => {
                                     if (!query) {
                                         return

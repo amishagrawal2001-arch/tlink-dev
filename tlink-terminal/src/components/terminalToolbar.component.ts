@@ -1,6 +1,6 @@
 /* eslint-disable @typescript-eslint/explicit-module-boundary-types */
 import { Component, HostListener, Input } from '@angular/core'
-import { AppService, SplitTabComponent, ProfilesService, SelectorService, TabsService, SelectorOption, PartialProfile, Profile } from 'tlink-core'
+import { ConfigService, AppService, SplitTabComponent, ProfilesService, SelectorService, TabsService, SelectorOption, PartialProfile, Profile } from 'tlink-core'
 import { BaseTerminalTabComponent } from '../api/baseTerminalTab.component'
 
 /** @hidden */
@@ -18,6 +18,7 @@ export class TerminalToolbarComponent {
         private profiles: ProfilesService,
         private selector: SelectorService,
         private tabs: TabsService,
+        private config: ConfigService,
     ) { }
 
     onTabDragStart (): void {
@@ -85,14 +86,13 @@ export class TerminalToolbarComponent {
 
         // Add quick connect options for each protocol provider
         this.profiles.getProviders().forEach(provider => {
-            const quickConnectProvider = provider as any
+            const quickConnectProvider: any = provider
             if (typeof quickConnectProvider.quickConnect === 'function') {
                 options.push({
-                    name: 'Quick connect',
+                    name: `Quick connect (${provider.name.toUpperCase()})`,
                     freeInputPattern: `Connect to "%s"... (${provider.name.toUpperCase()})`,
                     icon: 'fas fa-arrow-right',
-                    description: `(${provider.name.toUpperCase()})`,
-                    weight: 100,
+                    weight: provider.id === this.config.store.defaultQuickConnectProvider ? 99 : 100,
                     callback: async (query?: string) => {
                         if (!query) {
                             return

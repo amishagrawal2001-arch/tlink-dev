@@ -164,6 +164,7 @@ title-bar(
             )
                 button.btn.btn-secondary.btn-tab-bar(
                     [ngbTooltip]='button.label',
+                    [attr.aria-label]='button.label',
                     (click)='button.run && button.run()',
                     [fastHtmlBind]='button.icon'
                 )
@@ -420,6 +421,7 @@ title-bar(
                     *ngFor='let button of rightToolbarButtons',
                     type='button',
                     [ngbTooltip]='button.label',
+                    [attr.aria-label]='button.label',
                     (click)='button.run && button.run()',
                     [fastHtmlBind]='button.icon'
                 )
@@ -427,6 +429,7 @@ title-bar(
                     *ngIf='updatesAvailable',
                     type='button',
                     [ngbTooltip]='"Update available - Click to install"|translate',
+                    [attr.aria-label]='"Update available - Click to install"|translate',
                     (click)='updater.update()'
                 ) !{require('../icons/gift.svg')}
 //- Activation dialog is NO LONGER blocking on expired/invalid — those

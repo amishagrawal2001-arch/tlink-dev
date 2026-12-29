@@ -9,9 +9,7 @@ import { NgbActiveModal } from '@ng-bootstrap/ng-bootstrap'
                 <i class="fas fa-sparkles"></i>
                 What's New in {{ version }}
             </h5>
-            <button class="close" type="button" (click)="close()">
-                <span>&times;</span>
-            </button>
+            <button class="btn-close" type="button" aria-label="Close" (click)="close()"></button>
         </div>
         <div class="modal-body">
             <div class="release-notes" *ngIf="releaseNotes">
