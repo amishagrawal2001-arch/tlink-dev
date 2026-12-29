@@ -1,0 +1,73 @@
+.push
+    ng-container(*ngIf='!push || push.ended')
+        .outcome.good(*ngIf='push?.state === "kept"')
+            i.fas.fa-check-circle
+            div
+                strong(*ngIf='!push?.problem', translate) The device is set up, and telemetry works.
+                strong(*ngIf='push?.problem', translate) The configuration is kept. Telemetry doesn't work yet.
+                div(*ngIf='settings') {{ 'This profile now uses:' | translate }} {{ settings }}. {{ 'Save it to keep that.' | translate }}
+        .outcome.good(*ngIf='push?.state === "same"')
+            i.fas.fa-check-circle
+            strong(translate) The device already has this configuration.
+        .outcome(*ngIf='push?.state === "undone"')
+            i.fas.fa-undo
+            strong(translate) Undone. The device is as it was before.
+        .outcome(*ngIf='push?.state === "cancelled"')
+            i.fas.fa-ban
+            strong(translate) Nothing was changed.
+        .outcome.bad(*ngIf='push?.state === "failed"')
+            i.fas.fa-times-circle
+            div
+                strong(*ngIf='!push?.applied', translate) Not pushed. The device's configuration is as it was before.
+                strong(*ngIf='push?.applied && push?.trialEnds', translate) The last step didn't work. The device undoes the change by itself.
+                strong(*ngIf='push?.applied && !push?.trialEnds', translate) The last step didn't work, and the change is on the device. Check it there.
+                .said {{ push?.problem }}
+
+        .hint(*ngIf='first && !isSetUp')
+            i.fas.fa-hand-point-right.me-1
+            | {{ first | translate }}
+        button.btn.btn-sm([class.btn-primary]='!isSetUp', [class.btn-secondary]='isSetUp', type='button', (click)='start.emit()', [disabled]='!loginFrom')
+            i.fas.fa-upload.me-1
+            span(translate) Push to the device
+        .hint.mt-1(*ngIf='loginFrom && !isSetUp')
+            | {{ 'Over SSH, with the login of' | translate }} {{ loginFrom }}.
+            | {{ 'You see what changes first. Nothing changes until you confirm it.' | translate }}
+        .hint.warn.mt-1(*ngIf='!loginFrom && host', translate) This needs an SSH login: add an SSH profile with this host and its password, or enter the username and password under Auth.
+        .hint.mt-1(*ngIf='!loginFrom && !host', translate) Enter the host first.
+        .hint(*ngIf='!isSetUp', translate) Made from the vendor's documentation, and not tried on a real device of this kind yet. It stops at the first answer it doesn't know.
+
+    .working(*ngIf='busy')
+        i.fas.fa-spinner.fa-spin
+        span {{ busy | translate }}
+
+    ng-container(*ngIf='push?.state === "review"')
+        strong {{ 'This changes on' | translate }} {{ host }}:
+        .difference
+            div(*ngFor='let line of lines; trackBy: trackIndex', [class.added]='line.kind === "added"', [class.removed]='line.kind === "removed"') {{ line.text || ' ' }}
+        ul
+            li(*ngIf='removes', translate) Lines with a minus are removed. Check that nothing else uses them.
+            li.warn(*ngFor='let warning of warnings; trackBy: trackIndex') {{ warning | translate }}
+            li(*ngIf='push?.trialMinutes') {{ 'It is kept only if telemetry works then. Otherwise you decide, and after' | translate }} {{ push?.trialMinutes }} {{ 'minutes the device undoes it by itself.' | translate }}
+            li(*ngIf='!push?.trialMinutes', translate) It is kept only if telemetry works then. Otherwise you decide. This device can't undo it by itself, so leave NexTerm open until it's done.
+            li(*ngIf='push?.keepNote') {{ push?.keepNote | translate }}
+        .buttons
+            button.btn.btn-primary.btn-sm(type='button', (click)='push?.apply()', translate) Apply it
+            button.btn.btn-secondary.btn-sm(type='button', (click)='push?.cancel()', translate) Cancel
+
+    ng-container(*ngIf='push?.state === "undecided"')
+        .outcome.bad
+            i.fas.fa-exclamation-circle
+            div
+                strong(translate) It's applied, but telemetry doesn't work yet.
+                .said {{ push?.problem }}
+        .hint.mb-2(*ngIf='push?.trialEnds') {{ 'The device undoes it by itself in' | translate }} {{ left }}.
+        .buttons
+            button.btn.btn-primary.btn-sm(type='button', (click)='push?.test()', translate) Test again
+            button.btn.btn-secondary.btn-sm(type='button', (click)='push?.keep()', translate) Keep it anyway
+            button.btn.btn-secondary.btn-sm(*ngIf='!push?.undoesOnlyByItself', type='button', (click)='push?.undo()', translate) Undo it now
+
+    ng-container(*ngIf='push?.transcript')
+        button.btn.btn-link.btn-sm.log-button(type='button', (click)='showLog = !showLog', [attr.aria-expanded]='showLog')
+            span(*ngIf='!showLog', translate) Show what was sent
+            span(*ngIf='showLog', translate) Hide what was sent
+        pre.log(*ngIf='showLog') {{ push?.transcript }}

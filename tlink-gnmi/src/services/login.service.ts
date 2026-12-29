@@ -30,6 +30,24 @@ export class GnmiLoginService {
         return best ? this.profiles.getConfigProxyForProfile<SSHProfile>(best) : null
     }
 
+    /**
+     * How to log in to the target's command line: with its SSH profile, or else
+     * with this target's own username and password.
+     */
+    commandLineLogin (target: GnmiProfile): SSHProfile | null {
+        const { host, username, password, useSshLogin, noLogin } = target.options
+        const ssh = this.sshProfileFor(target)
+        if (ssh) { return ssh }
+        const hasOwn = !useSshLogin && !noLogin && !!host && !!username && !!password && !isEncryptedSecret(password)
+        if (!hasOwn) { return null }
+        return this.profiles.getConfigProxyForProfile<SSHProfile>({
+            id: 'gnmi:device-setup',
+            type: 'ssh',
+            name: host,
+            options: { host, user: username, password, auth: 'password' },
+        } as PartialProfile<SSHProfile>)
+    }
+
     /** The target with the login to use. The password stays in memory only. */
     async withLogin (target: GnmiProfile): Promise<GnmiProfile> {
         if (target.options.noLogin) {

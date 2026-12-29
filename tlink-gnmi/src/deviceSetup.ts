@@ -4,6 +4,10 @@ import { GnmiProfileOptions } from './api'
 export interface SetupStep {
     title: string
     commands: string
+    /** What NexTerm can do itself over SSH. The others are for the user. */
+    does?: 'certificate' | 'configuration'
+    /** Only from this release on. */
+    from?: [number, number]
 }
 
 /** What to configure on a device so that it streams to NexTerm. */
@@ -12,6 +16,8 @@ export interface DeviceSetup {
     /** Shows on the device whether it worked. */
     check?: string
     notes: string[]
+    /** What the user has to do before NexTerm can push the rest. */
+    first?: string
 }
 
 type Vendor = NonNullable<GnmiProfileOptions['vendor']> // eslint-disable-line @typescript-eslint/no-type-alias
@@ -33,7 +39,12 @@ export function loginCanBeOff (vendor: GnmiProfileOptions['vendor']): boolean {
     return !!vendor && LOGIN_CAN_BE_OFF.includes(vendor)
 }
 
-const OPEN_TO_ALL = 'Everyone who reaches this port can then read the device, and may change its configuration. Let only this computer in, by an access list for the port.'
+/** NX-OS has no gRPC without TLS. */
+export function encryptionCanBeOff (vendor: GnmiProfileOptions['vendor']): boolean {
+    return vendor !== 'cisco-nxos'
+}
+
+export const OPEN_TO_ALL = 'Everyone who reaches this port can then read the device, and may change its configuration. Let only this computer in, by an access list for the port.'
 
 const lines = (...all: string[]) => all.join('\n')
 
@@ -54,11 +65,11 @@ export function deviceSetup ({ vendor, host, port }: Pick<GnmiProfileOptions, 'v
             const common = [...login ? [] : ['set skip-authentication'], 'set max-connections 10', 'set grpc-keep-alive 60', 'top', 'commit confirmed 5']
             return {
                 steps: encrypted ? [
-                    { title: 'Make a certificate (operational mode)', commands: lines(
+                    { title: 'Make a certificate (operational mode)', does: 'certificate', commands: lines(
                         'request security pki generate-key-pair certificate-id nexterm size 2048 type rsa',
                         `request security pki local-certificate generate-self-signed certificate-id nexterm subject "CN=${name}" ${isAddress ? name.includes(':') ? 'ipv6-address' : 'ip-address' : 'domain-name'} ${name}`,
                     ) },
-                    { title: 'Turn on streaming (configuration mode)', commands: lines(
+                    { title: 'Turn on streaming (configuration mode)', does: 'configuration', commands: lines(
                         `edit ${service}`,
                         'delete clear-text',
                         `set ssl port ${p}`,
@@ -68,7 +79,7 @@ export function deviceSetup ({ vendor, host, port }: Pick<GnmiProfileOptions, 'v
                         ...common,
                     ) },
                 ] : [
-                    { title: 'Turn on streaming (configuration mode)', commands: lines(
+                    { title: 'Turn on streaming (configuration mode)', does: 'configuration', commands: lines(
                         `set ${service} clear-text port ${p}`,
                         ...login ? [] : [`set ${service} skip-authentication`],
                         `set ${service} max-connections 10`,
@@ -100,8 +111,8 @@ export function deviceSetup ({ vendor, host, port }: Pick<GnmiProfileOptions, 'v
         case 'arista':
             return {
                 steps: encrypted ? [
-                    { title: 'Make a certificate', commands: `security pki certificate generate self-signed nexterm.crt key nexterm.key generate rsa 2048 parameters common-name ${name}` },
-                    { title: 'Turn on streaming (configuration mode)', commands: lines(
+                    { title: 'Make a certificate', does: 'certificate', commands: `security pki certificate generate self-signed nexterm.crt key nexterm.key generate rsa 2048 parameters common-name ${name}` },
+                    { title: 'Turn on streaming (configuration mode)', does: 'configuration', commands: lines(
                         'management security',
                         '   ssl profile nexterm',
                         '      certificate nexterm.crt key nexterm.key',
@@ -110,7 +121,7 @@ export function deviceSetup ({ vendor, host, port }: Pick<GnmiProfileOptions, 'v
                         '      ssl profile nexterm',
                         `      port ${p}`,
                     ) },
-                ] : [{ title: 'Turn on streaming (configuration mode)', commands: lines('management api gnmi', '   transport grpc default', `      port ${p}`) }],
+                ] : [{ title: 'Turn on streaming (configuration mode)', does: 'configuration', commands: lines('management api gnmi', '   transport grpc default', `      port ${p}`) }],
                 check: 'show management api gnmi',
                 notes: [
                     'When the management port is in a VRF, add "vrf MGMT" (its name) below "transport grpc default".',
@@ -118,13 +129,14 @@ export function deviceSetup ({ vendor, host, port }: Pick<GnmiProfileOptions, 'v
                     'Save it with "write memory" once the connection test works.',
                 ],
             }
-        case 'cisco-iosxr':
+        case 'cisco-iosxr': {
+            const recent: SetupStep = { title: 'From IOS XR 26.4.1, which refuses the form above', does: 'configuration', from: [26, 4], commands: lines(
+                'grpc', ' server nexterm', `  port ${p}`, '  address-family ipv4', '  ssl-profile-id system_default_profile', '  services GNMI', 'commit',
+            ) }
             return {
                 steps: [
-                    { title: encrypted ? 'Up to IOS XR 26.3 (configuration mode)' : 'Turn on streaming (configuration mode)', commands: lines('grpc', ` port ${p}`, ...encrypted ? [] : [' no-tls'], ' address-family ipv4', 'commit') },
-                    ...encrypted ? [{ title: 'From IOS XR 26.4.1, which refuses the form above', commands: lines(
-                        'grpc', ' server nexterm', `  port ${p}`, '  address-family ipv4', '  ssl-profile-id system_default_profile', '  services GNMI', 'commit',
-                    ) }] : [],
+                    { title: encrypted ? 'Up to IOS XR 26.3 (configuration mode)' : 'Turn on streaming (configuration mode)', does: 'configuration', commands: lines('grpc', ` port ${p}`, ...encrypted ? [] : [' no-tls'], ' address-family ipv4', 'commit') },
+                    ...encrypted ? [recent] : [],
                 ],
                 check: 'show grpc',
                 notes: [
@@ -132,10 +144,11 @@ export function deviceSetup ({ vendor, host, port }: Pick<GnmiProfileOptions, 'v
                     'When the management port is in a VRF, add "vrf MGMT" (its name) below "grpc".',
                 ],
             }
+        }
         case 'cisco-nxos':
             return {
                 steps: [
-                    { title: 'Turn on streaming (configuration mode)', commands: lines('feature openconfig', 'feature grpc', `grpc port ${p}`, 'grpc gnmi max-concurrent-calls 16') },
+                    { title: 'Turn on streaming (configuration mode)', does: 'configuration', commands: lines('feature openconfig', 'feature grpc', `grpc port ${p}`, 'grpc gnmi max-concurrent-calls 16') },
                     { title: 'Make a certificate that lasts (on a computer)', commands: lines(
                         `openssl req -x509 -newkey rsa:2048 -nodes -days 365 -subj "/CN=${name}" -keyout nexterm.key -out nexterm.pem`,
                         'openssl pkcs12 -export -out nexterm.pfx -inkey nexterm.key -in nexterm.pem -certfile nexterm.pem',
@@ -164,13 +177,14 @@ export function deviceSetup ({ vendor, host, port }: Pick<GnmiProfileOptions, 'v
                             '/ system tls server-profile nexterm authenticate-client false',
                         ) },
                     ] : [],
-                    { title: 'Turn on streaming (candidate mode)', commands: lines(
+                    { title: 'Turn on streaming (candidate mode)', does: 'configuration', commands: lines(
                         `${server} admin-state enable`, `${server} network-instance mgmt`, `${server} port ${p}`,
                         ...encrypted ? [`${server} tls-profile nexterm`] : [],
                         `${server} services [ gnmi ]`, ...login ? [] : [`${server} metadata-authentication false`], 'commit stay',
                     ) },
                 ],
                 check: 'info from state system grpc-server mgmt',
+                first: encrypted ? 'Make the certificate and its TLS profile "nexterm" yourself first: the first two steps above.' : undefined,
                 notes: [
                     ...login ? [] : [OPEN_TO_ALL, `To ask for a login again: "${server} metadata-authentication true".`],
                     ...encrypted ? [] : ['When this server has a TLS profile already: "delete / system grpc-server mgmt tls-profile".'],
@@ -180,10 +194,11 @@ export function deviceSetup ({ vendor, host, port }: Pick<GnmiProfileOptions, 'v
         }
         case 'nokia-sros':
             return {
-                steps: [{ title: 'Turn on streaming (MD-CLI, edit-config private)', commands: lines(
+                steps: [{ title: 'Turn on streaming (MD-CLI, edit-config private)', does: 'configuration', commands: lines(
                     encrypted ? '/configure system grpc tls-server-profile "nexterm"' : '/configure system grpc allow-unsecure-connection',
                     '/configure system grpc gnmi admin-state enable', '/configure system grpc admin-state enable', 'commit',
                 ) }],
+                first: encrypted ? 'Make the TLS profile "nexterm" with the router\'s certificate yourself first.' : undefined,
                 notes: [
                     'The user needs access to gRPC: "/configure system security user-params local-user user "NAME" access grpc true".',
                     ...encrypted ? ['The TLS profile with the router\'s certificate is under "/configure system security tls server-tls-profile".'] : [],

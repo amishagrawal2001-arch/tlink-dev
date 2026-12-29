@@ -1,12 +1,15 @@
 /* eslint-disable @typescript-eslint/explicit-module-boundary-types */
-import { Component, OnInit } from '@angular/core'
+import { Component, NgZone, OnDestroy, OnInit } from '@angular/core'
 import { NotificationsService, PlatformService, ProfileSettingsComponent, TranslateService } from 'tlink-core'
-import { GnmiProfile } from '../api'
-import { deviceSetup, DeviceSetup, loginCanBeOff, USUAL_PORTS } from '../deviceSetup'
+import { DeviceCliService } from 'tlink-ssh'
+import { GnmiProfile, GnmiProfileOptions } from '../api'
+import { deviceSetup, DeviceSetup, encryptionCanBeOff, loginCanBeOff, OPEN_TO_ALL, USUAL_PORTS } from '../deviceSetup'
+import { terminalFor } from '../push/devices'
+import { PushSession } from '../push/pushSession'
 import { GnmiService } from '../services/gnmi.service'
 import { GnmiLoginService } from '../services/login.service'
 import { GnmiHistoryRetentionService } from '../services/historyRetention.service'
-import { hintFor, plainProblem } from '../services/problems'
+import { explainProblem, hintFor, plainProblem, problemFromLog } from '../services/problems'
 
 /**
  * The New Target dialog body — rendered by the Profiles UI when the
@@ -21,7 +24,7 @@ import { hintFor, plainProblem } from '../services/problems'
     templateUrl: './gnmiProfileSettings.component.pug',
     styleUrls: ['./gnmiProfileSettings.component.scss'],
 })
-export class GnmiProfileSettingsComponent implements ProfileSettingsComponent<GnmiProfile>, OnInit {
+export class GnmiProfileSettingsComponent implements ProfileSettingsComponent<GnmiProfile>, OnInit, OnDestroy {
     profile: GnmiProfile
     showPassword = false
 
@@ -54,6 +57,10 @@ export class GnmiProfileSettingsComponent implements ProfileSettingsComponent<Gn
     setupEncrypted: boolean | null = null
     /** The device asks for a login or, for a lab, for none. Null: as this profile has it. */
     setupLogin: boolean | null = null
+    /** Pushing it to the device, and what became of it. */
+    push: PushSession | null = null
+    /** What this profile was set to after that. */
+    pushSettings = ''
     /** The port that came with a vendor. */
     private vendorPort = 6030
     private setupOf = ''
@@ -67,11 +74,17 @@ export class GnmiProfileSettingsComponent implements ProfileSettingsComponent<Gn
         private retention: GnmiHistoryRetentionService,
         private platform: PlatformService,
         private translate: TranslateService,
+        private deviceCli: DeviceCliService,
+        private zone: NgZone,
     ) { }
 
     ngOnInit (): void {
         this.vendorPort = USUAL_PORTS[this.profile.options.vendor ?? 'other'] ?? this.vendorPort
         this.refreshHistorySize()
+    }
+
+    ngOnDestroy (): void {
+        void this.push?.leaveAlone()
     }
 
     /**
@@ -91,7 +104,11 @@ export class GnmiProfileSettingsComponent implements ProfileSettingsComponent<Gn
     // ─── What the device needs ──────────────────────────────────────
 
     get encrypted (): boolean {
-        return this.setupEncrypted ?? this.profile.options.security !== 'insecure'
+        return !this.encryptionCanBeOff || (this.setupEncrypted ?? this.profile.options.security !== 'insecure')
+    }
+
+    get encryptionCanBeOff (): boolean {
+        return encryptionCanBeOff(this.profile.options.vendor)
     }
 
     get loginCanBeOff (): boolean {
@@ -120,6 +137,79 @@ export class GnmiProfileSettingsComponent implements ProfileSettingsComponent<Gn
 
     trackIndex (index: number): number {
         return index
+    }
+
+    // ─── Pushing it to the device ───────────────────────────────────
+
+    /** While it runs, what it is about stays as it is. */
+    get pushing (): boolean {
+        return !!this.push && !this.push.ended
+    }
+
+    /** Whose login is used for the command line. */
+    get pushLoginFrom (): string | null {
+        const ssh = this.login.commandLineLogin(this.profile)
+        return !ssh ? null : ssh.id === 'gnmi:device-setup' ? this.translate.instant('this target') : `"${ssh.name}"`
+    }
+
+    get pushWarnings (): string[] {
+        return [
+            ...this.asksForLogin ? [] : [OPEN_TO_ALL],
+            ...this.encrypted || !this.asksForLogin ? [] : ['Without encryption the password can be read on the network.'],
+        ]
+    }
+
+    startPush (): void {
+        const ssh = this.login.commandLineLogin(this.profile)
+        const { setup, encrypted, asksForLogin } = this
+        const { vendor, host, port } = this.profile.options
+        if (this.pushing || !setup || !ssh) { return }
+        this.pushSettings = ''
+        const push: PushSession = new PushSession({
+            vendor,
+            setup,
+            openCli: async () => this.deviceCli.open(ssh, terminalFor(vendor)),
+            // With this form's login, which the user may change in between.
+            test: async () => this.testSetup({ vendor, host, port }, encrypted, asksForLogin),
+            isFinal: reason => this.finalReasons.has(reason),
+            onChange: () => {
+                // From the network, so outside of Angular's sight.
+                this.zone.run(() => {
+                    if (push.state === 'kept' && !push.problem) { this.testResult = null }
+                })
+            },
+        })
+        this.push = push
+        void push.compare()
+    }
+
+    private finalReasons = new Set<string>()
+
+    /** Whether telemetry works with the settings that go with this set-up. The profile gets them when it does. */
+    private async testSetup (target: Partial<GnmiProfileOptions>, encrypted: boolean, asksForLogin: boolean): Promise<void> {
+        const { security } = this.profile.options
+        // The device's own certificate isn't signed by anybody.
+        const ways: GnmiProfileOptions['security'][] = !encrypted ? ['insecure'] : security === 'insecure' ? ['skip-verify'] : security === 'tls' ? ['tls', 'skip-verify'] : [security]
+        const noLogin = !asksForLogin
+        for (const way of ways) {
+            try {
+                await this.gnmi.capabilities({ ...this.profile, options: { ...this.profile.options, ...target, security: way, noLogin } })
+            } catch (error) {
+                const { message } = error as Error
+                if (way !== ways[ways.length - 1] && /x509|certificate/i.test(message)) { continue }
+                const reason = explainProblem(message)
+                if (problemFromLog(message)?.final) { this.finalReasons.add(reason) }
+                throw new Error(reason)
+            }
+            const { options } = this.profile
+            if (options.security !== way || !!options.noLogin !== noLogin) {
+                options.security = way
+                options.noLogin = noLogin
+                const label = way === 'insecure' ? 'Insecure (plaintext gRPC)' : way === 'skip-verify' ? 'TLS · skip cert verification' : 'TLS'
+                this.pushSettings = [label, ...noLogin ? [this.translate.instant('No login')] : []].join(', ')
+            }
+            return
+        }
     }
 
     copy (commands: string): void {
