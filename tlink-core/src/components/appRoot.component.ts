@@ -362,7 +362,30 @@ export class AppRootComponent implements OnInit {
             }
             checkForUpdates()
             setInterval(checkForUpdates, 3600 * 12 * 1000)
+
+            if (this.config.secretsLocked) {
+                await this.offerRestartForKeychain()
+            }
         })
+    }
+
+    /** The keychain refused the app: without a word, every login just asks for its password again. */
+    private async offerRestartForKeychain (): Promise<void> {
+        this.logger.warn('The system keychain refused access: saved passwords and keys can\'t be read')
+        const { response } = await this.platform.showMessageBox({
+            type: 'warning',
+            message: this.translate.instant('NexTerm can\'t read your saved passwords'),
+            detail: this.translate.instant('The system keychain refused access, so saved passwords and API keys can\'t be used now. Nothing is lost. Restart NexTerm and allow access when your system asks.'),
+            buttons: [
+                this.translate.instant('Restart NexTerm'),
+                this.translate.instant('Continue without them'),
+            ],
+            defaultId: 0,
+            cancelId: 1,
+        })
+        if (response === 0) {
+            this.hostApp.relaunch()
+        }
     }
 
     get canSplitShortcut (): boolean {

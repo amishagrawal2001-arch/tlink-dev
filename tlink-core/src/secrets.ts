@@ -48,6 +48,15 @@ export function openSecret (cipher: SecretCipher, value: string): string {
     return plain ?? value
 }
 
+/**
+ * Whether the OS keychain refused the app, given how many stored values
+ * stayed encrypted: then nothing can be encrypted either. Values from another
+ * computer stay encrypted too, but there the keychain works.
+ */
+export function keychainRefused (cipher: SecretCipher, unreadable: number): boolean {
+    return unreadable > 0 && cipher.encrypt('probe') === null
+}
+
 /** A wildcard that only takes some elements: `*[field]` or `*[field=a|b]`. */
 interface WildcardFilter {
     field: string

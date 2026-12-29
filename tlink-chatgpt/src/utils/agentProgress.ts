@@ -444,7 +444,7 @@ function escapeRegExp (text: string): string {
  * underlay from three switches, changed one and then wrote that another's
  * change "is still rolling back by itself", with its alarms and "BGP is not
  * running", copied from earlier replies: nothing had been run on it. A
- * question ("remove it from uef-03 too?") isn't a claim.
+ * question ("remove it from switch-2 too?") isn't a claim.
  */
 export function devicesClaimedWithoutRun (answer: string, devices: Iterable<string>, touched: ReadonlySet<string>): string[] {
     const done = new Set([...touched].map(name => name.toLowerCase()))

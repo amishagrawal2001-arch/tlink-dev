@@ -383,10 +383,10 @@ describe('GnmiTelemetryBroker', () => {
 
 describe('GnmiLoginService', () => {
     const target = (options: object): GnmiProfile => ({ name: 'lab', options: { host: 'lab-spine-1', useSshLogin: true, ...options } }) as GnmiProfile
-    const service = (profiles: any[]) => new GnmiLoginService(
+    const service = (profiles: any[], load = (p: any) => p.options.password ?? null) => new GnmiLoginService(
         { store: { profiles } } as any,
         { getConfigProxyForProfile: (p: any) => p } as any,
-        { loadPassword: async (p: any) => p.options.password ?? null } as any,
+        { loadPassword: async (p: any) => load(p) } as any,
     )
     const ssh = (host: string, password?: string) => ({ type: 'ssh', name: `ssh ${host}`, options: { host, user: 'tester', password } })
 
@@ -405,6 +405,11 @@ describe('GnmiLoginService', () => {
     test('says what is missing', async () => {
         await expect(service([]).withLogin(target({}))).rejects.toThrow(/No SSH profile has the host lab-spine-1/)
         await expect(service([ssh('lab-spine-1')]).withLogin(target({}))).rejects.toThrow(/has no saved password/)
+    })
+
+    test('a password the keychain keeps back is not called missing', async () => {
+        const s = service([ssh('lab-spine-1', 'encrypted:abc')], () => null)
+        await expect(s.withLogin(target({}))).rejects.toThrow(/can't read the saved password.*keychain refused access/)
     })
 
     test('stays out of it when not asked', async () => {
