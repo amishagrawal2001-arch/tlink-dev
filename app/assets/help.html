@@ -624,11 +624,9 @@ show agent sensors</pre>
 <p>In the profile, choose <b>Insecure (plaintext gRPC)</b> under <b>Security</b>. The password can then be read on the network. The encrypted form is in step 1.</p>
 <!-- setup:juniper-junos:clear -->
 <p>Turn on streaming (configuration mode):</p>
-<pre>edit system services extension-service request-response grpc
-set clear-text port 32767
-set max-connections 10
-set grpc-keep-alive 60
-top
+<pre>set system services extension-service request-response grpc clear-text port 32767
+set system services extension-service request-response grpc max-connections 10
+set system services extension-service request-response grpc grpc-keep-alive 60
 commit confirmed 5</pre>
 <p>Check it on the device:</p>
 <pre>show system connections | match 32767
@@ -636,7 +634,7 @@ show agent sensors</pre>
 <ul>
 <li>Type "commit" within 5 minutes once the connection test works; otherwise the device goes back by itself.</li>
 <li>max-connections is 5 unless set, for all collectors together. grpc-keep-alive clears connections whose other end is gone; they count too.</li>
-<li>When the management port has its own routing instance, add "set routing-instance mgmt_junos" before "top".</li>
+<li>When the management port has its own routing instance, add "set system services extension-service request-response grpc routing-instance mgmt_junos".</li>
 </ul>
 <!-- /setup -->
 
@@ -806,15 +804,17 @@ commit</pre>
 
 <h3>Without a login (lab)</h3>
 <p>Junos and SR Linux can stream without asking for a username and password. In the profile, choose <b>No login</b> for <b>Log in with</b> in the <b>Auth</b> tab. Use this only in a lab: everyone who reaches the port can read the device then, and may change its configuration. On the other systems there is no such setting; Cisco IOS XR and NX-OS take a client certificate instead of a password (<b>mTLS</b> in the <b>Security</b> tab).</p>
-<p>Juniper Junos:</p>
+<p>Juniper Junos, with <code>32767</code> as the port:</p>
 <!-- setup:juniper-junos:nologin -->
 <p>Turn on streaming (configuration mode):</p>
-<pre>edit system services extension-service request-response grpc
-set clear-text port 32767
-set skip-authentication
-set max-connections 10
-set grpc-keep-alive 60
-top
+<pre>set system services extension-service request-response grpc clear-text port 32767
+set system services extension-service request-response grpc skip-authentication
+set system services extension-service request-response grpc max-connections 10
+set system services extension-service request-response grpc grpc-keep-alive 60
+commit confirmed 5</pre>
+<p>Only if other tools in the lab need NETCONF, or SSH as root (telemetry needs neither):</p>
+<pre>set system services netconf ssh
+set system services ssh root-login allow
 commit confirmed 5</pre>
 <p>Check it on the device:</p>
 <pre>show system connections | match 32767
@@ -825,7 +825,7 @@ show agent sensors</pre>
 <li>The CLI may not offer "skip-authentication" with Tab: type it in full. To ask for a login again: "delete system services extension-service request-response grpc skip-authentication".</li>
 <li>Type "commit" within 5 minutes once the connection test works; otherwise the device goes back by itself.</li>
 <li>max-connections is 5 unless set, for all collectors together. grpc-keep-alive clears connections whose other end is gone; they count too.</li>
-<li>When the management port has its own routing instance, add "set routing-instance mgmt_junos" before "top".</li>
+<li>When the management port has its own routing instance, add "set system services extension-service request-response grpc routing-instance mgmt_junos".</li>
 </ul>
 <!-- /setup -->
 <p>Nokia SR Linux:</p>

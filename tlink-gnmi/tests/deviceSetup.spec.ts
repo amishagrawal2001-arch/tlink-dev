@@ -35,9 +35,15 @@ test('without TLS there is no certificate', () => {
 test('without a login only where the device has that, and it says what it opens', () => {
     const without = (vendor: GnmiProfileOptions['vendor'], encrypted: boolean) => deviceSetup({ vendor }, encrypted, false)!
     for (const encrypted of [true, false]) {
-        expect(without('juniper-junos', encrypted).steps.at(-1)!.commands).toMatch(/grpc\n[\s\S]*\nset skip-authentication\n[\s\S]*\ntop\ncommit confirmed 5$/)
         expect(without('nokia-srlinux', encrypted).steps.at(-1)!.commands).toMatch(/metadata-authentication false\ncommit stay$/)
     }
+    expect(without('juniper-junos', true).steps.at(-1)!.commands).toMatch(/grpc\n[\s\S]*\nset skip-authentication\n[\s\S]*\ntop\ncommit confirmed 5$/)
+    // Whole lines: they work wherever one is in the configuration mode.
+    const service = 'set system services extension-service request-response grpc'
+    expect(without('juniper-junos', false).steps[0].commands).toBe([`${service} clear-text port 32767`, `${service} skip-authentication`, `${service} max-connections 10`, `${service} grpc-keep-alive 60`, 'commit confirmed 5'].join('\n'))
+    // Root over SSH isn't part of telemetry, and never of the usual setup.
+    expect(without('juniper-junos', false).steps[1]).toMatchObject({ title: expect.stringContaining('telemetry needs neither'), commands: expect.stringContaining('ssh root-login allow') })
+    expect(all({ vendor: 'juniper-junos' }, false)).not.toMatch(/root-login|netconf/)
     expect(without('juniper-junos', false).notes.join()).toMatch(/Everyone who reaches this port[\s\S]*CVE-2026-102012/)
     for (const vendor of ['juniper-junos', 'arista', 'cisco-iosxr', 'cisco-nxos', 'nokia-srlinux', 'nokia-sros'] as const) {
         expect(all({ vendor })).not.toMatch(/skip-auth|metadata-auth/)
