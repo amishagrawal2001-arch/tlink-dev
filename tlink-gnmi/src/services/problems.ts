@@ -19,7 +19,7 @@ export function hintFor (message: string): string {
         return 'This host name isn\'t known here. Check it, or enter the IP address.'
     }
     if (m.includes('connection refused')) {
-        return 'Nothing listens on this port. Check the port, and that gNMI is turned on on the device.'
+        return 'Nothing listens on this port. Check the port, and that gNMI is turned on on the device: "Set up the device" in its profile has the configuration.'
     }
     if (m.includes('code = unauthenticated') || m.includes('invalid credentials') || m.includes('authentication failed')) {
         return 'The device refused the login. Check the username and password in the Auth settings.'
@@ -74,6 +74,8 @@ export interface GnmicProblem {
     badPath: boolean
     /** The device ended it by itself, which some do after a ONCE. */
     cancelled: boolean
+    /** There is no connection to the device now. */
+    lost: boolean
     /** The subscription it is about, when gnmic says which. */
     subscription?: string
 }
@@ -99,6 +101,8 @@ export function problemFromLog (line: string): GnmicProblem | null {
         login: /code = Unauthenticated\b/.test(text),
         badPath: /code = (InvalidArgument|Unimplemented)\b/.test(text),
         cancelled: /code = Canceled\b/.test(text),
+        // Not when the device answered that it takes no more of them.
+        lost: /code = Unavailable\b/.test(text) && !message.startsWith('The device takes no more'),
         subscription,
     }
 }

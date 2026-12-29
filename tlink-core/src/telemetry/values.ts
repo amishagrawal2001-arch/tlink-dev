@@ -114,6 +114,10 @@ const grouped = (n: number) => Math.abs(n) >= 1000 ? Math.round(n).toLocaleStrin
 /** How to show rates of this path up to `max`. Interface octets are in bits per second, as in "show interfaces". */
 export function rateScale (path: string, max: number): ValueScale {
     const leaf = leafName(path)
+    // `in-frames-65-127-octets` counts the frames of that size, `in-8021q-frames` the tagged ones.
+    if (/(^|-)frames(-|$)/i.test(leaf)) {
+        return { unit: 'fps', factor: 1, text: grouped }
+    }
     if (/octets$/i.test(leaf)) {
         return scaled(['bps', 'Kbps', 'Mbps', 'Gbps', 'Tbps'], max, { factor: 8 })
     }
@@ -122,9 +126,6 @@ export function rateScale (path: string, max: number): ValueScale {
     }
     if (/(pkts|packets)(_(total|recv|sent))?$/i.test(leaf)) {
         return { unit: 'pps', factor: 1, text: grouped }
-    }
-    if (/frames$/i.test(leaf)) {
-        return { unit: 'fps', factor: 1, text: grouped }
     }
     return { unit: '/s', factor: 1, text: grouped }
 }

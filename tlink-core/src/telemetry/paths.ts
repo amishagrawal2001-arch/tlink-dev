@@ -171,7 +171,10 @@ export function componentLabels (paths: string[]): Map<string, string> {
         ? (keys[0] ?? []).map((value, i) => keys.every(k => k.length === keys[0].length && k[i] === value))
         : []
     return new Map(paths.map((path, n) => {
+        const at = keys[n].findIndex((_, i) => !same[i])
         const own = keys[n].filter((_, i) => !same[i])
+        // As in lastKeyLabel(): the lanes of the only transceiver are more than "0" and "1".
+        if (own.length === 1 && at > 0 && /^\d+$/.test(own[0])) { own.unshift(keys[n][at - 1]) }
         return [path, own.join(' · ') || keys[n].join(' · ') || pathSegments(path).slice(-2).map(segmentName).join('/')]
     }))
 }

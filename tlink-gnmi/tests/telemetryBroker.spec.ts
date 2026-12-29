@@ -2,6 +2,7 @@ import { EventEmitter } from 'events'
 import { Subject } from 'rxjs'
 import { GnmiProfile } from '../src/api'
 import { GnmiLoginService } from '../src/services/login.service'
+import * as reconnect from '../src/services/reconnect'
 import { GnmiTelemetryBroker, widerPath } from '../src/services/telemetryBroker.service'
 
 jest.mock('@angular/core', () => ({ Injectable: () => () => undefined }))
@@ -20,7 +21,10 @@ describe('GnmiTelemetryBroker', () => {
     let broker: GnmiTelemetryBroker
     let changed: Subject<void>
     const watching: { unsubscribe: () => void }[] = []
-    afterEach(() => { watching.splice(0).forEach(s => s.unsubscribe()) })
+    afterEach(() => {
+        watching.splice(0).forEach(s => s.unsubscribe());
+        [...(broker as any).connections.values()].forEach(c => c.watch?.stop())
+    })
 
     beforeEach(() => {
         saved = [{ id: 'gnmi:1', type: 'gnmi', name: 'lab', options: { host: 'switch-1' } }]
@@ -314,6 +318,52 @@ describe('GnmiTelemetryBroker', () => {
             expect(widerPath('/interfaces/interface[name=et-0/0/1]/state/counters/in-octets')).toBe('/interfaces/interface[name=et-0/0/1]/state/counters')
             expect(widerPath('/system/state/hostname')).toBeNull()
             expect(widerPath('/interfaces')).toBeNull()
+        })
+    })
+
+    describe('a device that was away', () => {
+        const away = { transient: true, lost: true }
+        let up: boolean
+        beforeEach(() => {
+            jest.useFakeTimers()
+            up = true
+            jest.spyOn(reconnect, 'answers').mockImplementation(async () => up)
+        })
+        afterEach(() => {
+            jest.restoreAllMocks()
+            jest.useRealTimers()
+        })
+
+        test('gets a new process as soon as it answers, and those who watch notice nothing', async () => {
+            const got: any[] = []
+            let ended = false
+            watching.push(broker.observe(REF, COUNTERS).subscribe({ next: s => got.push(s), complete: () => { ended = true } }))
+            await jest.advanceTimersByTimeAsync(200)
+            up = false
+            started[0].handle.emit('error', Object.assign(new Error('The connection was lost.'), away), started[0].names[0])
+            await jest.advanceTimersByTimeAsync(120_000)
+            expect(started).toHaveLength(1)
+            up = true
+            await jest.advanceTimersByTimeAsync(5200)
+            expect(started).toHaveLength(2)
+            expect(started[0].handle.kill).toHaveBeenCalledTimes(1)
+            started[1].handle.emit('notification', { path: COUNTERS, timestampNs: 1, value: 5, kind: 'update', target: 'lab' }, started[1].names[0])
+            expect(got).toHaveLength(1)
+            expect(ended).toBe(false)
+            await jest.advanceTimersByTimeAsync(120_000)
+            expect(started).toHaveLength(2)
+        })
+
+        test('isn\'t asked again when it refuses the login', async () => {
+            broker.observe(REF, COUNTERS).subscribe()
+            await jest.advanceTimersByTimeAsync(200)
+            up = false
+            started[0].handle.emit('error', Object.assign(new Error('The connection was lost.'), away), started[0].names[0])
+            await jest.advanceTimersByTimeAsync(10_000)
+            started[0].handle.emit('error', Object.assign(new Error('The device refused the login.'), { transient: false, login: true }))
+            up = true
+            await jest.advanceTimersByTimeAsync(300_000)
+            expect(started).toHaveLength(1)
         })
     })
 

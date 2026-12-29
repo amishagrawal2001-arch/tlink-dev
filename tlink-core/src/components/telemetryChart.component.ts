@@ -32,6 +32,8 @@ export class TelemetryChartComponent implements OnInit, OnChanges, OnDestroy {
 
     geometry: ChartGeometry | null = null
     lines: ChartSeries[] = []
+    /** The last value of each line, for the legend: lines on top of each other can't be told by looking. */
+    latest: string[] = []
     hover: ChartHover | null = null
     private pointer: number | null = null
 
@@ -52,6 +54,10 @@ export class TelemetryChartComponent implements OnInit, OnChanges, OnDestroy {
 
     ngOnChanges (): void {
         this.lines = (this.series ?? (this.line ? [{ label: '', line: this.line }] : [])).slice(0, 6)
+        this.latest = this.lines.map(({ line }) => {
+            const last = line.values.length ? line.format(line.values[line.values.length - 1]) : null
+            return last ? `${last.value} ${last.unit}`.trim() : ''
+        })
         this.geometry = chartGeometry(this.lines.map(s => s.line), this.size === 'full' ? 5 : 2, 6)
         this.updateHover()
     }

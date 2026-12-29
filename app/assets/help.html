@@ -489,12 +489,13 @@ mark.current { background: #facc15; color: #1a1a2e; }
 <h3>gNMI</h3>
 <p><b>Tools &rarr; gNMI</b> starts a new gNMI target profile; you can also create one under Profiles &amp; connections. Its tabs:</p>
 <table>
-<tr><td><b>Target</b></td><td>Host, port, vendor (Arista EOS, Cisco IOS-XR, Juniper Junos, Nokia SR Linux, Nokia SR OS or Other), encoding, and <b>Test Connection</b>.</td></tr>
+<tr><td><b>Target</b></td><td>Host, port, vendor (Arista EOS, Cisco IOS-XR, Cisco NX-OS, Juniper Junos, Nokia SR Linux, Nokia SR OS or Other), encoding, <b>Test Connection</b>, and <b>Set up the device</b>.</td></tr>
 <tr><td><b>Auth</b></td><td><b>Use the SSH login of this device</b> logs in with the username and password of the SSH profile that has the same host. Or enter a username and password for this target.</td></tr>
 <tr><td><b>Security</b></td><td>TLS, mutual TLS, TLS without checking the certificate, or no TLS (the password then travels unencrypted), with the certificate files. <b>On-disk history retention</b> keeps the received values for some days.</td></tr>
 <tr><td><b>Changes</b></td><td><b>Allow changes (gNMI Set)</b>: off unless you turn it on.</td></tr>
 </table>
-<p>There are ready-made targets for <b>Juniper Junos</b>, <b>Arista EOS</b>, <b>Cisco IOS XR</b>, <b>Cisco NX-OS</b> and <b>Nokia SR Linux</b> under Profiles &amp; connections &rarr; <b>New profile</b>. Enter the host; the port, the login of the SSH profile with the same host, and subscriptions for ports, CPU, memory and temperatures are filled in, and you can change them. gNMI must be turned on in the device.</p>
+<p>There are ready-made targets for <b>Juniper Junos</b>, <b>Arista EOS</b>, <b>Cisco IOS XR</b>, <b>Cisco NX-OS</b> and <b>Nokia SR Linux</b> under Profiles &amp; connections &rarr; <b>New profile</b>. Enter the host; the port, the login of the SSH profile with the same host, and subscriptions for ports, CPU, memory and temperatures are filled in, and you can change them.</p>
+<p>gNMI must be turned on in the device. <b>Set up the device</b> in the <b>Target</b> tab has the configuration for it: by vendor, with the port and the name of this target, encrypted or (for a lab) not, each step with a <b>Copy</b> button. It opens by itself when the connection test finds that nothing listens on the port. When a device was away, NexTerm is back a few seconds after it answers again.</p>
 <p>The gNMI tab has three parts:</p>
 <ul>
 <li><b>RPC</b> builds a request: <b>Subscribe</b> in STREAM (sampled or <b>ON_CHANGE</b>), ONCE or POLL mode (asks again at the interval you set), with paths from <b>Add path</b> and its catalog. <b>Get</b> reads a path once. Junos answers it only with its configuration, whose own paths begin with <code>juniper:</code> (<code>juniper:/system/services</code>); to read a live value once, use ONCE. <b>Capabilities</b> shows what the device supports. When the profile allows changes, <b>Change&hellip;</b> sets a value at the path (update, replace or delete): <b>Review change</b> shows the current value next to the new one, and nothing is sent until <b>Apply change</b>. Every change is written to the change log (the clock icon).</li>

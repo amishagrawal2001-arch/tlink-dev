@@ -5,6 +5,7 @@ import { GnmiNotification, GnmiProfile } from '../api'
 import { GnmiService, GnmiStreamError, GnmiSubscribeHandle } from './gnmi.service'
 import { leavesOf } from './gnmicOutput'
 import { GnmiLoginService } from './login.service'
+import { answers, ReconnectWatch } from './reconnect'
 
 /** Closing a tab and opening it again shouldn't log in twice. */
 const TEARDOWN_GRACE_MS = 500
@@ -48,6 +49,8 @@ interface Connection {
     /** The last profile it was made with: a deleted target goes on until its last tab closes. */
     profile?: GnmiProfile
     handle: GnmiSubscribeHandle | null
+    /** Has `handle` replaced when that is the quicker way back to the device. */
+    watch?: ReconnectWatch
     /** The settings and subscriptions `handle` was started with. */
     running: string
     timer: ReturnType<typeof setTimeout> | null
@@ -277,6 +280,7 @@ export class GnmiTelemetryBroker implements TelemetryBroker {
 
     private disconnect (c: Connection): void {
         const { handle } = c
+        c.watch?.stop()
         c.handle = null
         c.running = ''
         handle?.kill()
@@ -315,14 +319,23 @@ export class GnmiTelemetryBroker implements TelemetryBroker {
             name, path: asked, streamMode: id.streamMode, sampleIntervalSec: id.sampleIntervalSec,
         })))
         c.handle = handle
+        const { host, port } = target.options
+        const sampled = entries.filter(e => e.id.streamMode === 'SAMPLE').map(e => e.id.sampleIntervalSec)
+        const watch = new ReconnectWatch(() => answers(host, port), sampled.length ? Math.min(...sampled) : null, () => {
+            c.running = ''
+            this.changed(c.profileId)
+        })
+        c.watch = watch
         handle.on('notification', (n: GnmiNotification, name: string) => {
             if (c.handle !== handle) { return }
+            watch.value()
             for (const entry of named.get(name) ?? []) {
                 if (!entry.closed) { this.deliver(entry, n) }
             }
         })
         handle.on('error', (err: GnmiStreamError, name?: string) => {
             if (c.handle !== handle) { return }
+            if (err.lost) { watch.lost() }
             const all = !name || err.login
             // Before the streams hear of it: none of them may try this login again.
             if (all && !err.transient) { this.disconnect(c) }

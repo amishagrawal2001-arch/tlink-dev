@@ -1,7 +1,7 @@
 import { isCounterPath } from 'tlink-core'
 import { buildExport } from '../src/import/export'
 import { validateDashboardExport } from '../src/import/schema'
-import { READY_DASHBOARDS, dashboardFrom, fits, isTemplateFor } from '../src/ready/readyDashboards'
+import { READY_DASHBOARDS, dashboardFrom, fits, isTemplateFor, likelyDevice } from '../src/ready/readyDashboards'
 import { normalizeDashboard, orderTiles } from '../src/util/layout'
 
 const as = { id: 'd1', name: 'lab-spine-1', title: (text: string) => text.toUpperCase() }
@@ -35,6 +35,21 @@ test('a device without a value goes without its tile', () => {
     const titles = (vendor: string) => dashboardFrom(find('hardware'), device({ vendor }), as).tiles.map(t => t.title)
     expect(titles('arista')).toContain('POWER SUPPLY OUTPUT')
     expect(titles('nokia-srlinux')).not.toContain('POWER SUPPLY OUTPUT')
+    const errors = (vendor?: string) => dashboardFrom(find('ports'), device({ vendor }), as).tiles.map(t => t.title)
+    // Junos sends 0 for it, whatever the port has counted.
+    expect(errors('juniper-junos')).not.toContain('FRAMES WITH A BAD CHECKSUM')
+    expect([errors('arista'), errors(), errors('nokia-srlinux')].every(e => e.includes('FRAMES WITH A BAD CHECKSUM'))).toBe(true)
+})
+
+test('starts with the device of the newest dashboard', () => {
+    const [a, b] = [{ id: 'a' }, { id: 'b' }]
+    const of = (...ids: string[]) => ({ tiles: ids.map(profileId => ({ source: { kind: 'gnmi' as const, profileId } })) as any })
+    expect(likelyDevice([a], [])).toBe(a)
+    expect(likelyDevice([a, b], [])).toBe(null)
+    expect(likelyDevice([a, b], [of('a'), of('b')])).toBe(b)
+    // One for something else, or for a device that is gone, says nothing.
+    expect(likelyDevice([a, b], [of('b'), of('a', 'a'), of('snmp'), of()])).toBe(a)
+    expect(likelyDevice([a, b], [of('gone')])).toBe(null)
 })
 
 test('fits devices of its kind and source', () => {

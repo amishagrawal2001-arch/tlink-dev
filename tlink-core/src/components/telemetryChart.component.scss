@@ -14,13 +14,19 @@
     display: flex;
     flex-wrap: wrap;
     gap: 2px 12px;
-    padding-bottom: 6px;
+    margin-bottom: 6px;
+    // The lines come first.
+    flex: 0 1 auto;
+    min-height: 0;
+    overflow: hidden;
 
     .key {
         display: flex;
         align-items: center;
         gap: 5px;
         min-width: 0;
+        // Six of them take three rows at most.
+        max-width: calc(50% - 6px);
     }
 
     .name {
@@ -28,6 +34,12 @@
         text-overflow: ellipsis;
         white-space: nowrap;
         max-width: 24ch;
+        direction: rtl;
+    }
+
+    .now {
+        flex: none;
+        color: var(--theme-fg);
     }
 }
 
@@ -39,7 +51,7 @@
 }
 
 .chart {
-    flex: 1;
+    flex: 1 0 48px;
     display: flex;
     min-height: 0;
 }

@@ -38,7 +38,10 @@ describe('paths', () => {
     })
 
     test('components are named by the keys that differ', () => {
-        expect([...componentLabels(['/x/cpu[host=a][cpu=0][mode=idle]', '/x/cpu[host=a][cpu=1][mode=idle]']).values()]).toEqual(['0', '1'])
+        expect([...componentLabels(['/x/cpu[host=a][cpu=0][mode=idle]', '/x/cpu[host=a][cpu=1][mode=idle]']).values()]).toEqual(['a · 0', 'a · 1'])
+        // The lanes of the only transceiver that has sent something.
+        expect([...componentLabels(['Xcvr0][index=0]', 'Xcvr0][index=1]'].map(x => `/components/component[name=PORT0:${x}/input-power`)).values()]).toEqual(['PORT0:Xcvr0 · 0', 'PORT0:Xcvr0 · 1'])
+        expect([...componentLabels(['/x/cpu[cpu=0]', '/x/cpu[cpu=1]']).values()]).toEqual(['0', '1'])
         expect([...componentLabels([COUNTER]).values()]).toEqual(['et-0/0/1:0'])
         expect([...componentLabels(['/system/memory/state/used']).values()]).toEqual(['state/used'])
     })
@@ -90,6 +93,9 @@ describe('values', () => {
         // One unit for the whole axis.
         expect(scale.text(500)).toBe('0.004')
         expect(rateScale('/snmp/ifHCInOctets[ifIndex=5]', 125_000_000_000).unit).toBe('Tbps')
+        for (const leaf of ['in-frames-64-octets', 'in-frames-1024-1518-octets', 'in-8021q-frames', 'in-mac-pause-frames']) {
+            expect(rateScale(`/interfaces/interface[name=a]/ethernet/state/counters/${leaf}`, 5000).unit).toBe('fps')
+        }
         expect(rateScale('/prometheus/node_network_receive_bytes_total[device=eth0]', 1_250_000).unit).toBe('MB/s')
         expect(rateScale('/x/in-pkts', 5).unit).toBe('pps')
         expect(rateScale(COUNTER, 0).text(0)).toBe('0')

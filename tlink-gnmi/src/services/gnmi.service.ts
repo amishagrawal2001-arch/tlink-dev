@@ -375,8 +375,8 @@ export class GnmiService {
             stderr: line => {
                 const problem = killed ? null : problemFromLog(line)
                 if (!problem) { return }
-                const { message, subscription, login, badPath } = problem
-                const error = Object.assign(new Error(message), { 'transient': !problem.final, login, badPath })
+                const { message, subscription, login, badPath, lost } = problem
+                const error = Object.assign(new Error(message), { 'transient': !problem.final, login, badPath, lost })
                 // It can come before the last values do, which have a pipe of their own.
                 if (once && problem.cancelled) { cancelled = error } else { handle.emit('error', error, subscription) }
             },
@@ -520,6 +520,8 @@ export interface GnmiStreamError extends Error {
     login?: boolean
     /** The device doesn't want this path. */
     badPath?: boolean
+    /** There is no connection to the device now. */
+    lost?: boolean
 }
 
 /** A running Subscribe RPC. */

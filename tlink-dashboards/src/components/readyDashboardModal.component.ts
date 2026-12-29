@@ -32,8 +32,7 @@ export class ReadyDashboardModalComponent implements OnInit {
         this.templates = await this.service.templatesFor(this.ready)
         await this.load()
         this.loaded = true
-        // With one device there is nothing to choose.
-        if (this.devices.length === 1) { [this.device] = this.devices }
+        this.device = this.service.likelyDevice(this.devices)
     }
 
     private async load (): Promise<void> {
@@ -41,7 +40,8 @@ export class ReadyDashboardModalComponent implements OnInit {
     }
 
     get name (): string {
-        return this.typedName ?? [this.device?.name, this.translate.instant(this.ready.name)].filter(Boolean).join(' · ')
+        // What it shows comes first: tabs cut names off, and those of a device would all look the same.
+        return this.typedName ?? [this.translate.instant(this.ready.name), this.device?.name].filter(Boolean).join(' · ')
     }
 
     set name (name: string) {

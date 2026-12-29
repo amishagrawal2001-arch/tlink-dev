@@ -3,7 +3,8 @@ import { NgbModal } from '@ng-bootstrap/ng-bootstrap'
 import { ConfigService, PartialProfile, Profile, ProfilesService, TranslateService } from 'tlink-core'
 import { Dashboard } from '../api'
 import { ReadyDashboardModalComponent } from '../components/readyDashboardModal.component'
-import { READY_DASHBOARDS, ReadyDashboard, dashboardFrom, fits, isTemplateFor } from '../ready/readyDashboards'
+import { READY_DASHBOARDS, ReadyDashboard, dashboardFrom, fits, isTemplateFor, likelyDevice } from '../ready/readyDashboards'
+import { DashboardsStoreService } from './dashboardsStore.service'
 
 /** The ready-made dashboards: asks for the device and makes an ordinary dashboard for it. The caller saves it. */
 @Injectable({ providedIn: 'root' })
@@ -16,6 +17,7 @@ export class ReadyDashboardsService {
         private readonly profiles: ProfilesService,
         private readonly config: ConfigService,
         private readonly translate: TranslateService,
+        private readonly store: DashboardsStoreService,
     ) { }
 
     /** Null when it was cancelled. */
@@ -35,6 +37,10 @@ export class ReadyDashboardsService {
     /** The saved profiles whose values it can show. */
     async devicesFor (ready: ReadyDashboard): Promise<PartialProfile<Profile>[]> {
         return (await this.profiles.getProfiles({ includeBuiltin: false })).filter(p => fits(ready, p))
+    }
+
+    likelyDevice (devices: PartialProfile<Profile>[]): PartialProfile<Profile> | null {
+        return likelyDevice(devices, this.store.all)
     }
 
     /** The ready-made profiles to add such a device with. */
