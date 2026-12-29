@@ -4,7 +4,7 @@ import { ParsedShareSessionLink, PromptModalComponent, SessionSharingService } f
 import { first } from 'rxjs'
 import { BaseTerminalProfile } from '../api/interfaces'
 import { BaseTerminalTabComponent } from '../api/baseTerminalTab.component'
-import { SharedSessionJoinError, SharedSessionViewerSession } from '../sharedSessionViewer.session'
+import { SharedSessionJoinError, sharedTitle, SharedSessionViewerSession } from '../sharedSessionViewer.session'
 
 interface SharedSessionTabProfile extends BaseTerminalProfile {
     options: {
@@ -44,7 +44,7 @@ export class SharedSessionTabComponent extends BaseTerminalTabComponent<SharedSe
         this.disableDynamicTitle = true
         this.icon = 'fas fa-share-nodes'
         this.profile = this.buildProfile()
-        this.setTitle('Shared session')
+        this.setTitle(sharedTitle(this.parsedLink?.title) || 'Shared session')
         super.ngOnInit()
     }
 
@@ -142,7 +142,7 @@ export class SharedSessionTabComponent extends BaseTerminalTabComponent<SharedSe
             })
 
             const modeLabel = session.sharingMode === 'interactive' ? 'Interactive' : 'Read-only'
-            this.setTitle(`Shared ${link.sessionId.slice(0, 8)} (${modeLabel})`)
+            this.setTitle(`${session.sharedTitle || `Shared ${link.sessionId.slice(0, 8)}`} (${modeLabel})`)
             await this.write(`\r\n[Connected] ${modeLabel} mode\r\n`)
         } catch (error: any) {
             await session.destroy()

@@ -6,7 +6,7 @@ import { Subscription, take } from 'rxjs'
 
 import { ConnectableTerminalProfile } from './interfaces'
 import { BaseTerminalTabComponent } from './baseTerminalTab.component'
-import { FAILED_LOGIN_MS, MAX_FAILED_LOGINS, reconnectDelay, STABLE_CONNECTION_MS } from '../reconnectDelay'
+import { FAILED_LOGIN_MS, MAX_FAILED_LOGINS, MAX_SHORT_SESSIONS, reconnectDelay, STABLE_CONNECTION_MS } from '../reconnectDelay'
 import { GetRecoveryTokenOptions, RecoveryToken } from 'tlink-core'
 
 
@@ -19,8 +19,6 @@ export abstract class ConnectableTerminalTabComponent<P extends ConnectableTermi
     protected reconnectOffered = false
     protected isDisconnectedByHand = false
     protected reconnecting = false
-    /** For tabs that count their own reconnects (SSH). */
-    protected reconnectTimestamps: number[] = []
 
     /** Automatic tries in a row that didn't lead to a lasting connection. */
     private reconnectTries = 0
@@ -31,6 +29,8 @@ export abstract class ConnectableTerminalTabComponent<P extends ConnectableTermi
     private reconnectKey: Subscription|null = null
     /** When this tab last got connected; null if it never was. */
     private connectedAt: number|null = null
+    /** How many sessions in a row ended soon after they connected. */
+    private shortSessions = 0
 
     constructor (protected injector: Injector) {
         super(injector)
@@ -74,7 +74,6 @@ export abstract class ConnectableTerminalTabComponent<P extends ConnectableTermi
     async initializeSession (): Promise<void> {
         this.reconnectOffered = false
         this.isDisconnectedByHand = false
-        this.reconnectTimestamps = []
     }
 
     /**
@@ -171,6 +170,21 @@ export abstract class ConnectableTerminalTabComponent<P extends ConnectableTermi
         // Without a login (the device is restarting, say) it says nothing about the password
         if (loginSentAt !== null) {
             this.failedLogins = Date.now() - loginSentAt < FAILED_LOGIN_MS ? this.failedLogins + 1 : 0
+        }
+    }
+
+    /**
+    * For tabs whose login is part of connecting (SSH): when session after session ends soon after it
+    * (no shell for this account, say, or no free session on the device), a few tries are enough.
+    */
+    protected reconnectAfterSessionEnd (): void {
+        const short = this.connectedAt !== null && Date.now() - this.connectedAt < STABLE_CONNECTION_MS
+        this.shortSessions = short ? this.shortSessions + 1 : 0
+        if (this.shortSessions >= MAX_SHORT_SESSIONS) {
+            this.write(this.translate.instant(_('Not reconnecting by itself any more: the last {count} sessions ended soon after the login.'), { count: MAX_SHORT_SESSIONS }) + '\r\n')
+            this.offerReconnection()
+        } else {
+            this.reconnectLater()
         }
     }
 

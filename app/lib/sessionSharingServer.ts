@@ -7,6 +7,8 @@ interface SharedSession {
     token: string
     mode: 'read-only' | 'interactive'
     password?: string
+    /** The name of the tab, for the viewer's tab. */
+    title?: string
     expiresAt?: Date
     viewers: Set<WebSocket>
     createdAt: Date
@@ -116,7 +118,8 @@ export class SessionSharingServer {
      * Register a new shared session
      */
     // eslint-disable-next-line @typescript-eslint/max-params
-    registerSession (sessionId: string, token: string, mode: 'read-only' | 'interactive', password?: string, expiresIn?: number): void {
+    // eslint-disable-next-line @typescript-eslint/max-params
+    registerSession (sessionId: string, token: string, mode: 'read-only' | 'interactive', password?: string, expiresIn?: number, title?: string): void {
         // Clean up expired sessions
         this.cleanupExpiredSessions()
 
@@ -125,6 +128,7 @@ export class SessionSharingServer {
             token,
             mode,
             password,
+            title,
             expiresAt: expiresIn ? new Date(Date.now() + expiresIn * 60 * 1000) : undefined,
             viewers: new Set(),
             createdAt: new Date(),
@@ -400,6 +404,7 @@ export class SessionSharingServer {
             type: 'joined',
             sessionId: session.id,
             mode: session.mode,
+            title: session.title,
             viewerCount: session.viewers.size,
         }))
 

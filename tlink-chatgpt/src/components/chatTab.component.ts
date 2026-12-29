@@ -11464,7 +11464,7 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
             kind: this.classifyProviderTrust(settings),
             provider: settings.provider,
             providerLabel: settings.providerLabel,
-            model: settings.model,
+            model: shownModelName(settings.provider, settings.model, this.selfHostedChatModel),
             host: this.getBaseUrlHost(settings.baseUrl),
         }
     }

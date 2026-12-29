@@ -4,9 +4,17 @@ import { v4 as uuidv4 } from 'uuid'
 import { Logger, LogService } from './log.service'
 import { PlatformService } from '../api/platform'
 
+/** What sharing uses of a terminal tab. */
+export interface SharedTerminal {
+    title?: string
+    profile?: { name?: string, type?: string } | null
+    session?: { feedFromTerminal?: (data: Buffer) => void } | null
+    sendInput?: (data: Buffer) => void
+}
+
 export interface SharedSession {
     id: string
-    terminal: any // Terminal tab reference
+    terminal: SharedTerminal
     token: string
     mode: 'read-only' | 'interactive'
     createdAt: Date
@@ -28,6 +36,8 @@ export interface ParsedShareSessionLink {
     token: string
     transport: 'ws'|'wss'
     tokenIsLegacyPrefix: boolean
+    /** The name of the shared tab, in a link to several sessions. */
+    title?: string
 }
 
 interface ShareBundleEntry {
@@ -45,7 +55,7 @@ interface ShareBundlePayloadSession {
 
 interface ShareBundlePayload {
     version?: number
-    sessions?: ShareBundlePayloadSession[]
+    sessions?: (ShareBundlePayloadSession | null)[]
 }
 
 export interface ParsedShareSessionBundleLink {
@@ -61,7 +71,7 @@ interface ShareBaseInfo {
 }
 
 interface SessionSharingStateChange {
-    terminal: any
+    terminal: SharedTerminal
     sessionId: string
     shared: boolean
 }
@@ -71,8 +81,8 @@ export class SessionSharingService {
     private logger: Logger
     private readonly maxBundleSessions = 32
     private sharedSessions = new Map<string, SharedSession>()
-    private terminalToSessionId = new WeakMap<any, string>() // Maps terminal tab reference to shared session ID
-    private sessionIdToTerminal = new Map<string, any>() // Maps session ID to terminal tab reference
+    private terminalToSessionId = new WeakMap<SharedTerminal, string>() // Maps terminal tab reference to shared session ID
+    private sessionIdToTerminal = new Map<string, SharedTerminal>() // Maps session ID to terminal tab reference
     private ws: WebSocket | null = null
     private wsUrl = 'ws://localhost:8080' // Default WebSocket server URL
     private ipcListenersAttached = false
@@ -114,7 +124,7 @@ export class SessionSharingService {
      * Generate a shareable link for a terminal session
      */
     async shareSession (
-        terminal: any,
+        terminal: SharedTerminal,
         options: SessionSharingOptions,
     ): Promise<string | null> {
         if (this.isSessionShared(terminal)) {
@@ -156,7 +166,7 @@ export class SessionSharingService {
             try {
                 const ipcRenderer = this.getIpcRenderer()
                 if (ipcRenderer) {
-                    await ipcRenderer.invoke('session-sharing:register', sessionId, token, options.mode, options.password, options.expiresIn)
+                    await ipcRenderer.invoke('session-sharing:register', sessionId, token, options.mode, options.password, options.expiresIn, this.extractBundleEntryTitle(terminal))
                     this.logger.info('Session registered with embedded server via IPC')
                 } else {
                     // Fallback: try direct WebSocket connection (for future cloud/web support)
@@ -180,12 +190,12 @@ export class SessionSharingService {
             const shareUrl = this.buildShareUrl(baseUrl, sessionId, token, transport)
 
             this.logger.info('Session shared:', sessionId, shareUrl)
-            
+
             // Note: The decorator will automatically attach when it detects the terminal is shared
             // Since decorators are attached when terminals are created, we need to wait a bit
             // for the decorator to re-check. For now, this is handled by the decorator checking
             // on attach. In the future, we could use an observable to notify decorators.
-            
+
             return shareUrl
         } catch (error) {
             this.logger.error('Failed to share session:', error)
@@ -198,10 +208,10 @@ export class SessionSharingService {
      * Existing shared sessions are reused to avoid interrupting active viewers.
      */
     async shareSessionBundle (
-        terminals: any[],
+        terminals: SharedTerminal[],
         options: SessionSharingOptions,
     ): Promise<string | null> {
-        const uniqueTerminals = Array.from(new Set((terminals ?? []).filter(Boolean)))
+        const uniqueTerminals = Array.from(new Set(terminals.filter(Boolean)))
         if (!uniqueTerminals.length) {
             return null
         }
@@ -259,7 +269,7 @@ export class SessionSharingService {
     /**
      * Stop sharing a session
      */
-    async stopSharing (terminal: any): Promise<void> {
+    async stopSharing (terminal: SharedTerminal): Promise<void> {
         try {
             const sessionId = this.terminalToSessionId.get(terminal)
             if (!sessionId) {
@@ -302,25 +312,25 @@ export class SessionSharingService {
     /**
      * Check if a session is currently shared
      */
-    isSessionShared (terminal: any): boolean {
+    isSessionShared (terminal: SharedTerminal): boolean {
         return this.terminalToSessionId.has(terminal)
     }
 
     /**
      * Get the shared session for a terminal
      */
-    getSharedSession (terminal: any): SharedSession | null {
+    getSharedSession (terminal: SharedTerminal): SharedSession | null {
         const sessionId = this.terminalToSessionId.get(terminal)
         if (!sessionId) {
             return null
         }
-        return this.sharedSessions.get(sessionId) || null
+        return this.sharedSessions.get(sessionId) ?? null
     }
 
     /**
      * Get shareable link for an already-shared terminal
      */
-    async getShareableLink (terminal: any): Promise<string | null> {
+    async getShareableLink (terminal: SharedTerminal): Promise<string | null> {
         const sharedSession = this.getSharedSession(terminal)
         if (!sharedSession) {
             return null
@@ -333,7 +343,7 @@ export class SessionSharingService {
     /**
      * Copy shareable link to clipboard
      */
-    async copyShareableLink (terminal: any): Promise<boolean> {
+    async copyShareableLink (terminal: SharedTerminal): Promise<boolean> {
         const shareUrl = await this.getShareableLink(terminal)
         if (!shareUrl) {
             return false
@@ -377,7 +387,7 @@ export class SessionSharingService {
      * Parse tlink session-sharing URL into connection details
      */
     parseShareUrl (rawUrl: string): ParsedShareSessionLink | null {
-        const shareUrl = (rawUrl ?? '').trim()
+        const shareUrl = rawUrl.trim()
         if (!shareUrl.startsWith('tlink://share/')) {
             return null
         }
@@ -399,7 +409,7 @@ export class SessionSharingService {
             return null
         }
 
-        const normalizedEndpoint = this.normalizeEndpoint(rawEndpoint) || '127.0.0.1:8080'
+        const normalizedEndpoint = this.normalizeEndpoint(rawEndpoint) ?? '127.0.0.1:8080'
 
         const [rawSessionSegment = '', rawQuery = ''] = afterSession.split('?', 2)
         const sessionSegment = decodeURIComponent(rawSessionSegment).split('/')[0]?.trim() ?? ''
@@ -440,7 +450,7 @@ export class SessionSharingService {
      * Parse a multi-session bundle URL generated by shareSessionBundle.
      */
     parseShareBundleUrl (rawUrl: string): ParsedShareSessionBundleLink | null {
-        const shareUrl = (rawUrl ?? '').trim()
+        const shareUrl = rawUrl.trim()
         if (!shareUrl.startsWith('tlink://share/')) {
             return null
         }
@@ -464,7 +474,7 @@ export class SessionSharingService {
             return null
         }
 
-        const normalizedEndpoint = this.normalizeEndpoint(rawEndpoint) || '127.0.0.1:8080'
+        const normalizedEndpoint = this.normalizeEndpoint(rawEndpoint) ?? '127.0.0.1:8080'
         const query = new URLSearchParams(rawQuery)
         const transport = (query.get('transport') ?? 'ws').toLowerCase() === 'wss' ? 'wss' : 'ws'
         const rawPayload = (query.get('data') ?? '').trim()
@@ -505,6 +515,7 @@ export class SessionSharingService {
                 token,
                 transport,
                 tokenIsLegacyPrefix: false,
+                title: entry?.title,
             })
         }
 
@@ -592,7 +603,7 @@ export class SessionSharingService {
                 this.ws.onerror = (error) => {
                     this.logger.error('WebSocket error:', error)
                     // For now, fail silently - in production, would show notification
-                    reject(error)
+                    reject(new Error('Could not connect to the sharing server'))
                 }
 
                 this.ws.onclose = () => {
@@ -610,7 +621,7 @@ export class SessionSharingService {
                 }
             } catch (error) {
                 this.logger.error('Failed to create WebSocket:', error)
-                reject(error)
+                reject(error instanceof Error ? error : new Error(String(error)))
             }
         })
     }
@@ -663,7 +674,7 @@ export class SessionSharingService {
         // Try to get WebSocket server URL from embedded server (if in Electron)
         try {
             const ipcRenderer = this.getIpcRenderer()
-            if (ipcRenderer && ipcRenderer.invoke) {
+            if (ipcRenderer?.invoke) {
                 // Try to get public URL first (if tunnel is active)
                 const publicUrl = await ipcRenderer.invoke('session-sharing:get-public-url')
                 if (publicUrl) {
@@ -702,7 +713,7 @@ export class SessionSharingService {
     /**
      * Get shareable URL with network access information
      */
-    async getShareableUrlWithInfo (terminal: any): Promise<{ url: string, networkUrl?: string, publicUrl?: string } | null> {
+    async getShareableUrlWithInfo (terminal: SharedTerminal): Promise<{ url: string, networkUrl?: string, publicUrl?: string } | null> {
         const sharedSession = this.getSharedSession(terminal)
         if (!sharedSession) {
             return null
@@ -710,7 +721,7 @@ export class SessionSharingService {
 
         const { baseUrl, transport } = await this.getShareBaseInfo()
         const shareUrl = this.buildShareUrl(baseUrl, sharedSession.id, sharedSession.token, transport)
-        
+
         const result: { url: string, networkUrl?: string, publicUrl?: string } = { url: shareUrl }
 
         try {
@@ -734,6 +745,7 @@ export class SessionSharingService {
         return result
     }
 
+    // eslint-disable-next-line @typescript-eslint/max-params
     private buildShareUrl (baseUrl: string, sessionId: string, token: string, transport: 'ws' | 'wss'): string {
         const separator = baseUrl.includes('?') ? '&' : '?'
         return `${baseUrl}/session/${sessionId}${separator}token=${encodeURIComponent(token)}&transport=${transport}`
@@ -772,7 +784,7 @@ export class SessionSharingService {
     }
 
     private normalizeEndpoint (endpoint: string): string | null {
-        let result = (endpoint ?? '').trim()
+        let result = endpoint.trim()
         if (!result) {
             return null
         }
@@ -874,6 +886,7 @@ export class SessionSharingService {
                 sharedSession.mode,
                 sharedSession.password,
                 expiresIn,
+                this.extractBundleEntryTitle(sharedSession.terminal),
             )
             this.logger.info('Re-registered shared session with embedded server via IPC:', sharedSession.id)
             return true
@@ -894,8 +907,8 @@ export class SessionSharingService {
         return Math.ceil(remainingMs / 60000)
     }
 
-    private extractBundleEntryTitle (terminal: any): string | undefined {
-        const preferred = String(terminal?.title ?? terminal?.profile?.name ?? '').trim()
+    private extractBundleEntryTitle (terminal: SharedTerminal): string | undefined {
+        const preferred = String(terminal.title ?? terminal.profile?.name ?? '').trim()
         return preferred || undefined
     }
 
@@ -904,7 +917,7 @@ export class SessionSharingService {
             return
         }
         const ipcRenderer = this.getIpcRenderer()
-        if (!ipcRenderer || !ipcRenderer.on) {
+        if (!ipcRenderer?.on) {
             return
         }
         this.ipcListenersAttached = true
@@ -983,15 +996,15 @@ export class SessionSharingService {
             // Check if we're in Electron renderer process
             if (typeof window !== 'undefined' && (window as any).require) {
                 const electron = (window as any).require('electron')
-                if (electron && electron.ipcRenderer) {
+                if (electron?.ipcRenderer) {
                     return electron.ipcRenderer
                 }
             }
             // Also try require if available (Node.js environment)
             if (typeof require !== 'undefined') {
                 try {
-                    const electron = require('electron')
-                    if (electron && electron.ipcRenderer) {
+                    const electron: any = require('electron')
+                    if (electron?.ipcRenderer) {
                         return electron.ipcRenderer
                     }
                 } catch {

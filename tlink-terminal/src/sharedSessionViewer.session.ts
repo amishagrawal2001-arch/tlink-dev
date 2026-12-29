@@ -12,6 +12,11 @@ export type SharedSessionJoinErrorCode =
     | 'SESSION_EXPIRED'
     | 'UNKNOWN'
 
+/** A tab's name from another computer: one line, not too long. */
+export function sharedTitle (title: unknown): string {
+    return typeof title === 'string' ? title.replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 80) : ''
+}
+
 export class SharedSessionJoinError extends Error {
     constructor (
         public code: SharedSessionJoinErrorCode,
@@ -30,6 +35,8 @@ export class SharedSessionViewerSession extends BaseSession {
     private ws: WebSocket | null = null
     private joined = false
     private mode: 'read-only' | 'interactive' = 'read-only'
+    /** The name of the shared tab; empty when the sharing NexTerm is older and doesn't send it. */
+    sharedTitle = ''
 
     get sharingMode (): 'read-only' | 'interactive' {
         return this.mode
@@ -84,7 +91,7 @@ export class SharedSessionViewerSession extends BaseSession {
     private async connectAndJoin (password?: string): Promise<void> {
         return new Promise<void>((resolve, reject) => {
             let settled = false
-            let timeout: ReturnType<typeof setTimeout> | undefined
+            let timeout: ReturnType<typeof setTimeout> | undefined = undefined
 
             const clearJoinTimeout = () => {
                 if (timeout) {
@@ -122,7 +129,7 @@ export class SharedSessionViewerSession extends BaseSession {
                 return
             }
 
-            const ws = this.ws
+            const ws: WebSocket = this.ws
             timeout = setTimeout(() => {
                 rejectJoin(new SharedSessionJoinError('TIMEOUT', 'Timed out while joining shared session'))
             }, 10000)
@@ -163,6 +170,7 @@ export class SharedSessionViewerSession extends BaseSession {
                 switch (message.type) {
                     case 'joined':
                         this.mode = message.mode === 'interactive' ? 'interactive' : 'read-only'
+                        this.sharedTitle = sharedTitle(message.title)
                         this.joined = true
                         this.open = true
                         resolveJoin()
