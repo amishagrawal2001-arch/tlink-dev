@@ -11,6 +11,21 @@ program, without written permission from the copyright holder. That this
 repository can be seen on GitHub gives no rights beyond those that GitHub's
 Terms of Service give to its users.
 
+Without that written permission, nobody may:
+
+- decompile, disassemble or otherwise reverse engineer the program, or work out
+  its source code or how it works inside, by hand or with any tool, including
+  tools that use artificial intelligence (AI);
+- give the code or the program to an AI tool in order to copy, translate,
+  rewrite or rebuild NexTerm or any part of it;
+- use the code or the program to train, test or improve an AI model, or put it
+  into a data set made for that;
+- remove or get around the license check, or help others to do so.
+
+This applies to the source code and to the installed program alike. It does not
+limit what the law allows and no license can forbid, nor the use of NexTerm's
+own AI features, nor the rights to the code named in part 2.
+
 This applies to everything added from 25 December 2026. What was published
 before that date, up to and including version 2.1.41, was published under the
 MIT License and stays under it.

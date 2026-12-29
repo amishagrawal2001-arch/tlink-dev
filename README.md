@@ -12,7 +12,7 @@
   <a href="https://github.com/amishagrawal2001-arch/tlink-dev/actions/workflows/build.yml"><img alt="Build" src="https://github.com/amishagrawal2001-arch/tlink-dev/actions/workflows/build.yml/badge.svg?branch=main"></a>
 </p>
 
-> **This is a personal project.** It isn't offered for use by others, and there is no support for it. The code can be seen here, but NexTerm's own code isn't open source: see [LICENSE](LICENSE).
+> **This is a personal project.** It isn't offered for use by others, and there is no support for it. The code can be seen here, but NexTerm's own code isn't open source. It may not be copied, reverse engineered, or given to AI tools to copy or rebuild it: see [LICENSE](LICENSE).
 
 ![AI Chat finding a link that is down on lab switches](docs/screenshot-ai-chat-health.png)
 
