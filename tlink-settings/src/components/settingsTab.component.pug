@@ -290,18 +290,27 @@
                     //- the alarming amber-triangle look that suggests "your
                     //- license has a problem".
                     .license-inline-notice.notice-info(
-                        *ngIf='licenseSvc.offlineGrace && licenseSvc.paidAndWithinSubscription && !licenseSvc.signInNeeded'
+                        *ngIf='licenseSvc.offlineGrace && licenseSvc.paidAndWithinSubscription && !licenseSvc.signInNeeded && !licenseSvc.offlineCodeUntil'
                     )
                         i.fas.fa-cloud.me-1
                         span Working offline — license valid through {{ formatExpiryDateOnly() }}.
                         span.notice-detail.ms-2(*ngIf='licenseSvc.lastServerContactAt') Last sync {{ formatLastServerContact() }}
+
+                    //- Activated with a code: it ends before the license does.
+                    .license-inline-notice(
+                        *ngIf='licenseSvc.offlineCodeUntil',
+                        [class.notice-info]='!licenseSvc.offlineCodeEndsSoon',
+                        [class.notice-warn]='licenseSvc.offlineCodeEndsSoon'
+                    )
+                        i.fas.fa-key.me-1
+                        span Activated with a code that works until {{ licenseSvc.offlineCodeUntil | date }}. Get a new one before then, the same way.
 
                     //- Generic offline-grace warning — covers trial users in
                     //- offline grace (still need a server check-in to extend
                     //- past the 48h window) and any other case where we
                     //- don't have a paid endDate to fall back on.
                     .license-inline-notice.notice-warn(
-                        *ngIf='licenseSvc.offlineGrace && !licenseSvc.paidAndWithinSubscription && !licenseSvc.signInNeeded'
+                        *ngIf='licenseSvc.offlineGrace && !licenseSvc.paidAndWithinSubscription && !licenseSvc.signInNeeded && !licenseSvc.offlineCodeUntil'
                     )
                         i.fas.fa-triangle-exclamation.me-1
                         span Server unreachable — running on cached credentials.
@@ -409,7 +418,7 @@
                     .form-line
                         .header
                             .title(translate) Device fingerprint
-                            .description(translate) Send this to your admin when requesting an offline activation code so the code is bound to this device.
+                            .description To get an activation code for this computer: sign in at {{ licenseSvc.accountSite }}, open My Entitlements, and paste this under “No internet? Get an offline activation code”.
                         .license-input-row
                             .input-with-icon
                                 i.fas.fa-fingerprint.input-icon
@@ -439,7 +448,7 @@
                     .form-line
                         .header
                             .title(translate) Activation code
-                            .description(translate) Paste the code your admin generated for this device's fingerprint above. Verified locally — no network required.
+                            .description(translate) Paste the code you got for the device fingerprint above. NexTerm checks it without internet.
                         button.btn.btn-outline-secondary(
                             *ngIf='!showOfflineActivation',
                             (click)='toggleOfflineActivation()'

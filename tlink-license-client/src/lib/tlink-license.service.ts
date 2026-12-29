@@ -961,6 +961,30 @@ export class TlinkLicenseService implements OnDestroy {
     }
 
     /**
+     * Until when this computer's activation code works (ms), null without one.
+     * The license itself often ends much later: a code has to be renewed.
+     */
+    get offlineCodeUntil (): number | null {
+        if (this.proxy) {return this.proxy.offlineCodeUntil}
+        return this.isOfflineSession && this.accessExpiresAt ? this.accessExpiresAt : null
+    }
+
+    /** The last week of an activation code: time to get the next one. */
+    get offlineCodeEndsSoon (): boolean {
+        const until = this.offlineCodeUntil
+        return until !== null && until - Date.now() < 7 * 24 * 60 * 60 * 1000
+    }
+
+    /** The website where a user finds their licenses and activation codes, as they type it. */
+    get accountSite (): string {
+        try {
+            return new URL(this.config.purchaseUrl).host
+        } catch {
+            return this.config.purchaseUrl
+        }
+    }
+
+    /**
      * Hours left in the trial — for the "< 1 day" edge case where the day
      * counter has already hit 0 but we haven't actually expired yet. Callers
      * should show this when `trialDaysRemaining === 0` and the trial is still
@@ -1179,7 +1203,7 @@ export class TlinkLicenseService implements OnDestroy {
                 message:
                     `Cannot reach the license server at ${this.serverUrl}. ` +
                     `Check your network, VPN, or firewall — if your organisation blocks outbound HTTP, ` +
-                    `ask your admin for an offline activation code.${trialHint}`,
+                    `activate with a code from ${this.accountSite} (My Entitlements) instead.${trialHint}`,
             }
         }
     }
@@ -1523,7 +1547,7 @@ export class TlinkLicenseService implements OnDestroy {
                 ok: false,
                 message:
                     'This build of the app has no offline-verification key baked in. ' +
-                    'Ask your admin for an app build that includes the public key, or ' +
+                    'Use an app build that includes the public key, or ' +
                     'run the app once on a machine that can reach the license server so the key can be seeded.',
             }
         }
@@ -1569,7 +1593,7 @@ export class TlinkLicenseService implements OnDestroy {
         // we've already observed, so an expired code stays expired.
         const effectiveNowSec = this.effectiveNowSeconds(payload.iat)
         if (payload.exp && payload.exp < effectiveNowSec) {
-            return { ok: false, message: 'Activation code has expired. Ask your admin for a new one.' }
+            return { ok: false, message: `Activation code has expired. Get a new one at ${this.accountSite}, under My Entitlements.` }
         }
         // Also refuse outright if wall-clock now is well behind the
         // persisted HWM — the blob might not be expired yet, but we
@@ -1610,8 +1634,8 @@ export class TlinkLicenseService implements OnDestroy {
             return {
                 ok: false,
                 message:
-                    'Activation code is not device-bound. Ask your admin to mint a new code ' +
-                    'targeted at this device (fingerprint required).',
+                    'This activation code is not made for one computer. Get a new one with this computer\'s ' +
+                    `device fingerprint at ${this.accountSite}, under My Entitlements.`,
             }
         }
         if (payload.device_fingerprint_hash !== fp) {
@@ -1632,7 +1656,7 @@ export class TlinkLicenseService implements OnDestroy {
                 await this.bumpClockHwm(payload.iat)
                 return { ok: true, payload }
             }
-            return { ok: false, message: 'Activation code is bound to a different device.' }
+            return { ok: false, message: 'This activation code is for another computer. Get one with this computer\'s device fingerprint.' }
         }
 
         // Verified blob → bump HWM to at least `iat`. The blob was

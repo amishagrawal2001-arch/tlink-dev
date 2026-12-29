@@ -84,7 +84,8 @@ import { TlinkLicenseConfig, TLINK_LICENSE_CONFIG, DEFAULT_LICENSE_CONFIG } from
                -->
           <label class="tlink-dialog__label">Your device fingerprint</label>
           <div class="tlink-dialog__hint">
-            Send this to your admin so they can mint an offline code bound to this device.
+            On a computer with internet, sign in at {{ licenseService.accountSite }}, open My Entitlements, and
+            paste this under <b>No internet? Get an offline activation code</b>.
           </div>
           <div class="tlink-fp-row">
             <input
@@ -108,7 +109,7 @@ import { TlinkLicenseConfig, TLINK_LICENSE_CONFIG, DEFAULT_LICENSE_CONFIG } from
             rows="6"
             style="font-family: monospace; font-size: 11px; resize: vertical;"
             [(ngModel)]="offlineCode"
-            placeholder="Paste the offline activation code provided by your admin (a long string starting with eyJ…)"
+            placeholder="Paste the activation code you got there (a long text starting with eyJ…)"
             [disabled]="activating"></textarea>
 
           <div class="tlink-dialog__message" *ngIf="message"

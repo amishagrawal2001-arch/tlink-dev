@@ -398,6 +398,22 @@ describe('an offline activation code', () => {
         expect(s.shouldBlockApp).toBe(true)
     })
 
+    test('says until when it works, also in the settings, and when to get the next one', async () => {
+        const s = open(config)
+        expect(s.offlineCodeUntil).toBeNull()
+        await s.redeemOfflineCode(code())
+        // The settings have a service of their own, which asks the first one.
+        const settings = new TlinkLicenseService(null, fingerprint as any, new LicenseTokenStorageService())
+        for (const x of [s, settings]) {
+            expect(x.offlineCodeUntil).toBe(START + 180 * DAY)
+            expect(x.offlineCodeEndsSoon).toBe(false)
+        }
+        at(174 * DAY)
+        expect(settings.offlineCodeEndsSoon).toBe(true)
+        at(181 * DAY)
+        expect((await s.redeemOfflineCode(code())).message).toContain('at www.tyllink.net, under My Entitlements')
+    })
+
     test('works after the clock was once set 20 days fast, as soon as the server has told the time', async () => {
         at(20 * DAY)
         g.fetch = reply(valid('INDIVIDUAL', {}, START))

@@ -373,12 +373,14 @@ title-bar(
                             ng-container(*ngIf='!licenseSvc.isLocalTrial && licenseSvc.billingType === "TRIAL"') Trial
                             ng-container(*ngIf='!licenseSvc.isLocalTrial && licenseSvc.licenseType === "TEAM"') Team
                             ng-container(*ngIf='!licenseSvc.isLocalTrial && licenseSvc.licenseType === "INDIVIDUAL" && licenseSvc.billingType === "PAID"') Individual
+                            ng-container(*ngIf='licenseSvc.offlineCodeEndsSoon') &nbsp;· code ends {{ licenseSvc.offlineCodeUntil | date:'MMM d' }}
 
                     div(ngbDropdownMenu, style='min-width:220px;padding:4px 0')
                         //- Account header
                         .px-3.py-2(*ngIf='licenseSvc.userEmail', style='border-bottom:1px solid var(--theme-bg-more-2)')
                             .small.text-muted(style='font-size:10px;text-transform:uppercase;letter-spacing:0.5px') Signed in as
                             .text-truncate(style='font-weight:600;font-size:12px') {{ licenseSvc.userEmail }}
+                            .small(*ngIf='licenseSvc.offlineCodeUntil', style='font-size:11px') Activation code works until {{ licenseSvc.offlineCodeUntil | date }}
                         .px-3.py-2(*ngIf='!licenseSvc.userEmail && licenseSvc.isLocalTrial', style='border-bottom:1px solid var(--theme-bg-more-2)')
                             .small.text-muted Local trial
                             .small(style='font-size:11px') {{ licenseSvc.trialLeft }} left
