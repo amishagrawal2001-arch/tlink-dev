@@ -1,5 +1,6 @@
 import { Component } from '@angular/core'
 import { NgbActiveModal } from '@ng-bootstrap/ng-bootstrap'
+import { shortcut } from '../shortcut'
 
 /**
  * Searchable in-app help / quick-reference for the API client.
@@ -35,7 +36,7 @@ const SECTIONS: HelpSection[] = [
         title: 'Send + cancel',
         icon: 'fa-paper-plane',
         items: [
-            { label: 'Send the request', howto: 'Ctrl+Enter or click Send', keywords: 'send fire run go' },
+            { label: 'Send the request', howto: `${shortcut('Enter')} or click Send`, keywords: 'send fire run go' },
             { label: 'Cancel in-flight request', howto: 'Click the red Cancel button', detail: 'Replaces Send while a request is running.', keywords: 'cancel abort stop' },
             { label: 'Status-aware tab title', howto: 'Automatic', detail: 'After send: API: ✓ 200 GET /path or ✗ for failures.', keywords: 'title status code' },
         ],
@@ -44,7 +45,7 @@ const SECTIONS: HelpSection[] = [
         title: 'URL + environment variables',
         icon: 'fa-layer-group',
         items: [
-            { label: 'Focus URL bar', howto: 'Ctrl+L', keywords: 'url focus jump' },
+            { label: 'Focus URL bar', howto: shortcut('L'), keywords: 'url focus jump' },
             { label: 'Use a variable', howto: '{{varName}} in URL / headers / body / auth', detail: 'Resolved at send-time. Active env wins; global env is fallback.', keywords: 'env variable substitute template' },
             { label: 'Switch active environment', howto: 'Click the layer-group icon in the URL bar', keywords: 'env environment switch dev staging prod' },
             { label: 'Manage environments', howto: 'Env tab', detail: 'Add / edit / delete envs and their variables. Mark a value as secret to dot it out.', keywords: 'env environment manage edit secret' },
@@ -99,7 +100,7 @@ const SECTIONS: HelpSection[] = [
         title: 'Collections + history',
         icon: 'fa-folder',
         items: [
-            { label: 'Save current request', howto: 'Coll tab → pick collection → +', detail: 'Or Ctrl+S to jump straight to the Coll tab.', keywords: 'save collection store' },
+            { label: 'Save current request', howto: 'Coll tab → pick collection → +', detail: `Or ${shortcut('S')} to jump straight to the Coll tab.`, keywords: 'save collection store' },
             { label: 'Add folder to a collection', howto: 'Coll tab → folder-plus icon on the collection', keywords: 'folder organize' },
             { label: 'Move request to folder', howto: 'Per-row dropdown', keywords: 'folder move organize' },
             { label: 'Reorder requests', howto: '↑ / ↓ buttons on each row', keywords: 'reorder sort move' },
@@ -147,7 +148,7 @@ const SECTIONS: HelpSection[] = [
         title: 'Response',
         icon: 'fa-file-alt',
         items: [
-            { label: 'Find in response', howto: 'Ctrl+F', detail: 'Matches highlight in yellow.', keywords: 'find search response' },
+            { label: 'Find in response', howto: shortcut('F'), detail: 'Matches highlight in yellow.', keywords: 'find search response' },
             { label: 'Save response to file', howto: 'Download icon on response toolbar', detail: 'Suggests a filename based on URL + content-type.', keywords: 'save download response file' },
             { label: 'Image preview', howto: 'Automatic for image/* responses', detail: 'Preview tab appears next to Body.', keywords: 'image preview png jpg' },
             { label: 'Copy response body', howto: 'Copy icon on response toolbar', keywords: 'copy response body' },

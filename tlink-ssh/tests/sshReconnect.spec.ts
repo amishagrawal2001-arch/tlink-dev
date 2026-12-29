@@ -304,3 +304,48 @@ it('connects a tab again after its shell ended while another tab uses the connec
     await first.destroy()
     await second.destroy()
 })
+
+describe('a session that ends right after the login', () => {
+    const endShell = (tab: any) => tab.session.destroy()
+
+    it('is tried again a few times, less and less often, and then only on a key', async () => {
+        const tab = openTab()
+        await pass(0)
+        for (let i = 0; i < 600; i++) { // Ten minutes in which the device ends every session at once
+            if (tab.session?.open) { await endShell(tab) }
+            await pass(1000)
+        }
+        expect(made).toHaveLength(5)
+        expect(tab.text).toContain('Reconnecting in 8 s.')
+        expect(tab.text).toContain('Not reconnecting by itself any more: the last 5 sessions ended soon after the login.')
+        // One try for each key, until a session lasts
+        tab.input$.next(Buffer.from(' '))
+        await pass(0)
+        expect(made).toHaveLength(6)
+        await endShell(tab)
+        await pass(60_000)
+        expect(made).toHaveLength(6)
+        tab.input$.next(Buffer.from(' '))
+        await pass(60_000)
+        expect(tab.session.open).toBe(true)
+        await endShell(tab)
+        await pass(2000)
+        expect(made).toHaveLength(8)
+        expect(tab.session.open).toBe(true)
+        await tab.destroy()
+    })
+
+    it('is not mistaken for one that lasted: that is connected again after a second, each time', async () => {
+        const tab = openTab()
+        await pass(0)
+        for (let i = 0; i < 12; i++) {
+            await pass(20_000)
+            await endShell(tab)
+            await pass(1000)
+            expect(tab.session.open).toBe(true)
+        }
+        expect(tab.text).not.toContain('Reconnecting in 2 s.')
+        expect(tab.text).not.toContain('Not reconnecting')
+        await tab.destroy()
+    })
+})

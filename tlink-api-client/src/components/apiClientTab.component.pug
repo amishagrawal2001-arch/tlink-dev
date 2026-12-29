@@ -83,7 +83,7 @@
                     (click)='copyAsCode(t)'
                 )
                     i.fas.fa-code.me-1
-                    | Copy as {{t}}
+                    | Copy as {{codeLabels[t] ?? t}}
                 .dropdown-divider
                 button.dropdown-item(ngbDropdownItem, (click)='toggleRealtime()')
                     i.fas.fa-bolt.me-1
@@ -139,7 +139,7 @@
                         *ngFor='let bt of bodyTypes',
                         [class.active]='bodyType === bt',
                         (click)='setBodyType(bt)'
-                    ) {{bt}}
+                    ) {{ bodyLabels[bt] }}
                     //- Text + BG color pickers live in one wrapper so they
                     //- wrap together onto a new row when the body-toolbar
                     //- is narrow. ms-auto on the wrapper pushes the pair
@@ -273,7 +273,7 @@
                             | Pick file
 
                 .empty-state(*ngIf='bodyType === "none"')
-                    i.fas.fa-ban(style='font-size: 20px; opacity: 0.2;')
+                    i.fas.fa-ban(style='font-size: 20px; opacity: 0.4;')
                     .mt-1 This request does not have a body
 
             //- ===== Auth =====
@@ -382,7 +382,7 @@
                         |  are added on send.
 
                 .empty-state(*ngIf='auth.type === "none"')
-                    i.fas.fa-unlock(style='font-size: 20px; opacity: 0.2;')
+                    i.fas.fa-unlock(style='font-size: 20px; opacity: 0.4;')
                     .mt-1 No authentication required
 
             //- ===== Tests (assertions) =====
@@ -462,7 +462,7 @@
                         option(value='body') body
                         option(value='header') header
                         option(value='status') status
-                    input(*ngIf='ex.source !== "status"', type='text', [(ngModel)]='ex.path', placeholder='ex.source === "body" ? "data.token" : "Content-Type"')
+                    input(*ngIf='ex.source !== "status"', type='text', [(ngModel)]='ex.path', [placeholder]='ex.source === "body" ? "data.token" : "Content-Type"')
                     button.icon-btn((click)='removeExtractor(i)')
                         i.fas.fa-times
                 .add-row((click)='addExtractor()')
@@ -588,7 +588,7 @@
                                         i.fas.fa-times
                         .no-requests(*ngIf='col.requests.length === 0') No saved requests
                 .empty-state(*ngIf='collections.length === 0')
-                    i.fas.fa-folder-open(style='font-size: 20px; opacity: 0.2;')
+                    i.fas.fa-folder-open(style='font-size: 20px; opacity: 0.4;')
                     .mt-1 Create a collection to save requests
 
             //- ===== Net (TLS / proxy / cookies toggle) =====
@@ -654,7 +654,7 @@
                         button.icon-btn((click)='deleteCookie(c.id)')
                             i.fas.fa-times
                 .empty-state(*ngIf='cookiesService.cookies.length === 0')
-                    i.fas.fa-cookie-bite(style='font-size: 20px; opacity: 0.2;')
+                    i.fas.fa-cookie-bite(style='font-size: 20px; opacity: 0.4;')
                     .mt-1 Cookies received from servers appear here
 
             //- ===== History =====
@@ -679,7 +679,7 @@
                         )
                             i.fas.fa-times
                 .empty-state(*ngIf='historyService.entries.length === 0')
-                    i.fas.fa-history(style='font-size: 20px; opacity: 0.2;')
+                    i.fas.fa-history(style='font-size: 20px; opacity: 0.4;')
                     .mt-1 Sent requests show up here
 
             //- ===== Environments =====
@@ -735,14 +735,14 @@
                                 i.fas.fa-plus.me-1
                                 | Add variable
                 .empty-state(*ngIf='environments.length === 0')
-                    i.fas.fa-layer-group(style='font-size: 20px; opacity: 0.2;')
+                    i.fas.fa-layer-group(style='font-size: 20px; opacity: 0.4;')
                     .mt-1 Create an environment to use
                     code {{'{{vars}}'}}
 
         //- ============== Response panel ==============
         .response-panel
             //- Realtime mode replaces the standard response area.
-            div(*ngIf='realtime')
+            .response-fill(*ngIf='realtime')
                 .realtime-toolbar
                     .realtime-kind
                         button.body-type-btn(
@@ -790,9 +790,9 @@
                         | Send
 
             //- Normal HTTP response.
-            div(*ngIf='!realtime')
+            .response-fill(*ngIf='!realtime')
                 .panel-label Response
-                div(*ngIf='response')
+                .response-fill(*ngIf='response')
                     .response-status
                         span.status-pill([class]='getStatusClass()') {{response.status}} {{response.statusText}}
                         span.meta-pill
@@ -839,7 +839,7 @@
                             (click)='activeResponseTab = "raw"'
                         ) Raw
 
-                        button.icon-btn.ms-auto((click)='openResponseSearch()', title='Find in response (Ctrl+F)')
+                        button.icon-btn.ms-auto((click)='openResponseSearch()', [title]='"Find in response (" + shortcut("F") + ")"')
                             i.fas.fa-search
                         button.icon-btn((click)='copyResponseBody()', title='Copy')
                             i.fas.fa-copy
@@ -855,7 +855,8 @@
                         input.response-search-input(
                             type='text',
                             placeholder='Find in response…',
-                            [(ngModel)]='responseSearchQuery'
+                            [(ngModel)]='responseSearchQuery',
+                            (ngModelChange)='showFirstMatch()'
                         )
                         button.icon-btn((click)='closeResponseSearch()')
                             i.fas.fa-times
@@ -875,13 +876,10 @@
                             img([src]='getImageDataUrl()')
 
                 .empty-state.response-empty(*ngIf='!response && !sending')
-                    i.fas.fa-paper-plane(style='font-size: 28px; opacity: 0.12;')
+                    i.fas.fa-paper-plane(style='font-size: 28px; opacity: 0.3;')
                     .mt-2 Click Send to make a request
-                    .mt-1(style='font-size: 10px; opacity: 0.3;')
-                        | Or press
-                        kbd Ctrl
-                        |  +
-                        kbd Enter
+                    .mt-1(style='font-size: 11px;')
+                        | Or press #[kbd {{shortcut('Enter')}}]
 
                 .empty-state.response-empty(*ngIf='sending')
                     i.fas.fa-spinner.fa-spin(style='font-size: 28px; opacity: 0.3;')

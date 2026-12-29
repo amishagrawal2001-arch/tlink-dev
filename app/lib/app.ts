@@ -315,8 +315,8 @@ export class Application {
 
         // IPC handler: Register a shared session
         // eslint-disable-next-line @typescript-eslint/max-params
-        ipcMain.handle('session-sharing:register', async (_event, sessionId: string, token: string, mode: string, password?: string, expiresIn?: number) => {
-            this.sessionSharingServer.registerSession(sessionId, token, mode as 'read-only' | 'interactive', password, expiresIn)
+        ipcMain.handle('session-sharing:register', async (_event, sessionId: string, token: string, mode: string, password?: string, expiresIn?: number, title?: string) => {
+            this.sessionSharingServer.registerSession(sessionId, token, mode as 'read-only' | 'interactive', password, expiresIn, title)
         })
 
         // IPC handler: Unregister a shared session

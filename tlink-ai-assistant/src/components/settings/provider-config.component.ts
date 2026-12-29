@@ -1394,6 +1394,8 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
         } finally {
             this.tabbyInstallInProgress = false;
             this.tabbyInstallMethod = null;
+            // The installs start the server too: the card and toolbar shouldn't say "not running" until the next slow check.
+            void this.tabbyStatus.refresh(true);
         }
     }
 

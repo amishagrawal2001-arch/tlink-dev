@@ -24,6 +24,7 @@ import {
 import { ImportModalComponent, ImportCollectionResult, ImportModalResult } from './importModal.component'
 import { HelpModalComponent } from './helpModal.component'
 import { requestForm, RequestForm } from '../requestForm'
+import { shortcut } from '../shortcut'
 import { platformCipher, readableRequestOptions, sealRecoveryState, UNREADABLE_ADDRESS, UNREADABLE_CREDENTIALS_MESSAGE } from '../secretFields'
 import { findEntry } from '../storedList'
 
@@ -60,6 +61,7 @@ export class APIClientTabComponent extends BaseTabComponent implements OnDestroy
     private formReady = false
     methods: HttpMethod[] = ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'HEAD', 'OPTIONS']
     bodyTypes: BodyType[] = ['none', 'json', 'text', 'urlencoded', 'form-data', 'graphql', 'binary']
+    bodyLabels: Record<BodyType, string> = { none: 'None', json: 'JSON', text: 'Text', urlencoded: 'URL-encoded', 'form-data': 'Form data', graphql: 'GraphQL', binary: 'Binary' }
     authTypes: AuthType[] = ['none', 'bearer', 'basic', 'apikey', 'oauth2', 'awsSigV4']
     grantTypes: OAuth2GrantType[] = ['authorization_code', 'client_credentials', 'password']
     codeTargets: CodeTarget[] = ['fetch', 'axios', 'python', 'go']
@@ -190,6 +192,12 @@ export class APIClientTabComponent extends BaseTabComponent implements OnDestroy
     private hotkeys: HotkeysService
     private ngbModal: NgbModal
     private platform: PlatformService
+    private element: ElementRef<HTMLElement>
+
+    /** For the hints on the page. */
+    shortcut = shortcut
+
+    codeLabels: Record<string, string> = { python: 'Python', go: 'Go' }
 
     @ViewChild('urlInput') urlInputRef?: ElementRef<HTMLInputElement>
 
@@ -209,6 +217,7 @@ export class APIClientTabComponent extends BaseTabComponent implements OnDestroy
         this.hotkeys = injector.get(HotkeysService)
         this.ngbModal = injector.get(NgbModal)
         this.platform = injector.get(PlatformService)
+        this.element = injector.get(ElementRef)
         this.setTitle('API Client')
         this.icon = 'fas fa-globe'
     }
@@ -523,10 +532,22 @@ export class APIClientTabComponent extends BaseTabComponent implements OnDestroy
         this.responseSearchOpen = true
         // Focus the search input on next tick.
         setTimeout(() => {
-            const el = document.querySelector<HTMLInputElement>('.response-search-input')
+            const el = this.element.nativeElement.querySelector<HTMLInputElement>('.response-search-input')
             el?.focus()
             el?.select()
         }, 0)
+    }
+
+    /** Brings the first match into view, once the marks are on the page. */
+    showFirstMatch (): void {
+        setTimeout(() => {
+            const pane = this.element.nativeElement.querySelector('.response-content')
+            const mark = pane?.querySelector('mark')
+            if (pane && mark) {
+                // Only the answer scrolls: scrollIntoView would move the whole tab.
+                pane.scrollTop += mark.getBoundingClientRect().top - pane.getBoundingClientRect().top - pane.clientHeight / 2
+            }
+        })
     }
 
     closeResponseSearch (): void {

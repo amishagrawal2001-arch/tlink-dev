@@ -17,6 +17,13 @@ $sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
     font-family: $sans;
     font-size: 13px;
     color: var(--theme-fg);
+
+    // Mixed from the text and background colors, so they stand out in light
+    // and in dark. The theme's own steps don't: in light mode "less" is a dark
+    // gray and "more-2" is white, the same as the panel.
+    --api-field: color-mix(in srgb, var(--theme-fg) 5%, var(--theme-bg-more));
+    --api-line: color-mix(in srgb, var(--theme-fg) 20%, var(--theme-bg));
+    --api-hint: color-mix(in srgb, var(--theme-fg) 62%, var(--theme-bg));
 }
 
 .api-client-container {
@@ -35,7 +42,7 @@ $sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
     padding: 10px 16px;
     gap: 8px;
     background: var(--theme-bg-more);
-    border-bottom: 1px solid var(--theme-bg-more-2);
+    border-bottom: 1px solid var(--api-line);
     flex-shrink: 0;
     // Belt-and-suspenders: guarantee the URL bar is visible even if a
     // child element fails to render. Without this, a broken dropdown or
@@ -47,7 +54,7 @@ $sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
 
 .method-select {
     padding: 8px 10px;
-    border: 2px solid var(--theme-bg-more-2);
+    border: 2px solid var(--api-line);
     border-radius: $radius;
     background: var(--theme-bg);
     font-weight: 800;
@@ -73,9 +80,9 @@ $sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
 .url-input {
     flex: 1;
     padding: 8px 14px;
-    border: 2px solid var(--theme-bg-more-2);
+    border: 2px solid var(--api-line);
     border-radius: $radius;
-    background: var(--theme-bg-less);
+    background: var(--api-field);
     color: var(--theme-fg);
     font-family: $mono;
     font-size: 13px;
@@ -87,7 +94,7 @@ $sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
         border-color: $accent;
         box-shadow: 0 0 0 3px rgba(59,130,246,0.1);
     }
-    &::placeholder { color: var(--theme-fg-less-2); }
+    &::placeholder { color: var(--api-hint); }
 }
 
 .send-btn {
@@ -125,7 +132,7 @@ $sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
 
 .request-panel {
     flex: 1;
-    border-right: 1px solid var(--theme-bg-more-2);
+    border-right: 1px solid var(--api-line);
     display: flex;
     flex-direction: column;
     overflow: hidden;
@@ -144,6 +151,14 @@ $sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
     color: var(--theme-fg);
 }
 
+// As high as the panel, so that a long answer scrolls inside it.
+.response-fill {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+}
+
 .panel-label {
     padding: 8px 16px;
     font-size: 10px;
@@ -151,9 +166,9 @@ $sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
     text-transform: uppercase;
     letter-spacing: 1.5px;
     color: var(--theme-fg);
-    border-bottom: 1px solid var(--theme-bg-more-2);
+    border-bottom: 1px solid var(--api-line);
     flex-shrink: 0;
-    opacity: 0.5;
+    opacity: 0.75;
 }
 
 // ══════════════════════════════════════
@@ -161,20 +176,16 @@ $sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
 // ══════════════════════════════════════
 .panel-tabs {
     display: flex;
-    padding: 0 12px;
-    border-bottom: 1px solid var(--theme-bg-more-2);
+    padding: 0 10px;
+    border-bottom: 1px solid var(--api-line);
     flex-shrink: 0;
-    // 12 tabs in the request panel — let them scroll horizontally on
-    // narrower viewports rather than clip Hist/Env off-screen.
-    overflow-x: auto;
-    overflow-y: hidden;
-    scrollbar-width: thin;
-    &::-webkit-scrollbar { height: 4px; }
-    &::-webkit-scrollbar-thumb { background: var(--theme-bg-more-2); border-radius: 2px; }
+    // 12 tabs in the request panel: a second row when they don't fit, so
+    // Hist and Env are never out of sight.
+    flex-wrap: wrap;
 }
 
 .panel-tab {
-    padding: 10px 16px;
+    padding: 10px 6px;
     border: none;
     background: transparent;
     color: var(--theme-fg);
@@ -182,11 +193,10 @@ $sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
     font-weight: 600;
     font-family: $sans;
     cursor: pointer;
-    opacity: 0.45;
+    opacity: 0.75;
     border-bottom: 2px solid transparent;
     transition: opacity 0.15s, border-color 0.15s;
     text-transform: capitalize;
-    // Don't let individual tabs shrink — the strip scrolls instead.
     flex-shrink: 0;
     white-space: nowrap;
 
@@ -195,13 +205,13 @@ $sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
         border-bottom-color: $accent;
         color: $accent;
     }
-    &:hover:not(.active) { opacity: 0.7; }
+    &:hover:not(.active) { opacity: 1; }
 }
 
 .tab-count {
     display: inline-block;
-    margin-left: 5px;
-    padding: 1px 6px;
+    margin-left: 3px;
+    padding: 1px 5px;
     border-radius: 10px;
     background: rgba(59,130,246,0.15);
     color: $accent;
@@ -235,7 +245,7 @@ $sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
     text-transform: uppercase;
     letter-spacing: 0.8px;
     color: var(--theme-fg);
-    opacity: 0.4;
+    opacity: 0.75;
 }
 
 .kv-row {
@@ -256,16 +266,16 @@ $sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
     input[type="text"] {
         width: 100%;
         padding: 6px 10px;
-        border: 1px solid var(--theme-bg-more-2);
+        border: 1px solid var(--api-line);
         border-radius: $radius-sm;
-        background: var(--theme-bg-less);
+        background: var(--api-field);
         color: var(--theme-fg);
         font-family: $mono;
         font-size: 12px;
         transition: border-color 0.15s;
 
         &:focus { outline: none; border-color: $accent; }
-        &::placeholder { color: var(--theme-fg-less-2); }
+        &::placeholder { color: var(--api-hint); }
     }
 
     input[type="checkbox"] {
@@ -280,14 +290,14 @@ $sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
     background: transparent;
     border: none;
     color: var(--theme-fg);
-    opacity: 0.2;
+    opacity: 0.55;
     cursor: pointer;
     padding: 4px 6px;
     font-size: 12px;
     border-radius: 4px;
     transition: all 0.15s;
 
-    &:hover { opacity: 0.8; }
+    &:hover { opacity: 1; }
     &.del-btn:hover { color: $danger; opacity: 1; }
     &.save-btn:hover { color: $success; opacity: 1; }
 }
@@ -395,7 +405,7 @@ $sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
     min-width: 180px;
     padding: 10px;
     background: var(--theme-bg-more);
-    border: 1px solid var(--theme-bg-more-2);
+    border: 1px solid var(--api-line);
     border-radius: $radius;
     box-shadow: 0 6px 24px rgba(0, 0, 0, 0.35);
 }
@@ -405,7 +415,7 @@ $sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
     font-weight: 700;
     text-transform: uppercase;
     letter-spacing: 0.04em;
-    opacity: 0.5;
+    opacity: 0.75;
     margin-bottom: 8px;
 }
 
@@ -435,7 +445,7 @@ $sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
     justify-content: space-between;
     align-items: center;
     padding-top: 8px;
-    border-top: 1px solid var(--theme-bg-more-2);
+    border-top: 1px solid var(--api-line);
 }
 
 .custom-color {
@@ -480,14 +490,14 @@ $sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
 
 .body-type-btn {
     padding: 5px 14px;
-    border: 1px solid var(--theme-bg-more-2);
+    border: 1px solid var(--api-line);
     background: transparent;
     color: var(--theme-fg);
     font-size: 11px;
     font-weight: 600;
     cursor: pointer;
     border-radius: 20px;
-    opacity: 0.5;
+    opacity: 0.8;
     transition: all 0.15s;
     text-transform: capitalize;
 
@@ -497,16 +507,16 @@ $sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
         border-color: rgba(59,130,246,0.3);
         color: $accent;
     }
-    &:hover:not(.active) { opacity: 0.75; }
+    &:hover:not(.active) { opacity: 1; }
 }
 
 .code-editor {
     width: 100%;
     flex: 1;
     padding: 12px 14px;
-    border: 1px solid var(--theme-bg-more-2);
+    border: 1px solid var(--api-line);
     border-radius: $radius;
-    background: var(--theme-bg-less);
+    background: var(--api-field);
     color: var(--theme-fg);
     // Some webkit-derived themes set -webkit-text-fill-color on textareas,
     // which silently overrides `color` even when an inline style is set
@@ -530,7 +540,7 @@ $sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
         border-color: $accent;
         box-shadow: 0 0 0 3px rgba(59,130,246,0.08);
     }
-    &::placeholder { color: var(--theme-fg-less-2); }
+    &::placeholder { color: var(--api-hint); }
 }
 
 .json-error {
@@ -557,16 +567,16 @@ $sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
     text-transform: uppercase;
     letter-spacing: 0.8px;
     color: var(--theme-fg);
-    opacity: 0.5;
+    opacity: 0.75;
     margin-bottom: 5px;
 }
 
 .field-input {
     width: 100%;
     padding: 8px 12px;
-    border: 1px solid var(--theme-bg-more-2);
+    border: 1px solid var(--api-line);
     border-radius: $radius-sm;
-    background: var(--theme-bg-less);
+    background: var(--api-field);
     color: var(--theme-fg);
     font-family: $mono;
     font-size: 13px;
@@ -577,7 +587,7 @@ $sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
         border-color: $accent;
         box-shadow: 0 0 0 3px rgba(59,130,246,0.08);
     }
-    &::placeholder { color: var(--theme-fg-less-2); }
+    &::placeholder { color: var(--api-hint); }
 }
 
 // ══════════════════════════════════════
@@ -609,7 +619,7 @@ $sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
 .collection-list { flex: 1; overflow-y: auto; }
 
 .collection-group {
-    border: 1px solid var(--theme-bg-more-2);
+    border: 1px solid var(--api-line);
     border-radius: $radius;
     margin-bottom: 8px;
     overflow: hidden;
@@ -623,7 +633,7 @@ $sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
     font-weight: 700;
     color: var(--theme-fg);
     background: var(--theme-bg-more);
-    border-bottom: 1px solid var(--theme-bg-more-2);
+    border-bottom: 1px solid var(--api-line);
 }
 
 .saved-request {
@@ -637,7 +647,7 @@ $sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
     transition: background 0.1s;
 
     &:hover { background: var(--theme-bg-more); }
-    &:not(:last-child) { border-bottom: 1px solid var(--theme-bg-more-2); }
+    &:not(:last-child) { border-bottom: 1px solid var(--api-line); }
 }
 
 .req-method {
@@ -662,7 +672,7 @@ $sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
     text-overflow: ellipsis;
     white-space: nowrap;
     color: var(--theme-fg);
-    opacity: 0.6;
+    opacity: 0.9;
     font-family: $mono;
     font-size: 11px;
 }
@@ -682,7 +692,7 @@ $sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
     align-items: center;
     gap: 10px;
     padding: 8px 16px;
-    border-bottom: 1px solid var(--theme-bg-more-2);
+    border-bottom: 1px solid var(--api-line);
     flex-shrink: 0;
     flex-wrap: wrap;
 }
@@ -707,7 +717,7 @@ $sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
     font-family: $mono;
     display: flex;
     align-items: center;
-    opacity: 0.5;
+    opacity: 0.75;
 }
 
 .error-pill {
@@ -743,7 +753,7 @@ $sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
     gap: 16px;
     padding: 5px 0;
     font-size: 12px;
-    border-bottom: 1px solid var(--theme-bg-more-2);
+    border-bottom: 1px solid var(--api-line);
 
     &:last-child { border-bottom: none; }
 }
@@ -778,7 +788,7 @@ $sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
     font-size: 13px;
     color: var(--theme-fg);
     font-weight: 500;
-    opacity: 0.4;
+    opacity: 0.7;
 }
 
 .response-empty {
@@ -792,7 +802,7 @@ $sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
 .env-switcher {
     .env-btn {
         background: transparent;
-        border: 1px solid var(--theme-bg-more-2);
+        border: 1px solid var(--api-line);
         color: var(--theme-fg);
         padding: 4px 10px;
         border-radius: $radius-sm;
@@ -838,7 +848,7 @@ $sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
 
 .overflow-menu .icon-btn {
     background: transparent;
-    border: 1px solid var(--theme-bg-more-2);
+    border: 1px solid var(--api-line);
     color: var(--theme-fg);
     padding: 4px 8px;
     border-radius: $radius-sm;
@@ -928,12 +938,12 @@ $sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
     align-items: center;
     gap: 6px;
     padding: 4px 0;
-    border-bottom: 1px solid var(--theme-bg-more-2);
+    border-bottom: 1px solid var(--api-line);
 
     input[type='text'],
     select {
         background: var(--theme-bg-more);
-        border: 1px solid var(--theme-bg-more-2);
+        border: 1px solid var(--api-line);
         color: var(--theme-fg);
         padding: 4px 6px;
         border-radius: 4px;
@@ -967,7 +977,7 @@ $sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
     align-items: center;
     gap: 8px;
     padding: 6px 8px;
-    border-bottom: 1px solid var(--theme-bg-more-2);
+    border-bottom: 1px solid var(--api-line);
     cursor: pointer;
     transition: background-color 0.1s;
 
@@ -1010,7 +1020,7 @@ $sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
 }
 .env-list { display: flex; flex-direction: column; gap: 12px; }
 .env-group {
-    border: 1px solid var(--theme-bg-more-2);
+    border: 1px solid var(--api-line);
     border-radius: $radius-sm;
     padding: 6px 8px;
 }
@@ -1035,7 +1045,7 @@ $sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
 
     .var-key, .var-val {
         background: var(--theme-bg-more);
-        border: 1px solid var(--theme-bg-more-2);
+        border: 1px solid var(--api-line);
         color: var(--theme-fg);
         padding: 4px 6px;
         border-radius: 4px;
@@ -1054,7 +1064,7 @@ $sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
     align-items: center;
     gap: 8px;
     padding: 8px 12px;
-    border-bottom: 1px solid var(--theme-bg-more-2);
+    border-bottom: 1px solid var(--api-line);
 }
 .realtime-kind { display: inline-flex; gap: 4px; }
 .frame-log {
@@ -1089,7 +1099,7 @@ $sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
     display: flex;
     gap: 6px;
     padding: 8px 12px;
-    border-top: 1px solid var(--theme-bg-more-2);
+    border-top: 1px solid var(--api-line);
     .field-input { flex: 1; }
 }
 
@@ -1102,11 +1112,11 @@ $sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
     gap: 6px;
     padding: 6px 12px;
     background: var(--theme-bg-more);
-    border-bottom: 1px solid var(--theme-bg-more-2);
+    border-bottom: 1px solid var(--api-line);
     .response-search-input {
         flex: 1;
         background: var(--theme-bg);
-        border: 1px solid var(--theme-bg-more-2);
+        border: 1px solid var(--api-line);
         color: var(--theme-fg);
         padding: 4px 6px;
         border-radius: 4px;
@@ -1149,7 +1159,7 @@ $sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
     img {
         max-width: 100%;
         max-height: 60vh;
-        border: 1px solid var(--theme-bg-more-2);
+        border: 1px solid var(--api-line);
         border-radius: $radius-sm;
     }
 }
@@ -1181,7 +1191,7 @@ $sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
 
 .folder-select {
     background: var(--theme-bg-more);
-    border: 1px solid var(--theme-bg-more-2);
+    border: 1px solid var(--api-line);
     color: var(--theme-fg);
     padding: 2px 4px;
     border-radius: 3px;
@@ -1200,7 +1210,7 @@ $sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
 
     .var-key, .var-val {
         background: var(--theme-bg-more);
-        border: 1px solid var(--theme-bg-more-2);
+        border: 1px solid var(--api-line);
         color: var(--theme-fg);
         padding: 4px 6px;
         border-radius: 4px;

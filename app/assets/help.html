@@ -414,7 +414,7 @@ mark.current { background: #facc15; color: #1a1a2e; }
 <p>The cog on each line switches between <b>Exact match</b> and <b>Regex</b>. <b>Optional</b> lets the script go on to the next line when that prompt doesn't appear. Send texts are saved encrypted, and only this computer can read them; a script saved on another computer (through config sync or a backup) is skipped with a notice. SSH and serial profiles have the same tab.</p>
 
 <h3>Reconnecting</h3>
-<p>With <b>When a session ends</b> set to <b>Reconnect</b>, an SSH, Telnet or serial tab that loses its connection tries again after 1 second, then less often, up to every 30 seconds. Press any key to try at once, or disconnect to stop. An SSH tab stops trying when the server refuses the login or you turn down its host key. In a Telnet or serial tab, if the login script ran and the session ended soon after, three times in a row, the tab waits for a key instead, so that a wrong password doesn't lock your account.</p>
+<p>With <b>When a session ends</b> set to <b>Reconnect</b>, an SSH, Telnet or serial tab that loses its connection tries again after 1 second, then less often, up to every 30 seconds. Press any key to try at once, or disconnect to stop. An SSH tab stops trying when the server refuses the login or you turn down its host key. It also waits for a key after five sessions in a row that ended within 10 seconds of the login, for example when the account has no shell or the device has no free session. In a Telnet or serial tab, if the login script ran and the session ended soon after, three times in a row, the tab waits for a key instead, so that a wrong password doesn't lock your account.</p>
 
 <h3>Echo and line endings</h3>
 <p>The General tab sets how typing and output are handled:</p>
@@ -1356,7 +1356,7 @@ model_id = "/Users/me/models/my-model"</pre>
 <h3>Open shared session link</h3>
 <p>The <b>link icon</b> in the left dock (<b>Open shared session link</b>) asks for the link; if one is on the clipboard, it's filled in. Links start with <code>tlink://share/</code>. Clicking such a link in another app, such as email or chat, also opens it in NexTerm.</p>
 <ul>
-<li>Each shared session opens as a tab named <b>Shared &hellip; (Read-only)</b> or <b>(Interactive)</b>; a link to several sessions opens a tab for each. Opening a link that's already open switches to its tab.</li>
+<li>Each shared session opens as a tab with the name of the shared one and the mode, such as <b>switch-1 (Read-only)</b>; a link to several sessions opens a tab for each. Opening a link that's already open switches to its tab.</li>
 <li>If the connection drops, the tab says so: right-click it &rarr; <b>Reconnect shared session</b>, or open the same link again.</li>
 <li>Closing the tab disconnects only you; the shared terminal keeps running.</li>
 </ul>

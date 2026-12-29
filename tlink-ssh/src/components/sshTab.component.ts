@@ -42,7 +42,6 @@ export class SSHTabComponent extends ConnectableTerminalTabComponent<SSHProfile>
     activeKISession: SSHSession|null = null
     openingLogDir = false
     openingLogFile = false
-    private suppressAutoReconnect = false
     /** Whether the last connection failed on the network alone (see SSHSession.pastNetwork). */
     private networkFailed = false
     private sftpAutostarted = false
@@ -334,10 +333,6 @@ export class SSHTabComponent extends ConnectableTerminalTabComponent<SSHProfile>
             }
         }
 
-        // Successful start – clear any previous reconnect throttle
-        this.suppressAutoReconnect = false
-        this.reconnectTimestamps = []
-
         // Display connection info banner
         if (session.open && this.frontendIsReady) {
             const { host } = session.profile.options
@@ -375,9 +370,6 @@ export class SSHTabComponent extends ConnectableTerminalTabComponent<SSHProfile>
         }
 
         const passwordPromptDismissed = this.sshSession?.wasPasswordPromptDismissed() ?? false
-        if (passwordPromptDismissed) {
-            this.suppressAutoReconnect = true
-        }
 
         const shouldAutoReconnect = !this.isDisconnectedByHand &&
             !this.isSessionExplicitlyTerminated() &&
@@ -393,27 +385,8 @@ export class SSHTabComponent extends ConnectableTerminalTabComponent<SSHProfile>
 
         this.setSession(null)
 
-        if (shouldAutoReconnect && !this.suppressAutoReconnect) {
-            const now = Date.now()
-            const windowMs = 10000
-            this.reconnectTimestamps = this.reconnectTimestamps.filter(ts => now - ts < windowMs)
-            this.reconnectTimestamps.push(now)
-
-            if (this.reconnectTimestamps.length > 5) {
-                this.suppressAutoReconnect = true
-                if (this.frontendIsReady) {
-                    this.write('\r\n' + colors.black.bgRed(' X ') + ' ' + colors.red('Auto-reconnect paused after repeated failures. Use Reconnect to retry.') + '\r\n')
-                }
-                return
-            }
-
-            setTimeout(() => {
-                if (this.isDisconnectedByHand && !this.isDestroyed) { // While waiting
-                    this.offerReconnection()
-                } else {
-                    this.reconnect()
-                }
-            }, 1000)
+        if (shouldAutoReconnect) {
+            this.reconnectAfterSessionEnd()
         } else if (this.profile.behaviorOnSessionEnd === 'keep' && this.frontendIsReady) {
             this.sshNotifications.actionable(
                 `SSH disconnected from ${disconnectedHost}`,
