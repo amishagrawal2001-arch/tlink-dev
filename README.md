@@ -51,6 +51,6 @@ The full user guide is in the app: the **?** icon in the left dock, or type `/he
 
 ## License
 
-Copyright (c) 2026 NexTerm Developers. All rights reserved.
+Copyright (c) 2026 TRANSTEKK LLC. All rights reserved.
 
 NexTerm also contains code from other projects, which stays under its own license. [LICENSE](LICENSE) has the details.
