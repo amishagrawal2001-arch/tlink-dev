@@ -1,5 +1,12 @@
 import { InjectionToken } from '@angular/core'
 
+/** The keychain functions the license storage uses (keytar's own signatures). */
+export interface KeychainItems {
+    getPassword: (service: string, account: string) => Promise<string | null>
+    setPassword: (service: string, account: string, value: string) => Promise<void>
+    deletePassword: (service: string, account: string) => Promise<boolean>
+}
+
 /**
  * Features that should be treated as TEAM-tier. When billingType is PAID and
  * licenseType is INDIVIDUAL, these are denied. TEAM and TRIAL get everything.
@@ -39,6 +46,8 @@ export interface TlinkLicenseConfig {
      * server still need to verify offline codes locally.
      */
     offlinePublicKey?: string
+    /** Where the app keeps the license's items, given the OS keychain. Default: in the keychain. */
+    keepItemsIn?: ((keychain: KeychainItems) => KeychainItems) | null
 }
 
 export const TLINK_LICENSE_CONFIG = new InjectionToken<TlinkLicenseConfig>('TLINK_LICENSE_CONFIG')
@@ -57,4 +66,5 @@ export const DEFAULT_LICENSE_CONFIG: Required<TlinkLicenseConfig> = {
     splashDurationMs: 2500,
     teamOnlyFeatures: ['team.collab', 'team.share-sessions', 'team.audit-log'],
     offlinePublicKey: '',
+    keepItemsIn: null,
 }
