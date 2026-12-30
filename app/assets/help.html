@@ -496,7 +496,7 @@ mark.current { background: #facc15; color: #1a1a2e; }
 <ol>
 <li>Click <b>Profiles &amp; connections</b> in the left dock, then <b>New &rarr; New profile &rarr; RDP connection</b>.</li>
 <li>Enter a <b>Name</b>, the host and the port (<code>3389</code>).</li>
-<li>Enter the <b>Username</b>, the <b>Domain</b> if there is one, and the <b>Password</b>. Click <b>Save to Keychain</b> to keep the password there; leave the field empty from then on. <b>Clear Saved</b> removes it.</li>
+<li>Enter the <b>Username</b>, the <b>Domain</b> if there is one, and the <b>Password</b>. Click <b>Save password</b> to keep it on this computer, encrypted; leave the field empty from then on. <b>Clear Saved</b> removes it.</li>
 <li>Click <b>Test Connection</b>: it checks that the computer answers on that port.</li>
 <li>Click <b>Save</b>, then double-click the profile in the <b>Remote Desktop</b> panel on the right.</li>
 </ol>
@@ -1756,7 +1756,7 @@ model_id = "/Users/me/models/my-model"</pre>
 <h3>On a Mac</h3>
 <ul>
 <li><b>If your account isn't an administrator</b>, macOS asks for an administrator's name and password after NexTerm closes (updating from version 2.1.36 or later). If nobody can approve it, the old version opens again with the disk image: drag NexTerm to Applications yourself.</li>
-<li><b>Keychain question after an update:</b> macOS asks once for your login password so the new version can read <b>NexTerm Safe Storage</b>, where NexTerm keeps the key to its saved passwords. Enter it and choose <b>Always Allow</b>. If it was denied, NexTerm starts without your saved passwords, license and tabs and says so. Nothing is lost: restart NexTerm and answer again. When you update from version 2.1.57 or earlier, macOS also asks about <b>tlink-license-client</b>, up to three times. Choose <b>Always Allow</b> each time; after that, one question is enough.</li>
+<li><b>Keychain question after an update:</b> macOS asks once for your login password so the new version can read <b>NexTerm Safe Storage</b>, where NexTerm keeps the key to its saved passwords. Enter it and choose <b>Always Allow</b>. If it was denied, NexTerm starts without your saved passwords, license and tabs and says so. Nothing is lost: restart NexTerm and answer again. If macOS doesn't take your password, it wants the one of your <b>login keychain</b>, which can differ from your Mac password. To test a password without changing anything, run <code>security unlock-keychain ~/Library/Keychains/login.keychain-db</code> in a terminal tab: no message means it is right. When you update from version 2.1.57 or earlier, macOS also asks about <b>tlink-license-client</b>, up to three times. Choose <b>Always Allow</b> each time; after that, one question is enough.</li>
 </ul>
 </div>
 <a href="#" class="back-top">&uarr; Back to top</a>
