@@ -205,4 +205,4 @@ All components use CSS custom properties for theming:
 
 ## License
 
-Proprietary - Tlink Technologies
+Proprietary - TRANSTEKK LLC

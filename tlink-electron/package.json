@@ -15,7 +15,7 @@
     "dist",
     "typings"
   ],
-  "author": "NexTerm Developers",
+  "author": "TRANSTEKK LLC",
   "license": "SEE LICENSE IN ../LICENSE",
   "peerDependencies": {
     "@angular/core": "^15",
