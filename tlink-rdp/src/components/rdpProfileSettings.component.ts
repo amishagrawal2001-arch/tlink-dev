@@ -25,6 +25,7 @@ export class RDPProfileSettingsComponent implements ProfileSettingsComponent<RDP
     xquartzInstalled = true
     currentPlatform: Platform
 
+    // eslint-disable-next-line @typescript-eslint/max-params
     constructor (
         private rdpService: RDPService,
         private passwordStorage: RDPPasswordStorageService,
@@ -43,24 +44,22 @@ export class RDPProfileSettingsComponent implements ProfileSettingsComponent<RDP
     }
 
     ngOnInit (): void {
-        this.sessionLogEnabled = !!this.profile?.options?.sessionLog?.enabled
-        this.sessionLogInputEvents = !!this.profile?.options?.sessionLog?.logInputEvents
+        this.sessionLogEnabled = !!this.profile.options.sessionLog?.enabled
+        this.sessionLogInputEvents = !!this.profile.options.sessionLog?.logInputEvents
     }
 
     installXQuartz (): void {
-        (this.platform as any).openExternal?.('https://www.xquartz.org/') ||
-        (this.platform as any).openPath?.('https://www.xquartz.org/')
+        this.platform.openExternal('https://www.xquartz.org/')
         this.notifications.info('Opening XQuartz download page...')
     }
 
     installRDPClient (): void {
         if (this.currentPlatform === Platform.macOS) {
-            (this.platform as any).openExternal?.('macappstore://apps.apple.com/app/id1295203466') ||
-            (this.platform as any).openPath?.('macappstore://apps.apple.com/app/id1295203466')
+            this.platform.openExternal('macappstore://apps.apple.com/app/id1295203466')
             this.notifications.info('Opening App Store...')
         } else if (this.currentPlatform === Platform.Linux) {
             const cmd = 'sudo apt install -y remmina remmina-plugin-rdp'
-            try { navigator.clipboard?.writeText(cmd) } catch { /* ignore */ }
+            navigator.clipboard.writeText(cmd).catch(() => { /* the command is in the message too */ })
             this.notifications.info('Run in terminal: ' + cmd)
         }
     }
@@ -83,19 +82,19 @@ export class RDPProfileSettingsComponent implements ProfileSettingsComponent<RDP
         }
     }
 
-    async saveToKeychain (): Promise<void> {
+    async saveForLogin (): Promise<void> {
         if (!this.profile.options.password || !this.profile.options.host) {
             return
         }
         try {
             await this.passwordStorage.savePassword(this.profile, this.profile.options.password)
-            this.notifications.info('Password saved to keychain')
+            this.notifications.info('Password saved')
         } catch (error: any) {
             this.notifications.error('Failed to save password: ' + (error?.message ?? ''))
         }
     }
 
-    async clearFromKeychain (): Promise<void> {
+    async clearSaved (): Promise<void> {
         try {
             await this.passwordStorage.deletePassword(this.profile)
             this.notifications.info('Saved password cleared')
