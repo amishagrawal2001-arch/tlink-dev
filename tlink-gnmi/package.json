@@ -20,7 +20,7 @@
     "dist",
     "typings"
   ],
-  "author": "NexTerm Developers",
+  "author": "TRANSTEKK LLC",
   "license": "UNLICENSED",
   "devDependencies": {
     "@types/jest": "^29.5.11",

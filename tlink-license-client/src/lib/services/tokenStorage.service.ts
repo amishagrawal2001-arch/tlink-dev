@@ -1,4 +1,5 @@
 import { Injectable } from '@angular/core'
+import type { KeychainItems } from '../tlink-license.config'
 
 export const VAULT_SECRET_TYPE_LICENSE = 'tlink:license-tokens'
 const LICENSE_KEYTAR_SERVICE_BASE = 'tlink-license-client'
@@ -102,6 +103,13 @@ export class LicenseTokenStorageService {
     // eslint-disable-next-line @typescript-eslint/explicit-module-boundary-types, @typescript-eslint/no-explicit-any
     setVault (vault: any): void {
         this.vault = vault
+    }
+
+    /** Lets the app keep the items somewhere else than in the OS keychain. */
+    keepItemsIn (place: (keychain: KeychainItems) => KeychainItems): void {
+        if (this.keytar) {
+            this.keytar = place(this.keytar)
+        }
     }
 
     async save (bundle: StoredLicenseBundle): Promise<void> {

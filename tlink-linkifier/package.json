@@ -15,7 +15,7 @@
     "dist",
     "typings"
   ],
-  "author": "NexTerm Developers",
+  "author": "TRANSTEKK LLC",
   "license": "SEE LICENSE IN ../LICENSE",
   "devDependencies": {
     "@xterm/addon-web-links": "^0.12.0",

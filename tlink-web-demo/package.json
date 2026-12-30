@@ -11,7 +11,7 @@
     "data",
     "dist"
   ],
-  "author": "NexTerm Developers",
+  "author": "TRANSTEKK LLC",
   "license": "SEE LICENSE IN ../LICENSE",
   "devDependencies": {
     "@types/webpack-env": "^1.16.0"

@@ -16,7 +16,7 @@
     "dist",
     "typings"
   ],
-  "author": "NexTerm Developers",
+  "author": "TRANSTEKK LLC",
   "license": "SEE LICENSE IN ../LICENSE",
   "devDependencies": {
     "ansi-colors": "^4.1.1",
