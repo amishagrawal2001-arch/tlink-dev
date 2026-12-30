@@ -5,13 +5,31 @@ Copyright (c) 2026 TRANSTEKK LLC. All rights reserved.
 1. NexTerm's own code
 
 The code written for NexTerm, including the changes made to the code named in
-part 2, is not offered for use by others. Nobody may use, copy, change,
-publish, distribute, sublicense or sell it, as source code or as a built
-program, without written permission from the copyright holder. That this
-repository can be seen on GitHub gives no rights beyond those that GitHub's
-Terms of Service give to its users.
+part 2, belongs to the copyright holder. Except as "Customers and trial users"
+below allows, nobody may use, copy, change, publish, distribute, sublicense or
+sell it, as source code or as a built program, without written permission from
+the copyright holder. That this repository can be seen on GitHub gives no
+rights beyond those that GitHub's Terms of Service give to its users.
 
-Without that written permission, nobody may:
+Customers and trial users
+
+If you have a paid NexTerm license or a trial from TRANSTEKK LLC, or from a
+seller it has authorized, you may install the built program and use it, for
+personal or business work, while that license or trial is valid. This
+permission:
+
+- covers one person on one computer at a time for each license or seat; you may
+  move it to another computer;
+- lets an organisation give each seat it has paid for to one of its own users,
+  including contractors who work for it;
+- lets you make the copies needed to install the program and back it up;
+- doesn't cover the source code, and can't be sold, rented or passed on to
+  others;
+- ends when the license or trial ends, or if you break these terms.
+
+The restrictions below apply to customers and trial users too.
+
+Without separate written permission from the copyright holder, nobody may:
 
 - decompile, disassemble or otherwise reverse engineer the program, or work out
   its source code or how it works inside, by hand or with any tool, including
