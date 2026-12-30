@@ -20,7 +20,7 @@ jest.mock('@angular/core', () => ({
 import { TlinkLicenseService } from '../../tlink-license-client/src/lib/tlink-license.service'
 import { LicenseTokenStorageService } from '../../tlink-license-client/src/lib/services/tokenStorage.service'
 import { ActivationDialogComponent } from '../../tlink-license-client/src/lib/components/activation-dialog/activation-dialog.component'
-import { licenseSealedItems } from '../src/licenseFile'
+import { licenseItemsPlace } from '../src/licenseFile'
 import { licenseKind, refreshRetryDelayMs, serverTime } from '../../tlink-license-client/src/lib/license-policy'
 
 const HOUR = 3600e3
@@ -55,7 +55,6 @@ g.localStorage = {
 g.window = { require: (name: string) => {
     if (name === 'keytar') {return keytar}
     if (name === 'crypto') {return crypto}
-    if (name === 'fs') {return fs}
     throw new Error(`not in this test: ${name}`)
 } }
 
@@ -351,7 +350,7 @@ describe('on a Mac: one key for the license and the saved passwords', () => {
     }
     const file = (): string => path.join(folder, 'license.json')
     const items = (): string[] => Object.keys(JSON.parse(fs.readFileSync(file(), 'utf8')).items).sort()
-    const start = (): any => open({ sealedItems: licenseSealedItems(platform, 'darwin') })
+    const start = (): any => open({ keepItemsIn: licenseItemsPlace(platform, 'darwin') })
 
     beforeEach(() => {
         folder = fs.mkdtempSync(path.join(os.tmpdir(), 'license-'))
@@ -476,7 +475,7 @@ describe('on a Mac: one key for the license and the saved passwords', () => {
 
     test('a folder that cannot be written: the keychain keeps the license, as before', async () => {
         g.fetch = reply(valid())
-        const config = { sealedItems: { ...licenseSealedItems(platform, 'darwin')!, file: path.join(folder, 'missing', 'license.json') } }
+        const config = { keepItemsIn: licenseItemsPlace({ ...platform, getConfigPath: () => path.join(folder, 'missing', 'config.yaml') }, 'darwin') }
         const s = open(config)
         await s.bootstrap()
         await s.activateLicense('user@example.com', 'x')
@@ -486,9 +485,9 @@ describe('on a Mac: one key for the license and the saved passwords', () => {
     })
 
     test('Windows, Linux and the web app keep their own store', () => {
-        expect(licenseSealedItems(platform, 'win32')).toBeNull()
-        expect(licenseSealedItems(platform, 'linux')).toBeNull()
-        expect(licenseSealedItems({ ...platform, getConfigPath: () => null }, 'darwin')).toBeNull()
+        expect(licenseItemsPlace(platform, 'win32')).toBeNull()
+        expect(licenseItemsPlace(platform, 'linux')).toBeNull()
+        expect(licenseItemsPlace({ ...platform, getConfigPath: () => null }, 'darwin')).toBeNull()
     })
 })
 
