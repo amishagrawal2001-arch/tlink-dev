@@ -65,6 +65,7 @@ import { BookmarkEditModalComponent } from './components/bookmarkEditModal.compo
 import { CodeEditorTabComponent } from './components/codeEditorTab.component'
 // import { CodeEditorRecoveryProvider } from './codeEditorRecoveryProvider' // Tlink Studio - deactivated
 import { TLINK_LICENSE_CONFIG } from '../../tlink-license-client/src/lib/tlink-license.config'
+import { licenseSealedItems } from './licenseFile'
 import { TlinkLicenseModule } from '../../tlink-license-client/src/lib/tlink-license.module'
 import { OFFLINE_PUBLIC_KEY } from './offline-public-key'
 
@@ -173,7 +174,7 @@ const PROVIDERS = [
         // The version is shown on the start screen and sent to the license server.
         provide: TLINK_LICENSE_CONFIG,
         deps: [PlatformService],
-        useFactory: (platform: PlatformService) => ({ ...LICENSE_CONFIG, appVersion: platform.getAppVersion() }),
+        useFactory: (platform: PlatformService) => ({ ...LICENSE_CONFIG, appVersion: platform.getAppVersion(), sealedItems: licenseSealedItems(platform, process.platform) }),
     },
     {
         provide: MESSAGE_FORMAT_CONFIG,

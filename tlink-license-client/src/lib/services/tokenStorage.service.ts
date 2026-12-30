@@ -1,4 +1,5 @@
 import { Injectable } from '@angular/core'
+import { SealedItems, SealedItemsCipher } from './sealedItems'
 
 export const VAULT_SECRET_TYPE_LICENSE = 'tlink:license-tokens'
 const LICENSE_KEYTAR_SERVICE_BASE = 'tlink-license-client'
@@ -102,6 +103,15 @@ export class LicenseTokenStorageService {
     // eslint-disable-next-line @typescript-eslint/explicit-module-boundary-types, @typescript-eslint/no-explicit-any
     setVault (vault: any): void {
         this.vault = vault
+    }
+
+    /** From now on, keep the items encrypted in `file`; those in the keychain move there when they are read. */
+    useSealedItems (file: string, cipher: SealedItemsCipher): void {
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const fs = (window as any).require?.('fs')
+        if (this.keytar && fs) {
+            this.keytar = new SealedItems(this.keytar, { file, cipher, fs })
+        }
     }
 
     async save (bundle: StoredLicenseBundle): Promise<void> {

@@ -7,6 +7,9 @@
  */
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import * as crypto from 'crypto'
+import * as fs from 'fs'
+import * as os from 'os'
+import * as path from 'path'
 
 const decorator = () => (): void => undefined
 jest.mock('@angular/core', () => ({
@@ -17,6 +20,7 @@ jest.mock('@angular/core', () => ({
 import { TlinkLicenseService } from '../../tlink-license-client/src/lib/tlink-license.service'
 import { LicenseTokenStorageService } from '../../tlink-license-client/src/lib/services/tokenStorage.service'
 import { ActivationDialogComponent } from '../../tlink-license-client/src/lib/components/activation-dialog/activation-dialog.component'
+import { licenseSealedItems } from '../src/licenseFile'
 import { licenseKind, refreshRetryDelayMs, serverTime } from '../../tlink-license-client/src/lib/license-policy'
 
 const HOUR = 3600e3
@@ -51,6 +55,7 @@ g.localStorage = {
 g.window = { require: (name: string) => {
     if (name === 'keytar') {return keytar}
     if (name === 'crypto') {return crypto}
+    if (name === 'fs') {return fs}
     throw new Error(`not in this test: ${name}`)
 } }
 
@@ -328,6 +333,162 @@ describe('without a keychain', () => {
         close(s)
         keytar = working
         expect(await open().bootstrap()).toBe('active')
+    })
+})
+
+describe('on a Mac: one key for the license and the saved passwords', () => {
+    let folder = ''
+    let allowed = true
+    let asked: string[] = []
+    const seal = (text: string): string => Buffer.from(`sealed ${text}`).toString('base64')
+    const platform = {
+        getConfigPath: () => path.join(folder, 'config.yaml'),
+        encryptSecretData: (plain: string) => allowed ? seal(plain) : null,
+        decryptSecretData: (data: string) => {
+            const text = Buffer.from(data, 'base64').toString()
+            return allowed && text.startsWith('sealed ') ? text.slice(7) : null
+        },
+    }
+    const file = (): string => path.join(folder, 'license.json')
+    const items = (): string[] => Object.keys(JSON.parse(fs.readFileSync(file(), 'utf8')).items).sort()
+    const start = (): any => open({ sealedItems: licenseSealedItems(platform, 'darwin') })
+
+    beforeEach(() => {
+        folder = fs.mkdtempSync(path.join(os.tmpdir(), 'license-'))
+        allowed = true
+        asked = []
+        keytar = { ...working, getPassword: async (service: string, account: string) => {
+            // macOS asks only about an item that exists.
+            if (keychain.has(account)) {asked.push(account)}
+            return working.getPassword(service, account)
+        } }
+    })
+    afterEach(() => { fs.rmSync(folder, { recursive: true }) })
+
+    test('a license from the keychain moves once; after that the keychain is not asked', async () => {
+        close(await signedIn())
+        // The trial's start is there too; with a license, nobody reads it.
+        expect([...keychain.keys()].sort()).toEqual(['bundle-hmac-key', 'clock-hwm', 'tokens', 'trial-start'])
+        g.fetch = reply(valid())
+        asked = []
+        const first = start()
+        expect(await first.bootstrap()).toBe('active')
+        close(first)
+        expect(asked.sort()).toEqual(['bundle-hmac-key', 'clock-hwm', 'tokens'])
+        expect([...keychain.keys()]).toEqual(['trial-start'])
+        expect(items()).toEqual(['bundle-hmac-key', 'clock-hwm', 'tokens'])
+        asked = []
+        at(DAY)
+        const second = start()
+        expect(await second.bootstrap()).toBe('active')
+        expect(second.userEmail).toBe('user@example.com')
+        expect(asked).toEqual([])
+    })
+
+    test('a question denied during the move: nothing is lost, and the next start finishes it', async () => {
+        close(await signedIn())
+        const allow = keytar
+        keytar = { ...allow, getPassword: async (service: string, account: string) => {
+            if (account === 'bundle-hmac-key') {throw new Error('User canceled the operation')}
+            return allow.getPassword(service, account)
+        } }
+        const s = start()
+        expect(await s.bootstrap()).toBe('unauthenticated')
+        expect(s.blockedReason).toContain('Restart NexTerm and allow access')
+        close(s)
+        keytar = allow
+        g.fetch = reply(valid())
+        expect(await start().bootstrap()).toBe('active')
+        expect([...keychain.keys()]).toEqual(['trial-start'])
+    })
+
+    test('the one question denied: says why, keeps the file, and the license is back at the next start', async () => {
+        g.fetch = reply(valid())
+        const first = start()
+        await first.bootstrap()
+        await first.activateLicense('user@example.com', 'x')
+        close(first)
+        const saved = fs.readFileSync(file(), 'utf8')
+        allowed = false
+        const denied = start()
+        expect(await denied.bootstrap()).toBe('unauthenticated')
+        expect(denied.blockedReason).toContain('Restart NexTerm and allow access')
+        close(denied)
+        expect(fs.readFileSync(file(), 'utf8')).toBe(saved)
+        allowed = true
+        g.fetch = reply(valid())
+        expect(await start().bootstrap()).toBe('active')
+    })
+
+    test('signing in while access is denied is not undone by the older license in the file', async () => {
+        g.fetch = reply(valid())
+        const first = start()
+        await first.bootstrap()
+        await first.activateLicense('user@example.com', 'x')
+        close(first)
+        allowed = false
+        const denied = start()
+        await denied.bootstrap()
+        expect((await denied.activateLicense('second@example.com', 'x')).success).toBe(true)
+        close(denied)
+        allowed = true
+        const next = start()
+        expect(await next.bootstrap()).toBe('active')
+        expect(next.userEmail).toBe('second@example.com')
+        expect(items()).toContain('tokens')
+    })
+
+    test('nothing readable is in the file, and only this user can open it', async () => {
+        g.fetch = reply(valid())
+        const s = start()
+        await s.bootstrap()
+        await s.activateLicense('user@example.com', 'x')
+        expect(fs.readFileSync(file(), 'utf8')).not.toMatch(/user@example|refresh-/)
+        expect(fs.statSync(file()).mode & 0o777).toBe(0o600)
+        expect(fs.readdirSync(folder)).toEqual(['license.json'])
+    })
+
+    test('signing out removes it, from both places', async () => {
+        g.fetch = reply(valid())
+        const s = start()
+        await s.bootstrap()
+        await s.activateLicense('user@example.com', 'x')
+        await s.deactivateLicense()
+        expect(items()).not.toContain('tokens')
+        expect(keychain.has('tokens')).toBe(false)
+        close(s)
+        const next = start()
+        await next.bootstrap()
+        expect(next.isLocalTrial).toBe(true)
+        expect(next.userEmail).not.toBe('user@example.com')
+    })
+
+    test('a file from another computer, or a damaged one, is no reason to refuse anyone', async () => {
+        for (const text of [JSON.stringify({ v: 1, items: { tokens: 'b3RoZXI=', 'clock-hwm': 'b3RoZXI=' } }), '{"v":1,"ite']) {
+            fs.writeFileSync(file(), text)
+            g.fetch = offline
+            const s = start()
+            expect(await s.bootstrap()).toBe('active')
+            expect(s.isLocalTrial).toBe(true)
+            close(s)
+        }
+    })
+
+    test('a folder that cannot be written: the keychain keeps the license, as before', async () => {
+        g.fetch = reply(valid())
+        const config = { sealedItems: { ...licenseSealedItems(platform, 'darwin')!, file: path.join(folder, 'missing', 'license.json') } }
+        const s = open(config)
+        await s.bootstrap()
+        await s.activateLicense('user@example.com', 'x')
+        close(s)
+        expect(keychain.has('tokens')).toBe(true)
+        expect(await open(config).bootstrap()).toBe('active')
+    })
+
+    test('Windows, Linux and the web app keep their own store', () => {
+        expect(licenseSealedItems(platform, 'win32')).toBeNull()
+        expect(licenseSealedItems(platform, 'linux')).toBeNull()
+        expect(licenseSealedItems({ ...platform, getConfigPath: () => null }, 'darwin')).toBeNull()
     })
 })
 

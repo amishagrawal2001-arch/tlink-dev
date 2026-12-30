@@ -205,6 +205,9 @@ export class TlinkLicenseService implements OnDestroy {
         private storage: LicenseTokenStorageService,
     ) {
         this.config = { ...DEFAULT_LICENSE_CONFIG, ...(config ?? {}) } as Required<TlinkLicenseConfig>
+        if (this.config.sealedItems) {
+            this.storage.useSealedItems(this.config.sealedItems.file, this.config.sealedItems.cipher)
+        }
 
         // eslint-disable-next-line no-undef, @typescript-eslint/no-explicit-any
         const g = globalThis as any
