@@ -75,8 +75,11 @@ async function connect (port) {
     })
     socket.onmessage = event => {
         const { id: answered, result, method, params } = JSON.parse(event.data)
-        waiting.get(answered)?.(result)
-        if (method === 'Runtime.consoleAPICalled') {
+        const answer = waiting.get(answered)
+        if (typeof answer === 'function') {
+            waiting.delete(answered)
+            answer(result)
+        } else if (method === 'Runtime.consoleAPICalled') {
             messages.push(params.args.map(x => x.value ?? x.description ?? '').join(' '))
         } else if (method === 'Runtime.exceptionThrown') {
             messages.push(`Uncaught ${params.exceptionDetails.exception?.description ?? params.exceptionDetails.text}`)
