@@ -116,7 +116,6 @@ export default () => ({
     },
     plugins: [
         indexPagePlugin,
-        new wp.optimize.ModuleConcatenationPlugin(),
         new wp.DefinePlugin({
             'process.type': '"renderer"',
         }),

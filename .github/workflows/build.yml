@@ -261,6 +261,11 @@ jobs:
         # lean installer. getArtifactSuffix() returns '' with the bundle
         # off, so names don't collide with the staged ollama artifacts.
 
+    # The app loads its plugins and compiles its templates when it starts: a
+    # build can pass everything else and still stay on the loading screen.
+    - name: The app starts (macOS)
+      run: node scripts/check-start.mjs
+
     - name: Merge ollama + no-ollama artifacts (macOS)
       run: |
         mkdir -p dist
@@ -418,6 +423,12 @@ jobs:
         USE_HARD_LINKS: false
         USE_SYSTEM_FPM: true
         # TLINK_BUNDLE_OLLAMA intentionally unset for the lean variant.
+
+    # See the macOS job. There is no screen here, so it gets a virtual one.
+    - name: The app starts (${{matrix.arch}})
+      run: |
+        command -v xvfb-run || sudo apt-get install -y xvfb
+        xvfb-run -a node scripts/check-start.mjs
 
     - name: Merge ollama + no-ollama artifacts (${{matrix.arch}})
       run: |
@@ -629,6 +640,12 @@ jobs:
         WIN_CSC_LINK: ""
         WIN_CSC_KEY_PASSWORD: ""
         CSC_IDENTITY_AUTO_DISCOVERY: "false"
+
+    # See the macOS job. This computer can't run the arm64 app.
+    - name: The app starts (Windows)
+      if: matrix.arch == 'x64'
+      shell: bash
+      run: node scripts/check-start.mjs
 
     - name: Merge ollama + no-ollama artifacts (Windows)
       shell: bash
