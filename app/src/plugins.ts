@@ -89,6 +89,7 @@ const cachedBuiltinModules = {
     '@angular/common': require('@angular/common'),
     '@angular/compiler': require('@angular/compiler'),
     '@angular/core': require('@angular/core'),
+    '@angular/core/rxjs-interop': require('@angular/core/rxjs-interop'),
     '@angular/forms': require('@angular/forms'),
     '@angular/localize': require('@angular/localize'),
     '@angular/localize/init': require('@angular/localize/init'),

@@ -427,7 +427,7 @@ jobs:
     # See the macOS job. There is no screen here, so it gets a virtual one.
     - name: The app starts (${{matrix.arch}})
       run: |
-        command -v xvfb-run || sudo apt-get install -y xvfb
+        sudo apt-get install -y xvfb libsecret-1-0
         xvfb-run -a node scripts/check-start.mjs
 
     - name: Merge ollama + no-ollama artifacts (${{matrix.arch}})
