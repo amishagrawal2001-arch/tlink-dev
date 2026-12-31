@@ -18,7 +18,7 @@
   "author": "TRANSTEKK LLC",
   "license": "SEE LICENSE IN ../LICENSE",
   "devDependencies": {
-    "ngx-infinite-scroll": "^21.0.0"
+    "ngx-infinite-scroll": "^22.0.0"
   },
   "peerDependencies": {
     "@angular/animations": "^21",

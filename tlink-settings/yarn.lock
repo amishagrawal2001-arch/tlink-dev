@@ -2,10 +2,10 @@
 # yarn lockfile v1
 
 
-ngx-infinite-scroll@^21.0.0:
-  version "21.0.0"
-  resolved "https://registry.yarnpkg.com/ngx-infinite-scroll/-/ngx-infinite-scroll-21.0.0.tgz#fb01a67e60662e410a3cb38c0d05fae0c1102458"
-  integrity sha512-bm1hCB7aoO9zyiNZBBOLHx9t+cwk/tLiFG5eQB8pWiNup6I2eQiHoT5B2gqlJjj4GfuER5phy5AIWl/B7YiwSQ==
+ngx-infinite-scroll@^22.0.0:
+  version "22.0.0"
+  resolved "https://registry.yarnpkg.com/ngx-infinite-scroll/-/ngx-infinite-scroll-22.0.0.tgz#19b13565447aaeb08fa53932bb14a92db0dc6891"
+  integrity sha512-+4eiWB04iDE45W5chhy5698gPAih3LRhzZ/gG6Ellv/yKlrLp4XDrOG/V7nptIElXqw08RwbXPyXTxULrbIdsQ==
   dependencies:
     tslib "^2.3.0"
 
