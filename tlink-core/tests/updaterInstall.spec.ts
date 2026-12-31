@@ -74,6 +74,30 @@ describe('Update installs the newest version', () => {
         }
     })
 
+    test('macOS: Settings follows the installation, and Update asks again after a refusal', async () => {
+        const { service, ipc, sent, asked } = updater('darwin')
+        get.mockResolvedValue(release('2.1.51'))
+        await service.check()
+        ipc.emit('updater:mac-downloaded', {}, '2.1.51')
+        await settle()
+        await service.update()
+        ipc.emit('updater:mac-installing', {}, 'preparing')
+        expect(service.download).toEqual({ version: '2.1.51', state: 'installing', password: false })
+        ipc.emit('updater:mac-installing', {}, 'password')
+        expect(service.download).toEqual({ version: '2.1.51', state: 'installing', password: true })
+        // Another click meanwhile neither asks nor installs.
+        await service.update()
+        expect(asked).toHaveLength(1)
+        ipc.emit('updater:mac-installing', {}, 'refused')
+        expect(service.download).toEqual({ version: '2.1.51', state: 'ready', refused: true })
+        await service.update()
+        expect(asked).toHaveLength(2)
+        expect(sent.filter(([channel]) => channel === 'updater:mac-install')).toHaveLength(2)
+        // Allowed: ready until it quits, so a quit that was cancelled can be asked for again.
+        ipc.emit('updater:mac-installing', {}, 'quit')
+        expect(service.download).toEqual({ version: '2.1.51', state: 'ready', refused: false })
+    })
+
     /** Windows: checked, and 2.1.51 is here. */
     async function windowsReady () {
         const all = updater('win32')

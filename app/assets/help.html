@@ -1755,7 +1755,7 @@ model_id = "/Users/me/models/my-model"</pre>
 </table>
 <h3>On a Mac</h3>
 <ul>
-<li><b>If your account isn't an administrator</b>, macOS asks for an administrator's name and password after NexTerm closes (updating from version 2.1.36 or later). If nobody can approve it, the old version opens again with the disk image: drag NexTerm to Applications yourself.</li>
+<li><b>If your account isn't an administrator</b>, macOS asks for an administrator's name and password while NexTerm is still open. NexTerm closes only after they are given. If you cancel, nothing changes, your tabs stay open, and <b>Update</b> asks again. Updating from version 2.1.61 or earlier, the question comes after NexTerm has closed.</li>
 <li><b>Keychain question after an update:</b> macOS asks once for your login password so the new version can read <b>NexTerm Safe Storage</b>, where NexTerm keeps the key to its saved passwords. Enter it and choose <b>Always Allow</b>. If it was denied, NexTerm starts without your saved passwords, license and tabs and says so. Nothing is lost: restart NexTerm and answer again. If macOS doesn't take your password, it wants the one of your <b>login keychain</b>, which can differ from your Mac password. To test a password without changing anything, run <code>security unlock-keychain ~/Library/Keychains/login.keychain-db</code> in a terminal tab: no message means it is right. When you update from version 2.1.57 or earlier, macOS also asks about <b>tlink-license-client</b>, up to three times. Choose <b>Always Allow</b> each time; after that, one question is enough.</li>
 </ul>
 </div>

@@ -47,6 +47,7 @@
 
                                 button.btn.btn-info.mt-3.mb-2(
                                     *ngIf='updateAvailable',
+                                    [disabled]='updater.download?.state === "installing"',
                                     (click)='updater.update()',
                                 )
                                     i.fas.fa-sync
@@ -66,11 +67,27 @@
                                             translate='Downloading version {version}: {percent}%',
                                             [translateParams]='{ version: download.version, percent: wholePercent(download.percent) }'
                                         )
-                                    .small.update-status(
-                                        *ngSwitchCase='"ready"',
-                                        translate='Version {version} is downloaded: Update installs it.',
-                                        [translateParams]='{ version: download.version }'
-                                    )
+                                    ng-container(*ngSwitchCase='"ready"')
+                                        .small.update-status(
+                                            *ngIf='!download.refused',
+                                            translate='Version {version} is downloaded: Update installs it.',
+                                            [translateParams]='{ version: download.version }'
+                                        )
+                                        .small.text-warning.update-status(
+                                            *ngIf='download.refused',
+                                            translate='Version {version} is not installed: that needs an administrator\'s name and password. Update asks again.',
+                                            [translateParams]='{ version: download.version }'
+                                        )
+                                    ng-container(*ngSwitchCase='"installing"')
+                                        .small.update-status(
+                                            *ngIf='!download.password',
+                                            translate='Getting version {version} ready to install…',
+                                            [translateParams]='{ version: download.version }'
+                                        )
+                                        .small.update-status(
+                                            *ngIf='download.password',
+                                            translate='macOS asks for an administrator\'s name and password. NexTerm closes once it has them.'
+                                        )
                                     //- Why it failed; on macOS Update downloads it again, elsewhere it opens the release page.
                                     ng-container(*ngSwitchCase='"failed"')
                                         .small.text-warning.update-status(
