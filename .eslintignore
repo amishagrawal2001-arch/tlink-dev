@@ -21,6 +21,8 @@
 /tlink-telnet/jest.config.js
 /tlink-rdp/tests/
 /tlink-rdp/jest.config.js
+/tlink-vnc/tests/
+/tlink-vnc/jest.config.js
 /tlink-api-client/tests/
 /tlink-api-client/jest.config.js
 

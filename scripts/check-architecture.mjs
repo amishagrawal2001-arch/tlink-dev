@@ -74,6 +74,25 @@ export function dropIntelFiles (folder) {
     return intel.size
 }
 
+/**
+ * Packages bring ready-made parts for every system in "prebuilds", in folders
+ * named like "linux-arm64" or "darwin-x64+arm64". Leaves only this package's.
+ */
+export function dropForeignPrebuilds (folder, platform, arch) {
+    const foreign = fs.readdirSync(folder, { recursive: true, withFileTypes: true })
+        .filter(entry => entry.isDirectory() && path.basename(entry.parentPath) === 'prebuilds')
+        .filter(({ name }) => {
+            const [system, processors = ''] = name.split('-')
+            return system !== platform || !processors.split('+').includes(arch)
+        })
+        .map(entry => path.join(entry.parentPath, entry.name))
+    for (const dir of foreign) {
+        fs.rmSync(dir, { recursive: true })
+    }
+    console.log(`Left out ${foreign.length} folders with parts for other systems`)
+    return foreign.length
+}
+
 /** The compiled parts of the app's packages: what node-gyp leaves in build/Release. */
 function compiledParts (folder) {
     return fs.readdirSync(folder, { withFileTypes: true }).flatMap(entry => {

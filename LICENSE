@@ -58,6 +58,8 @@ NexTerm contains code from other projects. It stays under its own license:
 
 - The terminal that NexTerm was built from: the MIT License below.
 - tlink-ai-assistant, originally by Mr.zhang: the MIT License.
+- noVNC, in the VNC viewer: the Mozilla Public License 2.0. Its source code, which
+  NexTerm uses unchanged, is at https://github.com/novnc/noVNC.
 - The programs in "extras" and the libraries that come with NexTerm: their own
   licenses.
 

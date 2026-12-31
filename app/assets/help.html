@@ -169,6 +169,7 @@ mark.current { background: #facc15; color: #1a1a2e; }
     <a href="#ssh">SSH</a>
     <a href="#sftp">SFTP</a>
     <a href="#rdp">RDP</a>
+    <a href="#vnc">VNC and Screen Sharing</a>
     <a href="#telnet">Telnet</a>
     <a href="#serial">Serial</a>
     <a href="#api-client">API Client</a>
@@ -199,7 +200,7 @@ mark.current { background: #facc15; color: #1a1a2e; }
 <div class="section">
 <p>What do you want to do? Each link goes to numbered steps.</p>
 <table>
-<tr><td><b>Connections</b></td><td><a href="#open-connection">Open a connection</a> &middot; <a href="#save-connection">Save a connection</a> &middot; <a href="#ssh-create">SSH</a> &middot; <a href="#telnet-create">Telnet</a> &middot; <a href="#serial-create">Serial</a> &middot; <a href="#rdp-create">Windows desktop (RDP)</a></td></tr>
+<tr><td><b>Connections</b></td><td><a href="#open-connection">Open a connection</a> &middot; <a href="#save-connection">Save a connection</a> &middot; <a href="#ssh-create">SSH</a> &middot; <a href="#telnet-create">Telnet</a> &middot; <a href="#serial-create">Serial</a> &middot; <a href="#rdp-create">Windows desktop (RDP)</a> &middot; <a href="#vnc-create">Another computer's screen (VNC)</a> &middot; <a href="#vnc-share">Share this computer's screen</a></td></tr>
 <tr><td><b>Tabs</b></td><td><a href="#split-tab">Split a tab</a> &middot; <a href="#color-tab">Color, rename or duplicate a tab</a> &middot; <a href="#command-window">Send one command to several devices</a></td></tr>
 <tr><td><b>SSH tools</b></td><td><a href="#ssh-log">Keep a log of a session</a> &middot; <a href="#ssh-ports">Forward a port</a> &middot; <a href="#ssh-snippets">Look up a show command</a></td></tr>
 <tr><td><b>Files</b></td><td><a href="#sftp-steps">Download and upload files</a></td></tr>
@@ -230,9 +231,9 @@ mark.current { background: #facc15; color: #1a1a2e; }
 <h3 id="save-connection">Save a connection</h3>
 <ol>
 <li>Click <b>Profiles &amp; connections</b> in the left dock (or open <b>Settings &rarr; Profiles &amp; connections</b>).</li>
-<li>Click <b>New &rarr; New profile</b> and pick a template: <b>SSH connection</b>, <b>Telnet session</b>, <b>Serial connection</b>, <b>RDP connection</b>&hellip;</li>
+<li>Click <b>New &rarr; New profile</b> and pick a template: <b>SSH connection</b>, <b>Telnet session</b>, <b>Serial connection</b>, <b>RDP connection</b>, <b>VNC connection</b>&hellip;</li>
 <li>Enter a <b>Name</b> and, to keep your devices sorted, a <b>Group</b>.</li>
-<li>Fill in the address and the sign-in. The fields depend on the kind of connection: see <a href="#ssh-create">SSH</a>, <a href="#telnet-create">Telnet</a>, <a href="#serial-create">Serial</a> or <a href="#rdp-create">RDP</a>.</li>
+<li>Fill in the address and the sign-in. The fields depend on the kind of connection: see <a href="#ssh-create">SSH</a>, <a href="#telnet-create">Telnet</a>, <a href="#serial-create">Serial</a>, <a href="#rdp-create">RDP</a> or <a href="#vnc-create">VNC</a>.</li>
 <li>Click <b>Save</b>.</li>
 </ol>
 <p>To open it: click <b>Session Manager</b> on the right edge and double-click the name. Or press <kbd>Ctrl+P</kbd>, type part of the name and press <kbd>Enter</kbd>. <b>New &rarr; New profile Group</b> makes an empty folder.</p>
@@ -263,7 +264,7 @@ mark.current { background: #facc15; color: #1a1a2e; }
 <tr><td><b>Session Manager</b></td><td>Your saved profiles, in their groups.</td></tr>
 <tr><td><b>Active Connections</b></td><td>The sessions open now.</td></tr>
 <tr><td><b>Built-in Connections</b></td><td>Profiles NexTerm made for you: local shells, detected serial ports, hosts imported from <code>~/.ssh/config</code>.</td></tr>
-<tr><td><b>Remote Desktop</b></td><td>Your RDP profiles.</td></tr>
+<tr><td><b>Remote Desktop</b></td><td>Your RDP and VNC profiles.</td></tr>
 <tr><td><b>Bookmarks</b></td><td>Saved commands. Click one to run it in the active terminal (<kbd>Ctrl+Shift+B</kbd> opens the panel).</td></tr>
 <tr><td><b>Color Templates</b></td><td>Color schemes to apply to the active tab's profile.</td></tr>
 <tr><td><b>Telemetry</b></td><td>Your dashboards; see <a href="#telemetry">Telemetry &amp; Dashboards</a>.</td></tr>
@@ -521,7 +522,79 @@ mark.current { background: #facc15; color: #1a1a2e; }
 
 <h3>During a session</h3>
 <p>The tab's toolbar shows the status, <code>user@host:port</code>, and <b>Connect</b> or <b>Disconnect</b>. If the connection drops, the tab offers <b>Reconnect</b> or <b>Close Tab</b>. <b>When a session ends</b> is set to <b>Reconnect</b> by default for RDP profiles.</p>
-<p>The <b>Remote Desktop</b> panel on the right, also opened by <b>Remote desktop</b> in the left dock, lists your RDP profiles; double-click one to connect.</p>
+<p>The <b>Remote Desktop</b> panel on the right, also opened by <b>Remote desktop</b> in the left dock, lists your RDP and VNC profiles; double-click one to connect.</p>
+</div>
+<a href="#" class="back-top">&uarr; Back to top</a>
+
+<h2 id="vnc">VNC and Screen Sharing</h2>
+<div class="section">
+<p>See and use another computer's desktop in a tab, or let someone see yours. VNC works with Linux desktops and servers, Macs, virtual machines, and the many other programs and devices that have a VNC server.</p>
+
+<h3 id="vnc-create">See another computer's screen (connect to a VNC server)</h3>
+<ol>
+<li>Turn on screen sharing (a VNC server) on the other computer. On a Mac: <b>System Settings &rarr; General &rarr; Sharing &rarr; Screen Sharing</b>. In NexTerm: <a href="#vnc-share">Share this computer's screen</a>.</li>
+<li>Click <b>Profiles &amp; connections</b> in the left dock, then <b>New &rarr; New profile &rarr; VNC connection</b>.</li>
+<li>Enter a <b>Name</b>, the <b>Address</b> (such as <code>server-1.example.net</code>) and the <b>Port</b>: <code>5900</code> is display 0, <code>5901</code> display 1, and so on.</li>
+<li>Enter the <b>Password</b>, or leave it empty to be asked each time. A Mac also wants the <b>User name</b> of an account on it.</li>
+<li>Click <b>Save</b>, then double-click the profile in the <b>Remote Desktop</b> panel on the right.</li>
+</ol>
+<p>Just once, without saving: click <b>+</b>, type the address (<code>server-1.example.net:1</code> is display 1, <code>server-1.example.net::5950</code> is port 5950) and pick the line that ends with <b>(VNC)</b>.</p>
+
+<h3 id="vnc-ssh">Connect through SSH</h3>
+<p>Most VNC servers send the picture and your keys <b>without encryption</b>. Outside your own network, let SSH carry them:</p>
+<ol>
+<li>Save an <a href="#ssh-create">SSH profile</a> for the other computer, or for one next to it, with its password or key. Open it once to see that it works.</li>
+<li>In the VNC profile, choose that profile under <b>Go through SSH</b>.</li>
+<li>Leave <b>Address</b> empty if the screen is that of the SSH server itself. For another computer behind it, enter the address as the SSH server knows it.</li>
+<li>Click <b>Save</b> and open it. The tab's toolbar then shows <b>through</b> and the name of the SSH profile.</li>
+</ol>
+<p>SSH profiles that use a jump host don't work here yet.</p>
+
+<h3>During a session</h3>
+<table>
+<tr><td><b>Ctrl+Alt+Del</b></td><td>Sends these keys, which your own computer would keep for itself.</td></tr>
+<tr><td><b>In control</b>, <b>View only</b></td><td>Click to change between using the other computer and only looking.</td></tr>
+<tr><td><b>Fit to tab</b>, <b>Actual size</b>, <b>Change its screen size</b></td><td>How the picture fills the tab. The last one gives the other screen the size of the tab, if its server can.</td></tr>
+<tr><td><b>Full screen</b></td><td>Fills your screen. Click the button again to leave.</td></tr>
+<tr><td><b>Disconnect</b></td><td>Ends the session. <b>Connect again</b> opens it anew.</td></tr>
+</table>
+<p>While the picture has the focus, all keys go to the other computer, NexTerm's shortcuts included; click outside of the picture to use those again. On a Mac, <kbd>&#8984;</kbd> arrives as <kbd>Alt</kbd>, which another Mac takes as <kbd>&#8984;</kbd> again.</p>
+<p>Text you copy on one side can be pasted on the other, unless you turn off <b>Share the clipboard</b> in the profile. Many servers take only Western European letters.</p>
+
+<h3 id="vnc-share">Share this computer's screen</h3>
+<ol>
+<li>Open <b>Settings &rarr; Screen sharing</b>.</li>
+<li>Enter a <b>Password</b> of 6 to 8 characters and click <b>Save</b>. VNC uses no more than 8, so take ones nobody can guess.</li>
+<li>With several screens, choose the <b>Screen</b>.</li>
+<li>Choose who can connect. <b>Let other computers connect directly</b> off: only through an SSH login to this computer, which is the safe way. On: everyone in your network who knows the password. That isn't encrypted, so use it only in a network you trust.</li>
+<li>Click <b>Share this screen</b>. The page shows the address to connect to.</li>
+<li>When someone connects, NexTerm asks you: click <b>Allow</b>, or <b>Refuse</b>. Without an answer within 30 seconds they are refused.</li>
+<li>Click <b>Stop</b> in the red sign at the bottom of the window to end it for everyone. <b>Send away</b> on the page ends it for one person.</li>
+</ol>
+<table>
+<tr><td><b>Ask me before someone can watch</b></td><td>Off: whoever knows the password sees your screen at once.</td></tr>
+<tr><td><b>Let them use my keyboard and pointer</b></td><td>Off by default: they only look. On: they can do everything you can.</td></tr>
+<tr><td><b>Share the clipboard</b></td><td>Off by default. On: what you copy goes to everyone who watches, passwords included.</td></tr>
+</table>
+<p>Sharing never starts by itself, and it ends when you close the window. After several wrong passwords, a computer has to wait before it can try again. For a terminal alone, <a href="#sharing">Session Sharing</a> is the better way.</p>
+
+<h3 id="vnc-mac">On a Mac: allow it in System Settings</h3>
+<p>macOS has to allow it first:</p>
+<ol>
+<li>Click <b>Share this screen</b>. If macOS doesn't allow it yet, the page shows a yellow box: click <b>Open System Settings</b> in it.</li>
+<li>Under <b>Privacy &amp; Security &rarr; Screen Recording</b>, turn on <b>NexTerm</b>. To let others use your keyboard and pointer, also turn it on under <b>Accessibility</b>.</li>
+<li>Close NexTerm, open it again and click <b>Share this screen</b>.</li>
+</ol>
+<p>After an update of NexTerm, macOS wants this again, even if the switch still looks on: turn it off and on.</p>
+
+<h3>If it doesn't work</h3>
+<table>
+<tr><td><b>Nothing answers</b></td><td>The VNC server isn't running, listens on another port, or takes only connections from its own computer. In the last case, <a href="#vnc-ssh">connect through SSH</a>.</td></tr>
+<tr><td><b>There isn't a VNC server</b></td><td>Another program uses that port. Check it: <code>5900</code> plus the number of the display.</td></tr>
+<tr><td><b>Wrong password</b></td><td>The VNC password is often not the one of the account. On Linux, <code>vncpasswd</code> sets it.</td></tr>
+<tr><td><b>A way to log in or encrypt that NexTerm doesn't have</b></td><td>Some servers want TLS. Let that server also take VNC passwords, have it listen on its own computer only, and connect through SSH.</td></tr>
+<tr><td><b>Sharing from Linux</b></td><td>With Wayland, the system asks which screen to share, and others can't use your keyboard and pointer. Log in with an X11 (Xorg) session for that.</td></tr>
+</table>
 </div>
 <a href="#" class="back-top">&uarr; Back to top</a>
 

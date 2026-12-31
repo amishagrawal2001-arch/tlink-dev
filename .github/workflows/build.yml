@@ -130,6 +130,9 @@ jobs:
     - name: RDP plugin tests
       run: yarn --cwd tlink-rdp run test
 
+    - name: VNC plugin tests
+      run: yarn --cwd tlink-vnc run test
+
     - name: API Client plugin tests
       run: yarn --cwd tlink-api-client run test
 

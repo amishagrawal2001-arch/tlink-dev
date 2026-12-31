@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
-import { architecturesOf, checkArchitecture, dropIntelFiles, wrongArchitecture } from './check-architecture.mjs'
+import { architecturesOf, checkArchitecture, dropForeignPrebuilds, dropIntelFiles, wrongArchitecture } from './check-architecture.mjs'
 import { installedElectron } from './vars.mjs'
 
 function machO (cpu) {
@@ -125,4 +125,20 @@ test('takes the installed Electron only for this processor', () => {
     assert.equal(installedElectron('x86_64', 'x64'), 'node_modules/electron/dist')
     assert.equal(installedElectron('x86_64', 'arm64'), undefined)
     assert.equal(installedElectron('arm64', 'x64'), undefined)
+})
+
+test('leaves only the ready-made parts for this system and processor', t => {
+    const names = ['darwin-arm64', 'darwin-x64', 'darwin-x64+arm64', 'linux-arm', 'linux-arm64', 'linux-x64', 'win32-ia32', 'win32-x64', 'android-arm64']
+    const files = Object.fromEntries(names.map(name => [`node_modules/@one/lib/prebuilds/${name}/node.node`, 'x']))
+    const left = (platform, arch) => {
+        const dir = scratch(t, { ...files, 'node_modules/other/linux-x64/keep.js': 'x' })
+        dropForeignPrebuilds(dir, platform, arch)
+        assert.ok(fs.existsSync(path.join(dir, 'node_modules/other/linux-x64/keep.js')))
+        return fs.readdirSync(path.join(dir, 'node_modules/@one/lib/prebuilds')).sort()
+    }
+    assert.deepEqual(left('darwin', 'arm64'), ['darwin-arm64', 'darwin-x64+arm64'])
+    assert.deepEqual(left('darwin', 'x64'), ['darwin-x64', 'darwin-x64+arm64'])
+    assert.deepEqual(left('linux', 'x64'), ['linux-x64'])
+    assert.deepEqual(left('linux', 'arm64'), ['linux-arm64'])
+    assert.deepEqual(left('win32', 'x64'), ['win32-x64'])
 })

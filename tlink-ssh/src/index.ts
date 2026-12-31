@@ -73,6 +73,7 @@ export { ForwardedPort } from './session/forwards'
 export { SFTPPanelComponent, SSHTabComponent }
 export { PasswordStorageService } from './services/passwordStorage.service'
 export { DeviceCli, DeviceCliService } from './services/deviceCli.service'
+export { Tunnel, TunnelService } from './services/tunnel.service'
 // Network-vendor awareness — re-exported so other transport plugins
 // (telnet, serial) can reuse the same detection + snippet infra
 // without duplicating the platform list / pattern catalog.

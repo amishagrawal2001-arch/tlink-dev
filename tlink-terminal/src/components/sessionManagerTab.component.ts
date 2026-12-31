@@ -32,6 +32,9 @@ function generateId (): string {
     return Math.random().toString(36).slice(2, 10)
 }
 
+/** Another computer's screen: these have a panel of their own. */
+const isRemoteDesktop = (profile: { type?: string }): boolean => profile.type === 'rdp' || profile.type === 'vnc'
+
 @Component({
     standalone: false,
     selector: 'session-manager-tab',
@@ -701,7 +704,7 @@ export class SessionManagerTabComponent extends BaseTabComponentRuntime {
             this.profileGroups = normalized
         } else {
             // Default Session Manager panel: drop the built-in group AND
-            // exclude RDP profiles. RDP has its own dedicated Remote Desktop
+            // exclude RDP and VNC profiles. Those have their own Remote Desktop
             // panel so showing them here is duplication that confuses users
             // (they see an `RDP` badge in a list otherwise full of SSH /
             // Telnet / Serial sessions and don't know what to do with it).
@@ -709,7 +712,7 @@ export class SessionManagerTabComponent extends BaseTabComponentRuntime {
                 .filter(group => !this.isBuiltInGroup(group))
                 .map(group => ({
                     ...group,
-                    profiles: (group.profiles ?? []).filter(profile => profile.type !== 'rdp'),
+                    profiles: (group.profiles ?? []).filter(profile => !isRemoteDesktop(profile)),
                 }))
                 .filter(group => (group.profiles?.length ?? 0) > 0)
         }
@@ -717,7 +720,7 @@ export class SessionManagerTabComponent extends BaseTabComponentRuntime {
             this.profileGroups = this.profileGroups
                 .map(group => ({
                     ...group,
-                    profiles: (group.profiles ?? []).filter(profile => profile.type === 'rdp' && !profile.isBuiltin),
+                    profiles: (group.profiles ?? []).filter(profile => isRemoteDesktop(profile) && !profile.isBuiltin),
                 }))
                 .filter(group => (group.profiles?.length ?? 0) > 0)
         }

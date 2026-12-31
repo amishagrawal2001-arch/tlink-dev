@@ -20,6 +20,8 @@ for (let dir of ['app', 'tlink-core', 'tlink-local', 'tlink-ssh', 'tlink-termina
         electronVersion: vars.electronVersion,
         arch: process.env.ARCH,
         force: true,
+        // Its ready-made parts run with every Electron. Building it on Linux would need X11's headers.
+        ignoreModules: ['robotjs'],
     })
     build.catch(e => {
         console.error(e)
