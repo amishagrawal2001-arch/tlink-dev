@@ -17,6 +17,21 @@ export function sharedTitle (title: unknown): string {
     return typeof title === 'string' ? title.replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 80) : ''
 }
 
+/**
+ * A terminal's screen, as xterm writes it out, made to be shown in another
+ * window: on a cleared screen, so that every position is the same.
+ */
+export function screenForViewer (screen: string): string {
+    if (!screen) {
+        return ''
+    }
+    return '\u001b[2J\u001b[H' + screen
+        // A window that isn't as high has to scroll there, and only a line feed does that
+        .replace(/\u001b\[(\d+)B/g, (_, rows) => '\n'.repeat(Number(rows)))
+        // Clears again where the viewer's settings keep full-screen programs on the normal screen
+        .replace('\u001b[?1049h\u001b[H', '\u001b[?1049h\u001b[2J\u001b[H')
+}
+
 export class SharedSessionJoinError extends Error {
     constructor (
         public code: SharedSessionJoinErrorCode,

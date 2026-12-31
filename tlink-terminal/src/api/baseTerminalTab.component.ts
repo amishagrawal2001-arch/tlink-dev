@@ -6,6 +6,7 @@ import { trigger, transition, style, animate, AnimationTriggerMetadata } from '@
 import { AppService, ConfigService, BaseTabComponent as CoreBaseTabComponent, HostAppService, HotkeysService, NotificationsService, Platform, LogService, Logger, TabContextMenuItemProvider, SplitTabComponent, SubscriptionContainer, MenuItemOptions, PlatformService, HostWindowService, ResettableTimeout, TranslateService, ThemesService } from 'tlink-core'
 
 import { BaseSession } from '../session'
+import { screenForViewer } from '../sharedSessionViewer.session'
 
 import { Frontend } from '../frontends/frontend'
 import { XTermFrontend, XTermWebGLFrontend } from '../frontends/xtermFrontend'
@@ -605,6 +606,18 @@ export class BaseTerminalTabComponent<P extends BaseTerminalProfile> extends Bas
         this.frontendWriteLock = this.frontendWriteLock.then(() =>
             this.withSpinnerPaused(() => this.writeRaw(data)))
         await this.frontendWriteLock
+    }
+
+    /**
+     * What the terminal shows, for someone joining the shared session: all
+     * output received before the call, none received after it.
+     */
+    async currentScreen (): Promise<string> {
+        this.flushPendingOutput()
+        const screen = this.frontendWriteLock.then(async () => this.frontendIsReady ? screenForViewer(await this.frontend!.readScreen()) : '')
+        // What comes meanwhile is written after the screen was read
+        this.frontendWriteLock = screen.then(() => undefined)
+        return screen
     }
 
     private queueOutput (data: string): void {

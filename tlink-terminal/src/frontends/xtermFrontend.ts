@@ -495,6 +495,13 @@ export class XTermFrontend extends Frontend {
         this.focus()
     }
 
+    async readScreen (): Promise<string> {
+        return new Promise(resolve => {
+            // xterm calls back right after drawing what was written before, and before anything newer
+            this.xterm.write('', () => resolve(this.serializeAddon.serialize({ scrollback: 0 })))
+        })
+    }
+
     saveState (): any {
         return this.serializeAddon.serialize({
             excludeAltBuffer: true,

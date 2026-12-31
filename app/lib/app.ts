@@ -432,6 +432,16 @@ export class Application {
             this.broadcast('session-sharing:viewer-count-changed', sessionId, count)
         })
 
+        // A viewer joined: the window with that terminal answers with its screen
+        process.on('session-sharing:screen-wanted' as any, (sessionId: string, viewerId: string) => {
+            this.broadcast('session-sharing:screen-wanted', sessionId, viewerId)
+        })
+
+        // eslint-disable-next-line @typescript-eslint/max-params
+        ipcMain.on('session-sharing:screen', (_event, sessionId: string, viewerId: string, contents: Buffer | null) => {
+            this.sessionSharingServer.sendScreen(sessionId, viewerId, contents ? Buffer.from(contents) : null)
+        })
+
         process.on('session-sharing:viewer-left' as any, (sessionId: string, count: number) => {
             this.broadcast('session-sharing:viewer-count-changed', sessionId, count)
         })
