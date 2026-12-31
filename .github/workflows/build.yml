@@ -143,7 +143,7 @@ jobs:
     # Tag pushes (releases) still build the full matrix.
     # Also on pull requests labelled full-build (signing and release uploads stay tag-only).
     if: (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')) || contains(github.event.pull_request.labels.*.name, 'full-build')
-    # 45 min ceiling. macos-latest currently resolves to macos-15
+    # 60 min ceiling. macos-latest currently resolves to macos-15
     # (Apple Silicon). Both Apple Silicon runners (macos-14, -15)
     # are FREE for public repositories — per GitHub's
     # https://github.blog/changelog/2024-08-29-github-actions-apple-silicon-macos-runners-now-free-for-public-repositories/
@@ -152,7 +152,8 @@ jobs:
     # winds down x86_64 — v1.0.21's macOS legs sat 24h in queue
     # before being auto-cancelled. macos-latest keeps us on
     # whichever runner GitHub considers current + free.
-    timeout-minutes: 45
+    # 60: up to 10 more when the Remote Desktop program has to be built.
+    timeout-minutes: 60
     runs-on: macos-latest
     needs: Lint
     strategy:
@@ -207,6 +208,13 @@ jobs:
     # pages, Time zones). Pinned version and SHA-256s; honors ARCH.
     - name: Fetch uv binary
       run: node scripts/fetch-uv.mjs
+
+    # The Remote Desktop program for this processor. Built from source once
+    # (about 10 minutes) and then kept; see scripts/build-freerdp.sh.
+    - name: Remote Desktop program (FreeRDP)
+      uses: ./.github/actions/freerdp
+      with:
+        arch: ${{matrix.arch}}
 
     # Fetch the bundled Ollama server so the AI assistant works on first
     # launch with no CLI steps. TLINK_BUNDLE_OLLAMA=1 below flips the

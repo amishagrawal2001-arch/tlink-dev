@@ -95,11 +95,11 @@ The FreeRDP client automatically applies these optimizations:
 
 ## Bundled Binary
 
-On macOS, `sdl-freerdp` is bundled in `extras/freerdp/mac/` with all required dynamic libraries (~45MB). This provides:
+On macOS, `sdl-freerdp` comes with the app, in `extras/freerdp/mac/`. `scripts/build-freerdp.sh` builds it from source, for Apple chips and for Intel, for macOS 13 or later, and without parts under the GPL. It isn't in git: the release build makes it, and `scripts/build-freerdp.sh` makes it for a local package. This provides:
 
 - Native macOS window rendering (no X11/XQuartz)
 - Full NLA/TLS/CredSSP authentication support
-- H.264 and RemoteFX codec support via ffmpeg
+- H.264 (FFmpeg's own decoder, LGPL) and RemoteFX
 
 ## Session Logging
 

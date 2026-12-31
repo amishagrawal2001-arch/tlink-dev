@@ -1,0 +1,70 @@
+name: Remote Desktop program
+# Builds the Mac app's FreeRDP when its script changes, tries it on both kinds
+# of Mac, and keeps it for the release builds.
+on:
+  pull_request:
+    paths: [scripts/build-freerdp.sh, scripts/test-freerdp.sh, .github/actions/freerdp/**, .github/workflows/freerdp.yml]
+  push:
+    branches: [main]
+    paths: [scripts/build-freerdp.sh, scripts/test-freerdp.sh, .github/actions/freerdp/**, .github/workflows/freerdp.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: freerdp-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  Build:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    strategy:
+      matrix:
+        arch: [arm64, x86_64]
+      fail-fast: false
+    steps:
+    - uses: actions/checkout@v7
+      with:
+        persist-credentials: false
+    - uses: ./.github/actions/freerdp
+      with:
+        arch: ${{ matrix.arch }}
+    # The same program once more, with FreeRDP's sample server to try it against.
+    - name: Build the test server
+      run: |
+        for tool in cmake ninja pkg-config nasm; do command -v $tool > /dev/null || brew install $tool; done
+        rm -f build/freerdp-${{ matrix.arch }}/freerdp.done
+        FREERDP_TEST_SERVER=ON scripts/build-freerdp.sh ${{ matrix.arch }} "$RUNNER_TEMP/with-server"
+        # Not into extras: that folder is kept for the release builds.
+        cp -R extras/freerdp/mac "$RUNNER_TEMP/try"
+        cp build/freerdp-${{ matrix.arch }}/prefix/bin/{sfreerdp-server,winpr-hash} "$RUNNER_TEMP/try/"
+        tar czf freerdp-${{ matrix.arch }}.tar.gz -C "$RUNNER_TEMP/try" .
+    - uses: actions/upload-artifact@v7
+      with:
+        name: freerdp-${{ matrix.arch }}
+        path: freerdp-${{ matrix.arch }}.tar.gz
+        retention-days: 7
+
+  Try:
+    needs: Build
+    runs-on: ${{ matrix.on }}
+    timeout-minutes: 15
+    strategy:
+      matrix:
+        include:
+        - { arch: arm64, on: macos-latest }
+        - { arch: arm64, on: macos-14 }
+        - { arch: x86_64, on: macos-15-intel }
+      fail-fast: false
+    steps:
+    - uses: actions/checkout@v7
+      with:
+        persist-credentials: false
+    - uses: actions/download-artifact@v8
+      with:
+        name: freerdp-${{ matrix.arch }}
+    - run: |
+        mkdir freerdp && tar xzf freerdp-${{ matrix.arch }}.tar.gz -C freerdp
+        scripts/test-freerdp.sh "$PWD/freerdp"
