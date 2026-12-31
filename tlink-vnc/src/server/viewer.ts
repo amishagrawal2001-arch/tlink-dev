@@ -70,6 +70,8 @@ export class Viewer {
         // "::ffff:192.0.2.7" is 192.0.2.7
         this.address = (socket.remoteAddress ?? 'unknown').replace(/^::ffff:/, '')
         socket.setNoDelay(true)
+        // Notices a viewer that dropped off the network: it says no goodbye.
+        socket.setKeepAlive(true, 30000)
         socket.on('data', data => {
             this.reader.push(data)
             // Nothing a viewer sends is long; more is an attempt to fill the memory.
@@ -154,9 +156,10 @@ export class Viewer {
             this.write(Buffer.concat([minor === 3 ? Buffer.alloc(4) : Buffer.alloc(1), length, text]))
             throw new Refused(seen)
         }
+        const tooMany = (seconds: number) => [`Too many wrong passwords. Try again in ${seconds} seconds.`, 'has to wait after wrong passwords'] as const
         const wait = this.host.attempts.waitFor(this.address)
         if (wait) {
-            refuse(`Too many wrong passwords. Try again in ${wait} seconds.`, 'has to wait after wrong passwords')
+            refuse(...tooMany(wait))
         }
         if (!this.host.password()) {
             refuse('This screen has no password yet.')
@@ -179,6 +182,11 @@ export class Viewer {
             head.writeUInt32BE(text.length, 4)
             this.write(minor === 8 ? Buffer.concat([head, text]) : head.subarray(0, 4))
             throw new Refused(seen)
+        }
+        // Again: several logins at once don't give more tries.
+        const waitNow = this.host.attempts.waitFor(this.address)
+        if (waitNow) {
+            fail(...tooMany(waitNow))
         }
         if (!isRightResponse(this.host.password(), challenge, response)) {
             this.host.attempts.failed(this.address)
@@ -271,18 +279,20 @@ export class Viewer {
             return false
         }
         this.wanted = null
+        // For the whole picture, also when the viewer asks for other colors meanwhile.
+        const { writer } = this
         const quality = this.encodings.includes(ENCODING_TIGHT) && this.format.bitsPerPixel >= 16 ? this.quality : null
         const parts: Buffer[] = []
         for (const rect of joinTiles(tiles, frame, (column, row) => quality !== null && isPhoto(frame, column, row))) {
             if (rect.photo) {
                 parts.push(this.rectHead(rect, ENCODING_TIGHT), tightJpeg(await this.host.jpeg(frame, rect, jpegQuality(quality!))))
             } else if (this.encodings.includes(ENCODING_ZRLE)) {
-                const data = await this.deflate.compress(zrleTiles(frame, rect, this.writer))
+                const data = await this.deflate.compress(zrleTiles(frame, rect, writer))
                 const length = Buffer.alloc(4)
                 length.writeUInt32BE(data.length)
                 parts.push(this.rectHead(rect, ENCODING_ZRLE), length, data)
             } else {
-                parts.push(this.rectHead(rect, ENCODING_RAW), encodeRaw(frame, rect, this.writer))
+                parts.push(this.rectHead(rect, ENCODING_RAW), encodeRaw(frame, rect, writer))
             }
         }
         this.shown = frame.pixels

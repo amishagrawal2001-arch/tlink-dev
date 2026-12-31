@@ -94,6 +94,21 @@ describe('a viewer of this screen', () => {
         }
     })
 
+    it('gives no more tries to someone who logs in several times at once', async () => {
+        const all = Array.from({ length: 8 }, viewer)
+        for (const one of all) {
+            await one.reader.read(12)
+            one.socket.write('RFB 003.008\n')
+            await one.reader.read(2)
+            one.socket.write(Buffer.from([2]))
+            await one.reader.read(16)
+        }
+        all.forEach(one => one.socket.write(Buffer.alloc(16)))
+        await Promise.all(all.map(x => x.closed))
+        expect(left.filter(x => x === 'gave a wrong password')).toHaveLength(4)
+        expect(left.filter(x => x === 'has to wait after wrong passwords')).toHaveLength(4)
+    })
+
     it('lets nobody in without a password set', async () => {
         host.password = () => ''
         expect(await viewer().login('')).toBe('This screen has no password yet.')
@@ -165,6 +180,25 @@ describe('a viewer of this screen', () => {
         expect(one.jpegs.map(({ x, y, width, height }) => [x, y, width, height])).toEqual([[128, 64, 64, 64], [128, 128, 64, 22]])
         expect(one.jpegs[0].data.length).toBe(20000)
         expect(one.picture[10 * 200 + 70]).toBe(frame.pixels[10 * 200 + 70])
+    })
+
+    it('keeps the colors of a picture that is on its way when the viewer asks for others', async () => {
+        frame = picture(200, 150, (x, y) => x < 64 && y < 64 ? (x * 1237 + y * 7919) % 0xffffff : 0x123456)
+        let done: () => void = () => undefined
+        host.jpeg = () => new Promise(resolve => { done = () => resolve(Buffer.alloc(100)) })
+        const one = await joined(7, -26)
+        one.ask(false)
+        // 16 bits for each dot, then a key to know that it was read.
+        one.socket.write(Buffer.from([0, 0, 0, 0, 16, 16, 0, 1, 0, 31, 0, 63, 0, 31, 11, 5, 0, 0, 0, 0]))
+        one.socket.write(Buffer.from([4, 1, 0, 0, 0, 0, 0, 97]))
+        while (!inputs.length) {
+            await new Promise(resolve => { setTimeout(resolve, 5) })
+        }
+        done()
+        await one.update()
+        expect(one.jpegs).toHaveLength(1)
+        expect(one.picture[149 * 200 + 199]).toBe(0xff123456)
+        expect(one.reader.pending).toBe(0)
     })
 
     it('keeps JPEG away from viewers that didn\'t name a quality', async () => {
