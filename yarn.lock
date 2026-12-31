@@ -1404,10 +1404,10 @@
   resolved "https://registry.yarnpkg.com/@unrs/resolver-binding-win32-x64-msvc/-/resolver-binding-win32-x64-msvc-1.11.1.tgz#538b1e103bf8d9864e7b85cc96fa8d6fb6c40777"
   integrity sha512-lrW200hZdbfRtztbygyaq/6jP6AKE8qQN2KvPcJ+x7wiD038YtnYtZ82IMNJ69GJibV7bwL3y9FgK+5w/pYt6g==
 
-"@vaadin/component-base@~23.6.2":
-  version "23.6.2"
-  resolved "https://registry.yarnpkg.com/@vaadin/component-base/-/component-base-23.6.2.tgz#9c9f6e1e06b3b9d808783c12963ebc300d62d4f8"
-  integrity sha512-2uoAAG4TsUAaBx/DTXIpEwejas32nNWUVjNFKmNAGBM/ShDUR2+V4puydyyABTxD4hf2urYJzZQ628KkpqtHjQ==
+"@vaadin/component-base@~23.6.8":
+  version "23.6.8"
+  resolved "https://registry.yarnpkg.com/@vaadin/component-base/-/component-base-23.6.8.tgz#64f4f004a3c61f86ed2a6c803f3e6a9653570915"
+  integrity sha512-C0t1M5JHIA7x48P527nlLYexLq4yDkCe9J993xKDFsbch5rgauNycEQ8SH/jeVS1om6J1vO3r7/t/3m7+zK+2g==
   dependencies:
     "@open-wc/dedupe-mixin" "^1.3.0"
     "@polymer/polymer" "^3.0.0"
@@ -1415,121 +1415,121 @@
     "@vaadin/vaadin-usage-statistics" "^2.1.0"
     lit "^2.0.0"
 
-"@vaadin/context-menu@~23.6.2":
-  version "23.6.2"
-  resolved "https://registry.yarnpkg.com/@vaadin/context-menu/-/context-menu-23.6.2.tgz#df8c3bbe98862ad0e93c164b19d491fba81c845f"
-  integrity sha512-9EAKfF6gs+pQ2Gs/iyp3dmgPn0msdxMeR1O1P3KCggac/npc/8AXUeQM+VtNmJiXYxC7ga59L+OMuqolg9KMAw==
+"@vaadin/context-menu@~23.6.8":
+  version "23.6.8"
+  resolved "https://registry.yarnpkg.com/@vaadin/context-menu/-/context-menu-23.6.8.tgz#b5a1ae334dd26e762790f0106e9f31bc5039dabc"
+  integrity sha512-qxIxGt3jbHU28rP1Uc64Q4QMWmh5brN84Fx9V0gzhzwPNIHrj/y9BzIwObYhgoy8qPeLq06SZJEVSvoJaBxPGg==
   dependencies:
     "@open-wc/dedupe-mixin" "^1.3.0"
     "@polymer/polymer" "^3.0.0"
-    "@vaadin/component-base" "~23.6.2"
-    "@vaadin/item" "~23.6.2"
-    "@vaadin/list-box" "~23.6.2"
-    "@vaadin/lit-renderer" "~23.6.2"
-    "@vaadin/overlay" "~23.6.2"
-    "@vaadin/vaadin-lumo-styles" "~23.6.2"
-    "@vaadin/vaadin-material-styles" "~23.6.2"
-    "@vaadin/vaadin-themable-mixin" "~23.6.2"
+    "@vaadin/component-base" "~23.6.8"
+    "@vaadin/item" "~23.6.8"
+    "@vaadin/list-box" "~23.6.8"
+    "@vaadin/lit-renderer" "~23.6.8"
+    "@vaadin/overlay" "~23.6.8"
+    "@vaadin/vaadin-lumo-styles" "~23.6.8"
+    "@vaadin/vaadin-material-styles" "~23.6.8"
+    "@vaadin/vaadin-themable-mixin" "~23.6.8"
 
-"@vaadin/icon@~23.6.2":
-  version "23.6.2"
-  resolved "https://registry.yarnpkg.com/@vaadin/icon/-/icon-23.6.2.tgz#9a51cac30883d6c7da912565d106ea76f967ba4b"
-  integrity sha512-PShbSeXs+lSu37yDkhWsZT9cWteifnqogKfddS4vn8I3NFkQiA8YMukoFowPfWrbd9LLGR0f/CfVDSGiLSf6Ag==
+"@vaadin/icon@~23.6.8":
+  version "23.6.8"
+  resolved "https://registry.yarnpkg.com/@vaadin/icon/-/icon-23.6.8.tgz#791b675eb2b615b03f8a432039a9e60cc6ae5a19"
+  integrity sha512-XneKL+g1Ug/v4Ce8Os3b+IcCow7V62K6Fp3YW/ftGSOI4wYeCaRvnfOdzms8a82tict6B+8mRvSGTwoD6evQYQ==
   dependencies:
     "@polymer/polymer" "^3.0.0"
-    "@vaadin/component-base" "~23.6.2"
-    "@vaadin/vaadin-lumo-styles" "~23.6.2"
-    "@vaadin/vaadin-themable-mixin" "~23.6.2"
+    "@vaadin/component-base" "~23.6.8"
+    "@vaadin/vaadin-lumo-styles" "~23.6.8"
+    "@vaadin/vaadin-themable-mixin" "~23.6.8"
     lit "^2.0.0"
 
-"@vaadin/item@~23.6.2":
-  version "23.6.2"
-  resolved "https://registry.yarnpkg.com/@vaadin/item/-/item-23.6.2.tgz#374819ff73626864e20a40598042496b9696647b"
-  integrity sha512-lFMaDWMhTJ788zsQ1P13YrPJb0nuhAHlOJTjFN7N3+kFdTqh4UquBoNmE8zVToaNu0wRevyWKuOroELWISyBGQ==
+"@vaadin/item@~23.6.8":
+  version "23.6.8"
+  resolved "https://registry.yarnpkg.com/@vaadin/item/-/item-23.6.8.tgz#2fda9b699dccff78e32e5066a02e377e07fcfc89"
+  integrity sha512-DDcHKBUmaph6NCUjPNeoHLuEE1kM/OsWhJUgDhcjE/OMzck4gzvbNQlY1b+egrDHaRSdwH2J3sZnDKGERW4eMw==
   dependencies:
     "@open-wc/dedupe-mixin" "^1.3.0"
     "@polymer/polymer" "^3.0.0"
-    "@vaadin/component-base" "~23.6.2"
-    "@vaadin/vaadin-lumo-styles" "~23.6.2"
-    "@vaadin/vaadin-material-styles" "~23.6.2"
-    "@vaadin/vaadin-themable-mixin" "~23.6.2"
+    "@vaadin/component-base" "~23.6.8"
+    "@vaadin/vaadin-lumo-styles" "~23.6.8"
+    "@vaadin/vaadin-material-styles" "~23.6.8"
+    "@vaadin/vaadin-themable-mixin" "~23.6.8"
 
-"@vaadin/list-box@~23.6.2":
-  version "23.6.2"
-  resolved "https://registry.yarnpkg.com/@vaadin/list-box/-/list-box-23.6.2.tgz#0a0a41141458352c8bdcfddf657e8bff63739736"
-  integrity sha512-McktX4SyqwnIx5kiKWKxM57Rm4HohX9XUcGuN6Y7VCvO05aEAoJZOY35NI0IcGQAaMqbqV0k4k4uoSb+/fT0Vg==
+"@vaadin/list-box@~23.6.8":
+  version "23.6.8"
+  resolved "https://registry.yarnpkg.com/@vaadin/list-box/-/list-box-23.6.8.tgz#239b2bc079cf731f27ddea4e7400dcc5ae27a181"
+  integrity sha512-F5Xwe/bhBmYH40xiX7O3uWZgHAaIrrneqhOdrNiMhghJW4414R4nsSiGTQK+m5rF2WRT8jhdOjRWbajuGTWVeg==
   dependencies:
     "@polymer/polymer" "^3.0.0"
-    "@vaadin/component-base" "~23.6.2"
-    "@vaadin/item" "~23.6.2"
-    "@vaadin/vaadin-list-mixin" "~23.6.2"
-    "@vaadin/vaadin-lumo-styles" "~23.6.2"
-    "@vaadin/vaadin-material-styles" "~23.6.2"
-    "@vaadin/vaadin-themable-mixin" "~23.6.2"
+    "@vaadin/component-base" "~23.6.8"
+    "@vaadin/item" "~23.6.8"
+    "@vaadin/vaadin-list-mixin" "~23.6.8"
+    "@vaadin/vaadin-lumo-styles" "~23.6.8"
+    "@vaadin/vaadin-material-styles" "~23.6.8"
+    "@vaadin/vaadin-themable-mixin" "~23.6.8"
 
-"@vaadin/lit-renderer@~23.6.2":
-  version "23.6.2"
-  resolved "https://registry.yarnpkg.com/@vaadin/lit-renderer/-/lit-renderer-23.6.2.tgz#76a72f9b193f50f7c21253e1552fad9d312f4e31"
-  integrity sha512-5gwFLyiJejpY3aR3AUkAtu67CHKCedHDeEBb8Z7C6hxXV5Iv9yxyaC/ICP5Ps/6NuXdVgFF+NuS7Pgf0l3b9Sg==
+"@vaadin/lit-renderer@~23.6.8":
+  version "23.6.8"
+  resolved "https://registry.yarnpkg.com/@vaadin/lit-renderer/-/lit-renderer-23.6.8.tgz#37be472050969a8bcd5a120b47e01dba97cd3587"
+  integrity sha512-PB/3X9anSTrDC8iLG7WDUOeXKBUPNvcTxWMOV0K073WQNFoBrk45wUa+w9aZ7cMtCcorBahH6iLaNaAco2Y6Iw==
   dependencies:
     lit "^2.0.0"
 
-"@vaadin/overlay@~23.6.2":
-  version "23.6.2"
-  resolved "https://registry.yarnpkg.com/@vaadin/overlay/-/overlay-23.6.2.tgz#f0c245d2d511daac9cce14c261a845ee6682438c"
-  integrity sha512-MyE4lAfQURvqMg5hn0j68bEUn+sx5yOCqx3HkOZuauEoqJmwuQVdrYLclyrDpnOg1Jg6zFdKCBAWzMiI/zj6/w==
+"@vaadin/overlay@~23.6.8":
+  version "23.6.8"
+  resolved "https://registry.yarnpkg.com/@vaadin/overlay/-/overlay-23.6.8.tgz#83ec8afd3a65620f0e1518491255ebd817bbc234"
+  integrity sha512-uZDozlTvjlX3vZa9Xp4K3vQWy6H5RU7VYBZlubVsEaGQieigNG0URjUZ33jTcq81/FpEq+nNfVYZZPOeLA5ddw==
   dependencies:
     "@open-wc/dedupe-mixin" "^1.3.0"
     "@polymer/polymer" "^3.0.0"
-    "@vaadin/component-base" "~23.6.2"
-    "@vaadin/vaadin-lumo-styles" "~23.6.2"
-    "@vaadin/vaadin-material-styles" "~23.6.2"
-    "@vaadin/vaadin-themable-mixin" "~23.6.2"
+    "@vaadin/component-base" "~23.6.8"
+    "@vaadin/vaadin-lumo-styles" "~23.6.8"
+    "@vaadin/vaadin-material-styles" "~23.6.8"
+    "@vaadin/vaadin-themable-mixin" "~23.6.8"
 
-"@vaadin/vaadin-context-menu@^23.6.2":
-  version "23.6.2"
-  resolved "https://registry.yarnpkg.com/@vaadin/vaadin-context-menu/-/vaadin-context-menu-23.6.2.tgz#0977ee187ffafe59fcc0b4a064dd7c8ed27630b8"
-  integrity sha512-jKec5/GNYXT8eL4uuxENIfrKt/pIzgpOoUiZOcRoTV9eY99jOikKcl3w1qWBXIZxXYZzr+WY0HE8EcCEyZgICw==
+"@vaadin/vaadin-context-menu@^23.6.8":
+  version "23.6.8"
+  resolved "https://registry.yarnpkg.com/@vaadin/vaadin-context-menu/-/vaadin-context-menu-23.6.8.tgz#0fc9b64d93a5262494f99d9acb99343395ea979f"
+  integrity sha512-MJ3+t6fXudsHPW6mup6cMf2V6hXhBxp6hUUAmUWVZaSeKzkhWoyjRI5rGHCwCFMRwFiPyXjtJ8Y4BWVtXe/dRA==
   dependencies:
-    "@vaadin/context-menu" "~23.6.2"
+    "@vaadin/context-menu" "~23.6.8"
 
 "@vaadin/vaadin-development-mode-detector@^2.0.0":
   version "2.0.7"
   resolved "https://registry.yarnpkg.com/@vaadin/vaadin-development-mode-detector/-/vaadin-development-mode-detector-2.0.7.tgz#fea2f6c8cd8e16a312a28d5d1acfb5206892a752"
   integrity sha512-9FhVhr0ynSR3X2ao+vaIEttcNU5XfzCbxtmYOV8uIRnUCtNgbvMOIcyGBvntsX9I5kvIP2dV3cFAOG9SILJzEA==
 
-"@vaadin/vaadin-list-mixin@~23.6.2":
-  version "23.6.2"
-  resolved "https://registry.yarnpkg.com/@vaadin/vaadin-list-mixin/-/vaadin-list-mixin-23.6.2.tgz#2a9f9961aa7e53e529f8a7e228d2ca8223d3fc9c"
-  integrity sha512-uaM5wrqCXBnYouTIZ1R9uIjGSeMXr36592J1QMj7p2dpKwmcsj61e1OvVfsb2vZ7lgdC+DEeOEA6aDuMVsKk0w==
+"@vaadin/vaadin-list-mixin@~23.6.8":
+  version "23.6.8"
+  resolved "https://registry.yarnpkg.com/@vaadin/vaadin-list-mixin/-/vaadin-list-mixin-23.6.8.tgz#3669048ddc9ef5e2dcb6de5b28655447c19c9917"
+  integrity sha512-t33H6jnWpzkdTSOExXIjsx1Sq00i9ywXtk7c3WL0JHRdWvKEmPI6YmCZEkm18n5vSHcRJkFOLHpKaa/N545OCA==
   dependencies:
     "@open-wc/dedupe-mixin" "^1.3.0"
     "@polymer/polymer" "^3.0.0"
-    "@vaadin/component-base" "~23.6.2"
+    "@vaadin/component-base" "~23.6.8"
 
-"@vaadin/vaadin-lumo-styles@~23.6.2":
-  version "23.6.2"
-  resolved "https://registry.yarnpkg.com/@vaadin/vaadin-lumo-styles/-/vaadin-lumo-styles-23.6.2.tgz#4a62afe95d97fdcf27b7be9e48a3818a156b7da3"
-  integrity sha512-U/21+NUJh4BrG5xHJ2clwFGjUjfDtZRtMs79o3KPpLG5d5lDpJ0GpuNJXSm52eI9saCyHaP2x2vDZlEkZlIGRQ==
+"@vaadin/vaadin-lumo-styles@~23.6.8":
+  version "23.6.8"
+  resolved "https://registry.yarnpkg.com/@vaadin/vaadin-lumo-styles/-/vaadin-lumo-styles-23.6.8.tgz#c447f5601a39ab34f29f4b791ce2177fb85d2bb5"
+  integrity sha512-f4EflNDztQMBaVgvzjAlKKDPpbE8hlI9nYZI+CEr3PGZkSbZt0GrOSFW2wgEFbRhiExuIzXizGoWq5vykWlLmw==
   dependencies:
     "@polymer/iron-icon" "^3.0.0"
     "@polymer/iron-iconset-svg" "^3.0.0"
     "@polymer/polymer" "^3.0.0"
-    "@vaadin/icon" "~23.6.2"
-    "@vaadin/vaadin-themable-mixin" "~23.6.2"
+    "@vaadin/icon" "~23.6.8"
+    "@vaadin/vaadin-themable-mixin" "~23.6.8"
 
-"@vaadin/vaadin-material-styles@~23.6.2":
-  version "23.6.2"
-  resolved "https://registry.yarnpkg.com/@vaadin/vaadin-material-styles/-/vaadin-material-styles-23.6.2.tgz#f9e95bac761c3c5d8fa446969dd7ed35b9da4a82"
-  integrity sha512-/OUZZm1NDSea2Ptiop8wQKRgeWeHgXq/fKg2jkzCNwDSE+ytqHpynIncgKT8+k6SJle4hnmWxkDKAB5c1NaiqA==
+"@vaadin/vaadin-material-styles@~23.6.8":
+  version "23.6.8"
+  resolved "https://registry.yarnpkg.com/@vaadin/vaadin-material-styles/-/vaadin-material-styles-23.6.8.tgz#2212c1d29a9a96256cca0d132bea2cd7a65226e9"
+  integrity sha512-Ef8jUWQlFC3EUG44NgsfKXLKkEiX5ffYS04TDxTQf3ET/ofnIUX9Y4Lliedy9pvlvFzOylsCWIFZrLcxFSa3lQ==
   dependencies:
     "@polymer/polymer" "^3.0.0"
-    "@vaadin/vaadin-themable-mixin" "~23.6.2"
+    "@vaadin/vaadin-themable-mixin" "~23.6.8"
 
-"@vaadin/vaadin-themable-mixin@~23.6.2":
-  version "23.6.2"
-  resolved "https://registry.yarnpkg.com/@vaadin/vaadin-themable-mixin/-/vaadin-themable-mixin-23.6.2.tgz#0c2eea6fefc6467fa6a8569d762d5bdfd9d0f460"
-  integrity sha512-qaUsVBxHxEguHcne8zHMv3YQJGRF78uBmU3b52/Yh4z0C0paV2KKE6xa8s6yRAKX4EocBXirdP+UqFoH1Xs5zg==
+"@vaadin/vaadin-themable-mixin@~23.6.8":
+  version "23.6.8"
+  resolved "https://registry.yarnpkg.com/@vaadin/vaadin-themable-mixin/-/vaadin-themable-mixin-23.6.8.tgz#69a652e02b333ecac20ea2722aa9be276aeada27"
+  integrity sha512-sfiLfKZoTI9Zk0/nJPQAmEd6Q4AuQ8IhRYTcyCkPHRoFTXgxGJdZgUS+5/qeniosbQlRmdlWxE3GbS0vZ0qF5A==
   dependencies:
     "@open-wc/dedupe-mixin" "^1.3.0"
     lit "^2.0.0"
