@@ -14,6 +14,9 @@ interface SharedSessionTabProfile extends BaseTerminalProfile {
     }
 }
 
+/** Mouse reports, focus reports and bracketed paste off, then a soft reset (cursor, colors, scroll region). */
+const RESET_MODES = '\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1004l\x1b[?2004l\x1b[!p'
+
 @Component({
     selector: 'shared-session-tab',
     template: BaseTerminalTabComponent.template,
@@ -63,7 +66,9 @@ export class SharedSessionTabComponent extends BaseTerminalTabComponent<SharedSe
 
         try {
             this.passwordPromptCancelled = false
-            await this.write('\r\n[Info] Reconnecting shared session...\r\n')
+            // The shared screen comes again: leave a full-screen program's screen and modes first
+            const leaveScreen = this.frontend?.isAlternateScreenActive() ? '\x1b[?1049l' : ''
+            await this.write(`${leaveScreen}${RESET_MODES}\r\n[Info] Reconnecting shared session...\r\n`)
 
             const currentSession = this.session
             if (currentSession) {
@@ -135,15 +140,17 @@ export class SharedSessionTabComponent extends BaseTerminalTabComponent<SharedSe
         try {
             await session.start({ password })
             this.passwordPromptCancelled = false
+            const modeLabel = session.sharingMode === 'interactive' ? 'Interactive' : 'Read-only'
+            this.setTitle(`${session.sharedTitle || `Shared ${link.sessionId.slice(0, 8)}`} (${modeLabel})`)
+            // Before the session's output: the shared screen comes right after joining
+            const announced = this.write(`\r\n[Connected] ${modeLabel} mode\r\n`)
+
             this.setSession(session)
             this.session = session
             session.closed$.pipe(first()).subscribe(() => {
                 void this.handleSessionDisconnected(session)
             })
-
-            const modeLabel = session.sharingMode === 'interactive' ? 'Interactive' : 'Read-only'
-            this.setTitle(`${session.sharedTitle || `Shared ${link.sessionId.slice(0, 8)}`} (${modeLabel})`)
-            await this.write(`\r\n[Connected] ${modeLabel} mode\r\n`)
+            await announced
         } catch (error: any) {
             await session.destroy()
 

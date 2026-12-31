@@ -88,6 +88,9 @@ export abstract class Frontend {
     abstract findPrevious (term: string, searchOptions?: SearchOptions): SearchState
     abstract cancelSearch (): void
 
+    /** The visible screen, with colors, cursor and modes, once all that was written before is on it. */
+    abstract readScreen (): Promise<string>
+
     abstract saveState (): any
     abstract restoreState (state: string): void
 
