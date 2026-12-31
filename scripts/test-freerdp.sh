@@ -17,7 +17,7 @@ check "reads its arguments, and so the password, from its input" "$(has "$help" 
 check "MD4 for signing in to Windows" "$(has "$("$D/winpr-hash" -u user -p password 2>&1)" 8846f7eaee8fb117ad06bdd830b7586c)"
 
 openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=localhost -keyout "$W/key.pem" -out "$W/cert.pem" 2> /dev/null
-(cd "$W" && exec "$D/sfreerdp-server" --port=13389 --local-only --cert="$W/cert.pem" --key="$W/key.pem") > "$W/server.log" 2>&1 & server=$!
+(cd "$W" && exec "$D/sfreerdp-server" --port=13389 --cert="$W/cert.pem" --key="$W/key.pem") > "$W/server.log" 2>&1 & server=$!
 sleep 3
 printf '%s\n' /v:127.0.0.1:13389 /u:user /p:password /cert:ignore /sec:tls /size:1024x768 /log-filters:com.freerdp.core.rdp:DEBUG | "$D/sdl-freerdp" /args-from:stdin > "$W/client.log" 2>&1 & client=$!
 connected=no
