@@ -10,6 +10,11 @@ export interface SharedTerminal {
     profile?: { name?: string, type?: string } | null
     session?: { feedFromTerminal?: (data: Buffer) => void } | null
     sendInput?: (data: Buffer) => void
+    /**
+     * What the terminal shows, with colors and cursor: all output received
+     * before the call and none received after it. Empty when it shows nothing yet.
+     */
+    currentScreen?: () => Promise<string>
 }
 
 export interface SharedSession {
@@ -83,6 +88,8 @@ export class SessionSharingService {
     private sharedSessions = new Map<string, SharedSession>()
     private terminalToSessionId = new WeakMap<SharedTerminal, string>() // Maps terminal tab reference to shared session ID
     private sessionIdToTerminal = new Map<string, SharedTerminal>() // Maps session ID to terminal tab reference
+    /** Output that came while a joining viewer's screen was being read, by viewer. */
+    private outputSinceScreen = new Map<string, { sessionId: string, data: Buffer[] }>()
     private ws: WebSocket | null = null
     private wsUrl = 'ws://localhost:8080' // Default WebSocket server URL
     private ipcListenersAttached = false
@@ -294,6 +301,11 @@ export class SessionSharingService {
                 }
 
                 this.sharedSessions.delete(sessionId)
+                for (const [viewerId, since] of this.outputSinceScreen) {
+                    if (since.sessionId === sessionId) {
+                        this.outputSinceScreen.delete(viewerId)
+                    }
+                }
                 this.terminalToSessionId.delete(terminal)
                 this.sessionIdToTerminal.delete(sessionId)
                 this.sharingStateChanged.next({
@@ -538,6 +550,12 @@ export class SessionSharingService {
         const sharedSession = this.sharedSessions.get(sessionId)
         if (!sharedSession) {
             return
+        }
+
+        for (const since of this.outputSinceScreen.values()) {
+            if (since.sessionId === sessionId) {
+                since.data.push(data)
+            }
         }
 
         // Broadcast via IPC (if in Electron) or direct WebSocket
@@ -932,6 +950,33 @@ export class SessionSharingService {
         ipcRenderer.on('session-sharing:terminal-input', (_event: any, sessionId: string, data: any) => {
             this.handleIncomingViewerInput(sessionId, data)
         })
+
+        ipcRenderer.on('session-sharing:screen-wanted', (_event: any, sessionId: string, viewerId: string) => {
+            void this.sendScreen(ipcRenderer, sessionId, viewerId)
+        })
+    }
+
+    /**
+     * Someone joined: send them what the terminal shows, then everything
+     * printed since. Messages to the main process keep their order, so what
+     * is broadcast after this one follows on from it.
+     */
+    private async sendScreen (ipcRenderer: any, sessionId: string, viewerId: string): Promise<void> {
+        const terminal = this.sessionIdToTerminal.get(sessionId)
+        if (!terminal) {
+            return // Shared by another window
+        }
+
+        const since: Buffer[] = []
+        this.outputSinceScreen.set(viewerId, { sessionId, data: since })
+        let screen = ''
+        try {
+            screen = await terminal.currentScreen?.() ?? ''
+        } catch (error) {
+            this.logger.debug('Failed to read the screen for a viewer:', error)
+        }
+        this.outputSinceScreen.delete(viewerId)
+        ipcRenderer.send('session-sharing:screen', sessionId, viewerId, screen ? Buffer.concat([Buffer.from(screen), ...since]) : null)
     }
 
     private handleIncomingViewerInput (sessionId: string, data: any): void {

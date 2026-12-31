@@ -14,12 +14,28 @@ interface SharedSession {
     createdAt: Date
 }
 
+/** A viewer who has joined and whose first screen is on its way. */
+interface JoiningViewer {
+    id: string
+    sessionId: string
+    /** Output since they joined, for when no screen comes. */
+    held: string[]
+    heldSize: number
+    timer: ReturnType<typeof setTimeout>
+}
+
+/** How long a joining viewer waits for the screen, and how much output is kept meanwhile. */
+const SCREEN_TIMEOUT = 3000
+const HELD_MAX = 8 * 1024 * 1024
+
 export class SessionSharingServer {
     private httpServer: Server | null = null
     private wss: WebSocketServer | null = null
     private port = 0 // 0 means auto-assign
     private host = '0.0.0.0' // Bind to all interfaces for network access
     private sessions = new Map<string, SharedSession>()
+    private joining = new Map<WebSocket, JoiningViewer>()
+    private lastViewerId = 0
     private started = false
     private publicUrl: string | null = null // Public URL if tunnel is active
 
@@ -93,6 +109,12 @@ export class SessionSharingServer {
     async stop (): Promise<void> {
         return new Promise((resolve) => {
             if (this.wss) {
+                // close() waits until the last viewer has left, so say goodbye to all of them
+                for (const viewer of this.wss.clients) {
+                    viewer.close(1001, 'Sharing stopped')
+                    const giveUp = setTimeout(() => viewer.terminate(), 1000)
+                    viewer.once('close', () => clearTimeout(giveUp))
+                }
                 this.wss.close(() => {
                     console.log('WebSocket server closed')
                     this.wss = null
@@ -175,10 +197,71 @@ export class SessionSharingServer {
 
         // Broadcast to all viewers
         for (const viewer of session.viewers) {
+            if (viewer.readyState !== WebSocket.OPEN) {
+                continue
+            }
+            const joining = this.joining.get(viewer)
+            if (!joining) {
+                viewer.send(message)
+                continue
+            }
+            joining.held.push(message)
+            joining.heldSize += message.length
+            if (joining.heldSize > HELD_MAX) {
+                this.sendHeldOutput(viewer)
+            }
+        }
+    }
+
+    /**
+     * Sends a joining viewer what the shared terminal shows. The screen has
+     * all output up to now on it, so what was held back is dropped. Without a
+     * screen (null), the viewer gets the output since they joined.
+     */
+    sendScreen (sessionId: string, viewerId: string, screen: Buffer | null): void {
+        for (const [viewer, joining] of this.joining) {
+            if (joining.id !== viewerId || joining.sessionId !== sessionId) {
+                continue
+            }
+            if (!screen) {
+                this.sendHeldOutput(viewer)
+                return
+            }
+            this.endJoining(viewer)
+            if (screen.length && viewer.readyState === WebSocket.OPEN) {
+                viewer.send(JSON.stringify({ type: 'output', data: screen.toString('base64') }))
+            }
+            return
+        }
+    }
+
+    /** Asks the window with the terminal for its screen; until it comes, output waits. */
+    private waitForScreen (sessionId: string, viewer: WebSocket): void {
+        this.endJoining(viewer)
+        const id = String(++this.lastViewerId)
+        this.joining.set(viewer, {
+            id,
+            sessionId,
+            held: [],
+            heldSize: 0,
+            timer: setTimeout(() => this.sendHeldOutput(viewer), SCREEN_TIMEOUT),
+        })
+        process.emit('session-sharing:screen-wanted' as any, sessionId, id)
+    }
+
+    private sendHeldOutput (viewer: WebSocket): void {
+        for (const message of this.endJoining(viewer)?.held ?? []) {
             if (viewer.readyState === WebSocket.OPEN) {
                 viewer.send(message)
             }
         }
+    }
+
+    private endJoining (viewer: WebSocket): JoiningViewer | undefined {
+        const joining = this.joining.get(viewer)
+        clearTimeout(joining?.timer)
+        this.joining.delete(viewer)
+        return joining
     }
 
     /**
@@ -410,6 +493,7 @@ export class SessionSharingServer {
 
         // Notify session owner via IPC (if needed)
         process.emit('session-sharing:viewer-joined' as any, sessionId, session.viewers.size)
+        this.waitForScreen(sessionId, ws)
 
         console.log(`Viewer joined session ${sessionId} (total viewers: ${session.viewers.size})`)
     }
@@ -449,6 +533,8 @@ export class SessionSharingServer {
      * Handle viewer disconnection
      */
     private handleDisconnection (ws: WebSocket): void {
+        this.endJoining(ws)
+
         // Remove viewer from all sessions
         for (const [sessionId, session] of this.sessions.entries()) {
             if (session.viewers.has(ws)) {
