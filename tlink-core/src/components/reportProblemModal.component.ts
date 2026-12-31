@@ -1,7 +1,7 @@
 import { Component, Inject, OnDestroy } from '@angular/core'
 import { NgbActiveModal } from '@ng-bootstrap/ng-bootstrap'
 import * as os from 'os'
-import { v4 as uuidv4 } from 'uuid'
+import { randomId } from '../utils/randomId'
 import { TlinkLicenseService } from '../../../tlink-license-client/src/lib/tlink-license.service'
 import { PlatformService } from '../api/platform'
 import { HostAppService, Platform } from '../api/hostApp'
@@ -50,7 +50,7 @@ export class ReportProblemModalComponent implements OnDestroy {
     copied: 'report' | 'id' | null = null
     readonly sendShortcut: string
     /** The same id on every retry, so the server can drop a duplicate. */
-    private clientReportId = uuidv4()
+    private clientReportId = randomId()
     private fingerprint: string | null = null
     private copiedTimer?: ReturnType<typeof setTimeout>
 

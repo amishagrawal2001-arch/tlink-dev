@@ -17,7 +17,7 @@
     "typings"
   ],
   "dependencies": {
-    "marked": "^17.0.1"
+    "marked": "^18.4.5"
   },
   "devDependencies": {
     "@types/jest": "^29.5.11",

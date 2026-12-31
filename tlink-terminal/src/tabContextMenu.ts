@@ -1,11 +1,10 @@
 import { Injectable, Optional, Inject } from '@angular/core'
 import { NgbModal } from '@ng-bootstrap/ng-bootstrap'
-import { AppService, BaseTabComponent as CoreBaseTabComponent, TabContextMenuItemProvider as CoreTabContextMenuItemProvider, NotificationsService, MenuItemOptions, TranslateService, SplitTabComponent, PromptModalComponent, ConfigService, PartialProfile, Profile, HostAppService, Platform, PlatformService, SessionSharingService, ShareSessionModalComponent, LogService, Logger, SelectorService, SelectorOption } from 'tlink-core'
+import { AppService, BaseTabComponent as CoreBaseTabComponent, TabContextMenuItemProvider as CoreTabContextMenuItemProvider, NotificationsService, MenuItemOptions, TranslateService, SplitTabComponent, PromptModalComponent, ConfigService, PartialProfile, Profile, HostAppService, Platform, PlatformService, SessionSharingService, ShareSessionModalComponent, LogService, Logger, SelectorService, SelectorOption, randomId } from 'tlink-core'
 import { BaseTerminalTabComponent } from './api/baseTerminalTab.component'
 import { TerminalContextMenuItemProvider } from './api/contextMenuProvider'
 import { MultifocusService } from './services/multifocus.service'
 import { ConnectableTerminalTabComponent } from './api/connectableTerminalTab.component'
-import { v4 as uuidv4 } from 'uuid'
 import slugify from 'slugify'
 import { resolveLogDirectory } from './logDirectory'
 import { SessionLogSettingsModalComponent } from './components/sessionLogSettingsModal.component'
@@ -535,7 +534,7 @@ export class SaveAsProfileContextMenu extends TabContextMenuItemProviderRuntime 
                         options,
                     }
 
-                    profile.id = `${profile.type}:custom:${slugify(name)}:${uuidv4()}`
+                    profile.id = `${profile.type}:custom:${slugify(name)}:${randomId()}`
                     profile.group = tab.profile.group
                     profile.icon = tab.profile.icon
                     profile.color = tab.profile.color

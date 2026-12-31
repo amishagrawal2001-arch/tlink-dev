@@ -1,5 +1,5 @@
 import { Injectable } from '@angular/core'
-import { v4 as uuidv4 } from 'uuid'
+import { randomId } from '../utils/randomId'
 import { Workspace } from '../api/workspace'
 import { RecoveryToken } from '../api/tabRecovery'
 import { ConfigService } from './config.service'
@@ -120,7 +120,7 @@ export class WorkspaceService {
         const layout = this.captureLayout()
 
         const workspace: Workspace = {
-            id: uuidv4(),
+            id: randomId(),
             name,
             description,
             tabs,
@@ -346,7 +346,7 @@ export class WorkspaceService {
 
             // Create workspace from imported data
             const workspace: Workspace = {
-                id: uuidv4(),
+                id: randomId(),
                 name: workspaceData.name || 'Imported Workspace',
                 description: workspaceData.description,
                 tabs: workspaceData.tabs || [],
@@ -410,7 +410,7 @@ export class WorkspaceService {
             const workspaceData = JSON.parse(json)
 
             const workspace: Workspace = {
-                id: uuidv4(),
+                id: randomId(),
                 name: workspaceData.name || 'Imported Workspace',
                 description: workspaceData.description,
                 tabs: workspaceData.tabs || [],

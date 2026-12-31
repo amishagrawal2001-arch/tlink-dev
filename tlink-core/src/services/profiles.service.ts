@@ -14,7 +14,7 @@ import { RecentProfiles } from '../recentProfiles'
 import { replaceSavedProfile } from '../savedProfile'
 import { TlinkLicenseService } from '../../../tlink-license-client/src/lib/tlink-license.service'
 import deepClone from 'clone-deep'
-import { v4 as uuidv4 } from 'uuid'
+import { randomId } from '../utils/randomId'
 import slugify from 'slugify'
 
 @Injectable({ providedIn: 'root' })
@@ -115,7 +115,7 @@ export class ProfilesService {
     */
     async newProfile (profile: PartialProfile<Profile>, options?: { genId?: boolean }): Promise<void> {
         if (options?.genId ?? true) {
-            profile.id = `${profile.type}:custom:${slugify(profile.name)}:${uuidv4()}`
+            profile.id = `${profile.type}:custom:${slugify(profile.name)}:${randomId()}`
         }
 
         const cProfile = this.config.store.profiles.find(p => p.id === profile.id)
@@ -541,7 +541,7 @@ export class ProfilesService {
     */
     async newProfileGroup (group: PartialProfileGroup<ProfileGroup>, options?: { genId?: boolean }): Promise<void> {
         if (options?.genId ?? true) {
-            group.id = uuidv4()
+            group.id = randomId()
         }
 
         const cProfileGroup = this.config.store.groups.find(p => p.id === group.id)

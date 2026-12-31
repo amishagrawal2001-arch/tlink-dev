@@ -1,0 +1,95 @@
+diff --git a/node_modules/pacote/lib/dir.js b/node_modules/pacote/lib/dir.js
+index f1d416f..a0ee280 100644
+--- a/node_modules/pacote/lib/dir.js
++++ b/node_modules/pacote/lib/dir.js
+@@ -83,11 +83,15 @@ class DirFetcher extends Fetcher {
+       })
+       .then(async files => {
+         const { options, cleanup } = await this.#tarOptions()
+-        const source = tar.c(options, files)
+-        // the strip temp file must outlive content consumption, so clean up once the stream is done
+-        source.once('end', cleanup)
+-        source.once('error', cleanup)
+-        return source.on('error', er => stream.emit('error', er)).pipe(stream)
++        try {
++          for await (const chunk of tar.create(options, files)) {
++            stream.write(Buffer.from(chunk))
++          }
++        } finally {
++          // the strip temp file must outlive content consumption, so clean up once the stream is done
++          await cleanup()
++        }
++        stream.end()
+       })
+       .catch(er => stream.emit('error', er))
+     return stream
+diff --git a/node_modules/pacote/lib/fetcher.js b/node_modules/pacote/lib/fetcher.js
+index 20c0d67..6348613 100644
+--- a/node_modules/pacote/lib/fetcher.js
++++ b/node_modules/pacote/lib/fetcher.js
+@@ -385,28 +385,35 @@ class FetcherBase {
+     return this.#toFile(dest)
+   }
+ 
+-  #extract (dest, tarball) {
+-    const extractor = tar.x(this.#tarxOptions({ cwd: dest }))
+-    const p = new Promise((resolve, reject) => {
+-      extractor.on('end', () => {
+-        resolve({
+-          resolved: this.resolved,
+-          integrity: this.integrity && String(this.integrity),
+-          from: this.from,
+-        })
+-      })
+-
+-      extractor.on('error', er => {
+-        log.warn('tar', er.message)
+-        log.silly('tar', er)
+-        reject(er)
+-      })
+-
+-      tarball.on('error', er => reject(er))
+-    })
+-
+-    tarball.pipe(extractor)
+-    return p
++  async #extract (dest, tarball) {
++    try {
++      // tar stops reading at the end of the archive: read on after it, so
++      // that the whole download is checked against its integrity value
++      let ended = false
++      const chunks = tarball[Symbol.asyncIterator]()
++      const input = {
++        [Symbol.asyncIterator]: () => ({
++          next: async () => {
++            const chunk = await chunks.next()
++            ended = !!chunk.done
++            return chunk
++          },
++        }),
++      }
++      await tar.extract({ ...this.#tarxOptions({ cwd: dest }), input })
++      while (!ended) {
++        ended = !!(await chunks.next()).done
++      }
++    } catch (er) {
++      log.warn('tar', er.message)
++      log.silly('tar', er)
++      throw er
++    }
++    return {
++      resolved: this.resolved,
++      integrity: this.integrity && String(this.integrity),
++      from: this.from,
++    }
+   }
+ 
+   // always ensure that entries are at least as permissive as our configured
+@@ -426,7 +433,6 @@ class FetcherBase {
+     const sawIgnores = new Set()
+     return {
+       cwd,
+-      noChmod: true,
+       noMtime: true,
+       filter: (name, entry) => {
+         if (/Link$/.test(entry.type)) {

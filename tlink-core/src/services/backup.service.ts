@@ -1,5 +1,5 @@
 import { Injectable, Injector } from '@angular/core'
-import { v4 as uuidv4 } from 'uuid'
+import { randomId } from '../utils/randomId'
 import * as crypto from 'crypto'
 import { Observable, Subject } from 'rxjs'
 import { ConfigService } from './config.service'
@@ -98,7 +98,7 @@ export class BackupService {
         if (stored) {
             return stored
         }
-        const deviceId = uuidv4()
+        const deviceId = randomId()
         window.localStorage.setItem('tlink_device_id', deviceId)
         return deviceId
     }
@@ -327,7 +327,7 @@ export class BackupService {
         this.logger.info(`Creating ${manual ? 'manual' : 'automatic'} backup...`)
 
         const backup: Backup = {
-            id: uuidv4(),
+            id: randomId(),
             timestamp: new Date(),
             size: 0,
             path: '',
@@ -539,7 +539,7 @@ export class BackupService {
             const timestamp = backupData.timestamp ? new Date(backupData.timestamp) : new Date()
 
             const backup: Backup = {
-                id: uuidv4(),
+                id: randomId(),
                 timestamp,
                 size: Buffer.byteLength(json, 'utf8'),
                 path: filePath,  // Keep original path for import

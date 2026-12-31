@@ -3,7 +3,7 @@
 
 import { getUsers, updateUser } from './user-store.js';
 import axios from 'axios';
-import { isAllowedWebhookUrl } from './webhook.js';
+import { allowedWebhookUrl } from './webhook.js';
 
 export function recordUsage(userId, { provider, model, promptTokens = 0, completionTokens = 0 } = {}) {
     if (!userId) return;
@@ -23,8 +23,7 @@ export function recordUsage(userId, { provider, model, promptTokens = 0, complet
     updateUser(userId, { billing });
 
     // Optional webhook for overage/thresholds (per-user overrides > env)
-    const userWebhookUrl = isAllowedWebhookUrl(billing.webhookUrl) ? billing.webhookUrl : null;
-    const effectiveWebhookUrl = userWebhookUrl || webhookUrl;
+    const effectiveWebhookUrl = allowedWebhookUrl(billing.webhookUrl) || webhookUrl;
     const requestThreshold = billing.webhookThresholdRequests ?? webhookThresholdRequests;
     const promptThreshold = billing.webhookThresholdPromptTokens ?? webhookThresholdPromptTokens;
     const completionThreshold = billing.webhookThresholdCompletionTokens ?? webhookThresholdCompletionTokens;

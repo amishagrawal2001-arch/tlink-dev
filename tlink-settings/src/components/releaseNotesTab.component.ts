@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/explicit-module-boundary-types */
 import { marker as _ } from '@biesbjerg/ngx-translate-extract-marker'
 import axios from 'axios'
-import * as marked from '../../node_modules/marked/src/marked'
+import { marked } from 'marked'
 import { Component, Injector } from '@angular/core'
 import { BaseTabComponent as CoreBaseTabComponent, PlatformService, TranslateService } from 'tlink-core'
 
@@ -60,7 +60,7 @@ export class ReleaseNotesComponent extends BaseTabComponent {
             this.releases = this.releases.concat(items.map(r => ({
                 name: r.name || r.tag_name,
                 version: r.tag_name,
-                content: marked.marked(r.body ?? ''),
+                content: marked.parse(r.body ?? '', { async: false }),
                 date: new Date(r.published_at ?? r.created_at),
             })))
             this.lastPage = page
@@ -84,7 +84,11 @@ export class ReleaseNotesComponent extends BaseTabComponent {
     }
 
     private describeError (error: any): string {
-        const status = error?.response?.status
+        if (!axios.isAxiosError(error)) {
+            console.error('Could not show the release notes', error)
+            return this.translate.instant(_('Could not show the release notes.'))
+        }
+        const status = error.response?.status
         if (status === 403 || status === 429) {
             return this.translate.instant(_('GitHub is limiting requests right now. Try again in a few minutes.'))
         }

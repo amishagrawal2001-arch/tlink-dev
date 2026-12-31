@@ -18,8 +18,8 @@
   "author": "TRANSTEKK LLC",
   "license": "SEE LICENSE IN ../LICENSE",
   "devDependencies": {
-    "@types/semver": "^7.1.0",
-    "semver": "^7.1.1"
+    "@types/semver": "^7.7.0",
+    "semver": "^7.8.6"
   },
   "peerDependencies": {
     "@angular/common": "^15",

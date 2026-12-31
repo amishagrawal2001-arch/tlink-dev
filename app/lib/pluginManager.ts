@@ -113,8 +113,11 @@ export function ensureManifest (dir: string): void {
 
 export class PluginManager {
     private queue: Promise<unknown> = Promise.resolve()
+    private registryOptions: () => RegistryOptions
 
-    constructor (private registryOptions: () => RegistryOptions = registryOptionsFromEnv) { }
+    constructor (registryOptions: () => RegistryOptions = registryOptionsFromEnv) {
+        this.registryOptions = registryOptions
+    }
 
     /** Installs <name>@<version> into <dir>/node_modules and keeps every plugin already there. */
     install (dir: string, name: string, version: string): Promise<void> {

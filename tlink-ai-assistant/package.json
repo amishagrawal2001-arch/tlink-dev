@@ -6,11 +6,11 @@
     "typings": "typings/index.d.ts",
     "readme": "README.md",
     "scripts": {
-    "build": "jest && webpack --progress --color && node build-fix.mjs",
-    "build:skip-tests": "webpack --progress --color && node build-fix.mjs",
-    "watch": "webpack --progress --color --watch",
-    "agent:dev": "WATCHPACK_POLLING=true WATCHPACK_POLLING_INTERVAL=1000 WATCHPACK_IGNORE=node_modules ../node_modules/.bin/webpack --watch --color --config webpack.config.mjs --watch-options-poll=1000",
-    "clean": "rimraf dist build",
+        "build": "jest && webpack --progress --color && node build-fix.mjs",
+        "build:skip-tests": "webpack --progress --color && node build-fix.mjs",
+        "watch": "webpack --progress --color --watch",
+        "agent:dev": "WATCHPACK_POLLING=true WATCHPACK_POLLING_INTERVAL=1000 WATCHPACK_IGNORE=node_modules ../node_modules/.bin/webpack --watch --color --config webpack.config.mjs --watch-options-poll=1000",
+        "clean": "rimraf dist build",
         "test": "jest"
     },
     "files": [
@@ -47,7 +47,7 @@
         "@ng-bootstrap/ng-bootstrap": "~14.2.0",
         "axios": "^1.22.0",
         "crypto-js": "^4.2.0",
-        "marked": "^17.0.1",
+        "marked": "^18.4.5",
         "pako": "^2.1.0",
         "rxjs": "^7.8.1"
     },
@@ -77,7 +77,5 @@
         "ts-loader": "^9.5.2",
         "typescript": "~5.3.3"
     },
-    "resolutions": {
-        "**/rimraf/glob/minimatch": "11.0.12"
-    }
+    "resolutions": {}
 }

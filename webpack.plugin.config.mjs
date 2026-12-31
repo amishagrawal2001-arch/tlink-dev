@@ -1,9 +1,28 @@
 import * as fs from 'fs'
 import * as path from 'path'
+import * as url from 'url'
+import { createHash } from 'crypto'
 import wp from 'webpack'
 import { BundleAnalyzerPlugin } from 'webpack-bundle-analyzer'
 import { AngularWebpackPlugin } from '@ngtools/webpack'
 import { compress } from './webpack.compress.mjs'
+
+const root = path.dirname(url.fileURLToPath(import.meta.url))
+
+/** Changes with the versions of the components and with the build settings. */
+function cacheVersion (plugin) {
+    const files = [
+        ...[root, path.join(root, 'app'), plugin].map(dir => path.join(dir, 'yarn.lock')),
+        ...[root, plugin].map(dir => path.join(dir, 'tsconfig.json')),
+        path.join(root, 'webpack.plugin.config.mjs'),
+        path.join(plugin, 'webpack.config.mjs'),
+    ]
+    const hash = createHash('sha256')
+    for (const file of files) {
+        hash.update(fs.existsSync(file) ? fs.readFileSync(file) : '').update('\0')
+    }
+    return hash.digest('hex')
+}
 
 const bundleAnalyzer = new BundleAnalyzerPlugin({
     analyzerPort: 0,
@@ -59,6 +78,8 @@ export default options => {
         cache: !isDev ? false : {
             type: 'filesystem',
             cacheDirectory: path.resolve(options.dirname, 'node_modules', '.webpack-cache'),
+            // Otherwise a build goes on with the files the old versions or settings led to
+            version: cacheVersion(options.dirname),
         },
         resolve: {
             alias: options.alias ?? {},
@@ -68,6 +89,8 @@ export default options => {
         },
         ignoreWarnings: [/Failed to parse source map/],
         module: {
+            // Importing something a package doesn't have fails the build, not the app later
+            parser: { javascript: { exportsPresence: 'error' } },
             rules: [
                 ...options.rules ?? [],
                 {
