@@ -13,8 +13,11 @@ import os from 'node:os'
 import path from 'node:path'
 import * as url from 'node:url'
 import { spawn } from 'node:child_process'
+import { architecturesOf } from './check-architecture.mjs'
 
 const PATIENCE = 120_000
+/** An Intel app on a Mac with an Apple chip: every instruction is translated first. */
+const PATIENCE_TRANSLATED = 900_000
 const root = path.resolve(url.fileURLToPath(new URL('.', import.meta.url)), '..')
 
 /** The program of the app that electron-builder left in dist/. */
@@ -91,7 +94,12 @@ async function connect (port) {
         waiting.set(number, result => { clearTimeout(timer); resolve(result) })
         socket.send(JSON.stringify({ id: number, method, params }))
     })
-    await send('Runtime.enable') // also sends what was reported before
+    try {
+        await send('Runtime.enable') // also sends what was reported before
+    } catch (error) {
+        socket.close()
+        throw error
+    }
     return {
         messages,
         close: () => socket.close(),
@@ -132,10 +140,12 @@ async function main (program, args) {
     app.on('exit', (code, signal) => { ended ??= `ended with ${signal ?? code}` })
 
     const expected = packagedPlugins(program)
+    const translated = fs.existsSync(program) && !architecturesOf(program).includes(process.arch)
+    const patience = translated ? PATIENCE_TRANSLATED : PATIENCE
     const begin = Date.now()
     let state = null
     let messages = []
-    while (Date.now() - begin < PATIENCE && !state?.started && ended === null && !problemsIn(messages).length) {
+    while (Date.now() - begin < patience && !state?.started && ended === null && !problemsIn(messages).length) {
         await sleep(1000)
         const page = await connect(port).catch(error => { state = { text: error.cause?.message ?? error.message }; return null })
         if (page) {
@@ -147,7 +157,7 @@ async function main (program, args) {
     const seconds = Math.round((Date.now() - begin) / 1000)
     const problems = problemsIn(messages)
     const good = !!state?.started && state.plugins >= expected && !problems.length
-    const result = { ...state, expected, ended: ended ?? undefined }
+    const result = { ...state, expected, translated: translated || undefined, ended: ended ?? undefined }
     app.kill()
     for (let i = 0; i < 20 && ended === null; i++) {
         await sleep(250)

@@ -5,7 +5,6 @@ directories:
   app: app
 compression: normal
 npmRebuild: false
-electronDist: node_modules/electron/dist
 afterPack: scripts/after-pack.mjs
 files:
 - '**/*'

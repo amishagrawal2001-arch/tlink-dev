@@ -95,8 +95,8 @@ jobs:
 
     # No source code in the installers: every build checks its package with
     # this (scripts/after-pack.mjs).
-    - name: Package contents check
-      run: node --test scripts/check-package-contents.test.mjs
+    - name: Package contents and processor check
+      run: node --test scripts/check-package-contents.test.mjs scripts/check-architecture.test.mjs
 
     # macOS updater (app/lib/macUpdate.ts, macPatch.ts): which dmg or
     # changed files to take and checking the download. Its install tests

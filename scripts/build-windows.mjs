@@ -78,6 +78,7 @@ builder({
     win: windowsTargets,
     arm64: process.env.ARCH === 'arm64',
     config: {
+        electronDist: vars.installedElectron(),
         extraMetadata: {
             version: vars.version,
         },
