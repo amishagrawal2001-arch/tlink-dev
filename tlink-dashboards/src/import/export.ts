@@ -39,6 +39,6 @@ export function buildExport (dashboard: Dashboard, opts?: BuildExportOptions): D
  * recognizable on disk without leaking spaces or OS-unfriendly chars.
  */
 export function slugifyDashboardName (name: string): string {
-    const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 64)
+    const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 64)
     return slug || 'dashboard'
 }

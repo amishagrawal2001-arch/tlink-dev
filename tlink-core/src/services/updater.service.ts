@@ -27,7 +27,10 @@ export interface UpdateDownload {
  * "the download stalled"; "HTTP 503" stays).
  */
 export function downloadErrorText (reason: unknown): string {
-    const text = String((reason as { message?: unknown } | null)?.message ?? reason ?? '').replace(/\s+/g, ' ').trim().replace(/[.\s]+$/, '')
+    let text = String((reason as { message?: unknown } | null)?.message ?? reason ?? '').replace(/\s+/g, ' ').trim()
+    while (text.endsWith('.') || text.endsWith(' ')) {
+        text = text.slice(0, -1)
+    }
     return (text || 'no reason given').replace(/^([A-Z])(?=[a-z])/, letter => letter.toLowerCase())
 }
 

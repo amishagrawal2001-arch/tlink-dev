@@ -3,6 +3,7 @@
 
 import { getUsers, updateUser } from './user-store.js';
 import axios from 'axios';
+import { isAllowedWebhookUrl } from './webhook.js';
 
 export function recordUsage(userId, { provider, model, promptTokens = 0, completionTokens = 0 } = {}) {
     if (!userId) return;
@@ -22,7 +23,8 @@ export function recordUsage(userId, { provider, model, promptTokens = 0, complet
     updateUser(userId, { billing });
 
     // Optional webhook for overage/thresholds (per-user overrides > env)
-    const effectiveWebhookUrl = billing.webhookUrl || webhookUrl;
+    const userWebhookUrl = isAllowedWebhookUrl(billing.webhookUrl) ? billing.webhookUrl : null;
+    const effectiveWebhookUrl = userWebhookUrl || webhookUrl;
     const requestThreshold = billing.webhookThresholdRequests ?? webhookThresholdRequests;
     const promptThreshold = billing.webhookThresholdPromptTokens ?? webhookThresholdPromptTokens;
     const completionThreshold = billing.webhookThresholdCompletionTokens ?? webhookThresholdCompletionTokens;
@@ -52,6 +54,10 @@ export function recordUsage(userId, { provider, model, promptTokens = 0, complet
                     promptTokens: shouldNotifyPrompt,
                     completionTokens: shouldNotifyCompletion
                 }
+            }, {
+                // A redirect could lead to a host that isn't on the list
+                maxRedirects: 0,
+                timeout: 10000
             }).catch(err => {
                 console.error('Usage webhook failed', err?.message || err);
             });

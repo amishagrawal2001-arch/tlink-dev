@@ -11,6 +11,7 @@
  */
 
 import type { ChatProviderDeps } from '../providers/chatProvider'
+import { trimEndOf } from './textEnds'
 
 export interface GuideChunk {
     /** The h2's id, to open the guide there. */
@@ -96,7 +97,7 @@ export function htmlToText (html: string): string {
     text += hidden ? '' : html.slice(last)
     return decodeEntities(text)
         .split('\n')
-        .map(line => line.replace(/[ \t]+/g, ' ').replace(/(\s*\|\s*)+$/, '').trim())
+        .map(line => trimEndOf(line.replace(/[ \t]+/g, ' '), /[\s|]/).trimStart())
         .filter(Boolean)
         .join('\n')
 }

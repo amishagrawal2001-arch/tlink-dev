@@ -3,6 +3,7 @@ import * as http from 'http'
 import * as https from 'https'
 import * as nodePath from 'path'
 import { createHash } from 'crypto'
+import { trimEndOf } from '../utils/textEnds'
 
 /**
  * Upload a model file you trained yourself to an Ollama server (on this
@@ -85,10 +86,7 @@ const NAME_PATTERN = new RegExp(`^${NAME_PART}(:${NAME_PART})?$`)
 
 /** `http://host:11434` from a base URL such as `http://host:11434/v1/`. */
 export function ollamaRootFromBaseUrl (baseUrl: string): string {
-    return baseUrl.trim()
-        .replace(/\/+$/, '')
-        .replace(/\/v1(\/chat\/completions)?$/, '')
-        .replace(/\/+$/, '')
+    return trimEndOf(trimEndOf(baseUrl.trim(), /\//).replace(/\/v1(\/chat\/completions)?$/, ''), /\//)
 }
 
 /** A model name from a file name: `My-Tune.Q4_K_M.gguf` → `my-tune.q4_k_m`. */
@@ -98,9 +96,7 @@ export function suggestOllamaModelName (fileName: string): string {
         .toLowerCase()
         .replace(/[^a-z0-9._-]+/g, '-')
         .replace(/^[^a-z0-9]+/, '')
-        .replace(/-+$/, '')
-        .slice(0, 60)
-    return name || 'my-model'
+    return trimEndOf(name, /-/).slice(0, 60) || 'my-model'
 }
 
 /** What's wrong with a model name, or '' when Ollama takes it. */

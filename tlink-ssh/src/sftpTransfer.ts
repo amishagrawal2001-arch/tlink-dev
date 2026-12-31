@@ -97,7 +97,11 @@ export class FruitlessLimit {
 export function transferErrorText (error: unknown): string {
     const message = error instanceof Error ? error.message : String(error ?? '')
     const line = message.split('\n').map(part => part.trim()).find(Boolean) ?? ''
-    const text = plainRustError(line.replace(/^(Error:\s*)+/i, '').replace(/[.\s]+$/, ''))
+    let end = line.length
+    while (end > 0 && /[.\s]/.test(line[end - 1])) {
+        end--
+    }
+    const text = plainRustError(line.slice(0, end).replace(/^(Error:\s*)+/i, ''))
     if (!text) {
         return 'no reason given'
     }

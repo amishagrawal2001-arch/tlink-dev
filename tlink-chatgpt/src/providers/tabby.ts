@@ -13,6 +13,7 @@ import { CHAT_REQUEST_MAX_RETRIES, CHAT_REQUEST_TIMEOUT_MS, firstByteTimeout } f
 import { applySamplingParams } from './openaiParams'
 import type { EffectiveChatSettings } from '../types/chat'
 import { assertSecureKeyTransport } from '../utils/keyTransport'
+import { trimEndOf } from '../utils/textEnds'
 
 export const DEFAULT_TABBY_BASE_URL = 'http://localhost:8080'
 
@@ -60,7 +61,7 @@ export function resolveTabbyModel (model: string, health: TabbyHealthInfo | unde
 
 /** Tabby's root URL from a configured base (drops /v1, /v1beta, /models). */
 export function tabbyRootUrl (baseUrl: string): string {
-    const trimmed = baseUrl.trim().replace(/\/+$/, '')
+    const trimmed = trimEndOf(baseUrl.trim(), /\//)
     return (trimmed || DEFAULT_TABBY_BASE_URL)
         .replace(/\/(v1beta|v1)\/models$/i, '')
         .replace(/\/(v1beta|v1)$/i, '')

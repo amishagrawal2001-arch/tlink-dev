@@ -53,12 +53,22 @@ export function readTerminalTail (frontend: unknown, lines: number): string {
     return out.reverse().join('\n')
 }
 
+/** What follows the shell prompt on a line (`$`, `#`, `>`, `%`, `PS …>`), or ''. */
+export function afterPrompt (line: string): string {
+    let end = line.search(/[$>%#]/)
+    const powershell = line.indexOf('PS ')
+    if (powershell >= 0 && powershell + 3 <= end && line[powershell + 3] !== '>') {
+        // A path may have a `$` or `#` in it: the prompt ends at its `>`
+        end = Math.max(end, line.indexOf('>', powershell + 3))
+    }
+    return end < 0 ? '' : line.slice(end + 1).trimStart().split(/[\r\u2028\u2029]/, 1)[0].trim()
+}
+
 /** The command on the last line that looks like a shell prompt (`$`, `#`, `>`, `%`, `PS …>`). */
 export function extractLastCommand (output: string): string {
     const lines = output.split('\n').filter(line => line.trim())
     for (let i = lines.length - 1; i >= 0; i--) {
-        const match = /(?:[$>%#]|PS [^>]+>)\s*(.+)/.exec(lines[i])
-        const command = match?.[1]?.trim() ?? ''
+        const command = afterPrompt(lines[i])
         if (command && !command.startsWith('[')) {
             return command
         }
