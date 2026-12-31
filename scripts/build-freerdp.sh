@@ -52,9 +52,15 @@ step () {
     local name=$1; shift
     [ -f "$WORK/$name.done" ] && return
     echo "$(date +%T) $name"
-    if ! "$@" > "$WORK/$name.log" 2>&1; then
-        tail -60 "$WORK/$name.log" >&2
-        echo "$name failed" >&2
+    # In a shell of its own: tested with "if", its commands would go on after a failed one.
+    set +e
+    ( set -e; "$@" ) > "$WORK/$name.log" 2>&1
+    local result=$?
+    set -e
+    if [ $result != 0 ]; then
+        tail -40 "$WORK/$name.log" >&2
+        echo "--- $name failed; its errors:" >&2
+        grep -E 'error:|Error |FAILED|Undefined symbols|ld: ' "$WORK/$name.log" | head -40 >&2 || true
         exit 1
     fi
     touch "$WORK/$name.done"
@@ -68,7 +74,7 @@ with_cmake () {
         -DCMAKE_INSTALL_PREFIX="$P" -DCMAKE_INSTALL_LIBDIR=lib -DCMAKE_PREFIX_PATH="$P" \
         -DCMAKE_IGNORE_PREFIX_PATH="/opt/homebrew;/usr/local" -DCMAKE_FIND_FRAMEWORK=LAST \
         -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DBUILD_SHARED_LIBS=OFF "$@"
-    cmake --build "$WORK/$name" -j "$JOBS"
+    cmake --build "$WORK/$name" -j "$JOBS" -- -k 0 # all errors at once
     cmake --install "$WORK/$name"
 }
 
