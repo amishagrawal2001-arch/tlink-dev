@@ -152,7 +152,7 @@ for f in "$OUT/sdl-freerdp" "$OUT"/lib/*.dylib; do
     [ "$(printf '%s\n' "$needs" "$MACOSX_DEPLOYMENT_TARGET" | sort -V | tail -1)" = "$MACOSX_DEPLOYMENT_TARGET" ] || problem "$name needs macOS $needs"
     outside=$(otool -L "$f" | awk 'NR > 1 && $1 !~ /^(\/usr\/lib\/|\/System\/|@executable_path\/lib\/)/ { print $1 }')
     [ -z "$outside" ] || problem "$name loads $outside from outside the app"
-    gpl=$(strings -a "$f" | awk '/--enable-(gpl|nonfree)/ { n++ } END { print n + 0 }')
+    gpl=$(strings -a "$f" | LC_ALL=C awk '/--enable-(gpl|nonfree)/ { n++ } END { print n + 0 }')
     [ "$gpl" = 0 ] || problem "$name has parts under the GPL"
 done
 [ $problems = 0 ] || exit 1
