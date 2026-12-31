@@ -29,7 +29,10 @@ export const VNC_PORT = 5900
 
 /** The address in "user@host:port"; ":1" to ":99" are display numbers, as VNC has always had them. */
 export function parseAddress (query: string): { host: string, port: number, user: string } {
-    let rest = query.trim().replace(/^vnc:\/\//i, '').replace(/\/+$/, '')
+    let rest = query.trim().replace(/^vnc:\/\//i, '')
+    while (rest.endsWith('/')) {
+        rest = rest.slice(0, -1)
+    }
     let user = ''
     const at = rest.lastIndexOf('@')
     if (at >= 0) {
