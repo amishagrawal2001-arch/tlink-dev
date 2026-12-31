@@ -101,6 +101,10 @@ build_ffmpeg () { # LGPL: libraries of their own, without anything under the GPL
 }
 
 build_freerdp () {
+    # NexTerm waits for a line of its log to know that the desktop is there.
+    # Into a pipe, the lines would only come once a few thousand characters are together.
+    local log=$WORK/src/freerdp/winpr/libwinpr/utils/wlog/ConsoleAppender.c
+    perl -0pi -e 's/(\(void\)fprintf\(fp, "%s%s\\n", prefix, cmessage->TextString\);)/{\n\t\t$1\n\t\t(void)fflush(fp);\n\t}/ or /fflush/ or die "log line not found"' "$log"
     with_cmake freerdp \
         -DWITH_CLIENT_SDL=ON -DWITH_CLIENT_SDL3=ON -DWITH_CLIENT_SDL2=OFF -DWITH_CLIENT_SDL_VERSIONED=OFF -DWITH_SDL_LINK_SHARED=OFF \
         -DWITH_CLIENT_MAC=OFF -DWITH_X11=OFF -DWITH_SERVER="${FREERDP_TEST_SERVER:-OFF}" -DWITH_SAMPLE="${FREERDP_TEST_SERVER:-OFF}" -DWITH_SHADOW=OFF -DWITH_PROXY=OFF \
