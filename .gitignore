@@ -61,6 +61,9 @@ extras-ollama/
 # Not committed because they're 15-25MB per platform and reproducibly
 # downloadable + checksum-verified from the openconfig/gnmic releases.
 extras/gnmic/
+# The Mac app's Remote Desktop program: built from source by
+# scripts/build-freerdp.sh, in CI by .github/actions/freerdp.
+extras/freerdp/
 # uv / uvx for AI Chat's Python MCP servers — fetched per-platform in CI via
 # scripts/fetch-uv.mjs (pinned version, pinned SHA-256s).
 extras/uv/

@@ -1,0 +1,19 @@
+name: Remote Desktop program for the Mac app
+description: Puts FreeRDP into extras/freerdp/mac, built from source for one processor. Kept between runs until the build script changes.
+inputs:
+  arch:
+    description: arm64 or x86_64
+    required: true
+runs:
+  using: composite
+  steps:
+  - id: kept
+    uses: actions/cache@v6
+    with:
+      path: extras/freerdp/mac
+      key: freerdp-mac-${{ inputs.arch }}-${{ hashFiles('scripts/build-freerdp.sh') }}
+  - if: steps.kept.outputs.cache-hit != 'true'
+    shell: bash
+    run: |
+      for tool in cmake ninja pkg-config nasm; do command -v $tool > /dev/null || brew install $tool; done
+      scripts/build-freerdp.sh ${{ inputs.arch }}

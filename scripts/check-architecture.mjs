@@ -104,8 +104,18 @@ function compiledParts (folder) {
     })
 }
 
+/** The Mac app's Remote Desktop program with its libraries; it once was for Apple chips in both apps. */
+function remoteDesktopParts (resources) {
+    const folder = path.join(resources, 'extras', 'freerdp', 'mac')
+    return fs.existsSync(folder)
+        ? fs.readdirSync(folder, { recursive: true, withFileTypes: true })
+            .filter(x => x.isFile() && (x.name === 'sdl-freerdp' || x.name.endsWith('.dylib')))
+            .map(x => path.join(x.parentPath, x.name))
+        : []
+}
+
 export function wrongArchitecture (program, resources, arch) {
-    return [program, ...compiledParts(resources)]
+    return [program, ...compiledParts(resources), ...remoteDesktopParts(resources)]
         .map(file => ({ file, found: architecturesOf(file) }))
         .filter(x => !x.found.includes(arch))
         .map(x => `${path.relative(resources, x.file)} is for ${x.found.join(' and ') || 'an unknown processor'}`)

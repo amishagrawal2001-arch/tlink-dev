@@ -80,6 +80,18 @@ test('names what is for another processor, and only what the app loads', t => {
     assert.throws(() => checkArchitecture(path.join(dir, 'MacOS/NexTerm'), path.join(dir, 'Resources'), 'x64'), /The package is for x64, but \(2\)/)
 })
 
+test('looks at the Remote Desktop program and its libraries too', t => {
+    const dir = scratch(t, {
+        'MacOS/NexTerm': machO(INTEL_MAC),
+        'Resources/extras/freerdp/mac/sdl-freerdp': machO(APPLE_MAC),
+        'Resources/extras/freerdp/mac/lib/libavcodec.63.dylib': machO(APPLE_MAC),
+        'Resources/extras/freerdp/mac/lib/libavutil.61.dylib': machO(INTEL_MAC),
+        'Resources/extras/freerdp/mac/licenses/ffmpeg.txt': 'text',
+    })
+    const problems = wrongArchitecture(path.join(dir, 'MacOS/NexTerm'), path.join(dir, 'Resources'), 'x64').map(x => x.replaceAll('\\', '/')).sort()
+    assert.deepEqual(problems, ['extras/freerdp/mac/lib/libavcodec.63.dylib is for arm64', 'extras/freerdp/mac/sdl-freerdp is for arm64'])
+})
+
 test('leaves files that only run on Intel Macs out of an app for Apple chips', t => {
     const javaClass = Buffer.alloc(64)
     javaClass.writeUInt32BE(0xcafebabe, 0)

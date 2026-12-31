@@ -1,3 +1,4 @@
+import * as fs from 'node:fs'
 import * as path from 'node:path'
 import { Arch } from 'electron-builder'
 import signMacApp from './adhoc-sign-macos.mjs'
@@ -16,6 +17,9 @@ export default async function afterPack (context) {
         dropIntelFiles(app)
     }
     dropForeignPrebuilds(resources, electronPlatformName, Arch[context.arch])
+    if (mac && !fs.existsSync(path.join(resources, 'extras', 'freerdp', 'mac', 'sdl-freerdp'))) {
+        throw new Error('The Remote Desktop program is missing: run scripts/build-freerdp.sh for this processor first')
+    }
     checkArchitecture(program, resources, Arch[context.arch])
     checkPackage(resources)
     await signMacApp(context)
