@@ -9,7 +9,7 @@ import * as path from 'node:path'
 import { execFileSync, spawn } from 'node:child_process'
 import './updaterTestHooks.mjs'
 
-const { ADMIN_APPLESCRIPT, appBundleFor, downloadMacUpdate, macAssetName, pickMacUpdate, prepareMacInstall, RELEASES_DOWNLOAD_PREFIX, swapPaths } = await import('./macUpdate.ts')
+const { ADMIN_APPLESCRIPT, appBundleFor, downloadMacUpdate, macAssetName, pickMacUpdate, prepareMacInstall, RELEASES_DOWNLOAD_PREFIX, startInstall, swapPaths } = await import('./macUpdate.ts')
 
 const sha = data => crypto.createHash('sha256').update(data).digest('hex')
 const asset = (name, extra = {}) => ({
@@ -392,71 +392,108 @@ test('puts the new version together in its own folder where an administrator has
     }
 })
 
-// Stands in for osascript: records the dialog's text, then runs the script
-// as this user (the test has given the folder back its write access, as
-// root has it), or refuses as when nobody gives an administrator's password.
+// Stands in for osascript: the real one without the password (the test has
+// given the folder back its write access, as root has it), or a refusal, as
+// when nobody gives an administrator's name and password.
 function fakeOsascript (root, bin, allow) {
     fs.writeFileSync(path.join(bin, 'osascript'), `#!/bin/sh
-while [ "$1" = "-e" ]; do shift 2; done
-echo "$1" > "${path.join(root, 'prompt')}"
-shift
-${allow ? 'script="$1"\nshift\nexec /bin/sh -c "$script" sh "$@"' : 'echo "execution error: User canceled. (-128)" >&2\nexit 1'}
+for last; do case "$last" in "NexTerm wants"*) echo "$last" > "${path.join(root, 'prompt')}";; esac; done
+${allow ? `left=$#
+while [ "$left" -gt 0 ]; do
+    arg="$1"; shift; left=$((left - 1))
+    set -- "$@" "\${arg% with administrator privileges}"
+done
+exec /usr/bin/osascript "$@"` : 'echo "execution error: User canceled. (-128)" >&2\nexit 1'}
 `, { mode: 0o755 })
 }
 
-async function adminInstall (root, allow) {
+/** An installation that needs a password, started; `app` stands in for the running NexTerm. */
+async function adminInstall (allow, check) {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mac-install-test-'))
     const apps = path.join(root, 'Applications')
     const target = path.join(apps, 'NexTerm.app')
-    makeApp(target, 'org.tlink', '2.1.19')
-    const dmg = makeDmg(root, 'org.tlink', '2.1.24')
-    fs.chmodSync(apps, 0o555)
-    const app = spawn('/bin/sleep', ['2'])
-    const updates = path.join(root, 'updates')
-    const prepared = await prepareMacInstall({ dmg, appBundle: target, version: '2.1.24', pid: app.pid, tmpDir: root, stagingDir: updates, adminFolders: [apps] })
-    assert.ok(!('error' in prepared), prepared.error)
-    const staged = path.join(updates, 'NexTerm-2.1.24-update.app')
-    assert.equal(prepared.args[2], staged)
-    assert.equal(fs.readFileSync(path.join(staged, 'Contents', 'MacOS', 'version.txt'), 'utf8'), '2.1.24')
-    assert.deepEqual(fs.readdirSync(apps), ['NexTerm.app'], 'nothing written to the folder before the password')
-    fs.chmodSync(apps, 0o755)
-    const bin = path.join(root, 'bin')
-    fs.mkdirSync(bin)
-    fs.writeFileSync(path.join(bin, 'open'), `#!/bin/sh\necho "$1" >> "${path.join(root, 'opened')}"\n`, { mode: 0o755 })
-    fakeOsascript(root, bin, allow)
-    const swap = spawn('/bin/sh', [prepared.script, ...prepared.args], { env: { PATH: `${bin}:/usr/bin:/bin` } })
-    const code = await new Promise(resolve => swap.on('exit', resolve))
-    assert.equal(fs.readFileSync(path.join(root, 'prompt'), 'utf8').trim(), `NexTerm wants to install version 2.1.24 in ${apps}.`)
-    assert.equal(fs.existsSync(staged), false, 'the new copy is moved in or removed')
-    return { code, apps, target, dmg, opened: fs.readFileSync(path.join(root, 'opened'), 'utf8').trim().split('\n') }
+    const app = spawn('/bin/sleep', ['60'])
+    const quit = () => new Promise(resolve => {
+        app.once('exit', resolve)
+        app.kill()
+    })
+    const { PATH } = process.env
+    try {
+        makeApp(target, 'org.tlink', '2.1.19')
+        const dmg = makeDmg(root, 'org.tlink', '2.1.24')
+        fs.chmodSync(apps, 0o555)
+        const updates = path.join(root, 'updates')
+        const prepared = await prepareMacInstall({ dmg, appBundle: target, version: '2.1.24', pid: app.pid, tmpDir: root, stagingDir: updates, adminFolders: [apps] })
+        assert.ok(!('error' in prepared), prepared.error)
+        assert.equal(prepared.admin, true)
+        const staged = path.join(updates, 'NexTerm-2.1.24-update.app')
+        assert.equal(prepared.args[2], staged)
+        assert.equal(fs.readFileSync(path.join(staged, 'Contents', 'MacOS', 'version.txt'), 'utf8'), '2.1.24')
+        assert.deepEqual(fs.readdirSync(apps), ['NexTerm.app'], 'nothing written to the folder before the password')
+        fs.chmodSync(apps, 0o755)
+        // The 10 minutes a cancelled quit is waited for, shortened.
+        fs.writeFileSync(prepared.script, fs.readFileSync(prepared.script, 'utf8').replace('-lt 600', '-lt 2'))
+        const bin = path.join(root, 'bin')
+        fs.mkdirSync(bin)
+        fs.writeFileSync(path.join(bin, 'open'), `#!/bin/sh\necho "$1" >> "${path.join(root, 'opened')}"\n`, { mode: 0o755 })
+        fakeOsascript(root, bin, allow)
+        process.env.PATH = `${bin}:/usr/bin:/bin`
+        const { allowed, ended } = startInstall(prepared)
+        process.env.PATH = PATH
+        const version = () => fs.readFileSync(path.join(target, 'Contents', 'MacOS', 'version.txt'), 'utf8')
+        const opened = () => fs.existsSync(path.join(root, 'opened')) ? fs.readFileSync(path.join(root, 'opened'), 'utf8').trim().split('\n') : []
+        assert.equal(await allowed, allow)
+        assert.equal(fs.readFileSync(path.join(root, 'prompt'), 'utf8').trim(), `NexTerm wants to install version 2.1.24 in ${apps}.`)
+        assert.equal(app.exitCode ?? app.signalCode, null, 'the app is still open when the password was asked for')
+        assert.equal(version(), '2.1.19', 'and in place')
+        await check({ apps, target, dmg, staged, ended, quit, version, opened })
+        assert.equal(fs.existsSync(staged), false, 'the new copy is moved in or removed')
+    } finally {
+        process.env.PATH = PATH
+        app.kill()
+        fs.chmodSync(apps, 0o755)
+        fs.rmSync(root, { recursive: true, force: true })
+    }
 }
 
-test('swaps the app in with an administrator\'s password once it has quit', onMac, async () => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mac-install-test-'))
-    try {
-        const { code, apps, target, dmg, opened } = await adminInstall(root, true)
-        assert.equal(code, 0)
-        assert.equal(fs.readFileSync(path.join(target, 'Contents', 'MacOS', 'version.txt'), 'utf8'), '2.1.24')
+test('swaps the app in with an administrator\'s password, once it has quit', onMac, async () => {
+    await adminInstall(true, async ({ apps, target, dmg, ended, quit, version, opened }) => {
+        await quit()
+        await ended
+        assert.equal(version(), '2.1.24')
         assert.deepEqual(fs.readdirSync(apps), ['NexTerm.app'], 'no old version left')
         assert.equal(fs.existsSync(dmg), false, 'download removed')
-        assert.deepEqual(opened, [target])
-    } finally {
-        fs.chmodSync(path.join(root, 'Applications'), 0o755)
-        fs.rmSync(root, { recursive: true, force: true })
-    }
+        assert.deepEqual(opened(), [target])
+    })
 })
 
-test('starts the old version and shows the disk image when no administrator allows the swap', onMac, async () => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mac-install-test-'))
-    try {
-        const { code, target, dmg, opened } = await adminInstall(root, false)
-        assert.equal(code, 1)
-        assert.equal(fs.readFileSync(path.join(target, 'Contents', 'MacOS', 'version.txt'), 'utf8'), '2.1.19', 'old version still there')
-        assert.deepEqual(opened, [target, dmg])
+test('leaves the app open and the download there when no administrator allows it', onMac, async () => {
+    await adminInstall(false, async ({ dmg, ended, version, opened }) => {
+        await ended
+        assert.equal(version(), '2.1.19')
+        assert.deepEqual(opened(), [], 'nothing opens')
+        assert.ok(fs.existsSync(dmg), 'the next Update needs no download')
+    })
+})
+
+test('starts the old version and shows the disk image when macOS refuses the swap', onMac, async () => {
+    await adminInstall(true, async ({ apps, target, dmg, ended, quit, version, opened }) => {
+        fs.chmodSync(apps, 0o555)
+        await quit()
+        await ended
+        assert.equal(version(), '2.1.19', 'old version still there')
+        assert.deepEqual(opened(), [target, dmg])
         assert.ok(fs.existsSync(dmg), 'disk image kept for the user')
-    } finally {
-        fs.chmodSync(path.join(root, 'Applications'), 0o755)
-        fs.rmSync(root, { recursive: true, force: true })
-    }
+    })
+})
+
+test('gives up when the app does not quit after the password', onMac, async () => {
+    await adminInstall(true, async ({ dmg, ended, version, opened }) => {
+        await ended
+        assert.equal(version(), '2.1.19')
+        assert.deepEqual(opened(), [], 'the app that is still open is left alone')
+        assert.ok(fs.existsSync(dmg))
+    })
 })
 
 test('hands paths to the administrator\'s script unchanged', onMac, () => {

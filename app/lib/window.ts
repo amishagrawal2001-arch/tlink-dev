@@ -6,14 +6,13 @@ const ElectronConfig: any = require('electron-config')
 import { enable as enableRemote } from '@electron/remote/main'
 import * as path from 'path'
 import * as fs from 'fs'
-import { spawn } from 'child_process'
 import macOSRelease from 'macos-release'
 import { compare as compareVersions } from 'compare-versions'
 
 import type { Application } from './app'
 import { parseArgs } from './cli'
 import { keepOnOwnPage } from './navigation'
-import { appBundleFor, downloadMacUpdate, pickMacUpdate, prepareMacInstall, ReleaseAsset, RELEASES_DOWNLOAD_PREFIX, swapPaths } from './macUpdate'
+import { appBundleFor, downloadMacUpdate, MacInstall, pickMacUpdate, prepareMacInstall, ReleaseAsset, RELEASES_DOWNLOAD_PREFIX, startInstall, swapPaths } from './macUpdate'
 import { downloadMacFiles, FilesUnusable, MacFilesDownload, pickMacFiles, prepareMacFilesInstall } from './macPatch'
 
 export interface WindowOptions {
@@ -37,6 +36,9 @@ const activityIcon = nativeImage.createFromPath(`${app.getAppPath()}/assets/acti
 let macDownload: { version: string, file: Promise<{ dmg: string } | { files: MacFilesDownload }> } | null = null
 // Versions whose changed files couldn't be put together: Update downloads their dmg.
 const macWholeOnly = new Set<string>()
+// An installation under way: put together or waiting for a password (another
+// Update does nothing), or `quit`: it waits for the app to quit.
+let macInstalling: 'busy' | 'quit' | null = null
 // Downloads, and the new version when it's swapped in with an administrator's password.
 const macUpdatesDir = (): string => path.join(app.getPath('userData'), 'updates')
 
@@ -611,7 +613,17 @@ export class Window {
         })
 
         this.on('updater:mac-install', () => {
-            void this.installMacUpdate()
+            if (macInstalling === 'quit') {
+                // The new version waits for a quit that was cancelled.
+                app.quit()
+            } else if (!macInstalling) {
+                macInstalling = 'busy'
+                void this.installMacUpdate().finally(() => {
+                    if (macInstalling === 'busy') {
+                        macInstalling = null
+                    }
+                })
+            }
         })
     }
 
@@ -687,6 +699,8 @@ export class Window {
             this.send('updater:mac-install-failed', 'There is no downloaded update to install.')
             return
         }
+        // Putting it together takes a while: Settings says so.
+        this.send('updater:mac-installing', 'preparing')
         if ('files' in result) {
             const prepared = await prepareMacFilesInstall({
                 download: result.files, appBundle: bundle, version: download.version, pid: process.pid, stagingDir: macUpdatesDir(),
@@ -701,8 +715,7 @@ export class Window {
                 this.send('updater:mac-install-failed', prepared.error, { retry: true })
                 return
             }
-            spawn('/bin/sh', [prepared.script, ...prepared.args], { detached: true, stdio: 'ignore' }).unref()
-            app.quit()
+            await this.swapMacUpdate(prepared)
             return
         }
         const { dmg } = result
@@ -713,7 +726,28 @@ export class Window {
             this.send('updater:mac-install-failed', prepared.error)
             return
         }
-        spawn('/bin/sh', [prepared.script, ...prepared.args], { detached: true, stdio: 'ignore' }).unref()
+        await this.swapMacUpdate(prepared)
+    }
+
+    /**
+     * Quits for the new version to be swapped in; where that takes an
+     * administrator's password, only once macOS got one.
+     */
+    private async swapMacUpdate (prepared: MacInstall): Promise<void> {
+        if (prepared.admin) {
+            this.send('updater:mac-installing', 'password')
+        }
+        const { allowed, ended } = startInstall(prepared)
+        if (!await allowed) {
+            this.send('updater:mac-installing', 'refused')
+            return
+        }
+        macInstalling = 'quit'
+        // Seen only when the quit was cancelled for 10 minutes: Update starts over.
+        void ended.then(() => {
+            macInstalling = null
+        })
+        this.send('updater:mac-installing', 'quit')
         app.quit()
     }
 

@@ -12,7 +12,7 @@ import * as crypto from 'crypto'
 import * as fs from 'original-fs'
 import * as os from 'os'
 import * as path from 'path'
-import { execFile } from 'child_process'
+import { execFile, spawn } from 'child_process'
 import { Readable, Transform } from 'stream'
 import { pipeline } from 'stream/promises'
 import type { ReadableStream as WebReadableStream } from 'stream/web'
@@ -274,11 +274,21 @@ open "$fallback"
 exit 1
 `
 
-// What ADMIN_SWAP_SCRIPT runs as root, after an administrator allowed it:
-// only the two renames ($1 the app bundle, $2 the new bundle, $3 where the
-// old one is kept until the new one is in place). Everything else (waiting,
-// clean-up, starting the app) stays with the user.
-const ROOT_SWAP = '/bin/mv "$1" "$3" || exit 1; if /bin/mv "$2" "$1"; then /bin/rm -rf "$3"; exit 0; fi; /bin/mv "$3" "$1"; exit 1'
+// What ADMIN_SWAP_SCRIPT runs as root, after an administrator allowed it: it
+// says so ($5, the script, gets a signal: root writes no file of the user's),
+// waits for the app ($4) to quit, at most 10 minutes, then does the two
+// renames ($1 the app bundle, $2 the new bundle, $3 where the old one is kept
+// until the new one is in place). Everything else (clean-up, starting the
+// app) stays with the user.
+const ROOT_SWAP = [
+    '/bin/kill -USR1 "$5" || exit 1',
+    'waited=0',
+    'while /bin/kill -0 "$4" 2>/dev/null; do [ "$waited" -lt 600 ] || exit 1; /bin/sleep 1; waited=$((waited + 1)); done',
+    '/bin/mv "$1" "$3" || exit 1',
+    'if /bin/mv "$2" "$1"; then /bin/rm -rf "$3"; exit 0; fi',
+    '/bin/mv "$3" "$1"',
+    'exit 1',
+].join('; ')
 
 /**
  * Asks macOS for an administrator's name and password, then runs a script
@@ -297,36 +307,70 @@ export const ADMIN_APPLESCRIPT = [
 
 // SWAP_SCRIPT for an app folder this user can't write (/Applications when
 // they aren't an administrator, as on managed Macs). The new bundle ($3) is
-// put together in NexTerm's own folder; once the app has quit, macOS asks
-// for an administrator's name and password ($7 says why) and root swaps the
-// two. If nobody allows it, or macOS refuses, the old version starts again
-// and $6 opens, as in SWAP_SCRIPT.
+// put together in NexTerm's own folder. While the app is still open, macOS
+// asks for an administrator's name and password ($7 says why). If nobody
+// gives them, the app stays open and this ends with REFUSED. If they do, it
+// prints "allowed" (the app then quits) and root swaps the two once the app
+// has quit; if macOS refuses that, the old version starts again and $6
+// opens, as in SWAP_SCRIPT.
+const REFUSED = 2
 export const ADMIN_SWAP_SCRIPT = `#!/bin/sh
 pid="$1" target="$2" staged="$3" backup="$4" download="$5" fallback="$6" prompt="$7"
-waited=0
-while kill -0 "$pid" 2>/dev/null; do
-    if [ "$waited" -ge 600 ]; then
-        rm -rf "$staged"
-        exit 1
-    fi
-    sleep 1
-    waited=$((waited + 1))
-done
-if osascript ${ADMIN_APPLESCRIPT.map(line => `-e '${line}'`).join(' ')} "$prompt" '${ROOT_SWAP}' "$target" "$staged" "$backup" >/dev/null; then
+allowed=
+trap 'allowed=1; echo allowed; exec >/dev/null' USR1
+osascript ${ADMIN_APPLESCRIPT.map(line => `-e '${line}'`).join(' ')} "$prompt" '${ROOT_SWAP}' "$target" "$staged" "$backup" "$pid" "$$" >/dev/null 2>&1 &
+asking=$!
+wait "$asking"
+result=$?
+# The signal ends that wait early.
+if [ "$result" -gt 128 ]; then
+    wait "$asking"
+    result=$?
+fi
+if [ "$allowed" ] && [ "$result" -eq 0 ]; then
     rm -rf "$download"
     open "$target"
     exit 0
 fi
 rm -rf "$staged"
+[ "$allowed" ] || exit ${REFUSED}
+# Still running: a quit the user cancelled.
+kill -0 "$pid" 2>/dev/null && exit 1
 open "$target"
 open "$fallback"
 exit 1
 `
 
 export interface MacInstall {
-    /** Run as `/bin/sh script ...args`, detached, then quit the app. */
+    /** Run as `/bin/sh script ...args`, detached (startInstall). */
     script: string
     args: string[]
+    /** The script first asks for an administrator's password (ADMIN_SWAP_SCRIPT). */
+    admin: boolean
+}
+
+/**
+ * Starts the swap. `allowed` tells whether the app should quit now: at once,
+ * or, with `admin`, when an administrator's name and password were given
+ * (false: they weren't, and the app stays open). `ended` resolves when the
+ * script has ended, which this app sees only when it didn't quit.
+ */
+export function startInstall (install: MacInstall): { allowed: Promise<boolean>, ended: Promise<void> } {
+    const child = spawn('/bin/sh', [install.script, ...install.args], { detached: true, stdio: ['ignore', install.admin ? 'pipe' : 'ignore', 'ignore'] })
+    child.unref()
+    const ended = new Promise<void>(resolve => {
+        child.once('error', () => resolve())
+        child.once('close', () => resolve())
+    })
+    const { stdout } = child
+    if (!stdout) {
+        return { allowed: Promise.resolve(true), ended }
+    }
+    const allowed = new Promise<boolean>(resolve => {
+        stdout.once('data', () => resolve(true))
+        void ended.then(() => resolve(false))
+    })
+    return { allowed, ended }
 }
 
 /** Where an update is put together, and which app folders an administrator's password can swap it into. */
@@ -405,8 +449,8 @@ export function writeSwapScript (tmpDir?: string, text: string = SWAP_SCRIPT): s
 export function swapInstall (paths: { staged: string, backup: string, admin: boolean }, options: { appBundle: string, version: string, pid: number, download: string, fallback: string, tmpDir?: string }): MacInstall {
     const args = [String(options.pid), options.appBundle, paths.staged, paths.backup, options.download, options.fallback]
     return paths.admin
-        ? { script: writeSwapScript(options.tmpDir, ADMIN_SWAP_SCRIPT), args: [...args, adminPrompt(options.appBundle, options.version)] }
-        : { script: writeSwapScript(options.tmpDir), args }
+        ? { script: writeSwapScript(options.tmpDir, ADMIN_SWAP_SCRIPT), args: [...args, adminPrompt(options.appBundle, options.version)], admin: true }
+        : { script: writeSwapScript(options.tmpDir), args, admin: false }
 }
 
 /**

@@ -148,6 +148,9 @@ export class ElectronUpdaterService extends UpdaterService {
     }
 
     async update (): Promise<void> {
+        if (this.download?.state === 'installing') {
+            return
+        }
         await this.lookForNewer()
         if (this.macUpdate) {
             await this.installMacUpdate(this.macUpdate.downloaded)
@@ -234,8 +237,18 @@ export class ElectronUpdaterService extends UpdaterService {
                 this.setDownload({ ...this.download, size })
             }
         })
+        this.electron.ipcRenderer.on('updater:mac-installing', (_event, step: 'preparing' | 'password' | 'refused' | 'quit') => {
+            const version = this.macUpdate?.version ?? this.download?.version
+            if (version) {
+                const installing = step === 'preparing' || step === 'password'
+                this.setDownload(installing ? { version, state: 'installing', password: step === 'password' } : { version, state: 'ready', refused: step === 'refused' })
+            }
+        })
         this.electron.ipcRenderer.on('updater:mac-install-failed', (_event, reason: string, options?: { retry?: boolean }) => {
             this.logger.warn('macOS update install failed', reason)
+            if (this.download?.state === 'installing') {
+                this.setDownload({ version: this.download.version, state: 'ready' })
+            }
             if (options?.retry && this.macUpdate) {
                 // Only the changed files were downloaded and they didn't make
                 // the new version: Settings says why, and Update downloads the whole one.
