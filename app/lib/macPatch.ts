@@ -2,11 +2,12 @@
 // each dmg, a list of every file in the app with its SHA-256
 // (`<dmg name>.changes.json.gz`) and a pack with each file deflated on its own
 // (`<dmg name>.changes.pack`, scripts/mac-update-files.mjs). The app hashes its
-// own files, downloads from the pack (HTTP ranges) the ones it doesn't
-// already have, and at Update puts the new app together next to the old one
-// (a copy-on-write copy with the changed files put in), checks every file
-// against the list and swaps the two as for a dmg (macUpdate.ts). Between
-// releases on the same Electron that is tens of MB instead of the whole dmg.
+// own files, downloads from the pack (HTTP ranges, neighbours together) the
+// ones it doesn't already have, and at Update puts the new app together next
+// to the old one (a copy-on-write copy with the changed files put in), checks
+// every file against the list and swaps the two as for a dmg (macUpdate.ts).
+// Between releases on the same Electron that is tens of MB instead of the
+// whole dmg.
 //
 // Node only (no electron import), so it can be tested outside the app. Files
 // go through `original-fs`: Electron's own `fs` shows an .asar file (the app's
@@ -69,6 +70,12 @@ const SHA256 = /^[0-9a-f]{64}$/
 // More than this share of the dmg to download: download the dmg instead.
 const MAX_SHARE = 0.6
 const PARALLEL_DOWNLOADS = 4
+// Files at most this far apart in the pack come with one request (up to
+// MAX_RUN bytes, unless one file alone is bigger): what lies between them is
+// quicker to load along than another request is to answer. 2.1.60 to 2.1.61
+// changed 5,540 files, most under 4 KB, and took minutes with a request each.
+const MAX_GAP = 32 * 1024
+const MAX_RUN = 4 * 1024 * 1024
 const PARALLEL_HASHES = 8
 
 /**
@@ -238,8 +245,38 @@ export async function planFiles (list: FileList, appBundle: string): Promise<{ n
     return { need: needed, bytes: needed.reduce((sum, entry) => sum + entry.csize, 0), have }
 }
 
-/** Inflates a downloaded file into `target` and checks it is the one listed; throws FilesUnusable and removes both when not. */
-async function unpack (packed: string, target: string, entry: FileEntry): Promise<void> {
+/** Files next to each other in the pack, downloaded with one request: `size` bytes from `offset` on. */
+export interface Run { offset: number, size: number, files: FileEntry[] }
+
+/** Puts files (sorted by their place in the pack) that lie close together into one run. */
+export function joinNeighbours (files: FileEntry[]): Run[] {
+    const runs: Run[] = []
+    let run: Run | null = null
+    for (const entry of files) {
+        const gap = run ? entry.offset - run.offset - run.size : -1
+        const end = entry.offset + entry.csize
+        if (run && gap >= 0 && gap <= MAX_GAP && end - run.offset <= MAX_RUN) {
+            run.size = end - run.offset
+            run.files.push(entry)
+        } else {
+            run = { offset: entry.offset, size: entry.csize, files: [entry] }
+            runs.push(run)
+        }
+    }
+    return runs
+}
+
+/** Where a run is loaded to. The same app and list give the same runs, so a later try finds it again. */
+function partName (run: Run): string {
+    return run.files.length === 1 ? `${run.files[0].sha256}.part` : `${run.offset}-${run.size}.part`
+}
+
+/**
+ * Inflates one file of a downloaded run into `target` and checks
+ * it is the one listed; throws FilesUnusable and removes both when not.
+ */
+async function unpack (packed: { file: string, run: Run }, target: string, entry: FileEntry): Promise<void> {
+    const start = entry.offset - packed.run.offset
     const hash = crypto.createHash('sha256')
     let size = 0
     const tap = new Transform({
@@ -251,19 +288,18 @@ async function unpack (packed: string, target: string, entry: FileEntry): Promis
     })
     const temporary = `${target}.tmp`
     try {
-        await pipeline(fs.createReadStream(packed), zlib.createInflateRaw(), tap, fs.createWriteStream(temporary))
+        await pipeline(fs.createReadStream(packed.file, { start, end: start + entry.csize - 1 }), zlib.createInflateRaw(), tap, fs.createWriteStream(temporary))
     } catch {
         fs.rmSync(temporary, { force: true })
-        fs.rmSync(packed, { force: true })
+        fs.rmSync(packed.file, { force: true })
         throw new FilesUnusable(`A downloaded file (${entry.path}) is damaged.`)
     }
     if (size !== entry.size || hash.digest('hex') !== entry.sha256) {
         fs.rmSync(temporary, { force: true })
-        fs.rmSync(packed, { force: true })
+        fs.rmSync(packed.file, { force: true })
         throw new FilesUnusable(`A downloaded file (${entry.path}) isn't the one listed.`)
     }
     fs.renameSync(temporary, target)
-    fs.rmSync(packed, { force: true })
 }
 
 /**
@@ -272,7 +308,7 @@ async function unpack (packed: string, target: string, entry: FileEntry): Promis
  * a second check doesn't fetch them again). Returns null without
  * downloading them when they come to more than MAX_SHARE of `fullSize` (the
  * dmg's size): the dmg is then the better download. `onSize` gets the bytes
- * to download before they start. Throws FilesUnusable when the update can't
+ * to download (with what lies between neighbours) before they start. Throws FilesUnusable when the update can't
  * be made this way (the dmg can), and other errors when the connection
  * keeps failing (what came is kept).
  */
@@ -305,6 +341,10 @@ export async function downloadMacFiles (files: MacFiles, options: { dir: string,
             throw new FilesUnusable('The update\'s file list doesn\'t match the release.')
         }
         fs.renameSync(part, listPath)
+        // Parts are named by their place in the pack: with another list that may be another pack.
+        for (const name of fs.readdirSync(objects).filter(x => x.endsWith('.part'))) {
+            fs.rmSync(path.join(objects, name), { force: true })
+        }
     }
     const list = parseFileList(readFileList(listPath), files.packSize)
     if (list.version !== files.version) {
@@ -316,15 +356,17 @@ export async function downloadMacFiles (files: MacFiles, options: { dir: string,
         return null
     }
     fs.writeFileSync(path.join(work, 'have.json'), JSON.stringify(plan.have))
-    options.onSize?.(plan.bytes)
-    const wanted = new Set(plan.need.map(entry => entry.sha256))
+    const runs = joinNeighbours(plan.need)
+    const total = runs.reduce((sum, run) => sum + run.size, 0)
+    options.onSize?.(total)
+    const wanted = new Set([...plan.need.map(entry => entry.sha256), ...runs.map(partName)])
     for (const name of fs.readdirSync(objects)) {
-        if (!wanted.has(name.replace(/\.(part|tmp)$/, ''))) {
+        if (!wanted.has(name)) {
             fs.rmSync(path.join(objects, name), { force: true })
         }
     }
 
-    const received = new Map<string, number>()
+    const received = new Map<Run, number>()
     let shown = -1
     const show = () => {
         let sum = 0
@@ -332,37 +374,39 @@ export async function downloadMacFiles (files: MacFiles, options: { dir: string,
             sum += bytes
         }
         // Never backwards: a file that starts over catches up before it shows more.
-        const percent = plan.bytes ? Math.min(99, Math.floor(sum * 100 / plan.bytes)) : 99
+        const percent = total ? Math.min(99, Math.floor(sum * 100 / total)) : 99
         if (percent > shown) {
             shown = percent
             onProgress?.(percent)
         }
     }
     show()
-    await eachLimit(plan.need, PARALLEL_DOWNLOADS, async entry => {
-        const target = path.join(objects, entry.sha256)
-        if (fs.existsSync(target)) {
-            received.set(entry.sha256, entry.csize)
-            show()
-            return
-        }
-        const part = `${target}.part`
-        try {
-            await downloadPart(files.packUrl, {
-                part, base: entry.offset, size: entry.csize, fetchFn, ...retry,
-                onBytes: bytes => {
-                    received.set(entry.sha256, bytes)
-                    show()
-                },
-            })
-        } catch (error) {
-            if (error instanceof DownloadRefused) {
-                fs.rmSync(part, { force: true })
-                throw new FilesUnusable(error.message)
+    await eachLimit(runs, PARALLEL_DOWNLOADS, async run => {
+        const missing = run.files.filter(entry => !fs.existsSync(path.join(objects, entry.sha256)))
+        const part = path.join(objects, partName(run))
+        if (missing.length) {
+            try {
+                await downloadPart(files.packUrl, {
+                    part, base: run.offset, size: run.size, fetchFn, ...retry,
+                    onBytes: bytes => {
+                        received.set(run, bytes)
+                        show()
+                    },
+                })
+            } catch (error) {
+                if (error instanceof DownloadRefused) {
+                    fs.rmSync(part, { force: true })
+                    throw new FilesUnusable(error.message)
+                }
+                throw error
             }
-            throw error
+            for (const entry of missing) {
+                await unpack({ file: part, run }, path.join(objects, entry.sha256), entry)
+            }
         }
-        await unpack(part, target, entry)
+        fs.rmSync(part, { force: true })
+        received.set(run, run.size)
+        show()
     })
     onProgress?.(100)
     return { version: files.version, dir: work }

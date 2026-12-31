@@ -10,7 +10,7 @@ import { Readable } from 'node:stream'
 import './updaterTestHooks.mjs'
 
 const fs = await import('original-fs')
-const { downloadMacFiles, FilesUnusable, parseFileList, pickMacFiles, planFiles, prepareMacFilesInstall } = await import('./macPatch.ts')
+const { downloadMacFiles, FilesUnusable, joinNeighbours, parseFileList, pickMacFiles, planFiles, prepareMacFilesInstall } = await import('./macPatch.ts')
 const { RELEASES_DOWNLOAD_PREFIX } = await import('./macUpdate.ts')
 const { buildUpdateFiles, detach } = await import('../../scripts/mac-update-files.mjs')
 
@@ -90,6 +90,9 @@ const OLD = {
     'Contents/Resources/same.bin': random(200_000, 'same'),
     'Contents/Resources/changed.txt': 'old text',
     'Contents/Resources/mode.txt': { data: 'same text, new mode', mode: 0o644 },
+    // Unchanged and bigger than the gap that is loaded along: they part what is asked for into three.
+    'Contents/Frameworks/same.bin': random(40_000, 'same, between'),
+    'Contents/MacOS/same.bin': random(40_000, 'same, between too'),
     'Contents/Resources/gone.txt': 'not in the new version',
     'Contents/Resources/gone-dir/x.txt': 'nor this',
     'Contents/Resources/moved-from.bin': moved,
@@ -105,6 +108,8 @@ const NEW = {
     'Contents/Resources/same.bin': random(200_000, 'same'),
     'Contents/Resources/changed.txt': 'new text',
     'Contents/Resources/mode.txt': { data: 'same text, new mode', mode: 0o600 },
+    'Contents/Frameworks/same.bin': random(40_000, 'same, between'),
+    'Contents/MacOS/same.bin': random(40_000, 'same, between too'),
     'Contents/Resources/sub/moved-to.bin': moved,
     'Contents/Resources/new-1.txt': 'brand new, twice',
     'Contents/Resources/new-2.txt': 'brand new, twice',
@@ -128,7 +133,7 @@ async function setup () {
         listUrl: 'https://release.invalid/list', listSize: fs.statSync(listFile).size, listSha256: sha(fs.readFileSync(listFile)),
         packUrl: 'https://release.invalid/pack', packSize: fs.statSync(packFile).size,
     }
-    const server = { requests: [], bytes: 0, wholeForRanges: false, failAfter: Infinity, corrupt: false }
+    const server = { requests: [], bytes: 0, wholeForRanges: false, failAfter: Infinity, corrupt: false, corruptEnd: false, cutAt: Infinity }
     const fetchFn = async (url, init) => {
         if (server.requests.length >= server.failAfter) {
             throw new Error('connection reset')
@@ -145,6 +150,21 @@ async function setup () {
         if (server.corrupt && file === packFile) {
             data = Buffer.from(data)
             data[0] ^= 0xff
+        }
+        if (server.corruptEnd && file === packFile) {
+            data = Buffer.from(data)
+            data[data.length - 1] ^= 0xff
+        }
+        if (data.length > server.cutAt && file === packFile) {
+            // The connection breaks after `cutAt` bytes, and none works after that.
+            server.failAfter = 0
+            const some = data.subarray(0, server.cutAt)
+            server.bytes += some.length
+            return { ok: true, status: 206, body: Readable.toWeb(Readable.from((async function * () {
+                yield some
+                await new Promise(resolve => setTimeout(resolve, 20))
+                throw new Error('connection reset')
+            })())) }
         }
         server.bytes += data.length
         return { ok: true, status: whole ? 200 : 206, body: Readable.toWeb(Readable.from([data])) }
@@ -204,7 +224,7 @@ test('refuses file lists that reach outside the app or the pack', () => {
     assert.throws(() => parseFileList(JSON.stringify({ format: 2, version: '1', packSize: 10, entries: [] }), 10), FilesUnusable)
 })
 
-test('downloads only what changed, each piece by its own range', async () => {
+test('downloads only what changed, neighbours with one request', async () => {
     const { root, list, files, server, options } = await setup()
     try {
         let size = null
@@ -213,11 +233,17 @@ test('downloads only what changed, each piece by its own range', async () => {
         assert.equal(download.version, '1.0.1')
         const byPath = Object.fromEntries(list.entries.map(e => [e.path, e]))
         const want = ['Contents/MacOS/app', 'Contents/Resources/app.asar', 'Contents/Resources/changed.txt', 'Contents/Resources/new-1.txt', 'Contents/Frameworks/Lib.framework/Versions/B/Lib', 'Contents/Info.plist']
-        assert.equal(size, want.reduce((sum, p) => sum + byPath[p].csize, 0))
+        // mode.txt lies between two files that are loaded, so it comes along.
+        assert.equal(size, [...want, 'Contents/Resources/mode.txt'].reduce((sum, p) => sum + byPath[p].csize, 0))
         const pieces = server.requests.filter(r => r.url === files.packUrl)
         // new-1 and new-2 are one piece; same, moved and the mode change come from the installed app.
-        assert.equal(pieces.length, want.length)
-        assert.ok(pieces.every(r => /^bytes=\d+-\d+$/.test(r.range)), JSON.stringify(pieces))
+        const ends = (first, last) => `bytes=${byPath[first].offset}-${byPath[last].offset + byPath[last].csize - 1}`
+        assert.deepEqual(pieces.map(x => x.range).sort(), [
+            ends('Contents/Frameworks/Lib.framework/Versions/B/Lib', 'Contents/Frameworks/Lib.framework/Versions/B/Lib'),
+            ends('Contents/Info.plist', 'Contents/MacOS/app'),
+            ends('Contents/Resources/app.asar', 'Contents/Resources/new-1.txt'),
+        ].sort())
+        assert.deepEqual(fs.readdirSync(path.join(download.dir, 'objects')).sort(), want.map(p => byPath[p].sha256).sort())
         assert.ok(pieces.some(r => r.range.startsWith('bytes=0-')), 'the pack\'s first file is asked for as a range too')
         assert.equal(server.bytes, files.listSize + size)
         assert.equal(percents.at(-1), 100)
@@ -239,16 +265,70 @@ test('goes on from the files already downloaded after a connection failure', asy
         assert.ok(await downloadMacFiles(files, options))
         // The list and the two pieces that came aren't asked for again.
         assert.equal(server.requests.slice(before).filter(r => r.url === files.listUrl).length, 0)
-        assert.equal(server.requests.slice(before).length, 6 - 2)
+        assert.equal(server.requests.slice(before).length, 3 - 2)
     } finally {
         fs.rmSync(root, { recursive: true, force: true })
     }
+})
+
+test('goes on in the middle of neighbours, and not with parts of another release', async () => {
+    for (const another of [false, true]) {
+        const { root, list, files, server, options } = await setup()
+        try {
+            const at = p => list.entries.find(e => e.path === p)
+            const first = at('Contents/Resources/app.asar')
+            const last = at('Contents/Resources/new-1.txt')
+            const until = last.offset + last.csize - 1
+            // What is there breaks off in the third of the three requests.
+            const objects = path.join(options.dir, `${files.base}.files`, 'objects')
+            assert.ok(await downloadMacFiles(files, options))
+            for (const p of ['Contents/Resources/app.asar', 'Contents/Resources/changed.txt', 'Contents/Resources/new-1.txt']) {
+                fs.rmSync(path.join(objects, at(p).sha256))
+            }
+            server.cutAt = 30_000
+            await assert.rejects(downloadMacFiles(files, options), error => !(error instanceof FilesUnusable))
+            assert.equal(fs.readdirSync(objects).filter(name => name.endsWith('.part')).length, 1)
+            if (another) {
+                fs.writeFileSync(path.join(objects, '..', 'files.json.gz'), 'the list of another release')
+            }
+            server.cutAt = Infinity
+            server.failAfter = Infinity
+            server.requests.length = 0
+            const percents = []
+            const download = await downloadMacFiles(files, { ...options, onProgress: p => percents.push(p) })
+            assert.deepEqual(server.requests.filter(x => x.url === files.packUrl).map(x => x.range), [`bytes=${first.offset + (another ? 0 : 30_000)}-${until}`])
+            assert.equal(percents.at(-1), 100)
+            assert.equal(fs.readdirSync(objects).filter(name => name.endsWith('.part')).length, 0)
+            for (const name of fs.readdirSync(objects)) {
+                assert.equal(sha(fs.readFileSync(path.join(download.dir, 'objects', name))), name)
+            }
+        } finally {
+            fs.rmSync(root, { recursive: true, force: true })
+        }
+    }
+})
+
+test('joins files that lie close together in the pack', () => {
+    const file = (offset, csize) => ({ path: `f${offset}`, type: 'file', mode: 0o644, size: 1, sha256: 'a'.repeat(64), offset, csize })
+    const joined = files => joinNeighbours(files.map(x => file(...x))).map(x => [x.offset, x.size, x.files.length])
+    const KB = 1024
+    const MB = 1024 * KB
+    assert.deepEqual(joined([]), [])
+    assert.deepEqual(joined([[0, 10], [10, 5], [20, 5]]), [[0, 25, 3]])
+    assert.deepEqual(joined([[0, 10], [10 + 32 * KB, 5]]), [[0, 15 + 32 * KB, 2]])
+    assert.deepEqual(joined([[0, 10], [11 + 32 * KB, 5]]), [[0, 10, 1], [11 + 32 * KB, 5, 1]])
+    // Not more than 4 MB in one request, but a bigger file stays whole.
+    assert.deepEqual(joined([[0, 3 * MB], [3 * MB, MB], [4 * MB, 1]]), [[0, 4 * MB, 2], [4 * MB, 1, 1]])
+    assert.deepEqual(joined([[0, 90 * MB], [90 * MB, 1], [90 * MB + 1, 1]]), [[0, 90 * MB, 1], [90 * MB, 2, 2]])
+    // Files that overlap (a list made wrong) aren't joined.
+    assert.deepEqual(joined([[0, 10], [5, 10]]), [[0, 10, 1], [5, 10, 1]])
 })
 
 test('falls back to the dmg when the pieces are no good or too big', async () => {
     for (const [why, change, expect] of [
         ['server ignores ranges', s => { s.server.wholeForRanges = true }, FilesUnusable],
         ['damaged pack', s => { s.server.corrupt = true }, FilesUnusable],
+        ['damaged last file of neighbours', s => { s.server.corruptEnd = true }, FilesUnusable],
         ['list not the release\'s', s => { s.files.listSha256 = 'd'.repeat(64) }, FilesUnusable],
         ['list for another version', s => { s.files.version = '1.0.2' }, FilesUnusable],
     ]) {
