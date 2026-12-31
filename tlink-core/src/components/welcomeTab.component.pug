@@ -57,12 +57,6 @@
             )
                 span(translate) Always light
 
-    .form-line(*ngIf='homeBase.analyticsAvailable')
-        .header
-            .title(translate) Enable analytics
-            .description(translate) Help track the number of NexTerm installs across the world!
-        toggle([(ngModel)]='config.store.enableAnalytics')
-
     .form-line
         .header
             .title(translate) Enable global hotkey (Ctrl-Space)

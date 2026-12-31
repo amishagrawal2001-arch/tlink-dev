@@ -70,7 +70,6 @@ profileDefaults:
     disableDynamicTitle: true
 bookmarks: []
 recoverTabs: true
-enableAnalytics: true
 enableWelcomeTab: true
 workspaces: []
 electronFlags:
