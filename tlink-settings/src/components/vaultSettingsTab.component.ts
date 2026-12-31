@@ -11,6 +11,7 @@ const BaseComponent: any = CoreBaseComponent ?? class {}
 
 /** @hidden */
 @Component({
+    standalone: false,
     selector: 'vault-settings-tab',
     templateUrl: './vaultSettingsTab.component.pug',
 })

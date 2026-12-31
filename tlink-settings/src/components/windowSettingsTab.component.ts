@@ -1,4 +1,4 @@
-/* eslint-disable @typescript-eslint/explicit-module-boundary-types */
+/* eslint-disable @typescript-eslint/no-extraneous-class, @typescript-eslint/explicit-module-boundary-types */
 import { debounce } from 'utils-decorators/dist/esm/debounce/debounce'
 import { Component, HostBinding, Inject, NgZone, Optional } from '@angular/core'
 import {
@@ -19,6 +19,7 @@ const BaseComponent: any = CoreBaseComponent ?? class {}
 
 /** @hidden */
 @Component({
+    standalone: false,
     selector: 'window-settings-tab',
     templateUrl: './windowSettingsTab.component.pug',
 })
@@ -29,6 +30,7 @@ export class WindowSettingsTabComponent extends BaseComponent {
 
     @HostBinding('class.content-box') true
 
+    // eslint-disable-next-line @typescript-eslint/max-params
     constructor (
         public config: ConfigService,
         public hostApp: HostAppService,

@@ -10,6 +10,7 @@ const BaseComponent: any = CoreBaseComponent ?? class {}
 
 /** @hidden */
 @Component({
+    standalone: false,
     selector: 'config-sync-settings-tab',
     templateUrl: './configSyncSettingsTab.component.pug',
 })

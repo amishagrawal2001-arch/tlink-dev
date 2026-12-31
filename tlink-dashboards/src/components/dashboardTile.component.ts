@@ -5,6 +5,7 @@ import { TileData, tileTitle } from '../util/tileData'
 
 /** One tile: a value, with a line or a chart, or what keeps it from showing one. */
 @Component({
+    standalone: false,
     selector: 'dashboard-tile',
     templateUrl: './dashboardTile.component.pug',
     styleUrls: ['./dashboardTile.component.scss'],

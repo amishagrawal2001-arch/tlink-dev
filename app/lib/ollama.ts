@@ -196,7 +196,7 @@ function findInstalledOllamaBinary (): string | null {
  */
 function stopOllama (): void {
     const child = ollamaProcess
-    if (!child || child.exitCode !== null || child.signalCode !== null) {
+    if (child?.exitCode !== null || child.signalCode !== null) {
         return
     }
     if (process.platform === 'win32' && child.pid) {

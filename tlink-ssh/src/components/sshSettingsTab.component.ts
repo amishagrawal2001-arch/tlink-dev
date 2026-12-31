@@ -1,4 +1,4 @@
-import { Component, HostBinding, InjectFlags, Injector, OnDestroy } from '@angular/core'
+import { Component, HostBinding, Injector, OnDestroy } from '@angular/core'
 import { X11Socket } from '../session/x11'
 import { ConfigService, HostAppService, NotificationsService, Platform, PlatformService, ProfilesService, VaultService } from 'tlink-core'
 import { SSHProfileImporter } from '../api/importer'
@@ -25,6 +25,7 @@ function textOf (value: string | null | undefined): string {
 
 /** @hidden */
 @Component({
+    standalone: false,
     templateUrl: './sshSettingsTab.component.pug',
 })
 export class SSHSettingsTabComponent implements OnDestroy {
@@ -69,7 +70,7 @@ export class SSHSettingsTabComponent implements OnDestroy {
             this.defaultX11Display = `${spec.host}:${spec.port}`
         }
 
-        this.importers = this.injector.get<SSHProfileImporter[]>(SSHProfileImporter as any, [], InjectFlags.Optional)
+        this.importers = this.injector.get<SSHProfileImporter[]>(SSHProfileImporter as any, [], { optional: true })
 
         // Show last import info from the OpenSSH importer
         for (const importer of this.importers) {

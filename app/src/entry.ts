@@ -8,7 +8,7 @@ import './toastr.scss'
 // Importing before @angular/*
 import { findPlugins, initModuleLookup, loadPlugins } from './plugins'
 
-import { enableProdMode, NgModuleRef, ApplicationRef } from '@angular/core'
+import { enableProdMode, NgModuleRef, ApplicationRef, provideZoneChangeDetection } from '@angular/core'
 import { enableDebugTools } from '@angular/platform-browser'
 import { platformBrowserDynamic } from '@angular/platform-browser-dynamic'
 import { ipcRenderer } from 'electron'
@@ -45,7 +45,11 @@ async function bootstrap (bootstrapData: BootstrapData, plugins: PluginInfo[], s
     const module = getRootModule(pluginModules)
     const moduleRef = await platformBrowserDynamic([
         { provide: BOOTSTRAP_DATA, useValue: bootstrapData },
-    ]).bootstrapModule(module)
+    ]).bootstrapModule(module, {
+        // Refresh the screen after any event, timer or finished request. Without this
+        // Angular 21 only does so for signals, which neither the app nor the plugins use.
+        applicationProviders: [provideZoneChangeDetection()],
+    })
     if (process.env.TLINK_DEV) {
         const applicationRef = moduleRef.injector.get(ApplicationRef)
         const [componentRef] = applicationRef.components

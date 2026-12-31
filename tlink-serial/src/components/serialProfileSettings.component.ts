@@ -7,6 +7,7 @@ import { SerialService } from '../services/serial.service'
 
 /** @hidden */
 @Component({
+    standalone: false,
     templateUrl: './serialProfileSettings.component.pug',
 })
 export class SerialProfileSettingsComponent implements ProfileSettingsComponent<SerialProfile> {

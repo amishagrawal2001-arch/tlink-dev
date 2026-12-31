@@ -5,6 +5,7 @@ import { forwardProblem, isLoopbackAddress } from '../settingsChecks'
 
 /** @hidden */
 @Component({
+    standalone: false,
     selector: 'ssh-port-forwarding-config',
     templateUrl: './sshPortForwardingConfig.component.pug',
 })

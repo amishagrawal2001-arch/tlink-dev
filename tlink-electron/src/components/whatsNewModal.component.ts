@@ -2,6 +2,7 @@ import { Component } from '@angular/core'
 import { NgbActiveModal } from '@ng-bootstrap/ng-bootstrap'
 
 @Component({
+    standalone: false,
     selector: 'whats-new-modal',
     template: `
         <div class="modal-header">

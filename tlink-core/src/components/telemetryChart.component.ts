@@ -19,6 +19,7 @@ interface ChartHover {
  * line), `card` (with its highest and lowest value), `full` (with axes).
  */
 @Component({
+    standalone: false,
     selector: 'telemetry-chart',
     templateUrl: './telemetryChart.component.pug',
     styleUrls: ['./telemetryChart.component.scss'],

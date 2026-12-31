@@ -4,6 +4,7 @@ import { BaseComponent, HotkeysService, MessageBoxOptions } from 'tlink-core'
 
 /** @hidden */
 @Component({
+    standalone: false,
     templateUrl: './messageBoxModal.component.pug',
 })
 export class MessageBoxModalComponent extends BaseComponent {

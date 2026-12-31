@@ -91,6 +91,7 @@ function sameSpec (a: GnmiRecoveredSubscription, b: GnmiRecoveredSubscription): 
  * deliver in the middle (`<telemetry-views>`), single requests on the right.
  */
 @Component({
+    standalone: false,
     selector: 'gnmi-session-tab',
     templateUrl: './gnmiSessionTab.component.pug',
     styleUrls: ['./gnmiSessionTab.component.scss'],

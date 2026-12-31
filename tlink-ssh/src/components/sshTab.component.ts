@@ -20,6 +20,7 @@ import { NetworkSnippet } from '../services/networkSnippets'
 
 /** @hidden */
 @Component({
+    standalone: false,
     selector: 'ssh-tab',
     template: `${BaseTerminalTabComponent.template} ${require('./sshTab.component.pug')}`,
     styles: [

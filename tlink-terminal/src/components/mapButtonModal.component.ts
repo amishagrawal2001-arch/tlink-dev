@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-unnecessary-condition -- this file's existing code predates these rules */
 import { Component, Input, ViewChild, ElementRef } from '@angular/core'
 import { NgbActiveModal } from '@ng-bootstrap/ng-bootstrap'
 import type { TerminalButtonBarAction, TerminalButtonBarButton } from '../api/interfaces'
@@ -8,6 +9,7 @@ interface ButtonOption {
 }
 
 @Component({
+    standalone: false,
     templateUrl: './mapButtonModal.component.pug',
     styleUrls: ['./mapButtonModal.component.scss'],
 })
@@ -21,6 +23,7 @@ export class MapButtonModalComponent {
         { value: 'run-script', label: 'Push Script (Device)' },
         { value: 'run-local', label: 'Run Script (Local)' },
     ]
+
     colorOptions: ButtonOption[] = [
         { value: 'default', label: 'Default' },
         { value: 'primary', label: 'Blue' },

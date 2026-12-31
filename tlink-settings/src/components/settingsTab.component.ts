@@ -29,6 +29,7 @@ const BaseTabComponent: any = CoreBaseTabComponent ?? class {}
 
 /** @hidden */
 @Component({
+    standalone: false,
     selector: 'settings-tab',
     templateUrl: './settingsTab.component.pug',
     styleUrls: [

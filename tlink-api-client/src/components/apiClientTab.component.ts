@@ -46,6 +46,7 @@ import { findEntry } from '../storedList'
  *     saved request) so re-opens skip the browser prompt.
  */
 @Component({
+    standalone: false,
     selector: 'api-client-tab',
     templateUrl: './apiClientTab.component.pug',
     styleUrls: ['./apiClientTab.component.scss'],
@@ -227,7 +228,7 @@ export class APIClientTabComponent extends BaseTabComponent implements OnDestroy
         // than the current type (older saves); requestForm fills in
         // what's missing.
         // Credentials saved on another computer can't be decrypted here: empty.
-        const options = this.savedState ?? this.profile.options as Partial<APIClientOptions> | undefined
+        const options = this.savedState ?? this.profile.options
         const readable = readableRequestOptions(options)
         if (readable.unreadable) {
             this.notifications.info(UNREADABLE_CREDENTIALS_MESSAGE)
@@ -613,7 +614,7 @@ export class APIClientTabComponent extends BaseTabComponent implements OnDestroy
         if (this.activeResponseTab === 'headers') {
             text = this.getResponseHeaders().map(h => `${h.key}: ${h.value}`).join('\n')
         } else if (this.activeResponseTab === 'raw') {
-            text = this.response.body || ''
+            text = this.response.body
         } else {
             text = this.getFormattedBody()
         }

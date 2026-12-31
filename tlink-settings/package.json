@@ -18,15 +18,15 @@
   "author": "TRANSTEKK LLC",
   "license": "SEE LICENSE IN ../LICENSE",
   "devDependencies": {
-    "ngx-infinite-scroll": "^16"
+    "ngx-infinite-scroll": "^21.0.0"
   },
   "peerDependencies": {
-    "@angular/animations": "^15",
-    "@angular/common": "^15",
-    "@angular/core": "^15",
-    "@angular/forms": "^15",
-    "@angular/platform-browser": "^15",
-    "@ng-bootstrap/ng-bootstrap": "^14",
+    "@angular/animations": "^21",
+    "@angular/common": "^21",
+    "@angular/core": "^21",
+    "@angular/forms": "^21",
+    "@angular/platform-browser": "^21",
+    "@ng-bootstrap/ng-bootstrap": "^20",
     "rxjs": "^7",
     "tlink-core": "*"
   }

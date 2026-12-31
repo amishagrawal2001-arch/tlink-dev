@@ -65,7 +65,7 @@ function flattenMessageFormatTranslation (po: any) {
 export class CustomMissingTranslationHandler extends MissingTranslationHandler {
     compiler = new TranslateMessageFormatCompiler()
 
-    // eslint-disable-next-line @typescript-eslint/ban-types
+    // eslint-disable-next-line @typescript-eslint/no-wrapper-object-types
     handle (params: { key: string, translateService: TranslateService, interpolateParams?: Object }): any {
         const v = this.compiler.compile(params.key, params.translateService.currentLang)
         if (typeof v === 'string') {
@@ -259,6 +259,7 @@ export class LocaleService {
 }
 
 @Pipe({
+    standalone: false,
     name: 'tlinkDate',
 })
 export class TlinkFormatedDatePipe implements PipeTransform {

@@ -36,12 +36,13 @@ overrides:
     - plugin:import/typescript
   plugins:
     - '@typescript-eslint'
+    - '@stylistic'
     - import
   rules:
-    '@typescript-eslint/semi':
+    '@stylistic/semi':
     - error
     - never
-    '@typescript-eslint/indent':
+    '@stylistic/indent':
     - error
     - 4
     '@typescript-eslint/explicit-member-accessibility':
@@ -50,11 +51,9 @@ overrides:
       overrides:
         parameterProperties: explicit
     '@typescript-eslint/no-require-imports': off
-    '@typescript-eslint/no-parameter-properties': off
     '@typescript-eslint/explicit-function-return-type': off
     '@typescript-eslint/no-explicit-any': off
     '@typescript-eslint/no-magic-numbers': off
-    '@typescript-eslint/member-delimiter-style': off
     '@typescript-eslint/promise-function-async': off
     '@typescript-eslint/require-array-sort-compare': off
     '@typescript-eslint/no-floating-promises': off
@@ -66,7 +65,6 @@ overrides:
     - checksVoidReturn: false
     '@typescript-eslint/typedef': off
     '@typescript-eslint/consistent-type-imports': off
-    '@typescript-eslint/sort-type-union-intersection-members': off
     '@typescript-eslint/no-use-before-define':
     - error
     - classes: false
@@ -76,7 +74,7 @@ overrides:
     - never
     block-scoped-var: error
     brace-style: off
-    '@typescript-eslint/brace-style':
+    '@stylistic/brace-style':
     - error
     - 1tbs
     - allowSingleLine: true
@@ -84,7 +82,7 @@ overrides:
     - error
     - never
     comma-dangle: off
-    '@typescript-eslint/comma-dangle':
+    '@stylistic/comma-dangle':
     - error
     - always-multiline
     curly: error
@@ -106,10 +104,11 @@ overrides:
       - vars: all
         args: after-used
         argsIgnorePattern: ^_
+        caughtErrors: none
     no-undef: error
     no-var: error
     object-curly-spacing: off
-    '@typescript-eslint/object-curly-spacing':
+    '@stylistic/object-curly-spacing':
     - error
     - always
     quote-props:
@@ -118,7 +117,7 @@ overrides:
     - keywords: true
       numbers: true
     quotes: off
-    '@typescript-eslint/quotes':
+    '@stylistic/quotes':
     - error
     - single
     - allowTemplateLiterals: true
@@ -136,22 +135,15 @@ overrides:
     '@typescript-eslint/no-unsafe-return': off
     '@typescript-eslint/no-unsafe-assignment': off
     '@typescript-eslint/naming-convention': off
-    '@typescript-eslint/lines-between-class-members':
+    '@stylistic/lines-between-class-members':
     - error
     - always
     - exceptAfterSingleLine: true
     '@typescript-eslint/dot-notation': off
-    '@typescript-eslint/no-implicit-any-catch': off
     '@typescript-eslint/member-ordering': off
     '@typescript-eslint/no-var-requires': off
     '@typescript-eslint/no-unsafe-argument': off
     '@typescript-eslint/restrict-plus-operands': off
-    '@typescript-eslint/space-infix-ops': off
-    '@typescript-eslint/no-type-alias':
-    - error
-    - allowAliases: in-unions-and-intersections
-      allowLiterals: always
-      allowCallbacks: always
     '@typescript-eslint/sort-type-constituents': off
     '@typescript-eslint/parameter-properties':
     - error
@@ -160,7 +152,33 @@ overrides:
     '@typescript-eslint/consistent-type-exports': off
     '@typescript-eslint/consistent-generic-constructors': off
     'keyword-spacing': off
-    '@typescript-eslint/keyword-spacing': off
     '@typescript-eslint/class-methods-use-this': off
-    '@typescript-eslint/lines-around-comment': off
     '@typescript-eslint/no-redundant-type-constituents': off # broken
+    # As before version 8: "||" is meant where an empty text also counts as missing.
+    '@typescript-eslint/prefer-nullish-coalescing':
+    - error
+    - ignorePrimitives: true
+      ignoreIfStatements: true
+      ignoreTernaryTests: true
+    '@typescript-eslint/switch-exhaustiveness-check':
+    - error
+    - considerDefaultExhaustiveForUnions: true
+    # New in version 8 of the 'all' set.
+    '@typescript-eslint/consistent-return': off
+    '@typescript-eslint/no-deprecated': off
+    '@typescript-eslint/no-misleading-return-type': off
+    '@typescript-eslint/no-unnecessary-type-annotations': off
+    '@typescript-eslint/no-unnecessary-type-conversion': off
+    '@typescript-eslint/no-unnecessary-type-parameters': off
+    '@typescript-eslint/no-unsafe-class-instance-assignment': off
+    '@typescript-eslint/no-unsafe-enum-assignment': off
+    '@typescript-eslint/no-unsafe-never': off
+    '@typescript-eslint/no-unsafe-operand': off
+    '@typescript-eslint/no-unsafe-type-assertion': off
+    '@typescript-eslint/no-unused-destructure-type-properties': off
+    '@typescript-eslint/prefer-at': off
+    '@typescript-eslint/related-getter-setter-pairs': off
+    '@typescript-eslint/require-types-exports': off
+    '@typescript-eslint/restrict-comparison-operands': off
+    '@typescript-eslint/strict-void-return': off
+    '@typescript-eslint/use-unknown-in-catch-callback-variable': off

@@ -6,6 +6,7 @@ import { joinCommandLine, splitCommandLine } from '../commandLine'
 
 /** @hidden */
 @Component({
+    standalone: false,
     selector: 'command-line-editor',
     templateUrl: './commandLineEditor.component.pug',
 })

@@ -12,6 +12,7 @@ import { TelemetryPinProvider, TelemetrySourceRef } from '../api/telemetryBroker
  * of what `views` was given. Its content is shown while nothing has come yet.
  */
 @Component({
+    standalone: false,
     selector: 'telemetry-views',
     templateUrl: './telemetryViews.component.pug',
     styleUrls: ['./telemetryViews.component.scss'],

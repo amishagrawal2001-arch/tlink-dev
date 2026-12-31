@@ -8,6 +8,7 @@ import { RDPPasswordStorageService } from '../services/passwordStorage.service'
 
 /** @hidden */
 @Component({
+    standalone: false,
     templateUrl: './rdpProfileSettings.component.pug',
     styleUrls: ['./rdpProfileSettings.component.scss'],
 })

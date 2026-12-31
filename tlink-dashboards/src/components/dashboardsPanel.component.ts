@@ -16,6 +16,7 @@ import type { ReadyDashboard } from '../ready/readyDashboards'
 
 /** The side panel with all dashboards: open, add, edit, copy, rename and delete them. */
 @Component({
+    standalone: false,
     selector: 'dashboards-panel',
     templateUrl: './dashboardsPanel.component.pug',
     styleUrls: ['./dashboardsPanel.component.scss'],

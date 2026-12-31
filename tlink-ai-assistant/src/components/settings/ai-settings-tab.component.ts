@@ -12,6 +12,7 @@ const packageJson = require('../../../package.json');
 const PLUGIN_VERSION = packageJson.version;
 
 @Component({
+    standalone: false,
     selector: 'app-ai-settings-tab',
     templateUrl: './ai-settings-tab.component.html',
     styleUrls: ['./ai-settings-tab.component.scss'],

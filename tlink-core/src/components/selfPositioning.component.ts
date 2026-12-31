@@ -1,7 +1,7 @@
 import { HostBinding, ElementRef, Component } from '@angular/core'
 import { BaseComponent } from './base.component'
 
-@Component({})
+@Component({ standalone: false })
 export abstract class SelfPositioningComponent extends BaseComponent {
     @HostBinding('style.left') cssLeft = ''
     @HostBinding('style.top') cssTop = ''
@@ -10,6 +10,7 @@ export abstract class SelfPositioningComponent extends BaseComponent {
 
     constructor (protected element: ElementRef) { super() }
 
+    // eslint-disable-next-line @typescript-eslint/max-params
     protected setDimensions (x: number, y: number, w: number, h: number, unit = '%'): void {
         this.cssLeft = `${x}${unit}`
         this.cssTop = `${y}${unit}`

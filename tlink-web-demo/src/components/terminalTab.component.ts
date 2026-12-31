@@ -2,11 +2,11 @@ import { Component, Injector } from '@angular/core'
 import { BaseTerminalProfile, BaseTerminalTabComponent } from 'tlink-terminal'
 import { Session } from '../session'
 
-// eslint-disable-next-line @typescript-eslint/no-type-alias
 type DemoProfile = BaseTerminalProfile
 
 /** @hidden */
 @Component({
+    standalone: false,
     selector: 'demoTerminalTab',
     template: BaseTerminalTabComponent.template,
     styles: BaseTerminalTabComponent.styles,

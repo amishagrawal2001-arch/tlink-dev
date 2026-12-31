@@ -182,7 +182,7 @@ async function eachLimit<T> (items: T[], limit: number, work: (item: T) => Promi
     }
     await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker))
     if (failed !== null) {
-        throw failed instanceof Error ? failed : new Error(String(failed))
+        throw failed instanceof Error ? failed : new Error(failed as string)
     }
 }
 

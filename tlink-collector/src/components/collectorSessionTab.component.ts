@@ -20,6 +20,7 @@ const CHECK_INTERVAL_MS = 200
 
 /** The tab of one collector: what its source delivers, in `<telemetry-views>`. */
 @Component({
+    standalone: false,
     selector: 'collector-session-tab',
     templateUrl: './collectorSessionTab.component.pug',
     styleUrls: ['./collectorSessionTab.component.scss'],

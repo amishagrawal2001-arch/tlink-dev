@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-extraneous-class -- this file's existing code predates these rules */
 import { Component, Input, ChangeDetectionStrategy, ChangeDetectorRef } from '@angular/core'
 import { BaseComponent as CoreBaseComponent, ConfigService, getCSSFontFamily } from 'tlink-core'
 import { TerminalColorScheme } from '../api/interfaces'
@@ -7,6 +8,7 @@ const BaseComponent: any = CoreBaseComponent ?? class {}
 
 /** @hidden */
 @Component({
+    standalone: false,
     selector: 'color-scheme-preview',
     templateUrl: './colorSchemePreview.component.pug',
     styleUrls: ['./colorSchemePreview.component.scss'],

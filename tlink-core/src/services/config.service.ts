@@ -49,7 +49,7 @@ export class ConfigService {
     /** From every plugin's `ConfigProvider.secretPaths`. */
     private secretPaths: string[]
     private secretCipher: SecretCipher
-    private servicesCache: Record<string, Function[]>|null = null // eslint-disable-line @typescript-eslint/ban-types
+    private servicesCache: Record<string, Function[]>|null = null // eslint-disable-line @typescript-eslint/no-unsafe-function-type
 
     /**
      * The OS keychain refused the app when the config was loaded: the saved
@@ -224,7 +224,7 @@ export class ConfigService {
      *
      * @typeparam T Base provider type
      */
-    enabledServices<T extends object> (services: T[]|undefined): T[] { // eslint-disable-line @typescript-eslint/ban-types
+    enabledServices<T extends object> (services: T[]|undefined): T[] { // eslint-disable-line @typescript-eslint/no-unsafe-function-type
         if (!services) {
             return []
         }

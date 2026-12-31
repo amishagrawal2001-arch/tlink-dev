@@ -1,6 +1,6 @@
 /* eslint-disable @typescript-eslint/explicit-module-boundary-types */
 import { Observable, OperatorFunction, debounceTime, map, distinctUntilChanged } from 'rxjs'
-import { Component, Input, ViewChild, ViewContainerRef, ComponentFactoryResolver, Injector } from '@angular/core'
+import { Component, Input, ViewChild, ViewContainerRef, EnvironmentInjector, Injector, createComponent } from '@angular/core'
 import { NgbActiveModal } from '@ng-bootstrap/ng-bootstrap'
 import { ConfigProxy, PartialProfileGroup, Profile, ProfileProvider, ProfileSettingsComponent, ProfilesService, TAB_COLORS, ProfileGroup, ConnectableProfileProvider, HostAppService, Platform, PlatformService, NotificationsService, TranslateService } from 'tlink-core'
 
@@ -13,6 +13,7 @@ const iconsClassList = Object.keys(iconsData).map(
 
 /** @hidden */
 @Component({
+    standalone: false,
     templateUrl: './editProfileModal.component.pug',
     styleUrls: ['./editProfileModal.component.scss'],
 })
@@ -41,7 +42,7 @@ export class EditProfileModalComponent<P extends Profile> {
     // eslint-disable-next-line @typescript-eslint/max-params -- Angular dependency injection
     constructor (
         private injector: Injector,
-        private componentFactoryResolver: ComponentFactoryResolver,
+        private environmentInjector: EnvironmentInjector,
         private profilesService: ProfilesService,
         private modalInstance: NgbActiveModal,
         private hostApp: HostAppService,
@@ -87,8 +88,7 @@ export class EditProfileModalComponent<P extends Profile> {
         const componentType = this.profileProvider.settingsComponent
         if (componentType) {
             setTimeout(() => {
-                const componentFactory = this.componentFactoryResolver.resolveComponentFactory(componentType)
-                const componentRef = componentFactory.create(this.injector)
+                const componentRef = createComponent(componentType, { environmentInjector: this.environmentInjector, elementInjector: this.injector })
                 this.settingsComponentInstance = componentRef.instance
                 this.settingsComponentInstance.profile = this.profile
                 this.placeholder.insert(componentRef.hostView)

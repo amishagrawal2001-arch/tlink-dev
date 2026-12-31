@@ -18,6 +18,7 @@ interface SharedSessionTabProfile extends BaseTerminalProfile {
 const RESET_MODES = '\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1004l\x1b[?2004l\x1b[!p'
 
 @Component({
+    standalone: false,
     selector: 'shared-session-tab',
     template: BaseTerminalTabComponent.template,
     styles: BaseTerminalTabComponent.styles,

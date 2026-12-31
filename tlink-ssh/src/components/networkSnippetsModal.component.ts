@@ -22,6 +22,7 @@ import { NetworkSnippet, getSnippetsForPlatform } from '../services/networkSnipp
  * future config-store integration).
  */
 @Component({
+    standalone: false,
     templateUrl: './networkSnippetsModal.component.pug',
     styleUrls: ['./networkSnippetsModal.component.scss'],
 })

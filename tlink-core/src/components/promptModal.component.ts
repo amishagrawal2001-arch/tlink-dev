@@ -3,6 +3,7 @@ import { NgbActiveModal } from '@ng-bootstrap/ng-bootstrap'
 
 /** @hidden */
 @Component({
+    standalone: false,
     templateUrl: './promptModal.component.pug',
     styleUrls: ['./promptModal.component.scss'],
 })
@@ -31,7 +32,7 @@ export class PromptModalComponent {
         this.showSecondaryPassword = !this.secondaryPassword
         setTimeout(() => {
             const target = this.focusSecondary && this.secondaryInput ? this.secondaryInput : this.primaryInput
-            target?.nativeElement?.focus()
+            target?.nativeElement.focus() // eslint-disable-line @typescript-eslint/no-unnecessary-condition
         })
     }
 

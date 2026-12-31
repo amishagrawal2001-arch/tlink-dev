@@ -9,6 +9,7 @@ import { ConfigService } from 'tlink-core';
 import { TranslateService, SupportedLanguage } from '../../i18n';
 
 @Component({
+    standalone: false,
     selector: 'app-general-settings',
     templateUrl: './general-settings.component.html',
     styleUrls: ['./general-settings.component.scss'],

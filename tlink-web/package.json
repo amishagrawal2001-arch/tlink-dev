@@ -18,7 +18,7 @@
   "author": "TRANSTEKK LLC",
   "license": "SEE LICENSE IN ../LICENSE",
   "peerDependencies": {
-    "@angular/core": "^15"
+    "@angular/core": "^21"
   },
   "devDependencies": {
     "@vaadin/vaadin-context-menu": "^5.0.0",

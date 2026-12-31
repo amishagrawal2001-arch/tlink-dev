@@ -9,7 +9,7 @@
                   @typescript-eslint/array-type,
                   @typescript-eslint/max-params,
                   @typescript-eslint/prefer-optional-chain,
-                  @typescript-eslint/lines-between-class-members,
+                  @stylistic/lines-between-class-members,
                   curly */
 // NOTE: the rule-disables above (except explicit-module-boundary-types)
 // acknowledge pre-existing lint debt across this 6200-line file. They
@@ -1370,6 +1370,7 @@ function hasGitFolder (folder: string): boolean {
 const OLLAMA_MODELS_RECHECK_MS = 3000
 
 @Component({
+    standalone: false,
     selector: 'chat-tab',
     templateUrl: './chatTab.component.pug',
     styleUrls: ['./chatTab.component.scss'],
@@ -4023,6 +4024,7 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
     get modelListOpen (): boolean {
         return this.modelListExpanded ?? this.modelList.openByDefault
     }
+
     // Index of the chip that has keyboard focus. -1 == none. Used by
     // arrow-key navigation inside the chip list.
     modelListFocusedIndex = -1
@@ -5981,7 +5983,7 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
         try {
             argsText = JSON.stringify(args, null, 2)
         } catch {
-            argsText = String(args)
+            argsText = String(args) // eslint-disable-line @typescript-eslint/no-base-to-string
         }
         const hints = tool.annotations ?? {}
         const detail = [`Server: ${server.name} (${server.transport === 'stdio' ? 'runs on this computer' : server.url})`]

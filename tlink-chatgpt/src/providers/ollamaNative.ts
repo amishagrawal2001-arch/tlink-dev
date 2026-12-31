@@ -77,7 +77,7 @@ function argumentsObject (value: unknown): Record<string, unknown> {
 
 /** Base64 of a `data:` image URL; Ollama takes images as plain base64. */
 function dataUrlBase64 (url: unknown): string | null {
-    const match = typeof url === 'string' ? /^data:[^;,]+;base64,(.+)$/s.exec(url) : null
+    const match = typeof url === 'string' ? /^data:[^;,]+;base64,([\s\S]+)$/.exec(url) : null
     return match ? match[1] : null
 }
 

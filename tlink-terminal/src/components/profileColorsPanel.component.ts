@@ -3,10 +3,10 @@ import { NgbModal } from '@ng-bootstrap/ng-bootstrap'
 import { Subject, takeUntil } from 'rxjs'
 import deepClone from 'clone-deep'
 
-import { ConfigService, PartialProfile, Profile, ProfilesService, SidePanelService, TAB_COLORS, TranslateService, NotificationsService } from 'tlink-core'
-import { ColorPickerModalComponent } from 'tlink-core'
+import { ConfigService, PartialProfile, Profile, ProfilesService, SidePanelService, TAB_COLORS, TranslateService, NotificationsService, ColorPickerModalComponent } from 'tlink-core'
 
 @Component({
+    standalone: false,
     selector: 'profile-colors-panel',
     templateUrl: './profileColorsPanel.component.pug',
     styleUrls: ['./profileColorsPanel.component.scss'],
@@ -20,6 +20,7 @@ export class ProfileColorsPanelComponent implements OnInit, OnDestroy {
     loading = true
     private destroy$ = new Subject<void>()
 
+    // eslint-disable-next-line @typescript-eslint/max-params
     constructor (
         private profilesService: ProfilesService,
         private config: ConfigService,
@@ -135,7 +136,7 @@ export class ProfileColorsPanelComponent implements OnInit, OnDestroy {
         this.saving.add(id)
         try {
             const updated = deepClone(profile)
-            updated.color = value ?? null
+            updated.color = value
             await this.profilesService.writeProfile(updated)
             await this.config.save()
             profile.color = updated.color

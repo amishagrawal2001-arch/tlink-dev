@@ -10,6 +10,7 @@ _('Search color schemes')
 
 /** @hidden */
 @Component({
+    standalone: false,
     selector: 'color-scheme-selector',
     templateUrl: './colorSchemeSelector.component.pug',
     styles: [`
@@ -39,7 +40,7 @@ export class ColorSchemeSelectorComponent {
     async ngOnInit () {
         const stockColorSchemes = (await Promise.all(this.config.enabledServices(this.colorSchemeProviders).map(x => x.getSchemes()))).reduce((a, b) => a.concat(b))
         stockColorSchemes.sort((a, b) => a.name.localeCompare(b.name))
-        const customColorSchemes = this.config.store.terminal.customColorSchemes
+        const { customColorSchemes } = this.config.store.terminal
 
         this.allColorSchemes = customColorSchemes.concat(stockColorSchemes)
         this.changeDetector.markForCheck()

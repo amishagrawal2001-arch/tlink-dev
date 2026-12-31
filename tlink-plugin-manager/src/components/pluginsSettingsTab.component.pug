@@ -44,7 +44,6 @@ ul.nav-tabs.mb-2(ngbNav, #nav='ngbNav')
                 input.form-control(
                     type='text',
                     [(ngModel)]='installedFilter',
-                    (ngModelChange)='searchInstalled(installedFilter)',
                     [placeholder]='"Search plugins"|translate'
                 )
 
@@ -76,91 +75,94 @@ ul.nav-tabs.mb-2(ngbNav, #nav='ngbNav')
                     | Updates
                     span.chip-count.ms-1(*ngIf='updatesCount > 0') {{updatesCount}}
 
-            ngb-accordion.mb-4([closeOthers]='true')
+            .accordion.mb-4(ngbAccordion, [closeOthers]='true')
                 ng-container(*ngFor='let plugin of filteredInstalled()')
-                    ngb-panel
-                        ng-template(ngbPanelTitle)
-                            .text-left.me-auto.flex-grow-1
-                                div
-                                    strong {{plugin.name}}
-                                    small.text-muted.ms-2(*ngIf='plugin.isBuiltin', translate) Built-in
-                                    small.text-warning.ms-2(*ngIf='!isPluginEnabled(plugin)', translate) Disabled
-                                    span.badge.text-bg-warning.ms-2(*ngIf='knownUpgrades[plugin.name]')
-                                        i.fas.fa-arrow-up.me-1
-                                        | {{knownUpgrades[plugin.name]?.version}}
-                                small.d-block.text-muted {{plugin.description}}
+                    div(ngbAccordionItem)
+                        div(ngbAccordionHeader)
+                            button(ngbAccordionButton)
+                                .text-left.me-auto.flex-grow-1
+                                    div
+                                        strong {{plugin.name}}
+                                        small.text-muted.ms-2(*ngIf='plugin.isBuiltin', translate) Built-in
+                                        small.text-warning.ms-2(*ngIf='!isPluginEnabled(plugin)', translate) Disabled
+                                        span.badge.text-bg-warning.ms-2(*ngIf='knownUpgrades[plugin.name]')
+                                            i.fas.fa-arrow-up.me-1
+                                            | {{knownUpgrades[plugin.name]?.version}}
+                                    small.d-block.text-muted {{plugin.description}}
 
-                            button.btn.btn-primary.ms-2(
-                                *ngIf='knownUpgrades[plugin.name]',
-                                (click)='upgradePlugin(plugin); $event.stopPropagation()',
-                                [disabled]='busy.has(plugin.name)'
-                            )
-                                i.fas.fa-fw.fa-arrow-up(*ngIf='busy.get(plugin.name) != BusyState.Installing')
-                                i.fas.fa-fw.fa-circle-notch.fa-spin(*ngIf='busy.get(plugin.name) == BusyState.Installing')
-                                span(
-                                    translate='Upgrade to {version}',
-                                    [translateParams]='{version: knownUpgrades[plugin.name]?.version}'
+                                button.btn.btn-primary.ms-2(
+                                    *ngIf='knownUpgrades[plugin.name]',
+                                    (click)='upgradePlugin(plugin); $event.stopPropagation()',
+                                    [disabled]='busy.has(plugin.name)'
                                 )
-
-                        ng-template(ngbPanelContent)
-                            .row
-                                .col-4
-                                    button.btn.btn-warning.btn-block.justify-content-center(
-                                        (click)='togglePlugin(plugin)',
-                                        *ngIf='isPluginEnabled(plugin)',
-                                        [disabled]='!canDisablePlugin(plugin)',
-                                        translate
-                                    ) Disable
-
-                                    button.btn.btn-success.btn-block.justify-content-center(
-                                        (click)='togglePlugin(plugin)',
-                                        *ngIf='canDisablePlugin(plugin) && !isPluginEnabled(plugin)',
-                                        translate
-                                    ) Enable
-
-                                    //- Two-step uninstall: first click pops a confirm row
-                                    //- with destructive copy; second click actually fires.
-                                    //- Avoids the foot-gun of single-click destructive ops.
-                                    button.btn.btn-danger.btn-block.justify-content-center(
-                                        *ngIf='!plugin.isBuiltin && pendingUninstall?.name !== plugin.name',
-                                        (click)='requestUninstall(plugin)',
-                                        [disabled]='busy.has(plugin.name)'
+                                    i.fas.fa-fw.fa-arrow-up(*ngIf='busy.get(plugin.name) != BusyState.Installing')
+                                    i.fas.fa-fw.fa-circle-notch.fa-spin(*ngIf='busy.get(plugin.name) == BusyState.Installing')
+                                    span(
+                                        translate='Upgrade to {version}',
+                                        [translateParams]='{version: knownUpgrades[plugin.name]?.version}'
                                     )
-                                        i.fas.fa-fw.fa-trash(*ngIf='busy.get(plugin.name) != BusyState.Uninstalling')
-                                        i.fas.fa-fw.fa-circle-notch.fa-spin(*ngIf='busy.get(plugin.name) == BusyState.Uninstalling')
-                                        span.ms-1(translate) Uninstall
 
-                                    .uninstall-confirm.alert.alert-warning.p-2.mb-0(
-                                        *ngIf='pendingUninstall?.name === plugin.name'
-                                    )
-                                        small.d-block.mb-2
-                                            i.fas.fa-exclamation-triangle.me-1
-                                            | Uninstall this plugin?
-                                        .d-flex.gap-2
-                                            button.btn.btn-sm.btn-danger.flex-grow-1((click)='confirmUninstall(plugin)') Yes
-                                            button.btn.btn-sm.btn-secondary((click)='cancelUninstall()') Cancel
+                        div(ngbAccordionCollapse)
+                            div(ngbAccordionBody)
+                                ng-template
+                                    .row
+                                        .col-4
+                                            button.btn.btn-warning.btn-block.justify-content-center(
+                                                (click)='togglePlugin(plugin)',
+                                                *ngIf='isPluginEnabled(plugin)',
+                                                [disabled]='!canDisablePlugin(plugin)',
+                                                translate
+                                            ) Disable
 
-                                    button.btn.btn-link.w-100.mt-1.text-decoration-none(
-                                        (click)='copyPackageName(plugin)',
-                                        title='Copy package name'
-                                    )
-                                        i.fas.fa-fw.fa-copy.me-1
-                                        small {{copiedName === plugin.packageName ? "Copied" : plugin.packageName}}
+                                            button.btn.btn-success.btn-block.justify-content-center(
+                                                (click)='togglePlugin(plugin)',
+                                                *ngIf='canDisablePlugin(plugin) && !isPluginEnabled(plugin)',
+                                                translate
+                                            ) Enable
 
-                                .col-8
-                                    ng-container(*ngTemplateOutlet='pluginInfo; context: { plugin }')
+                                            //- Two-step uninstall: first click pops a confirm row
+                                            //- with destructive copy; second click actually fires.
+                                            //- Avoids the foot-gun of single-click destructive ops.
+                                            button.btn.btn-danger.btn-block.justify-content-center(
+                                                *ngIf='!plugin.isBuiltin && pendingUninstall?.name !== plugin.name',
+                                                (click)='requestUninstall(plugin)',
+                                                [disabled]='busy.has(plugin.name)'
+                                            )
+                                                i.fas.fa-fw.fa-trash(*ngIf='busy.get(plugin.name) != BusyState.Uninstalling')
+                                                i.fas.fa-fw.fa-circle-notch.fa-spin(*ngIf='busy.get(plugin.name) == BusyState.Uninstalling')
+                                                span.ms-1(translate) Uninstall
 
-                            .mt-2 {{plugin.description}}
+                                            .uninstall-confirm.alert.alert-warning.p-2.mb-0(
+                                                *ngIf='pendingUninstall?.name === plugin.name'
+                                            )
+                                                small.d-block.mb-2
+                                                    i.fas.fa-exclamation-triangle.me-1
+                                                    | Uninstall this plugin?
+                                                .d-flex.gap-2
+                                                    button.btn.btn-sm.btn-danger.flex-grow-1((click)='confirmUninstall(plugin)') Yes
+                                                    button.btn.btn-sm.btn-secondary((click)='cancelUninstall()') Cancel
+
+                                            button.btn.btn-link.w-100.mt-1.text-decoration-none(
+                                                (click)='copyPackageName(plugin)',
+                                                title='Copy package name'
+                                            )
+                                                i.fas.fa-fw.fa-copy.me-1
+                                                small {{copiedName === plugin.packageName ? "Copied" : plugin.packageName}}
+
+                                        .col-8
+                                            ng-container(*ngTemplateOutlet='pluginInfo; context: { plugin }')
+
+                                    .mt-2 {{plugin.description}}
 
             //- Empty states for the Installed tab.
-            .empty-state(*ngIf='installedPlugins$.length === 0 && !installedFilter')
+            .empty-state(*ngIf='installedCount === 0')
                 i.fas.fa-puzzle-piece(style='font-size: 32px; opacity: 0.2;')
                 .mt-2.text-muted(translate) No plugins installed yet.
                 .mt-1.small.text-muted
                     | Browse the
                     a.ms-1((click)='nav.select(2)') Available
                     |  tab to find one.
-            .empty-state(*ngIf='installedPlugins$.length > 0 && filteredInstalled().length === 0')
+            .empty-state(*ngIf='installedCount > 0 && filteredInstalled().length === 0')
                 i.fas.fa-filter(style='font-size: 24px; opacity: 0.2;')
                 .mt-2.text-muted(translate) No plugins match this filter.
 
@@ -180,26 +182,29 @@ ul.nav-tabs.mb-2(ngbNav, #nav='ngbNav')
                     i.fas.fa-arrow-up.me-1
                     span(translate) Update all
 
-            ngb-accordion.mb-4([closeOthers]='true')
+            .accordion.mb-4(ngbAccordion, [closeOthers]='true')
                 ng-container(*ngFor='let plugin of pluginsWithUpdates')
-                    ngb-panel
-                        ng-template(ngbPanelTitle)
-                            .text-left.me-auto.flex-grow-1
-                                div
-                                    strong {{plugin.name}}
-                                    small.text-muted.ms-2 {{plugin.version}}
-                                    i.fas.fa-arrow-right.mx-1.text-muted(style='font-size: 9px;')
-                                    small.text-warning {{knownUpgrades[plugin.name]?.version}}
-                                small.d-block.text-muted {{plugin.description}}
-                            button.btn.btn-primary.ms-2(
-                                (click)='upgradePlugin(plugin); $event.stopPropagation()',
-                                [disabled]='busy.has(plugin.name)'
-                            )
-                                i.fas.fa-fw.fa-arrow-up(*ngIf='busy.get(plugin.name) != BusyState.Installing')
-                                i.fas.fa-fw.fa-circle-notch.fa-spin(*ngIf='busy.get(plugin.name) == BusyState.Installing')
-                                span.ms-1(translate) Update
-                        ng-template(ngbPanelContent)
-                            ng-container(*ngTemplateOutlet='pluginInfo; context: { plugin }')
+                    div(ngbAccordionItem)
+                        div(ngbAccordionHeader)
+                            button(ngbAccordionButton)
+                                .text-left.me-auto.flex-grow-1
+                                    div
+                                        strong {{plugin.name}}
+                                        small.text-muted.ms-2 {{plugin.version}}
+                                        i.fas.fa-arrow-right.mx-1.text-muted(style='font-size: 9px;')
+                                        small.text-warning {{knownUpgrades[plugin.name]?.version}}
+                                    small.d-block.text-muted {{plugin.description}}
+                                button.btn.btn-primary.ms-2(
+                                    (click)='upgradePlugin(plugin); $event.stopPropagation()',
+                                    [disabled]='busy.has(plugin.name)'
+                                )
+                                    i.fas.fa-fw.fa-arrow-up(*ngIf='busy.get(plugin.name) != BusyState.Installing')
+                                    i.fas.fa-fw.fa-circle-notch.fa-spin(*ngIf='busy.get(plugin.name) == BusyState.Installing')
+                                    span.ms-1(translate) Update
+                        div(ngbAccordionCollapse)
+                            div(ngbAccordionBody)
+                                ng-template
+                                    ng-container(*ngTemplateOutlet='pluginInfo; context: { plugin }')
 
             //- Empty state for the Updates tab.
             .empty-state(*ngIf='updatesCount === 0')
@@ -240,46 +245,49 @@ ul.nav-tabs.mb-2(ngbNav, #nav='ngbNav')
                     translate
                 ) Not installed
 
-            ngb-accordion.mb-4(*ngIf='availablePlugins$', [closeOthers]='true')
+            .accordion.mb-4(*ngIf='availablePlugins$', ngbAccordion, [closeOthers]='true')
                 ng-container(*ngFor='let plugin of filteredAvailable(availablePlugins$|async)')
-                    ngb-panel(*ngIf='!isAlreadyInstalled(plugin)')
-                        ng-template(ngbPanelTitle)
-                            .text-left
-                                div
-                                    strong {{plugin.name}}
-                                    span.badge.text-bg-success.ms-2(*ngIf='plugin.isOfficial')
-                                        i.fas.fa-check
-                                        span.ms-1(translate) By Tabby's author
-                                small.d-block.text-muted {{plugin.description}}
-                        ng-template(ngbPanelContent)
-                            .row
-                                .col-4
-                                    button.btn.btn-primary.btn-block.justify-content-center(
-                                        (click)='installPlugin(plugin)',
-                                        [disabled]='busy.has(plugin.name)'
-                                    )
-                                        i.fas.fa-fw.fa-cloud-download(*ngIf='busy.get(plugin.name) != BusyState.Installing')
-                                        i.fas.fa-fw.fa-circle-notch.fa-spin(*ngIf='busy.get(plugin.name) == BusyState.Installing')
-                                        span.ms-2(translate) Get
+                    div(ngbAccordionItem, *ngIf='!isAlreadyInstalled(plugin)')
+                        div(ngbAccordionHeader)
+                            button(ngbAccordionButton)
+                                .text-left
+                                    div
+                                        strong {{plugin.name}}
+                                        span.badge.text-bg-success.ms-2(*ngIf='plugin.isOfficial')
+                                            i.fas.fa-check
+                                            span.ms-1(translate) By Tabby's author
+                                    small.d-block.text-muted {{plugin.description}}
+                        div(ngbAccordionCollapse)
+                            div(ngbAccordionBody)
+                                ng-template
+                                    .row
+                                        .col-4
+                                            button.btn.btn-primary.btn-block.justify-content-center(
+                                                (click)='installPlugin(plugin)',
+                                                [disabled]='busy.has(plugin.name)'
+                                            )
+                                                i.fas.fa-fw.fa-cloud-download(*ngIf='busy.get(plugin.name) != BusyState.Installing')
+                                                i.fas.fa-fw.fa-circle-notch.fa-spin(*ngIf='busy.get(plugin.name) == BusyState.Installing')
+                                                span.ms-2(translate) Get
 
-                                    button.btn.btn-secondary.btn-block.justify-content-center(
-                                        *ngIf='plugin.homepage',
-                                        (click)='showPluginHomepage(plugin)'
-                                    )
-                                        i.fas.fa-fw.fa-external-link-alt
-                                        span.ms-2(translate) Homepage
+                                            button.btn.btn-secondary.btn-block.justify-content-center(
+                                                *ngIf='plugin.homepage',
+                                                (click)='showPluginHomepage(plugin)'
+                                            )
+                                                i.fas.fa-fw.fa-external-link-alt
+                                                span.ms-2(translate) Homepage
 
-                                    button.btn.btn-link.w-100.mt-1.text-decoration-none(
-                                        (click)='copyPackageName(plugin)',
-                                        title='Copy package name'
-                                    )
-                                        i.fas.fa-fw.fa-copy.me-1
-                                        small {{copiedName === plugin.packageName ? "Copied" : plugin.packageName}}
+                                            button.btn.btn-link.w-100.mt-1.text-decoration-none(
+                                                (click)='copyPackageName(plugin)',
+                                                title='Copy package name'
+                                            )
+                                                i.fas.fa-fw.fa-copy.me-1
+                                                small {{copiedName === plugin.packageName ? "Copied" : plugin.packageName}}
 
-                                .col-8
-                                    ng-container(*ngTemplateOutlet='pluginInfo; context: { plugin }')
+                                        .col-8
+                                            ng-container(*ngTemplateOutlet='pluginInfo; context: { plugin }')
 
-                            .mt-2 {{plugin.description}}
+                                    .mt-2 {{plugin.description}}
 
             //- Empty states for the Available tab.
             .empty-state(*ngIf='availablePluginsFailed')

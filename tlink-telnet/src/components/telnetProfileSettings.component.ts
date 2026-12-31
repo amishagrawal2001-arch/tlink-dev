@@ -6,6 +6,7 @@ import { TelnetProfile } from '../session'
 
 /** @hidden */
 @Component({
+    standalone: false,
     templateUrl: './telnetProfileSettings.component.pug',
 })
 export class TelnetProfileSettingsComponent implements ProfileSettingsComponent<TelnetProfile> {

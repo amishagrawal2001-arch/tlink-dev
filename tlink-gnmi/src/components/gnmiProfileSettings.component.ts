@@ -21,6 +21,7 @@ import { explainProblem, hintFor, plainProblem, problemFromLog } from '../servic
  * None of it needs to survive dialog close.
  */
 @Component({
+    standalone: false,
     templateUrl: './gnmiProfileSettings.component.pug',
     styleUrls: ['./gnmiProfileSettings.component.scss'],
 })

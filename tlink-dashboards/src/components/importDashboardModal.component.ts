@@ -14,6 +14,7 @@ import { ImportPreview, LocalProfileOption, SourceResolution } from '../services
  * `commitImport()` via the caller.
  */
 @Component({
+    standalone: false,
     selector: 'import-dashboard-modal',
     templateUrl: './importDashboardModal.component.pug',
     styleUrls: ['./importDashboardModal.component.scss'],

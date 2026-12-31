@@ -18,7 +18,7 @@
   "author": "TRANSTEKK LLC",
   "license": "SEE LICENSE IN ../LICENSE",
   "peerDependencies": {
-    "@angular/core": "^15",
+    "@angular/core": "^21",
     "tlink-local": "*"
   },
   "devDependencies": {

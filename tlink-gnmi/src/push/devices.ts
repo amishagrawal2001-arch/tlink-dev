@@ -2,7 +2,7 @@ import { DeviceSetup, SetupStep } from '../deviceSetup'
 import { GnmiProfileOptions } from '../api'
 import { Cli, CliRunner, PromptLooks, Quiet } from './cliRunner'
 
-type Vendor = NonNullable<GnmiProfileOptions['vendor']> // eslint-disable-line @typescript-eslint/no-type-alias
+type Vendor = NonNullable<GnmiProfileOptions['vendor']>
 
 /**
  * Puts a configuration on one kind of device: first what would change, then on

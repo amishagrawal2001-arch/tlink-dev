@@ -146,14 +146,14 @@ export function parseGroupTarget (request: string): string | null {
         return null
     }
     const patterns = [
-        /all\s+devices?\s+(?:in|under)\s+(?<target>.+?)\s+profile\s+group\b/i,
-        /(?:in|under)\s+(?<target>.+?)\s+profile\s+group\b/i,
-        /(?<target>.+?)\s+profile\s+group\b/i,
-        /all\s+devices?\s+(?:in|under)\s+(?:profile\s+group|group|profile)\s*[:=]?\s+(?<target>.+)$/i,
-        /profile\s+group\s*[:=]?\s+(?<target>.+)$/i,
-        /device\s+in\s+(?:group\/profile|group|profile)\s*[:=]?\s+(?<target>.+)$/i,
-        /for\s+(?:device\s+in\s+)?(?:group\/profile|group|profile)\s*[:=]?\s+(?<target>.+)$/i,
-        /(?:group\/profile|group|profile(?!\s+group))\s*[:=]?\s+(?<target>.+)$/i,
+        /all\s+devices?\s+(?:in|under)\s+(.+?)\s+profile\s+group\b/i,
+        /(?:in|under)\s+(.+?)\s+profile\s+group\b/i,
+        /(.+?)\s+profile\s+group\b/i,
+        /all\s+devices?\s+(?:in|under)\s+(?:profile\s+group|group|profile)\s*[:=]?\s+(.+)$/i,
+        /profile\s+group\s*[:=]?\s+(.+)$/i,
+        /device\s+in\s+(?:group\/profile|group|profile)\s*[:=]?\s+(.+)$/i,
+        /for\s+(?:device\s+in\s+)?(?:group\/profile|group|profile)\s*[:=]?\s+(.+)$/i,
+        /(?:group\/profile|group|profile(?!\s+group))\s*[:=]?\s+(.+)$/i,
     ]
 
     for (const pattern of patterns) {
@@ -161,7 +161,7 @@ export function parseGroupTarget (request: string): string | null {
         if (!match) {
             continue
         }
-        const raw = match.groups?.target ?? match[1]
+        const [, raw] = match
         const cleaned = normalizeGroupTarget(raw)
         if (cleaned) {
             return cleaned
@@ -178,23 +178,23 @@ export function parseHostTargets (request: string, protocol: ConnectionProtocol)
     }
     const patterns = protocol === 'telnet'
         ? [
-            /open\s+telnet\s+connection\s+(?:with|to)\s+(?<target>.+)$/i,
-            /open\s+telnet\s+session\s+(?:with|to)\s+(?<target>.+)$/i,
-            /\btelnet\s+(?<target>.+)$/i,
+            /open\s+telnet\s+connection\s+(?:with|to)\s+(.+)$/i,
+            /open\s+telnet\s+session\s+(?:with|to)\s+(.+)$/i,
+            /\btelnet\s+(.+)$/i,
         ]
         : [
-            /open\s+(?:an?\s+)?ssh\s+connection\s+(?:with|to)\s+(?<target>.+)$/i,
-            /open\s+(?:an?\s+)?ssh\s+session\s+(?:with|to)\s+(?<target>.+)$/i,
-            /open\s+(?:an?\s+)?ssh\s+connections?\s+(?<target>.+)$/i,
-            /\bssh\s+(?:to|into)\s+(?<target>.+)$/i,
-            /\bssh\s+connections?\s+(?<target>.+)$/i,
-            /\bssh\s+(?<target>.+)$/i,
+            /open\s+(?:an?\s+)?ssh\s+connection\s+(?:with|to)\s+(.+)$/i,
+            /open\s+(?:an?\s+)?ssh\s+session\s+(?:with|to)\s+(.+)$/i,
+            /open\s+(?:an?\s+)?ssh\s+connections?\s+(.+)$/i,
+            /\bssh\s+(?:to|into)\s+(.+)$/i,
+            /\bssh\s+connections?\s+(.+)$/i,
+            /\bssh\s+(.+)$/i,
         ]
 
     const sharedPatterns = [
-        /\bconnect\s+to\s+(?<target>.+)$/i,
-        /for\s+device\s+(?<target>.+)$/i,
-        /\bdevice\s+(?<target>.+)$/i,
+        /\bconnect\s+to\s+(.+)$/i,
+        /for\s+device\s+(.+)$/i,
+        /\bdevice\s+(.+)$/i,
     ]
 
     for (const pattern of [...patterns, ...sharedPatterns]) {
@@ -202,9 +202,9 @@ export function parseHostTargets (request: string, protocol: ConnectionProtocol)
         if (!match) {
             continue
         }
-        const raw = match.groups?.target ?? match[1]
+        const [, raw] = match
         const cleaned = stripCredentialSuffix(cleanConnectionTarget(raw) ?? '')
-        // The last-resort `\bssh\s+(?<target>.+)$` pattern greedily
+        // The last-resort `\bssh\s+(.+)$` pattern greedily
         // treats the bare word "connection"/"session" as a host name,
         // so "open ssh connection" gets routed as "ssh connection"
         // and opens a doomed connection to a host called "connection".
@@ -229,12 +229,12 @@ export function parseDisconnectTargets (request: string, protocol: ConnectionPro
     const action = '(?:close|disconnect|terminate|end|kill|stop)'
     const protocolToken = protocol === 'telnet' ? 'telnet' : 'ssh'
     const patterns = [
-        new RegExp(`${action}\\s+(?:all\\s+)?${protocolToken}\\s+(?:connections?|sessions?|tabs?)\\s+(?:to|for|with)\\s+(?<target>.+)$`, 'i'),
-        new RegExp(`${action}\\s+${protocolToken}\\s+(?:connections?|sessions?|tabs?)\\s+(?:to|for|with)\\s+(?<target>.+)$`, 'i'),
-        new RegExp(`${action}\\s+${protocolToken}\\s+(?:to|from|for|with)\\s+(?<target>.+)$`, 'i'),
-        new RegExp(`${action}\\s+(?:${protocolToken}\\s+)?(?:connection|session|tab)\\s+(?:to|for|with)\\s+(?<target>.+)$`, 'i'),
-        new RegExp(`${action}\\s+${protocolToken}\\s+(?<target>.+)$`, 'i'),
-        new RegExp(`${action}\\s+(?<target>.+)$`, 'i'),
+        new RegExp(`${action}\\s+(?:all\\s+)?${protocolToken}\\s+(?:connections?|sessions?|tabs?)\\s+(?:to|for|with)\\s+(.+)$`, 'i'),
+        new RegExp(`${action}\\s+${protocolToken}\\s+(?:connections?|sessions?|tabs?)\\s+(?:to|for|with)\\s+(.+)$`, 'i'),
+        new RegExp(`${action}\\s+${protocolToken}\\s+(?:to|from|for|with)\\s+(.+)$`, 'i'),
+        new RegExp(`${action}\\s+(?:${protocolToken}\\s+)?(?:connection|session|tab)\\s+(?:to|for|with)\\s+(.+)$`, 'i'),
+        new RegExp(`${action}\\s+${protocolToken}\\s+(.+)$`, 'i'),
+        new RegExp(`${action}\\s+(.+)$`, 'i'),
     ]
 
     for (const pattern of patterns) {
@@ -242,7 +242,7 @@ export function parseDisconnectTargets (request: string, protocol: ConnectionPro
         if (!match) {
             continue
         }
-        const raw = match.groups?.target ?? match[1]
+        const [, raw] = match
         const cleaned = stripCredentialSuffix(cleanConnectionTarget(raw) ?? '')
         // eslint-disable-next-line @typescript-eslint/no-use-before-define
         const patternTarget = extractPatternTargetFromPhrase(cleaned) ?? cleaned
@@ -265,35 +265,33 @@ export const MASKED_PASSWORD = '••••••'
 export function parseSshCredentials (prompt: string): ParsedSshCredentials {
     const credentials: ParsedSshCredentials = {}
 
-    const slashMatch = /user\s*\/\s*pass(?:word)?\s*(?:[:=]\s*)?(?<user>[^\s/]{1,256})\s*\/\s*(?<pass>[^\s,]+)/i.exec(prompt)
-    if (slashMatch?.groups) {
-        credentials.user = slashMatch.groups.user
-        credentials.password = slashMatch.groups.pass
+    const slashMatch = /user\s*\/\s*pass(?:word)?\s*(?:[:=]\s*)?([^\s/]{1,256})\s*\/\s*([^\s,]+)/i.exec(prompt)
+    if (slashMatch) {
+        [, credentials.user, credentials.password] = slashMatch
     }
 
-    const combinedMatch = /user(?:name)?\s*(?:,\s*)?pass(?:word)?\s*[-:=]\s*(?<user>[^\s/]{1,256})\s*\/\s*(?<pass>[^\s,]+)/i.exec(prompt)
-    if (combinedMatch?.groups) {
-        credentials.user = combinedMatch.groups.user
-        credentials.password = combinedMatch.groups.pass
+    const combinedMatch = /user(?:name)?\s*(?:,\s*)?pass(?:word)?\s*[-:=]\s*([^\s/]{1,256})\s*\/\s*([^\s,]+)/i.exec(prompt)
+    if (combinedMatch) {
+        [, credentials.user, credentials.password] = combinedMatch
     }
 
     if (!credentials.user) {
-        const userMatch = /\buser(?:name)?\b\s*(?:[:=,-]\s*)?(?<user>[^\s,]+)/i.exec(prompt)
-        if (userMatch?.groups?.user) {
-            credentials.user = userMatch.groups.user
+        const userMatch = /\buser(?:name)?\b\s*(?:[:=,-]\s*)?([^\s,]+)/i.exec(prompt)
+        if (userMatch) {
+            [, credentials.user] = userMatch
         }
     }
 
     if (!credentials.password) {
-        const passMatch = /\bpass(?:word)?\b\s*(?:[:=,-]\s*)?(?<pass>[^\s,]+)/i.exec(prompt)
-        if (passMatch?.groups?.pass) {
-            credentials.password = passMatch.groups.pass
+        const passMatch = /\bpass(?:word)?\b\s*(?:[:=,-]\s*)?([^\s,]+)/i.exec(prompt)
+        if (passMatch) {
+            [, credentials.password] = passMatch
         }
     }
 
-    const portMatch = /\bport\b\s*(?:[:=,-]\s*)?(?<port>\d{2,5})/i.exec(prompt)
-    if (portMatch?.groups?.port) {
-        credentials.port = Number(portMatch.groups.port)
+    const portMatch = /\bport\b\s*(?:[:=,-]\s*)?(\d{2,5})/i.exec(prompt)
+    if (portMatch) {
+        credentials.port = Number(portMatch[1])
     }
 
     // A stored message has its password masked; re-sending it (Regenerate)
@@ -397,26 +395,26 @@ export function extractPatternTargetFromPhrase (value: string): string | null {
         return cleaned
     }
 
-    const regexMatch = /(?:regex|regexp|pattern|matches|matching)\s+(?<pattern>\/.+\/[a-z]*)/i.exec(cleaned)
-    if (regexMatch?.groups?.pattern) {
-        return regexMatch.groups.pattern.trim()
+    const regexMatch = /(?:regex|regexp|pattern|matches|matching)\s+(\/.+\/[a-z]*)/i.exec(cleaned)
+    if (regexMatch) {
+        return regexMatch[1].trim()
     }
 
-    const startsMatch = /(?:starts with|starting with|begins with|prefix(?: is)?)\s+(?<value>.+)$/i.exec(cleaned)
-    if (startsMatch?.groups?.value) {
-        const token = cleanConnectionTarget(startsMatch.groups.value)
+    const startsMatch = /(?:starts with|starting with|begins with|prefix(?: is)?)\s+(.+)$/i.exec(cleaned)
+    if (startsMatch) {
+        const token = cleanConnectionTarget(startsMatch[1])
         return token ? `${token}*` : null
     }
 
-    const endsMatch = /(?:ends with|ending with|finishes with|suffix(?: is)?)\s+(?<value>.+)$/i.exec(cleaned)
-    if (endsMatch?.groups?.value) {
-        const token = cleanConnectionTarget(endsMatch.groups.value)
+    const endsMatch = /(?:ends with|ending with|finishes with|suffix(?: is)?)\s+(.+)$/i.exec(cleaned)
+    if (endsMatch) {
+        const token = cleanConnectionTarget(endsMatch[1])
         return token ? `*${token}` : null
     }
 
-    const containsMatch = /(?:contains|containing|includes|including|with string)\s+(?<value>.+)$/i.exec(cleaned)
-    if (containsMatch?.groups?.value) {
-        const token = cleanConnectionTarget(containsMatch.groups.value)
+    const containsMatch = /(?:contains|containing|includes|including|with string)\s+(.+)$/i.exec(cleaned)
+    if (containsMatch) {
+        const token = cleanConnectionTarget(containsMatch[1])
         return token ? `*${token}*` : null
     }
 
