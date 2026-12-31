@@ -1,0 +1,96 @@
+:host {
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 0;
+    min-height: 0;
+    background: var(--theme-bg);
+
+    &:fullscreen {
+        width: 100vw;
+        height: 100vh;
+    }
+}
+
+.vnc-toolbar {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding: 4px 12px;
+    flex: none;
+    background: var(--theme-bg-more);
+    color: var(--theme-fg);
+
+    .state {
+        font-size: 8px;
+        margin-right: 6px;
+        color: var(--bs-danger);
+
+        &.on {
+            color: var(--bs-success);
+        }
+    }
+
+    .where {
+        flex: 1 1 0;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    .btn {
+        flex: none;
+        text-decoration: none;
+        color: var(--theme-fg);
+
+        &.active {
+            color: var(--theme-primary);
+        }
+
+        i + span {
+            margin-left: 4px;
+        }
+    }
+
+    .form-select {
+        flex: none;
+        width: auto;
+        max-width: 190px;
+    }
+}
+
+.vnc-content {
+    position: relative;
+    flex: 1 1 0;
+    min-height: 0;
+}
+
+.screen {
+    position: absolute;
+    inset: 0;
+    visibility: hidden;
+
+    &.shown {
+        visibility: visible;
+    }
+}
+
+.notice {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    overflow: auto;
+    padding: 24px;
+
+    .box {
+        margin: auto;
+        width: 100%;
+        max-width: 460px;
+        overflow-wrap: anywhere;
+    }
+}
+
+.fingerprint {
+    display: block;
+    user-select: text;
+}

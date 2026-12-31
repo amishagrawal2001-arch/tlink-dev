@@ -1,7 +1,7 @@
 import * as path from 'node:path'
 import { Arch } from 'electron-builder'
 import signMacApp from './adhoc-sign-macos.mjs'
-import { checkArchitecture, dropIntelFiles } from './check-architecture.mjs'
+import { checkArchitecture, dropForeignPrebuilds, dropIntelFiles } from './check-architecture.mjs'
 import { checkPackage } from './check-package-contents.mjs'
 
 /** electron-builder runs this for every package, on every system. */
@@ -15,6 +15,7 @@ export default async function afterPack (context) {
     if (mac && Arch[context.arch] === 'arm64') {
         dropIntelFiles(app)
     }
+    dropForeignPrebuilds(resources, electronPlatformName, Arch[context.arch])
     checkArchitecture(program, resources, Arch[context.arch])
     checkPackage(resources)
     await signMacApp(context)

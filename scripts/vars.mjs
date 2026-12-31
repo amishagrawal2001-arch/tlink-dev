@@ -34,6 +34,7 @@ export const builtinPlugins = [
     'tlink-telnet',
     'tlink-local',
     'tlink-rdp',
+    'tlink-vnc',
     'tlink-electron',
     'tlink-plugin-manager',
     'tlink-linkifier',

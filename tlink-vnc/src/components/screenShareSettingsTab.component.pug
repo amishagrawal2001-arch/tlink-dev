@@ -1,0 +1,85 @@
+h3 Screen sharing (VNC)
+p.text-muted.
+  Lets someone see this computer's screen with any VNC viewer, NexTerm's own among them.
+  It runs only while you share: it never starts by itself, and it ends when you close this window.
+
+.alert.alert-warning(*ngIf='missing.includes("screen")')
+    div macOS has to allow NexTerm to see the screen: turn NexTerm on under Privacy &amp; Security → Screen Recording, then restart NexTerm. After an update of NexTerm, macOS wants this again: turn it off and on.
+    button.btn.btn-secondary.btn-sm.mt-2(type='button', (click)='sharing.openPermission("screen")') Open System Settings
+.alert.alert-warning(*ngIf='missing.includes("control")')
+    div For keyboard and pointer, turn NexTerm on under Privacy &amp; Security → Accessibility as well.
+    button.btn.btn-secondary.btn-sm.mt-2(type='button', (click)='sharing.openPermission("control")') Open System Settings
+
+.form-line
+    .header
+        .title Password
+        .description(*ngIf='editing') 6 to 8 characters: VNC itself uses no more than 8, so take ones nobody can guess
+        .description(*ngIf='!editing') Whoever connects has to enter it
+        .text-danger(*ngIf='passwordProblem') {{passwordProblem}}
+    form.d-flex(*ngIf='editing', (ngSubmit)='savePassword()')
+        input.form-control(type='password', name='password', [(ngModel)]='password', maxlength='32', autocomplete='new-password', aria-label='Password')
+        button.btn.btn-primary.ms-2(type='submit', [disabled]='!password || !!passwordProblem') Save
+        button.btn.btn-secondary.ms-2(*ngIf='hasPassword', type='button', (click)='editing = false; password = ""') Cancel
+    button.btn.btn-secondary(*ngIf='!editing', type='button', [disabled]='!!sharing.server', (click)='editing = true') Change
+
+.form-line(*ngIf='displays.length > 1')
+    .header
+        .title Screen
+    select.form-select([(ngModel)]='display', [disabled]='!!sharing.server', aria-label='Screen')
+        option(*ngFor='let x of displays; let i = index', [ngValue]='x') {{describe(x, i)}}
+
+.form-line
+    .header
+        .title Port
+    input.form-control(type='number', min='1', max='65535', [(ngModel)]='config.store.vnc.server.port', (change)='save()', [disabled]='!!sharing.server', aria-label='Port')
+
+.form-line
+    .header
+        .title Let other computers connect directly
+        .description Off: only programs on this computer can connect, and with them whoever logs in to it with SSH. That is the safe way, because SSH encrypts
+        .text-danger(*ngIf='config.store.vnc.server.network') Anyone in your network can try the password, and what you see and type travels without encryption. Use this only in a network you trust.
+    toggle([(ngModel)]='config.store.vnc.server.network', (ngModelChange)='save()', [disabled]='!!sharing.server')
+
+.form-line
+    .header
+        .title Ask me before someone can watch
+    toggle([(ngModel)]='config.store.vnc.server.ask', (ngModelChange)='save()')
+
+.form-line
+    .header
+        .title Let them use my keyboard and pointer
+        .description(*ngIf='!controlProblem') They can then do everything you can. Off: they only look
+        .description(*ngIf='controlProblem') {{controlProblem}}
+    toggle([(ngModel)]='config.store.vnc.server.control', (ngModelChange)='save()', [disabled]='!!controlProblem')
+
+.form-line
+    .header
+        .title Share the clipboard
+        .description What you copy goes to everyone who watches, passwords included. What they copy comes here, if they may use your keyboard
+    toggle([(ngModel)]='config.store.vnc.server.clipboard', (ngModelChange)='save()')
+
+.alert.alert-danger.mt-3(*ngIf='error') {{error}}
+
+.mt-4
+    button.btn.btn-primary(*ngIf='!sharing.server', type='button', [disabled]='!hasPassword || sharing.starting', (click)='start()')
+        i.fas.fa-display.me-2
+        span Share this screen
+    button.btn.btn-danger(*ngIf='sharing.server', type='button', (click)='sharing.stop()')
+        i.fas.fa-stop.me-2
+        span Stop sharing
+
+.mt-3(*ngIf='sharing.server')
+    div Others connect to:
+    div(*ngFor='let address of addresses')
+        code.sharing-address {{address}}
+    div.text-muted(*ngIf='!config.store.vnc.server.network') From another computer: in the VNC profile there, choose an SSH profile for this computer and leave the address empty.
+
+.mt-4(*ngIf='sharing.viewers.length')
+    h5 Watching now
+    .d-flex.align-items-center.mb-2(*ngFor='let viewer of sharing.viewers')
+        span.me-auto {{viewer.address}}, since {{viewer.since | date:'shortTime'}}
+        button.btn.btn-secondary.btn-sm(type='button', (click)='viewer.close("was sent away")') Send away
+
+.mt-4(*ngIf='sharing.events.length')
+    h5 What happened
+    .text-muted(*ngFor='let event of sharing.events.slice(0, 10)') {{event.time | date:'mediumTime'}} {{event.text}}

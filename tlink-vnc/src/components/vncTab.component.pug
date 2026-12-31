@@ -1,0 +1,86 @@
+.vnc-toolbar
+    i.fas.fa-circle.state([class.on]='client?.connected')
+    .where
+        span {{address}}
+        span.text-muted(*ngIf='via')  {{'through'|translate}} {{via}}
+    button.btn.btn-sm.btn-link(
+        *ngIf='state === "connected" && !viewOnly',
+        type='button',
+        (click)='sendCtrlAltDel()',
+        ngbTooltip='Sends Ctrl+Alt+Del to the other computer'
+    ) Ctrl+Alt+Del
+    button.btn.btn-sm.btn-link(
+        *ngIf='state === "connected"',
+        type='button',
+        [class.active]='viewOnly',
+        [attr.aria-pressed]='viewOnly',
+        (click)='toggleViewOnly()',
+        [ngbTooltip]='viewOnly ? "Your keyboard and pointer do nothing there. Click to use them" : "Look only: leave keyboard and pointer to the other side"'
+    )
+        i.fas.fa-fw([class.fa-eye]='viewOnly', [class.fa-keyboard]='!viewOnly')
+        span {{viewOnly ? 'View only' : 'In control'}}
+    select.form-select.form-select-sm(
+        *ngIf='state === "connected"',
+        [ngModel]='scaling',
+        (ngModelChange)='setScaling($event)',
+        aria-label='Size of the picture'
+    )
+        option(value='fit') Fit to tab
+        option(value='actual') Actual size
+        option(value='resize') Change its screen size
+    button.btn.btn-sm.btn-link(
+        *ngIf='state === "connected"',
+        type='button',
+        (click)='toggleFullscreen()',
+        [ngbTooltip]='fullscreen ? "Leave full screen" : "Full screen"',
+        [attr.aria-label]='fullscreen ? "Leave full screen" : "Full screen"'
+    )
+        i.fas.fa-fw([class.fa-expand]='!fullscreen', [class.fa-compress]='fullscreen')
+    button.btn.btn-sm.btn-link(*ngIf='state === "connected"', type='button', (click)='disconnect()')
+        i.fas.fa-fw.fa-unlink
+        span(translate) Disconnect
+
+.vnc-content
+    //- Shown while waiting too: the program that draws needs its size.
+    .screen(#screen, [class.shown]='state === "connected"')
+
+    .notice(*ngIf='state === "connecting"')
+        .box
+            i.fas.fa-spinner.fa-spin.me-2
+            span {{waiting}}
+            .mt-3
+                button.btn.btn-secondary.btn-sm(type='button', (click)='disconnect()', translate) Cancel
+
+    .notice(*ngIf='state === "login"')
+        form.box((ngSubmit)='logIn()')
+            h5 {{address}}
+            .text-danger.mb-3(*ngIf='message') {{message}}
+            .mb-3(*ngIf='asks.includes("username")')
+                label(for='vnc-user', translate) User name
+                input#vnc-user.form-control(type='text', name='user', [(ngModel)]='username', autocomplete='off', autofocus)
+            .mb-3(*ngIf='asks.includes("password")')
+                label(for='vnc-password', translate) Password
+                input#vnc-password.form-control(type='password', name='password', [(ngModel)]='password', autocomplete='off', [autofocus]='!asks.includes("username")')
+            .form-check.mb-3
+                input.form-check-input#vnc-remember(type='checkbox', name='remember', [(ngModel)]='remember')
+                label.form-check-label(for='vnc-remember', translate) Remember, once it works
+            button.btn.btn-primary.me-2(type='submit', [disabled]='!canLogIn', translate) Log in
+            button.btn.btn-secondary(type='button', (click)='disconnect()', translate) Cancel
+
+    .notice(*ngIf='state === "key"')
+        .box
+            h5 {{keyChanged ? 'This computer shows another key than before' : 'Is this the right computer?'}}
+            p(*ngIf='!keyChanged') {{address}} shows this key for the first time. If you can, compare it with the one shown on the other computer.
+            p.text-danger(*ngIf='keyChanged') The key of {{address}} was different last time. Someone may be between you and it, or it was set up anew. Go on only if you know why.
+            code.fingerprint {{fingerprint}}
+            .mt-3
+                button.btn.me-2(type='button', [class.btn-primary]='!keyChanged', [class.btn-danger]='keyChanged', (click)='acceptKey()') {{keyChanged ? 'Go on anyway' : 'Go on'}}
+                button.btn.btn-secondary(type='button', (click)='disconnect()', translate) Cancel
+
+    .notice(*ngIf='state === "ended"')
+        .box
+            .mb-3 {{message ?? 'Disconnected.'}}
+            button.btn.btn-primary.me-2(type='button', (click)='connect()')
+                i.fas.fa-redo.me-2
+                span(translate) Connect again
+            button.btn.btn-secondary(type='button', (click)='destroy()', translate) Close tab

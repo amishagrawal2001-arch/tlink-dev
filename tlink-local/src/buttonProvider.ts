@@ -37,7 +37,7 @@ export class ButtonProvider extends ToolbarButtonProvider {
      * immediately failed with "capabilities request failed: HOST:6030"
      * because they'd typed only the IP.
      */
-    private readonly LAUNCH_VIA_EDIT_MODAL = new Set(['gnmi', 'rdp', 'collector', 'telnet'])
+    private readonly LAUNCH_VIA_EDIT_MODAL = new Set(['gnmi', 'rdp', 'vnc', 'collector', 'telnet'])
 
     /**
      * Open the Settings plugin's EditProfileModalComponent (loaded

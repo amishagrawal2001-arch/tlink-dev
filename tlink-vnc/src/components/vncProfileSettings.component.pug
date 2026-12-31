@@ -1,0 +1,72 @@
+.form-line
+    .header
+        .title(translate) Address
+        .description(*ngIf='!profile.options.sshProfile', translate) Name or address of the computer whose screen you want to see
+        .description(*ngIf='profile.options.sshProfile', translate) As the SSH server sees it. Leave it empty for the SSH server itself
+    input.form-control(type='text', [(ngModel)]='profile.options.host', (change)='lookForSaved()', [placeholder]='profile.options.sshProfile ? "127.0.0.1" : ""')
+
+.form-line
+    .header
+        .title(translate) Port
+        .description 5900 is display 0, 5901 display 1, and so on
+    input.form-control(type='number', min='1', max='65535', [(ngModel)]='profile.options.port', (change)='lookForSaved()')
+
+.form-line
+    .header
+        .title(translate) Go through SSH
+        .description VNC sends what you see and type without encryption. Outside your own network, let an SSH profile carry it
+    select.form-select([(ngModel)]='profile.options.sshProfile', (ngModelChange)='lookForSaved()')
+        option([ngValue]='null') No, connect directly
+        option(*ngIf='sshProfileGone', [ngValue]='profile.options.sshProfile') (deleted profile)
+        option(*ngFor='let ssh of sshProfiles', [ngValue]='ssh.id') {{ssh.name}}
+
+.form-line
+    .header
+        .title(translate) User name
+        .description Only if the other computer asks for one, as macOS does
+    input.form-control(type='text', [(ngModel)]='profile.options.user', (change)='lookForSaved()', autocomplete='off')
+
+.form-line
+    .header
+        .title(translate) Password
+        .description(*ngIf='!hasSaved') Empty: you are asked when you connect
+        .description(*ngIf='hasSaved && !forget') One is saved. Enter another to replace it
+        .description(*ngIf='forget') It is forgotten when you save this profile
+    .d-flex
+        input.form-control(type='password', [(ngModel)]='password', autocomplete='off', [placeholder]='hasSaved && !forget ? "••••••••" : ""')
+        button.btn.btn-secondary.ms-2(*ngIf='hasSaved && !password', type='button', (click)='forget = !forget') {{forget ? 'Keep' : 'Forget'}}
+
+.form-line
+    .header
+        .title(translate) View only
+        .description Your keyboard and pointer do nothing there. You can switch this in the tab
+    toggle([(ngModel)]='profile.options.viewOnly')
+
+.form-line
+    .header
+        .title(translate) Size of the picture
+    select.form-select([(ngModel)]='profile.options.scaling')
+        option(value='fit') Fit to tab
+        option(value='actual') Actual size
+        option(value='resize') Change its screen size
+
+.form-line
+    .header
+        .title(translate) Picture quality
+        .description Lower is faster over a slow connection. Text always stays sharp on servers that send it apart from photos
+    select.form-select([(ngModel)]='profile.options.quality')
+        option([ngValue]='2') Low
+        option([ngValue]='6') Medium
+        option([ngValue]='9') High
+
+.form-line
+    .header
+        .title(translate) Share the clipboard
+        .description What you copy on one side can be pasted on the other
+    toggle([(ngModel)]='profile.options.clipboard')
+
+.form-line
+    .header
+        .title(translate) Let others stay connected
+        .description Off: the other computer sends its other viewers away when you connect
+    toggle([(ngModel)]='profile.options.shared')

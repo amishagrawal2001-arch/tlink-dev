@@ -122,7 +122,8 @@
     "webpack-cli": "^5.0.1",
     "yaml-loader": "0.8.0",
     "zmodem.js": "^0.1.10",
-    "zone.js": "~0.15.1"
+    "zone.js": "~0.15.1",
+    "@novnc/novnc": "^1.7.0"
   },
   "resolutions": {
     "*/pug": "^3",
