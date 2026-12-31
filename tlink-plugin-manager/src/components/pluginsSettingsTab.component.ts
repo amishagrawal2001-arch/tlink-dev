@@ -1,6 +1,6 @@
 /* eslint-disable @typescript-eslint/explicit-module-boundary-types */
 import { marker as _ } from '@biesbjerg/ngx-translate-extract-marker'
-import { BehaviorSubject, Observable, catchError, debounceTime, distinctUntilChanged, of, tap, flatMap, switchMap } from 'rxjs'
+import { BehaviorSubject, Observable, catchError, debounceTime, of, tap, switchMap } from 'rxjs'
 
 import { Component, HostBinding, Input } from '@angular/core'
 import { ConfigService, PlatformService, PluginInfo } from 'tlink-core'
@@ -22,6 +22,7 @@ type InstalledFilter = 'all' | 'enabled' | 'disabled' | 'third-party' | 'has-upd
 
 /** @hidden */
 @Component({
+    standalone: false,
     templateUrl: './pluginsSettingsTab.component.pug',
     styleUrls: ['./pluginsSettingsTab.component.scss'],
 })
@@ -32,7 +33,6 @@ export class PluginsSettingsTabComponent {
     @Input() availablePluginsReady = false
     /** npm couldn't be searched. */
     availablePluginsFailed = false
-    @Input() installedPluginsQuery$ = new BehaviorSubject<string>('')
     @Input() knownUpgrades: Record<string, PluginInfo|null> = {}
     @Input() busy = new Map<string, BusyState>()
     @Input() erroredPlugin: string
@@ -45,7 +45,6 @@ export class PluginsSettingsTabComponent {
      *  filters all need a stable list). The async pipe stream stays
      *  in place for the loading state but reads the same data. */
     availablePluginsList: PluginInfo[] = []
-    installedPlugins$: PluginInfo[] = []
     installedFilter = ''
     availableFilter = ''
 
@@ -88,7 +87,7 @@ export class PluginsSettingsTabComponent {
         try {
             return JSON.stringify(err, null, 2)
         } catch {
-            return String(err)
+            return String(err) // eslint-disable-line @typescript-eslint/no-base-to-string
         }
     }
 
@@ -119,18 +118,6 @@ export class PluginsSettingsTabComponent {
             },
             error: () => { /* already logged; no updates shown */ },
         })
-
-        this.installedPluginsQuery$
-            .asObservable()
-            .pipe(
-                debounceTime(200),
-                distinctUntilChanged(),
-                flatMap(query => {
-                    return this.pluginManager.listInstalled(query)
-                }),
-            ).subscribe(plugin => {
-                this.installedPlugins$ = plugin
-            })
     }
 
     openPluginsFolder (): void {
@@ -139,10 +126,6 @@ export class PluginsSettingsTabComponent {
 
     searchAvailable (query: string) {
         this.availablePluginsQuery$.next(query)
-    }
-
-    searchInstalled (query: string) {
-        this.installedPluginsQuery$.next(query)
     }
 
     isAlreadyInstalled (plugin: PluginInfo): boolean {
@@ -193,8 +176,10 @@ export class PluginsSettingsTabComponent {
         })
     }
 
+    /** Read from the live list, so an installed or removed plugin shows at once. */
     filteredInstalled (): PluginInfo[] {
-        return this.installedPlugins$.filter(p => {
+        const query = this.installedFilter.trim().toLowerCase()
+        return this.pluginManager.installedPlugins.filter(p => p.name.toLowerCase().includes(query)).filter(p => {
             switch (this.installedChip) {
                 case 'enabled': return this.isPluginEnabled(p)
                 case 'disabled': return !this.isPluginEnabled(p)

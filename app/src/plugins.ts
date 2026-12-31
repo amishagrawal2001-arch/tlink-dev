@@ -3,6 +3,7 @@ import * as path from 'path'
 import * as remote from '@electron/remote'
 import { PluginInfo } from '../../tlink-core/src/api/mainProcess'
 import { PLUGIN_BLACKLIST } from './pluginBlacklist'
+import { angularCoreForPlugins } from './pluginCompatibility'
 
 const nodeModule = require('module') // eslint-disable-line @typescript-eslint/no-var-requires
 
@@ -88,6 +89,7 @@ const cachedBuiltinModules = {
     '@angular/common': require('@angular/common'),
     '@angular/compiler': require('@angular/compiler'),
     '@angular/core': require('@angular/core'),
+    '@angular/core/rxjs-interop': require('@angular/core/rxjs-interop'),
     '@angular/forms': require('@angular/forms'),
     '@angular/localize': require('@angular/localize'),
     '@angular/localize/init': require('@angular/localize/init'),
@@ -115,6 +117,9 @@ const compatibilityMappings: Record<string, string> = {
     'tabby-settings': 'tlink-settings',
     'tabby-terminal': 'tlink-terminal',
     'tabby-local': 'tlink-local',
+    'tabby-ssh': 'tlink-ssh',
+    'tabby-serial': 'tlink-serial',
+    'tabby-telnet': 'tlink-telnet',
 }
 
 // Helper function to resolve module name with compatibility aliases
@@ -125,9 +130,7 @@ function resolveModuleName (query: string): string {
         // If the mapped module is loaded, use it and set the alias for future lookups
         if (cachedBuiltinModules[mappedName]) {
             // Set the alias immediately if not already set
-            if (!cachedBuiltinModules[query]) {
-                cachedBuiltinModules[query] = cachedBuiltinModules[mappedName]
-            }
+            cachedBuiltinModules[query] ??= cachedBuiltinModules[mappedName]
             return mappedName
         } else {
             // If the mapped module isn't loaded yet, try to load it now
@@ -159,8 +162,13 @@ const originalRequire = (global as any).require
     return originalRequire.apply(this, [query])
 }
 
+const angularCoreForOlderPlugins = angularCoreForPlugins(cachedBuiltinModules['@angular/core'])
+
 const originalModuleRequire = nodeModule.prototype.require
 nodeModule.prototype.require = function (query: string) {
+    if (query === '@angular/core' && this.filename && !this.filename.startsWith(builtinPluginsPath)) {
+        return angularCoreForOlderPlugins
+    }
     // Try direct lookup first (includes aliases set by resolveModuleName)
     if (cachedBuiltinModules[query]) {
         return cachedBuiltinModules[query]
@@ -238,7 +246,7 @@ async function getCandidateLocationsInPluginDir (pluginDir: any): Promise<{ plug
             })
         }
 
-        const promises = []
+        const promises: Promise<void>[] = []
 
         for (const packageName of pluginNames) {
             if (PLUGIN_PREFIXES.some(prefix => packageName.startsWith(prefix)) && !PLUGIN_BLACKLIST.includes(packageName)) {
@@ -314,7 +322,7 @@ async function parsePluginInfo (pluginDir: string, packageName: string): Promise
             name: name,
             packageName: packageName,
             isBuiltin: pluginDir === builtinPluginsPath,
-            isLegacy: info.keywords.includes('terminus-plugin') || info.keywords.includes('terminus-builtin-plugin') || info.keywords.includes('tabby-plugin') || info.keywords.includes('tabby-builtin-plugin'),
+            isLegacy: ['terminus-plugin', 'terminus-builtin-plugin', 'tabby-plugin', 'tabby-builtin-plugin'].some(x => info.keywords.includes(x)),
             version: info.version,
             description: info.description,
             author,
@@ -391,7 +399,7 @@ export async function loadPlugins (foundPlugins: PluginInfo[], progress: Progres
                 if (!pluginModule) {
                     throw new Error(`Plugin ${foundPlugin.name} did not export a module`)
                 }
-                const hasNgModule = !!(pluginModule.ɵmod || pluginModule.ngModule)
+                const hasNgModule = !!(pluginModule.ɵmod ?? pluginModule.ngModule)
                 if (!hasNgModule) {
                     console.warn(`Skipping ${foundPlugin.name}: not an Angular module`)
                     setProgress()

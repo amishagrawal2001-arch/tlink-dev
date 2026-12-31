@@ -10,6 +10,7 @@ import { metricsUrl } from '../services/prometheus.service'
 
 /** The form of a collector profile: its source, that source's own settings, and how long values are kept. */
 @Component({
+    standalone: false,
     templateUrl: './collectorProfileSettings.component.pug',
     styleUrls: ['./collectorProfileSettings.component.scss'],
 })

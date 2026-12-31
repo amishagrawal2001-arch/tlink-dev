@@ -14,6 +14,7 @@ import { PlatformService } from '../api/platform'
 
 /** @hidden */
 @Component({
+    standalone: false,
     selector: 'tab-header',
     templateUrl: './tabHeader.component.pug',
     styleUrls: ['./tabHeader.component.scss'],
@@ -26,6 +27,7 @@ export class TabHeaderComponent extends BaseComponent {
     @Input() progress: number|null
     Platform = Platform
 
+    // eslint-disable-next-line @typescript-eslint/max-params
     constructor (
         public app: AppService,
         public config: ConfigService,

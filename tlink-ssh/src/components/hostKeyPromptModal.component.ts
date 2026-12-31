@@ -6,6 +6,7 @@ import { checkHostKey, formatFingerprint, formatHostPort } from '../services/hos
 
 /** @hidden */
 @Component({
+    standalone: false,
     templateUrl: './hostKeyPromptModal.component.pug',
 })
 export class HostKeyPromptModalComponent {

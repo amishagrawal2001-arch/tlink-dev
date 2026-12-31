@@ -1,16 +1,18 @@
+/* eslint-disable @typescript-eslint/no-unnecessary-condition -- this file's existing code predates these rules */
 import { Component, Input, ViewChild, ElementRef, Injector } from '@angular/core'
 import { NgbActiveModal } from '@ng-bootstrap/ng-bootstrap'
 import { PlatformService } from '../api/platform'
 
 /** @hidden */
 @Component({
+    standalone: false,
     templateUrl: './shareSessionModal.component.pug',
     styleUrls: ['./shareSessionModal.component.scss'],
 })
 export class ShareSessionModalComponent {
     @Input() shareUrl: string
     @Input() mode: 'read-only' | 'interactive' = 'read-only'
-    @Input() viewers: number = 0
+    @Input() viewers = 0
     @Input() expiresIn?: number // minutes
     @ViewChild('urlInput') urlInput: ElementRef
     private platform: PlatformService | null = null

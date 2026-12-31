@@ -8,6 +8,7 @@ import { TerminalColorScheme } from '../api/interfaces'
 import { BaseTerminalTabComponent } from '../api/baseTerminalTab.component'
 
 @Component({
+    standalone: false,
     selector: 'color-templates-panel',
     templateUrl: './colorTemplatesPanel.component.pug',
     styleUrls: ['./colorTemplatesPanel.component.scss'],

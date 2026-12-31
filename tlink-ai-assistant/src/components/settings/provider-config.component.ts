@@ -103,6 +103,7 @@ interface TabbyInstalledModel {
 }
 
 @Component({
+    standalone: false,
     selector: 'app-provider-config',
     templateUrl: './provider-config.component.html',
     styleUrls: ['./provider-config.component.scss'],

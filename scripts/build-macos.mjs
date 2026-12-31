@@ -186,6 +186,7 @@ function removeNestedBinDirs () {
         x64: process.env.ARCH === 'x86_64',
         arm64: process.env.ARCH === 'arm64',
         config: {
+            electronDist: vars.installedElectron(),
             extraMetadata: {
                 version: vars.version,
                 teamId: process.env.APPLE_TEAM_ID,

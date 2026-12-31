@@ -513,7 +513,7 @@ export class Window {
 
         ipcMain.on('window-set-disable-vibrancy-while-dragging', (event, value) => {
             // Only handle if this message is for this window
-            if (this.window && event.sender === this.window.webContents) {
+            if (event.sender === this.window?.webContents) {
                 this.disableVibrancyWhileDragging = value && this.configStore.hacks?.disableVibrancyWhileDragging
             }
         })
@@ -536,14 +536,14 @@ export class Window {
 
         ipcMain.on('window-set-traffic-light-position', (event, x, y) => {
             // Only handle if this message is for this window
-            if (this.window && event.sender === this.window.webContents) {
+            if (event.sender === this.window?.webContents) {
                 this.window.setWindowButtonPosition({ x, y })
             }
         })
 
         ipcMain.on('window-set-opacity', (event, opacity) => {
             // Only handle if this message is for this window
-            if (this.window && event.sender === this.window.webContents) {
+            if (event.sender === this.window?.webContents) {
                 this.window.setOpacity(opacity)
             }
         })
@@ -555,7 +555,7 @@ export class Window {
 
     on (event: string, listener: (...args: any[]) => void): void {
         ipcMain.on(event, (e, ...args) => {
-            if (!this.window || e.sender !== this.window.webContents) {
+            if (e.sender !== this.window?.webContents) {
                 return
             }
             listener(e, ...args)

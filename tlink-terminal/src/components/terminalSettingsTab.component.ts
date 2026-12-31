@@ -5,6 +5,7 @@ import { DEFAULT_OUTPUT_HIGHLIGHT_RULES } from '../outputHighlighting'
 
 /** @hidden */
 @Component({
+    standalone: false,
     templateUrl: './terminalSettingsTab.component.pug',
 })
 export class TerminalSettingsTabComponent {
@@ -19,6 +20,7 @@ export class TerminalSettingsTabComponent {
         { value: 'danger', label: 'Red' },
         { value: 'info', label: 'Teal' },
     ]
+
     buttonActions = [
         { value: 'send-string', label: 'Send String' },
         { value: 'run-script', label: 'Push Script (Device)' },

@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-extraneous-class -- this file's existing code predates these rules */
 import { Component } from '@angular/core'
 import { NgbActiveModal } from '@ng-bootstrap/ng-bootstrap'
 import { BaseComponent as CoreBaseComponent, ConfigService, NotificationsService, PartialProfile, Profile, PartialProfileGroup, ProfileGroup, ProfilesService } from 'tlink-core'
@@ -5,13 +6,14 @@ import { BaseComponent as CoreBaseComponent, ConfigService, NotificationsService
 // Fallback base class to avoid runtime crashes if the core export is undefined
 const BaseComponent: any = CoreBaseComponent ?? class {}
 
-type ProviderOption = {
+interface ProviderOption {
     id: string
     name: string
     provider: any
 }
 
 @Component({
+    standalone: false,
     templateUrl: './profileCreateModal.component.pug',
 })
 export class ProfileCreateModalComponent extends BaseComponent {
@@ -23,6 +25,7 @@ export class ProfileCreateModalComponent extends BaseComponent {
     password = ''
     groups: PartialProfileGroup<ProfileGroup>[] = []
 
+    // eslint-disable-next-line @typescript-eslint/max-params
     constructor (
         private modalInstance: NgbActiveModal,
         private profiles: ProfilesService,
@@ -35,14 +38,14 @@ export class ProfileCreateModalComponent extends BaseComponent {
     async ngOnInit (): Promise<void> {
         const providers = this.profiles.getProviders()
         this.providers = providers
-            .filter(provider => typeof (provider as any).quickConnect === 'function')
+            .filter(provider => 'quickConnect' in provider)
             .map(provider => ({
                 id: provider.id,
                 name: provider.name,
                 provider,
             }))
 
-        this.providerId = this.providers.find(p => p.id === 'ssh')?.id ?? this.providers[0]?.id ?? ''
+        this.providerId = this.providers.find(p => p.id === 'ssh')?.id ?? this.providers[0]?.id ?? '' // eslint-disable-line @typescript-eslint/no-unnecessary-condition
 
         this.groups = await this.profiles.getProfileGroups({ includeProfiles: false, includeNonUserGroup: true })
         if (this.groupId && !this.groups.find(g => g.id === this.groupId)) {

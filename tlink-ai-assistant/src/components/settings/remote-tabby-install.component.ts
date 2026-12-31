@@ -69,6 +69,7 @@ const WAIT_LIMIT_MS = 30 * 60_000;
  * the SSH tab for the user to review and run; nothing here uses sudo.
  */
 @Component({
+    standalone: false,
     selector: 'app-remote-tabby-install',
     templateUrl: './remote-tabby-install.component.html',
     styleUrls: ['./remote-tabby-install.component.scss'],

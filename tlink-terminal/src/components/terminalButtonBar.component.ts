@@ -12,6 +12,7 @@ type ButtonToken = { type: 'text', value: string } | { type: 'pause', ms: number
 
 /** @hidden */
 @Component({
+    standalone: false,
     selector: 'terminal-button-bar',
     templateUrl: './terminalButtonBar.component.pug',
     styleUrls: ['./terminalButtonBar.component.scss'],

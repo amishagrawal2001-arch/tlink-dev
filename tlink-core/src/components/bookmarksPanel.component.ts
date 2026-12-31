@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-unnecessary-condition -- this file's existing code predates these rules */
 import { Component } from '@angular/core'
 import { NgbModal } from '@ng-bootstrap/ng-bootstrap'
 import { BookmarksService, Bookmark } from '../services/bookmarks.service'
@@ -8,6 +9,7 @@ import { NO_TERMINAL_FOR_BOOKMARK, runBookmarkCommand } from '../bookmarkRun'
 import { readHelpOpen, writeHelpOpen } from '../panelHelp'
 
 @Component({
+    standalone: false,
     selector: 'bookmarks-panel',
     templateUrl: './bookmarksPanel.component.pug',
     styleUrls: ['./bookmarksPanel.component.scss'],

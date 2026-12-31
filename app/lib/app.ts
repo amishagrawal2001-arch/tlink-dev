@@ -263,7 +263,7 @@ export class Application {
 
         if (process.platform === 'linux') {
             app.commandLine.appendSwitch('no-sandbox')
-            if ((this.configStore.appearance?.opacity || 1) !== 1) {
+            if ((this.configStore.appearance?.opacity ?? 1) !== 1) {
                 app.commandLine.appendSwitch('enable-transparent-visuals')
                 app.disableHardwareAcceleration()
             }
@@ -286,7 +286,7 @@ export class Application {
         app.commandLine.appendSwitch('max-active-webgl-contexts', '9000')
         app.commandLine.appendSwitch('lang', 'EN')
 
-        for (const flag of this.configStore.flags || [['force_discrete_gpu', '0']]) {
+        for (const flag of this.configStore.flags ?? [['force_discrete_gpu', '0']]) {
             app.commandLine.appendSwitch(flag[0], flag[1])
         }
 
@@ -433,7 +433,7 @@ export class Application {
         })
 
         // A viewer joined: the window with that terminal answers with its screen
-        process.on('session-sharing:screen-wanted' as any, (sessionId: string, viewerId: string) => {
+        process.on('session-sharing:screen-wanted', (sessionId: string, viewerId: string) => {
             this.broadcast('session-sharing:screen-wanted', sessionId, viewerId)
         })
 
@@ -447,7 +447,7 @@ export class Application {
         })
 
         // Listen for input events from server (will need to route to terminal)
-        process.on('session-sharing:input' as any, (sessionId: string, data: Buffer) => {
+        process.on('session-sharing:input', (sessionId: string, data: Buffer) => {
             this.broadcast('session-sharing:terminal-input', sessionId, data)
         })
 
@@ -970,12 +970,8 @@ export class Application {
                                 await this.newWindow()
                             }
                             const target = this.windows.find(window => window.isFocused()) ?? this.windows[0]
-                            if (!this.configStore.terminal) {
-                                this.configStore.terminal = {}
-                            }
-                            if (!this.configStore.terminal.buttonBar) {
-                                this.configStore.terminal.buttonBar = {}
-                            }
+                            this.configStore.terminal ??= {}
+                            this.configStore.terminal.buttonBar ??= {}
                             this.configStore.terminal.buttonBar.enabled = !this.configStore.terminal.buttonBar.enabled
                             if (process.platform === 'darwin') {
                                 this.setupMenu()

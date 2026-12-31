@@ -17,6 +17,7 @@ import { marked } from 'marked'
  *     ref.componentInstance.markdown = vllmGuide
  */
 @Component({
+    standalone: false,
     selector: 'app-doc-viewer',
     templateUrl: './doc-viewer.component.html',
     styleUrls: ['./doc-viewer.component.scss'],

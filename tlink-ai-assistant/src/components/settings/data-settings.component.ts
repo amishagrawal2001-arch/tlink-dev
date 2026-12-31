@@ -26,6 +26,7 @@ export interface DataFileInfo {
  * 提供数据存储位置查看、导出、导入和清除功能
  */
 @Component({
+    standalone: false,
     selector: 'app-data-settings',
     templateUrl: './data-settings.component.html',
     styles: [`

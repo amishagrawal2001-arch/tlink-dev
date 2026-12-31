@@ -33,6 +33,7 @@ function generateId (): string {
 }
 
 @Component({
+    standalone: false,
     selector: 'session-manager-tab',
     templateUrl: './sessionManagerTab.component.pug',
     styleUrls: ['./sessionManagerTab.component.scss'],
@@ -917,7 +918,7 @@ export class SessionManagerTabComponent extends BaseTabComponentRuntime {
                 expanded.push(tab)
             }
         }
-        return expanded.filter(tab => tab instanceof BaseTerminalTabComponent) as BaseTerminalTabComponent<any>[]
+        return expanded.filter((tab): tab is BaseTerminalTabComponent<any> => tab instanceof BaseTerminalTabComponent)
     }
 
     private findTabForProfile (profile: PartialProfile<Profile>): BaseTerminalTabComponent<any> | null {

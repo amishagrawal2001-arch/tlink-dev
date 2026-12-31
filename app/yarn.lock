@@ -378,10 +378,17 @@
   dependencies:
     "@types/node" "*"
 
-"@types/node@*", "@types/node@20.3.1":
+"@types/node@*":
   version "20.3.1"
   resolved "https://registry.npmjs.org/@types/node/-/node-20.3.1.tgz"
   integrity sha512-EhcH/wvidPy1WeML3TtYFGR83UzjxeWRen9V402T8aUGYsCHOmfoisV3ZSg03gAFIbLq8TnWOJ0f4cALtnSEUg==
+
+"@types/node@^24.10.0":
+  version "24.19.5"
+  resolved "https://registry.yarnpkg.com/@types/node/-/node-24.19.5.tgz#9d59aaf848a35c38390f90ea1530fdca328af174"
+  integrity sha512-ec/rFZqAUZi/EC7ULlCz+5PA1LhVyJRuKosNWxIwxqmTBl2s3HrNfHePxJboPKzzjPl4POoSp1b0bSyrjz2sRQ==
+  dependencies:
+    undici-types ">=7.24.0 <7.24.7"
 
 "@types/ws@^8.5.10":
   version "8.18.2"
@@ -1428,7 +1435,7 @@ negotiator@^1.0.0:
   dependencies:
     content-type "^2.1.0"
 
-ngx-filesize@^3.0.7:
+ngx-filesize@^3.0.8:
   version "3.0.8"
   resolved "https://registry.yarnpkg.com/ngx-filesize/-/ngx-filesize-3.0.8.tgz#7c4a88480fb7f59b4817f706b6fe4d2479df4fe7"
   integrity sha512-5zjXKW6KJqqim3fkldnlq2riR/Z4KU41a8zAsfxeyAm32yTh3GxyunyuJoWAmHN6tffDFMQqdh0oQnSAQgYfRg==
@@ -2184,6 +2191,11 @@ tunnel-agent@^0.6.0:
   integrity sha1-J6XeoGs2sEoKmWZ3SykIaPD8QP0=
   dependencies:
     safe-buffer "^5.0.1"
+
+"undici-types@>=7.24.0 <7.24.7":
+  version "7.24.6"
+  resolved "https://registry.yarnpkg.com/undici-types/-/undici-types-7.24.6.tgz#61275b485d7fd4e9d269c7cf04ec2873c9cc0f91"
+  integrity sha512-WRNW+sJgj5OBN4/0JpHFqtqzhpbnV0GuB+OozA9gCL7a993SmU+1JBZCzLNxYsbMfIeDL+lTsphD5jN5N+n0zg==
 
 undici@^8.4.1:
   version "8.14.1"

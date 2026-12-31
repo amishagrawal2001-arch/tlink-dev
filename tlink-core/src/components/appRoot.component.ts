@@ -80,6 +80,7 @@ function makeTabAnimation (dimension: string, size: number) {
 
 /** @hidden */
 @Component({
+    standalone: false,
     selector: 'app-root',
     templateUrl: './appRoot.component.pug',
     styleUrls: ['./appRoot.component.scss'],
@@ -1716,7 +1717,7 @@ export class AppRootComponent implements OnInit {
                 if (profileType === 'shared-session') {
                     continue
                 }
-                tabs.push(tab as BaseTabComponent & { session?: any, profile?: { type?: string } })
+                tabs.push(tab)
             }
         }
 
@@ -1998,7 +1999,7 @@ export class AppRootComponent implements OnInit {
     }
 
     private buildWorkspaceExportFilename (workspaceName: string): string {
-        const normalized = (workspaceName || '')
+        const normalized = workspaceName
             .trim()
             .replace(/[\\/:*?"<>|]+/g, '-')
             .replace(/\s+/g, ' ')

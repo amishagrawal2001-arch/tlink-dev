@@ -22,11 +22,11 @@
     "semver": "^7.8.6"
   },
   "peerDependencies": {
-    "@angular/common": "^15",
-    "@angular/core": "^15",
-    "@angular/forms": "^15",
-    "@angular/platform-browser": "^15",
-    "@ng-bootstrap/ng-bootstrap": "^14",
+    "@angular/common": "^21",
+    "@angular/core": "^21",
+    "@angular/forms": "^21",
+    "@angular/platform-browser": "^21",
+    "@ng-bootstrap/ng-bootstrap": "^20",
     "rxjs": "^7",
     "tlink-core": "*",
     "tlink-settings": "*"

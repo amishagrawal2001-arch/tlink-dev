@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-unnecessary-condition, @typescript-eslint/prefer-destructuring, @typescript-eslint/prefer-optional-chain, @typescript-eslint/max-params, @typescript-eslint/init-declarations, @typescript-eslint/prefer-promise-reject-errors, @typescript-eslint/explicit-module-boundary-types, no-undef -- this file's existing code predates these rules */
 import { AfterViewInit, ChangeDetectorRef, Component, ElementRef, HostBinding, HostListener, Injector, ViewChild, Optional } from '@angular/core'
 import * as fs from 'fs/promises'
 import * as fsSync from 'fs'
@@ -80,6 +81,7 @@ interface ExternalConflictState {
 }
 
 @Component({
+    standalone: false,
     selector: 'code-editor-tab',
     templateUrl: './codeEditorTab.component.pug',
     styleUrls: ['./codeEditorTab.component.scss'],
@@ -95,9 +97,10 @@ export class CodeEditorTabComponent extends BaseTabComponent implements AfterVie
         }
         return `${rgb.r}, ${rgb.g}, ${rgb.b}`
     }
-    @ViewChild('primaryHost', { static: true }) primaryHost?: ElementRef<HTMLDivElement>
-    @ViewChild('splitHost', { static: true }) splitHost?: ElementRef<HTMLDivElement>
-    @ViewChild('diffHost', { static: true }) diffHost?: ElementRef<HTMLDivElement>
+
+    @ViewChild('primaryHost', { 'static': true }) primaryHost?: ElementRef<HTMLDivElement>
+    @ViewChild('splitHost', { 'static': true }) splitHost?: ElementRef<HTMLDivElement>
+    @ViewChild('diffHost', { 'static': true }) diffHost?: ElementRef<HTMLDivElement>
 
     loading = true
     loadError: string|null = null
@@ -123,7 +126,8 @@ export class CodeEditorTabComponent extends BaseTabComponent implements AfterVie
         'monokai',
         'nord',
     ]
-    readonly editorThemePresets: Array<{ name: string, color: string }> = [
+
+    readonly editorThemePresets: { name: string, color: string }[] = [
         { name: 'Blue', color: '#4f9cff' },
         { name: 'Sky', color: '#38bdf8' },
         { name: 'Cyan', color: '#06b6d4' },
@@ -142,6 +146,7 @@ export class CodeEditorTabComponent extends BaseTabComponent implements AfterVie
         { name: 'Orange', color: '#f97316' },
         { name: 'Slate', color: '#64748b' },
     ]
+
     fontSize = 14
     lineHeight = 22
     autosaveEnabled = true
@@ -183,7 +188,7 @@ export class CodeEditorTabComponent extends BaseTabComponent implements AfterVie
     private hiddenTreePathKeys = new Set<string>()
     private externalFileScopedRoots = new Map<string, Set<string>>()
     private folderTreeModes = new Map<string, FolderTreeMode>()
-    private _treeItems: Array<{ node: TreeNode, depth: number }> = []
+    private _treeItems: { node: TreeNode, depth: number }[] = []
     private treeKeyboardActive = false
 
     get hasRunTerminal (): boolean {
@@ -1806,8 +1811,8 @@ export class CodeEditorTabComponent extends BaseTabComponent implements AfterVie
         const filePath = this.fileContextMenuPath
         const selected = this.getSelectedActionTargets(
             this.fileContextMenuPaths.length
-            ? [...this.fileContextMenuPaths]
-            : (filePath ? [filePath] : []),
+                ? [...this.fileContextMenuPaths]
+                : (filePath ? [filePath] : []),
             this.folderContextMenuPaths.length ? [...this.folderContextMenuPaths] : [],
         )
         this.fileContextMenuOpen = false
@@ -1884,7 +1889,7 @@ export class CodeEditorTabComponent extends BaseTabComponent implements AfterVie
 
     private resolveFolderCreationParent (preferredParent: string|null|undefined): string {
         const fallbackRoot = path.resolve(this.folderRoot)
-        const candidates: Array<string|null|undefined> = [
+        const candidates: (string|null|undefined)[] = [
             preferredParent,
             this.selectedFolderPath,
             this.getSelectedFilePathsFromTree()[0] ? path.dirname(this.getSelectedFilePathsFromTree()[0]) : null,
@@ -2820,7 +2825,7 @@ export class CodeEditorTabComponent extends BaseTabComponent implements AfterVie
         return this.documents.filter(doc => this.resolveDocFolder(doc) === this.selectedFolderPath)
     }
 
-    get treeItems (): Array<{ node: TreeNode, depth: number }> {
+    get treeItems (): { node: TreeNode, depth: number }[] {
         return this._treeItems
     }
 
@@ -2927,7 +2932,7 @@ export class CodeEditorTabComponent extends BaseTabComponent implements AfterVie
         if (buildNonce !== this.treeBuildNonce) {
             return
         }
-        const flat: Array<{ node: TreeNode, depth: number }> = []
+        const flat: { node: TreeNode, depth: number }[] = []
         const visit = (node: TreeNode, depth: number) => {
             flat.push({ node, depth })
             if (node.isFolder) {
@@ -3086,7 +3091,7 @@ export class CodeEditorTabComponent extends BaseTabComponent implements AfterVie
         // Always re-attach local workspace root so Open local still works after closing it from the tree.
         this.attachFolderToTree(localRoot, true)
 
-        type LocalOpenSelection = { kind: 'folder'|'file', targetPath: string }
+        interface LocalOpenSelection { kind: 'folder'|'file', targetPath: string }
         const options: SelectorOption<LocalOpenSelection>[] = []
 
         const localFolders = await this.collectFoldersFromRoots([localRoot], this.quickOpenBudget)
@@ -3114,7 +3119,7 @@ export class CodeEditorTabComponent extends BaseTabComponent implements AfterVie
                 name: displayName,
                 description: resolved,
                 group: 'Local files',
-                result: { kind: 'file', targetPath: resolved as string },
+                result: { kind: 'file', targetPath: resolved },
             }
         }))
 
@@ -3202,7 +3207,7 @@ export class CodeEditorTabComponent extends BaseTabComponent implements AfterVie
                 if (this.isDirectoryUploadNode(child)) {
                     walk(child)
                 } else {
-                    uploads.push(child as FileUpload)
+                    uploads.push(child)
                 }
             }
         }
@@ -3294,8 +3299,8 @@ export class CodeEditorTabComponent extends BaseTabComponent implements AfterVie
         })
 
         const docs = [...this.documents].sort((a, b) => {
-            if (a.id === this.activeDocId) return -1
-            if (b.id === this.activeDocId) return 1
+            if (a.id === this.activeDocId) {return -1}
+            if (b.id === this.activeDocId) {return 1}
             return a.name.localeCompare(b.name)
         })
         for (const doc of docs) {
@@ -3438,7 +3443,7 @@ export class CodeEditorTabComponent extends BaseTabComponent implements AfterVie
         return path.basename(resolved)
     }
 
-    private getExistingRootPaths (roots: Array<string|null|undefined>): string[] {
+    private getExistingRootPaths (roots: (string|null|undefined)[]): string[] {
         const unique = new Set<string>()
         for (const root of roots) {
             if (!root) {
@@ -3462,7 +3467,7 @@ export class CodeEditorTabComponent extends BaseTabComponent implements AfterVie
         return Array.from(unique)
     }
 
-    private async collectFilesFromRoots (roots: Array<string|null|undefined>, limit = this.quickOpenBudget): Promise<string[]> {
+    private async collectFilesFromRoots (roots: (string|null|undefined)[], limit = this.quickOpenBudget): Promise<string[]> {
         const files: string[] = []
         const queue = this.getExistingRootPaths(roots)
         const visited = new Set<string>()
@@ -3506,7 +3511,7 @@ export class CodeEditorTabComponent extends BaseTabComponent implements AfterVie
         return files
     }
 
-    private async collectFoldersFromRoots (roots: Array<string|null|undefined>, limit = this.quickOpenBudget): Promise<string[]> {
+    private async collectFoldersFromRoots (roots: (string|null|undefined)[], limit = this.quickOpenBudget): Promise<string[]> {
         const folders: string[] = []
         const queue = this.getExistingRootPaths(roots)
         const visited = new Set<string>()
@@ -4110,7 +4115,7 @@ export class CodeEditorTabComponent extends BaseTabComponent implements AfterVie
             inherit: true,
             rules: [],
             colors: {
-                'focusBorder': accent,
+                focusBorder: accent,
                 'editorCursor.foreground': accent,
                 'editorLineNumber.activeForeground': accent,
                 'editor.selectionBackground': this.toRgba(selectionAccent, 0.28),
@@ -4131,7 +4136,7 @@ export class CodeEditorTabComponent extends BaseTabComponent implements AfterVie
             inherit: true,
             rules: [],
             colors: {
-                'focusBorder': accent,
+                focusBorder: accent,
                 'editorCursor.foreground': accent,
                 'editorLineNumber.activeForeground': accent,
                 'editor.selectionBackground': this.toRgba(selectionAccent, 0.35),
@@ -4152,7 +4157,7 @@ export class CodeEditorTabComponent extends BaseTabComponent implements AfterVie
             inherit: true,
             rules: [],
             colors: {
-                'focusBorder': accent,
+                focusBorder: accent,
                 'editorCursor.foreground': accent,
                 'editorLineNumber.activeForeground': accent,
                 'editor.selectionBackground': this.toRgba(selectionAccent, 0.45),
@@ -4173,7 +4178,7 @@ export class CodeEditorTabComponent extends BaseTabComponent implements AfterVie
             inherit: true,
             rules: [],
             colors: {
-                'focusBorder': accent,
+                focusBorder: accent,
                 'editor.background': '#fdf6e3',
                 'editor.foreground': '#657b83',
                 'editorLineNumber.foreground': '#93a1a1',
@@ -4197,7 +4202,7 @@ export class CodeEditorTabComponent extends BaseTabComponent implements AfterVie
             inherit: true,
             rules: [],
             colors: {
-                'focusBorder': accent,
+                focusBorder: accent,
                 'editor.background': '#002b36',
                 'editor.foreground': '#93a1a1',
                 'editorLineNumber.foreground': '#586e75',
@@ -4221,7 +4226,7 @@ export class CodeEditorTabComponent extends BaseTabComponent implements AfterVie
             inherit: true,
             rules: [],
             colors: {
-                'focusBorder': accent,
+                focusBorder: accent,
                 'editor.background': '#282a36',
                 'editor.foreground': '#f8f8f2',
                 'editorLineNumber.foreground': '#6272a4',
@@ -4245,7 +4250,7 @@ export class CodeEditorTabComponent extends BaseTabComponent implements AfterVie
             inherit: true,
             rules: [],
             colors: {
-                'focusBorder': accent,
+                focusBorder: accent,
                 'editor.background': '#272822',
                 'editor.foreground': '#f8f8f2',
                 'editorLineNumber.foreground': '#75715e',
@@ -4269,7 +4274,7 @@ export class CodeEditorTabComponent extends BaseTabComponent implements AfterVie
             inherit: true,
             rules: [],
             colors: {
-                'focusBorder': accent,
+                focusBorder: accent,
                 'editor.background': '#2e3440',
                 'editor.foreground': '#d8dee9',
                 'editorLineNumber.foreground': '#4c566a',
@@ -4621,71 +4626,71 @@ export class CodeEditorTabComponent extends BaseTabComponent implements AfterVie
 
     async handleEditAction (action: string): Promise<void> {
         switch (action) {
-        case 'quickOpen':
-            await this.openQuickOpen()
-            break
-        case 'undo':
-            await this.runUndo()
-            break
-        case 'redo':
-            await this.runRedo()
-            break
-        case 'find':
-            await this.runFind()
-            break
-        case 'replace':
-            await this.runReplace()
-            break
-        case 'goto':
-            await this.goToLine()
-            break
-        case 'format':
-            await this.formatDocument()
-            break
-        case 'formatJson':
-            await this.formatAsJSON()
-            break
-        case 'uppercase':
-            await this.transformSelectedText('Uppercased selection', value => value.toUpperCase())
-            break
-        case 'lowercase':
-            await this.transformSelectedText('Lowercased selection', value => value.toLowerCase())
-            break
-        case 'titleCase':
-            await this.transformSelectedText('Title-cased selection', value => this.toTitleCase(value))
-            break
-        case 'trimTrailing':
-            await this.trimTrailingWhitespace()
-            break
-        case 'cut':
-            await this.cutSelection()
-            break
-        case 'copy':
-            await this.copySelection()
-            break
-        case 'paste':
-            await this.pasteClipboard()
-            break
-        case 'selectAll':
-            await this.selectAllText()
-            break
-        case 'send':
-            await this.sendSelectionToTerminal()
-            break
-        case 'run':
-            await this.runActiveFile()
-            break
-        case 'openClipboard':
-            await this.openFromClipboard()
-            break
-        case 'wrap':
-            this.toggleWordWrap()
-            break
-        case 'minimap':
-            this.toggleMinimap()
-            break
-        default:
-            break
+            case 'quickOpen':
+                await this.openQuickOpen()
+                break
+            case 'undo':
+                await this.runUndo()
+                break
+            case 'redo':
+                await this.runRedo()
+                break
+            case 'find':
+                await this.runFind()
+                break
+            case 'replace':
+                await this.runReplace()
+                break
+            case 'goto':
+                await this.goToLine()
+                break
+            case 'format':
+                await this.formatDocument()
+                break
+            case 'formatJson':
+                await this.formatAsJSON()
+                break
+            case 'uppercase':
+                await this.transformSelectedText('Uppercased selection', value => value.toUpperCase())
+                break
+            case 'lowercase':
+                await this.transformSelectedText('Lowercased selection', value => value.toLowerCase())
+                break
+            case 'titleCase':
+                await this.transformSelectedText('Title-cased selection', value => this.toTitleCase(value))
+                break
+            case 'trimTrailing':
+                await this.trimTrailingWhitespace()
+                break
+            case 'cut':
+                await this.cutSelection()
+                break
+            case 'copy':
+                await this.copySelection()
+                break
+            case 'paste':
+                await this.pasteClipboard()
+                break
+            case 'selectAll':
+                await this.selectAllText()
+                break
+            case 'send':
+                await this.sendSelectionToTerminal()
+                break
+            case 'run':
+                await this.runActiveFile()
+                break
+            case 'openClipboard':
+                await this.openFromClipboard()
+                break
+            case 'wrap':
+                this.toggleWordWrap()
+                break
+            case 'minimap':
+                this.toggleMinimap()
+                break
+            default:
+                break
         }
         this.cancelEditMenuClose()
         this.editMenuOpen = false
@@ -4730,72 +4735,72 @@ export class CodeEditorTabComponent extends BaseTabComponent implements AfterVie
 
     async handleFileAction (action: string): Promise<void> {
         switch (action) {
-        case 'new':
-            await this.newFile()
-            break
-        case 'newFolder':
-            await this.createFolderInFolder(this.selectedFolderPath ?? this.folderRoot)
-            break
-        case 'open':
-            await this.openFile()
-            break
-        case 'openLocal':
-            await this.openLocalFile()
-            break
-        case 'openPath':
-            await this.openFileByPathPrompt()
-            break
-        case 'save':
-            await this.saveFile()
-            break
-        case 'saveAs':
-            await this.saveFileAs()
-            break
-        case 'duplicate':
-            {
-                const selected = this.getSelectedActionTargets()
-                if (selected.fileTargets.length || selected.folderTargets.length) {
-                    await this.duplicateSelectionOnDisk(selected.fileTargets, selected.folderTargets)
-                } else {
-                    const activePath = this.getActiveDoc()?.path
-                    if (!activePath) {
-                        this.setError('Select at least one file or folder to duplicate.')
-                        break
+            case 'new':
+                await this.newFile()
+                break
+            case 'newFolder':
+                await this.createFolderInFolder(this.selectedFolderPath ?? this.folderRoot)
+                break
+            case 'open':
+                await this.openFile()
+                break
+            case 'openLocal':
+                await this.openLocalFile()
+                break
+            case 'openPath':
+                await this.openFileByPathPrompt()
+                break
+            case 'save':
+                await this.saveFile()
+                break
+            case 'saveAs':
+                await this.saveFileAs()
+                break
+            case 'duplicate':
+                {
+                    const selected = this.getSelectedActionTargets()
+                    if (selected.fileTargets.length || selected.folderTargets.length) {
+                        await this.duplicateSelectionOnDisk(selected.fileTargets, selected.folderTargets)
+                    } else {
+                        const activePath = this.getActiveDoc()?.path
+                        if (!activePath) {
+                            this.setError('Select at least one file or folder to duplicate.')
+                            break
+                        }
+                        await this.duplicateSelectionOnDisk([activePath], [])
                     }
-                    await this.duplicateSelectionOnDisk([activePath], [])
                 }
-            }
-            break
-        case 'move':
-            {
-                const selected = this.getSelectedActionTargets()
-                if (selected.fileTargets.length || selected.folderTargets.length) {
-                    await this.moveSelectionToFolderPrompt(selected.fileTargets, selected.folderTargets)
-                } else {
-                    const activePath = this.getActiveDoc()?.path
-                    if (!activePath) {
-                        this.setError('Select at least one file or folder to move.')
-                        break
+                break
+            case 'move':
+                {
+                    const selected = this.getSelectedActionTargets()
+                    if (selected.fileTargets.length || selected.folderTargets.length) {
+                        await this.moveSelectionToFolderPrompt(selected.fileTargets, selected.folderTargets)
+                    } else {
+                        const activePath = this.getActiveDoc()?.path
+                        if (!activePath) {
+                            this.setError('Select at least one file or folder to move.')
+                            break
+                        }
+                        await this.moveSelectionToFolderPrompt([activePath], [])
                     }
-                    await this.moveSelectionToFolderPrompt([activePath], [])
                 }
-            }
-            break
-        case 'delete':
-            {
-                const selected = this.getSelectedActionTargets()
-                if (selected.fileTargets.length || selected.folderTargets.length) {
-                    await this.deleteSelectionOnDisk(selected.fileTargets, selected.folderTargets)
-                } else {
-                    await this.deleteActiveFileOnDisk()
+                break
+            case 'delete':
+                {
+                    const selected = this.getSelectedActionTargets()
+                    if (selected.fileTargets.length || selected.folderTargets.length) {
+                        await this.deleteSelectionOnDisk(selected.fileTargets, selected.folderTargets)
+                    } else {
+                        await this.deleteActiveFileOnDisk()
+                    }
                 }
-            }
-            break
-        case 'reopen':
-            await this.reopenClosed()
-            break
-        default:
-            break
+                break
+            case 'reopen':
+                await this.reopenClosed()
+                break
+            default:
+                break
         }
         this.cancelFileMenuClose()
         this.fileMenuOpen = false
@@ -4997,19 +5002,19 @@ export class CodeEditorTabComponent extends BaseTabComponent implements AfterVie
     private async initializeEditor (): Promise<void> {
         try {
             this.loadFoldersFromState()
-        // Don't call updateTreeItems here - it will be called in ngAfterViewInit
-        // to avoid ExpressionChangedAfterItHasBeenCheckedError
+            // Don't call updateTreeItems here - it will be called in ngAfterViewInit
+            // to avoid ExpressionChangedAfterItHasBeenCheckedError
             const monaco = await this.loadMonaco()
             this.defineEditorThemes()
-        if (!this.primaryHost) {
-            throw new Error('Editor host unavailable')
-        }
-
-        if (!this.expandedFolders.size) {
-            for (const f of this.folders) {
-                this.expandedFolders.add(f.path)
+            if (!this.primaryHost) {
+                throw new Error('Editor host unavailable')
             }
-        }
+
+            if (!this.expandedFolders.size) {
+                for (const f of this.folders) {
+                    this.expandedFolders.add(f.path)
+                }
+            }
 
             this.primaryEditor = monaco.editor.create(this.primaryHost.nativeElement, this.editorOptions())
             this.registerEditorShortcuts(this.primaryEditor)
@@ -5218,9 +5223,9 @@ export class CodeEditorTabComponent extends BaseTabComponent implements AfterVie
         const firstLine = trimmed.split('\n')[0] || ''
 
         if (firstLine.startsWith('#!')) {
-            if (firstLine.includes('python')) return 'python'
-            if (firstLine.includes('bash') || firstLine.includes('sh')) return 'shell'
-            if (firstLine.includes('node')) return 'javascript'
+            if (firstLine.includes('python')) {return 'python'}
+            if (firstLine.includes('bash') || firstLine.includes('sh')) {return 'shell'}
+            if (firstLine.includes('node')) {return 'javascript'}
         }
 
         // JSON detection
@@ -5493,7 +5498,7 @@ export class CodeEditorTabComponent extends BaseTabComponent implements AfterVie
 
         this.monacoPromise = new Promise((resolve, reject) => {
             const finish = () => {
-                const globalMonaco = (window as any).monaco as Monaco
+                const globalMonaco = (window as any).monaco
                 if (!globalMonaco) {
                     reject(new Error('Monaco not available'))
                     return
@@ -5564,11 +5569,11 @@ export class CodeEditorTabComponent extends BaseTabComponent implements AfterVie
                 }
             }
 
-        const script = document.createElement('script')
-        script.src = `${this.monacoBase}/vs/loader.js`
-        script.async = true
-        script.onload = () => {
-            try {
+            const script = document.createElement('script')
+            script.src = `${this.monacoBase}/vs/loader.js`
+            script.async = true
+            script.onload = () => {
+                try {
                     const amdRequire = (window as any).require
                     this.monacoAmdRequire = amdRequire
                     ;(window as any).monacoAmdRequire = amdRequire
@@ -5773,18 +5778,18 @@ export class CodeEditorTabComponent extends BaseTabComponent implements AfterVie
     private buildRunCommand (doc: EditorDocument, filePath: string): string {
         const ext = (path.extname(doc.name || '') || '').toLowerCase()
         switch (ext) {
-        case '.py':
-            return `python3 "${filePath}"`
-        case '.js':
-        case '.mjs':
-        case '.cjs':
-            return `node "${filePath}"`
-        case '.ts':
-            return `ts-node "${filePath}"`
-        case '.sh':
-            return `bash "${filePath}"`
-        default:
-            return `bash "${filePath}"`
+            case '.py':
+                return `python3 "${filePath}"`
+            case '.js':
+            case '.mjs':
+            case '.cjs':
+                return `node "${filePath}"`
+            case '.ts':
+                return `ts-node "${filePath}"`
+            case '.sh':
+                return `bash "${filePath}"`
+            default:
+                return `bash "${filePath}"`
         }
     }
 
@@ -6633,11 +6638,11 @@ export class CodeEditorTabComponent extends BaseTabComponent implements AfterVie
         this.persistState()
     }
 
-    private parseAnsi (input: string): { text: string, segments: Array<{ start: number, end: number, classes: string }> } {
+    private parseAnsi (input: string): { text: string, segments: { start: number, end: number, classes: string }[] } {
         const ESC = '\u001b['
         let i = 0
         let clean = ''
-        const segments: Array<{ start: number, end: number, classes: string }> = []
+        const segments: { start: number, end: number, classes: string }[] = []
         let activeStart = 0
         let fg: string|null = null
         let bg: string|null = null
@@ -6665,10 +6670,10 @@ export class CodeEditorTabComponent extends BaseTabComponent implements AfterVie
                     bold = underline = false
                     continue
                 }
-                if (code === 1) bold = true
-                if (code === 4) underline = true
-                if (code === 22) bold = false
-                if (code === 24) underline = false
+                if (code === 1) {bold = true}
+                if (code === 4) {underline = true}
+                if (code === 22) {bold = false}
+                if (code === 24) {underline = false}
                 if (code === 49) {
                     pushSegment(clean.length)
                     bg = null
@@ -6676,8 +6681,8 @@ export class CodeEditorTabComponent extends BaseTabComponent implements AfterVie
                 }
                 if ((code >= 30 && code <= 37) || (code >= 90 && code <= 97)) {
                     const map: Record<number, string> = {
-                        30: 'black', 31: 'red', 32: 'green', 33: 'yellow', 34: 'blue', 35: 'magenta', 36: 'cyan', 37: 'white',
-                        90: 'brblack', 91: 'brred', 92: 'brgreen', 93: 'bryellow', 94: 'brblue', 95: 'brmagenta', 96: 'brcyan', 97: 'brwhite',
+                        '30': 'black', '31': 'red', '32': 'green', '33': 'yellow', '34': 'blue', '35': 'magenta', '36': 'cyan', '37': 'white',
+                        '90': 'brblack', '91': 'brred', '92': 'brgreen', '93': 'bryellow', '94': 'brblue', '95': 'brmagenta', '96': 'brcyan', '97': 'brwhite',
                     }
                     pushSegment(clean.length)
                     fg = map[code] ?? fg
@@ -6714,8 +6719,8 @@ export class CodeEditorTabComponent extends BaseTabComponent implements AfterVie
         return { text: clean, segments }
     }
 
-    private offsetToPosition (text: string): Array<{ start: number, line: number, col: number }> {
-        const map: Array<{ start: number, line: number, col: number }> = []
+    private offsetToPosition (text: string): { start: number, line: number, col: number }[] {
+        const map: { start: number, line: number, col: number }[] = []
         let line = 1
         let col = 1
         map.push({ start: 0, line, col })
@@ -6777,7 +6782,7 @@ export class CodeEditorTabComponent extends BaseTabComponent implements AfterVie
             this.setError('Local terminal service unavailable')
             return null
         }
-        const existing = this.runTerminalTab as (BaseTerminalTabComponentType & BaseTabComponent) | null
+        const existing = this.runTerminalTab
         if (existing?.parent) {
             return existing
         }
@@ -6788,16 +6793,16 @@ export class CodeEditorTabComponent extends BaseTabComponent implements AfterVie
         }
         // Mark this terminal as a dedicated "Run in terminal" pane so the terminal plugin can
         // show a close button inside the pane without affecting regular split panes.
-        ;(term as any).__tlinkRunTerminal = true
+        ;(term).__tlinkRunTerminal = true
         // Make sure the terminal toolbar (which contains the split-pane close button) is visible
         // for the code editor run terminal. Regular terminals can keep their default behavior.
         try {
-            ;(term as any).enableToolbar = true
-            ;(term as any).pinToolbar = true
-            ;(term as any).revealToolbar = true
+            ;(term).enableToolbar = true
+            ;(term).pinToolbar = true
+            ;(term).revealToolbar = true
         } catch {}
         this.runTerminalTab = term
-        ;(term as any).destroyed$?.subscribe(() => {
+        ;(term).destroyed$?.subscribe(() => {
             if (this.runTerminalTab === term) {
                 this.runTerminalTab = null
             }
@@ -6807,7 +6812,7 @@ export class CodeEditorTabComponent extends BaseTabComponent implements AfterVie
     }
 
     private async placeTerminalNextToEditor (term: BaseTerminalTabComponentType): Promise<void> {
-        const terminalTab = term as BaseTerminalTabComponentType & BaseTabComponent
+        const terminalTab = term
         if (terminalTab.parent === this.parent && terminalTab.parent instanceof SplitTabComponent) {
             terminalTab.parent.focus(terminalTab)
             return
@@ -6828,7 +6833,7 @@ export class CodeEditorTabComponent extends BaseTabComponent implements AfterVie
     }
 
     private sendToTerminal (term: BaseTerminalTabComponentType, text: string): void {
-        const terminal = term as any
+        const terminal = term
         const payload = Buffer.from(text)
 
         const sendNow = (): boolean => {

@@ -15,6 +15,7 @@ import {
 const BaseTabComponent: any = CoreBaseTabComponent ?? class {}
 
 @Component({
+    standalone: false,
     selector: 'workspace-settings-tab',
     templateUrl: './workspaceSettingsTab.component.pug',
     styleUrls: ['./workspaceSettingsTab.component.scss'],

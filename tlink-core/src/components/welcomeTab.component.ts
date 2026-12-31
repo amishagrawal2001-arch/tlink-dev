@@ -8,6 +8,7 @@ import { HomeBaseService } from '../services/homeBase.service'
 
 /** @hidden */
 @Component({
+    standalone: false,
     selector: 'welcome-page',
     templateUrl: './welcomeTab.component.pug',
     styleUrls: ['./welcomeTab.component.scss'],

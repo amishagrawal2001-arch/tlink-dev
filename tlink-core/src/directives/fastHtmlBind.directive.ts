@@ -4,6 +4,7 @@ import { safeHtml } from '../utils/safeHtml'
 
 /** @hidden */
 @Directive({
+    standalone: false,
     selector: '[fastHtmlBind]',
 })
 export class FastHtmlBindDirective implements OnChanges {

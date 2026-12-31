@@ -4,11 +4,12 @@ import { BaseTerminalTabComponent } from '../api/baseTerminalTab.component'
 import { scriptCommand, ScriptType } from '../scriptCommand'
 
 // Fallback base class to avoid runtime crashes if the core export is undefined
-const BaseTabComponentRuntime: typeof CoreBaseTabComponent = (CoreBaseTabComponent ?? class extends (Object as any) {}) as typeof CoreBaseTabComponent
+const BaseTabComponentRuntime: typeof CoreBaseTabComponent = (CoreBaseTabComponent ?? class extends (Object as any) {})
 
 type TargetMode = 'active' | 'visible' | 'all'
 
 @Component({
+    standalone: false,
     selector: 'command-window-tab',
     templateUrl: './commandWindowTab.component.pug',
     styleUrls: ['./commandWindowTab.component.scss'],
@@ -212,7 +213,7 @@ export class CommandWindowTabComponent extends BaseTabComponentRuntime {
 
     private refreshTerminalTargets (): void {
         const terminals = this.getAllTabs()
-            .filter(tab => tab instanceof BaseTerminalTabComponent) as BaseTerminalTabComponent<any>[]
+            .filter((tab): tab is BaseTerminalTabComponent<any> => tab instanceof BaseTerminalTabComponent)
         this.terminalTargets = terminals
         if (this.lastTerminalTab && terminals.includes(this.lastTerminalTab)) {
             return
@@ -266,7 +267,7 @@ export class CommandWindowTabComponent extends BaseTabComponentRuntime {
         const { activeTab } = this.app
         if (activeTab instanceof SplitTabComponent) {
             return activeTab.getAllTabs()
-                .filter(tab => tab instanceof BaseTerminalTabComponent) as BaseTerminalTabComponent<any>[]
+                .filter((tab): tab is BaseTerminalTabComponent<any> => tab instanceof BaseTerminalTabComponent)
         }
         if (activeTab instanceof BaseTerminalTabComponent) {
             return [activeTab]

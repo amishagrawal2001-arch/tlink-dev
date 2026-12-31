@@ -4,6 +4,7 @@ import { BaseComponent } from 'tlink-core'
 
 /** @hidden */
 @Component({
+    standalone: false,
     templateUrl: './sftpCreateDirectoryModal.component.pug',
 })
 export class SFTPCreateDirectoryModalComponent extends BaseComponent {

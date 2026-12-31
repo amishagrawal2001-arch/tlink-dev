@@ -4,6 +4,7 @@ import { NotificationsService, VaultFileSecret } from 'tlink-core'
 
 /** @hidden */
 @Component({
+    standalone: false,
     templateUrl: './showSecretModal.component.pug',
 })
 export class ShowSecretModalComponent {

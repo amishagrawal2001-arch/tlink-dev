@@ -1,5 +1,5 @@
+/* eslint-disable @typescript-eslint/no-extraneous-class -- this file's existing code predates these rules */
 import { Component, HostBinding, OnInit } from '@angular/core'
-import { marker as _ } from '@biesbjerg/ngx-translate-extract-marker'
 import {
     BaseComponent as CoreBaseComponent,
     BackupService,
@@ -14,6 +14,7 @@ import {
 const BaseComponent: any = CoreBaseComponent ?? class {}
 
 @Component({
+    standalone: false,
     selector: 'backup-settings-tab',
     templateUrl: './backupSettingsTab.component.pug',
     styleUrls: ['./backupSettingsTab.component.scss'],
@@ -28,12 +29,14 @@ export class BackupSettingsTabComponent extends BaseComponent implements OnInit 
         includeConfig: true,
         includeProfiles: true,
     }
+
     selectedBackup: Backup | null = null
     creatingBackup = false
     restoringBackup = false
 
     @HostBinding('class.content-box') true
 
+    // eslint-disable-next-line @typescript-eslint/max-params
     constructor (
         private backupService: BackupService,
         private config: ConfigService,
@@ -58,7 +61,7 @@ export class BackupSettingsTabComponent extends BaseComponent implements OnInit 
             })
         } catch (error) {
             console.error('Failed to initialize backup settings tab:', error)
-            this.notifications.error('Failed to initialize backup settings: ' + (error as any).message)
+            this.notifications.error('Failed to initialize backup settings: ' + (error).message)
         }
     }
 
@@ -261,8 +264,8 @@ export class BackupSettingsTabComponent extends BaseComponent implements OnInit 
     }
 
     formatSize (bytes: number): string {
-        if (bytes < 1024) return `${bytes} B`
-        if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(2)} KB`
+        if (bytes < 1024) {return `${bytes} B`}
+        if (bytes < 1024 * 1024) {return `${(bytes / 1024).toFixed(2)} KB`}
         return `${(bytes / (1024 * 1024)).toFixed(2)} MB`
     }
 
@@ -279,7 +282,7 @@ export class BackupSettingsTabComponent extends BaseComponent implements OnInit 
         try {
             if (typeof window !== 'undefined' && (window as any).require) {
                 const electron = (window as any).require('electron')
-                if (electron && electron.ipcRenderer) {
+                if (electron?.ipcRenderer) {
                     return electron.ipcRenderer
                 }
             }

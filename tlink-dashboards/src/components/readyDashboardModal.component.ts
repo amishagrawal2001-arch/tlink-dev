@@ -6,6 +6,7 @@ import type { ReadyDashboardsService } from '../services/readyDashboards.service
 
 /** Asks which device a ready-made dashboard is for, and closes with the dashboard. */
 @Component({
+    standalone: false,
     selector: 'ready-dashboard-modal',
     templateUrl: './readyDashboardModal.component.pug',
     styleUrls: ['./readyDashboardModal.component.scss'],

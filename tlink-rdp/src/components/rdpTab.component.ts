@@ -1,4 +1,4 @@
-/* eslint-disable @typescript-eslint/no-unnecessary-condition, @typescript-eslint/comma-dangle, @typescript-eslint/prefer-destructuring, @typescript-eslint/no-unused-expressions, @typescript-eslint/prefer-nullish-coalescing, @typescript-eslint/no-unused-vars -- this file's existing code (March 2026) predates these rules; rewriting it would change behaviour (e.g. `||` vs `??` on empty strings) */
+/* eslint-disable @typescript-eslint/no-unnecessary-condition, @stylistic/comma-dangle, @typescript-eslint/prefer-destructuring, @typescript-eslint/no-unused-expressions, @typescript-eslint/prefer-nullish-coalescing, @typescript-eslint/no-unused-vars -- this file's existing code (March 2026) predates these rules; rewriting it would change behaviour (e.g. `||` vs `??` on empty strings) */
 import { Component, Injector, OnDestroy, ViewChild, ElementRef, HostBinding, AfterViewInit, HostListener } from '@angular/core'
 import { marker as _ } from '@biesbjerg/ngx-translate-extract-marker'
 import { BaseTabComponent, ConfigService, PlatformService, TranslateService, NotificationsService, GetRecoveryTokenOptions, RecoveryToken, HostAppService, Platform, readableSecret } from 'tlink-core'
@@ -14,37 +14,38 @@ const NTLM_UNAVAILABLE = 'FreeRDP can\'t sign in with NLA: its OpenSSL legacy mo
 
 /** FreeRDP ERRCONNECT code → user-friendly message (first match wins) */
 const FREERDP_ERROR_MAP: Record<string, string> = {
-    'LOGON_FAILURE': 'Login failed. Check username, password, and domain.',
-    'ACCOUNT_LOCKED_OUT': 'Account is locked out. Contact your administrator.',
-    'DNS_NAME_NOT_RESOLVED': 'Hostname not found. Check the server address.',
-    'DNS_ERROR': 'DNS lookup failed. Check network and server address.',
+    LOGON_FAILURE: 'Login failed. Check username, password, and domain.',
+    ACCOUNT_LOCKED_OUT: 'Account is locked out. Contact your administrator.',
+    DNS_NAME_NOT_RESOLVED: 'Hostname not found. Check the server address.',
+    DNS_ERROR: 'DNS lookup failed. Check network and server address.',
     // Ahead of CONNECT_TRANSPORT_FAILED: OpenSSL without its legacy provider has
     // no MD4, NTLM (NLA sign-in) needs it, and the server then just drops the link.
     'NTLM support not available': NTLM_UNAVAILABLE,
     'LEGACY provider failed to load': NTLM_UNAVAILABLE,
-    'CONNECT_TRANSPORT_FAILED': 'Cannot reach the server. Check hostname and port.',
-    'CONNECT_FAILED': 'Connection failed. Ensure RDP is enabled on the remote machine.',
-    'CONNECT_CANCELLED': 'Connection cancelled by the server.',
-    'TLS_CONNECT_FAILED': 'TLS handshake failed. The server may have rejected the connection.',
-    'AUTHENTICATION_FAILED': 'Authentication failed. Check credentials or try a different security mode.',
-    'PASSWORD_EXPIRED': 'Password has expired. Change it on the server and reconnect.',
-    'PASSWORD_MUST_CHANGE': 'Password must be changed before login.',
-    'INSUFFICIENT_PRIVILEGES': 'Insufficient privileges. You may not have RDP access on this server.',
-    'KDC_UNREACHABLE': 'Kerberos KDC unreachable. Check domain controller connectivity.',
-    'ACCOUNT_DISABLED': 'Account is disabled. Contact your administrator.',
-    'ACCOUNT_EXPIRED': 'Account has expired. Contact your administrator.',
-    'WRONG_PASSWORD': 'Wrong password.',
+    CONNECT_TRANSPORT_FAILED: 'Cannot reach the server. Check hostname and port.',
+    CONNECT_FAILED: 'Connection failed. Ensure RDP is enabled on the remote machine.',
+    CONNECT_CANCELLED: 'Connection cancelled by the server.',
+    TLS_CONNECT_FAILED: 'TLS handshake failed. The server may have rejected the connection.',
+    AUTHENTICATION_FAILED: 'Authentication failed. Check credentials or try a different security mode.',
+    PASSWORD_EXPIRED: 'Password has expired. Change it on the server and reconnect.',
+    PASSWORD_MUST_CHANGE: 'Password must be changed before login.',
+    INSUFFICIENT_PRIVILEGES: 'Insufficient privileges. You may not have RDP access on this server.',
+    KDC_UNREACHABLE: 'Kerberos KDC unreachable. Check domain controller connectivity.',
+    ACCOUNT_DISABLED: 'Account is disabled. Contact your administrator.',
+    ACCOUNT_EXPIRED: 'Account has expired. Contact your administrator.',
+    WRONG_PASSWORD: 'Wrong password.',
 }
 
 /** @hidden */
 @Component({
+    standalone: false,
     selector: 'rdp-tab',
     templateUrl: './rdpTab.component.pug',
     styleUrls: ['./rdpTab.component.scss'],
 })
 export class RDPTabComponent extends BaseTabComponent implements AfterViewInit, OnDestroy {
     @HostBinding('class.rdp-tab') hostClass = true
-    @ViewChild('canvas', { static: true }) canvas?: ElementRef<HTMLCanvasElement>
+    @ViewChild('canvas', { 'static': true }) canvas?: ElementRef<HTMLCanvasElement>
 
     profile: RDPProfile
     Platform = Platform
@@ -199,7 +200,7 @@ export class RDPTabComponent extends BaseTabComponent implements AfterViewInit, 
             hints.push(
                 'X server not available – ensure XQuartz/X11 is running and DISPLAY is set. ' +
                 'Steps: install XQuartz (brew install --cask xquartz or latest .dmg from xquartz.org), start it (open -a XQuartz), ' +
-                'allow network clients in XQuartz Security prefs, then in a terminal run: export DISPLAY=:0 && /opt/X11/bin/xhost +localhost before launching NexTerm.'
+                'allow network clients in XQuartz Security prefs, then in a terminal run: export DISPLAY=:0 && /opt/X11/bin/xhost +localhost before launching NexTerm.',
             )
         }
 

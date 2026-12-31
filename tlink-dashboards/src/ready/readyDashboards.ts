@@ -1,7 +1,7 @@
 import { Dashboard, DashboardSourceRef, DashboardTile, TileThreshold } from '../api'
 
 /** A path that most devices have, or by vendor. A device whose vendor has null goes without the tile. */
-type ReadyPath = string | { usual: string, 'nokia-srlinux': string | null, 'juniper-junos'?: null } // eslint-disable-line @typescript-eslint/no-type-alias
+type ReadyPath = string | { usual: string, 'nokia-srlinux': string | null, 'juniper-junos'?: null }
 
 interface ReadyTile extends Pick<DashboardTile, 'type' | 'pick' | 'display' | 'averageSec' | 'w' | 'h'> {
     title: string

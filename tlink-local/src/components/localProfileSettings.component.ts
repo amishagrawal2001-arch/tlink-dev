@@ -6,6 +6,7 @@ import { PlatformService, ProfileSettingsComponent } from 'tlink-core'
 
 /** @hidden */
 @Component({
+    standalone: false,
     templateUrl: './localProfileSettings.component.pug',
 })
 export class LocalProfileSettingsComponent implements ProfileSettingsComponent<LocalProfile> {

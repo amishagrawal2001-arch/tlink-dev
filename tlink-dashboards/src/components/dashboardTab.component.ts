@@ -20,6 +20,7 @@ const CHECK_INTERVAL_MS = 250
  * `TileStreams`.
  */
 @Component({
+    standalone: false,
     selector: 'dashboard-tab',
     templateUrl: './dashboardTab.component.pug',
     styleUrls: ['./dashboardTab.component.scss'],

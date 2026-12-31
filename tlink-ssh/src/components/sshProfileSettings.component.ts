@@ -20,6 +20,7 @@ function trimmedOrNull (value: string | null | undefined): string | null {
 
 /** @hidden */
 @Component({
+    standalone: false,
     templateUrl: './sshProfileSettings.component.pug',
     styleUrls: ['./sshProfileSettings.component.scss'],
 })

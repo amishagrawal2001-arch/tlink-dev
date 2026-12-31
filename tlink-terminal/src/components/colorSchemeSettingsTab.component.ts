@@ -3,6 +3,7 @@ import { ConfigService, PlatformService } from 'tlink-core'
 
 /** @hidden */
 @Component({
+    standalone: false,
     templateUrl: './colorSchemeSettingsTab.component.pug',
 })
 export class ColorSchemeSettingsTabComponent {

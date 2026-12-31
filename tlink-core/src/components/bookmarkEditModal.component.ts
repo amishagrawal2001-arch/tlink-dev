@@ -4,6 +4,7 @@ import { Observable, of } from 'rxjs'
 import { distinctUntilChanged, debounceTime, switchMap } from 'rxjs/operators'
 
 @Component({
+    standalone: false,
     selector: 'bookmark-edit-modal',
     templateUrl: './bookmarkEditModal.component.pug',
 })

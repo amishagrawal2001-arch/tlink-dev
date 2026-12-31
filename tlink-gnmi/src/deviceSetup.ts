@@ -20,7 +20,7 @@ export interface DeviceSetup {
     first?: string
 }
 
-type Vendor = NonNullable<GnmiProfileOptions['vendor']> // eslint-disable-line @typescript-eslint/no-type-alias
+type Vendor = NonNullable<GnmiProfileOptions['vendor']>
 
 /** The port that gNMI usually has. */
 export const USUAL_PORTS: Partial<Record<Vendor, number>> = {

@@ -28,6 +28,7 @@ export interface ImportCollectionResult {
 }
 
 @Component({
+    standalone: false,
     templateUrl: './importModal.component.pug',
     styleUrls: ['./importModal.component.scss'],
 })
@@ -62,16 +63,16 @@ export class ImportModalComponent {
         try {
             if (this.selected === 'curl') {
                 const options = importCurl(this.text)
-                this.modalInstance.close({ kind: 'curl', options } as ImportModalResult)
+                this.modalInstance.close({ kind: 'curl', options })
                 return
             }
             const json = JSON.parse(this.text)
             if (this.selected === 'postman') {
                 const result = importPostman(json)
-                this.modalInstance.close({ kind: 'collection', result, source: 'postman' } as ImportCollectionResult)
+                this.modalInstance.close({ kind: 'collection', result, source: 'postman' })
             } else {
                 const result = importOpenAPI(json)
-                this.modalInstance.close({ kind: 'collection', result, source: 'openapi' } as ImportCollectionResult)
+                this.modalInstance.close({ kind: 'collection', result, source: 'openapi' })
             }
         } catch (e: any) {
             this.error = e?.message ?? String(e)

@@ -145,9 +145,6 @@ import { AiAssistantCLIHandler } from './cli';
 
         // Bundled-doc viewer (vLLM setup guide, etc.)
         DocViewerComponent
-    ],
-    entryComponents: [
-        DocViewerComponent
     ]
 })
 export default class AiAssistantModule {

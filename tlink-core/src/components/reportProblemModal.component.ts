@@ -35,6 +35,7 @@ let savedDraft: Draft | null = null
  * be sent, the user can copy the whole report instead.
  */
 @Component({
+    standalone: false,
     templateUrl: './reportProblemModal.component.pug',
     styleUrls: ['./reportProblemModal.component.scss'],
 })

@@ -148,5 +148,4 @@ export interface ChatProviderDeps {
     getModelBlacklist: (provider: string) => string[]
 }
 
-// eslint-disable-next-line @typescript-eslint/no-type-alias
 export type ChatProviderRegistry = Record<string, ChatProviderClient>

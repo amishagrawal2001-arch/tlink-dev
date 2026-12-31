@@ -184,7 +184,7 @@ class HTMLFileDownload extends FileDownload {
     }
 
     finish () {
-        const blob = new Blob(this.buffers, { type: 'application/octet-stream' })
+        const blob = new Blob(this.buffers as BlobPart[], { type: 'application/octet-stream' })
         const element = window.document.createElement('a')
         element.href = window.URL.createObjectURL(blob)
         element.download = this.name

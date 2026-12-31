@@ -41,6 +41,7 @@ const MAX_SUGGESTIONS = 200
  * it. Where the tiles are is changed on the dashboard itself (Rearrange).
  */
 @Component({
+    standalone: false,
     selector: 'dashboard-editor-modal',
     templateUrl: './dashboardEditorModal.component.pug',
     styleUrls: ['./dashboardEditorModal.component.scss'],

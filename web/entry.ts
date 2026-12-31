@@ -8,7 +8,7 @@ import 'rxjs'
 import '../app/src/global.scss'
 import '../app/src/toastr.scss'
 
-import { enableProdMode, NgModuleRef, ApplicationRef } from '@angular/core'
+import { enableProdMode, NgModuleRef, ApplicationRef, provideZoneChangeDetection } from '@angular/core'
 import { enableDebugTools } from '@angular/platform-browser'
 import { platformBrowserDynamic } from '@angular/platform-browser-dynamic'
 
@@ -46,10 +46,10 @@ window['bootstrapTlink'] = async function bootstrap (options: BootstrapOptions):
     const moduleRef = await platformBrowserDynamic([
         { provide: BOOTSTRAP_DATA, useValue: options.bootstrapData },
         { provide: 'WEB_CONNECTOR', useValue: options.connector },
-    ]).bootstrapModule(module)
+    ]).bootstrapModule(module, { applicationProviders: [provideZoneChangeDetection()] })
     if (options.debugMode) {
         const applicationRef = moduleRef.injector.get(ApplicationRef)
-        const componentRef = applicationRef.components[0]
+        const [componentRef] = applicationRef.components
         enableDebugTools(componentRef)
     }
     return moduleRef

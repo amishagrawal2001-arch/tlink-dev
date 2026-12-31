@@ -4,6 +4,7 @@ import filesize from 'filesize'
 type FilesizeOptions = Parameters<typeof filesize>[1]
 
 @Pipe({
+    standalone: false,
     name: 'filesize',
 })
 export class FilesizePipe implements PipeTransform {

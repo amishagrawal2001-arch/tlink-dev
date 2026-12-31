@@ -68,10 +68,6 @@ export class PluginManagerService {
         )
     }
 
-    listInstalled (query: string): Observable<PluginInfo[]> {
-        return of(this.installedPlugins.filter(x=>x.name.includes(query)))
-    }
-
     _listAvailableInternal (namePrefix: string, keyword: string, query?: string): Observable<PluginInfo[]> {
         return from(
             axios.get(`https://registry.npmjs.com/-/v1/search?text=keywords%3A${keyword}%20${encodeURIComponent(query ?? '')}&size=250`),
@@ -111,6 +107,7 @@ export class PluginManagerService {
             await this.platform.installPlugin(plugin.packageName, plugin.version)
             this.installedPlugins = this.installedPlugins.filter(x => x.packageName !== plugin.packageName)
             this.installedPlugins.push(plugin)
+            this.installedPlugins.sort((a, b) => a.name.localeCompare(b.name))
         } catch (err) {
             this.logger.error(err)
             throw err

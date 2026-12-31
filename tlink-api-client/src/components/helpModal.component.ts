@@ -157,6 +157,7 @@ const SECTIONS: HelpSection[] = [
 ]
 
 @Component({
+    standalone: false,
     templateUrl: './helpModal.component.pug',
     styleUrls: ['./helpModal.component.scss'],
 })

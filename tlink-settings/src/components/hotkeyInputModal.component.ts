@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-extraneous-class -- this file's existing code predates these rules */
 import { Component, Input } from '@angular/core'
 import { trigger, transition, style, animate } from '@angular/animations'
 import { NgbActiveModal } from '@ng-bootstrap/ng-bootstrap'
@@ -10,6 +11,7 @@ const INPUT_TIMEOUT = 1000
 
 /** @hidden */
 @Component({
+    standalone: false,
     selector: 'hotkey-input-modal',
     templateUrl: './hotkeyInputModal.component.pug',
     styleUrls: ['./hotkeyInputModal.component.scss'],

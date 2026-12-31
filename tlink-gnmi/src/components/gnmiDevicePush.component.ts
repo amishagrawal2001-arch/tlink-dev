@@ -4,6 +4,7 @@ import { PushSession } from '../push/pushSession'
 
 /** "Push to the device": what would change, and how it goes. The form has the session: it outlives this tab of the form. */
 @Component({
+    standalone: false,
     selector: 'gnmi-device-push',
     templateUrl: './gnmiDevicePush.component.pug',
     styleUrls: ['./gnmiDevicePush.component.scss'],

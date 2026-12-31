@@ -170,6 +170,7 @@ export type SplitDropZoneInfo = {
  * You'll mainly encounter it inside [[AppService]].tabs
  */
 @Component({
+    standalone: false,
     selector: 'split-tab',
     template: `
         <ng-container #vc></ng-container>
@@ -425,7 +426,7 @@ export class SplitTabComponent extends BaseTabComponent implements AfterViewInit
                 // Use a small delay to ensure other handlers have processed
                 setTimeout(() => {
                     // Double-check the target is still valid and not already focused
-                    if (target && target !== this.focusedTab && this.viewRefs.has(target)) {
+                    if (target !== this.focusedTab && this.viewRefs.has(target)) {
                         this.focus(target)
                     }
                 }, 0)
@@ -943,7 +944,7 @@ export class SplitTabComponent extends BaseTabComponent implements AfterViewInit
         const ref = tab.insertIntoContainer(this.viewContainer)
         this.viewRefs.set(tab, ref)
         // Some host views start with a comment node, so attach listeners to all element roots
-        const rootElements = ref.rootNodes.filter(node => node instanceof HTMLElement) as HTMLElement[]
+        const rootElements = ref.rootNodes.filter((node): node is HTMLElement => node instanceof HTMLElement)
         const targets = rootElements.length ? rootElements : [this.viewContainer.element.nativeElement]
         const focusHandler = () => {
             // These listeners outlive a move to another split (drag and drop,

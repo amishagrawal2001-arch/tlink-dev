@@ -4,6 +4,7 @@ import { UpdaterService } from 'tlink-core'
 import { ElectronUpdaterService } from '../services/updater.service'
 
 @Component({
+    standalone: false,
     selector: 'update-banner',
     template: `
         <div class="update-banner" *ngIf="showBanner">
@@ -79,7 +80,7 @@ export class UpdateBannerComponent implements OnInit, OnDestroy {
 
     ngOnInit (): void {
         if (this.updater instanceof ElectronUpdaterService) {
-            const eu = this.updater as ElectronUpdaterService
+            const eu = this.updater
             this.subs.push(eu.updateAvailable$.subscribe(available => {
                 this.showBanner = available
             }))

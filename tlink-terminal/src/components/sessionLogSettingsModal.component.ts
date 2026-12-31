@@ -4,6 +4,7 @@ import { NotificationsService, PlatformService, TranslateService } from 'tlink-c
 
 /** @hidden */
 @Component({
+    standalone: false,
     templateUrl: './sessionLogSettingsModal.component.pug',
     styleUrls: ['./sessionLogSettingsModal.component.scss'],
 })
@@ -14,6 +15,7 @@ export class SessionLogSettingsModalComponent {
     @Input() append = false
     @Input() canPickDirectory = false
 
+    // eslint-disable-next-line @typescript-eslint/max-params
     constructor (
         private modalInstance: NgbActiveModal,
         private platform: PlatformService,

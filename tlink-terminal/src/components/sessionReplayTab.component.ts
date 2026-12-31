@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-unnecessary-condition -- this file's existing code predates these rules */
 import { Component, AfterViewInit, OnDestroy, ViewChild, ElementRef, Injector } from '@angular/core'
 import { BaseTabComponent } from 'tlink-core'
 import { Terminal } from '@xterm/xterm'
@@ -22,17 +23,18 @@ interface RecordingEntry {
 type RecordingEvent = RecordingHeader | RecordingEntry
 
 @Component({
+    standalone: false,
     selector: 'session-replay-tab',
     templateUrl: './sessionReplayTab.component.pug',
     styleUrls: ['./sessionReplayTab.component.scss'],
 })
 export class SessionReplayTabComponent extends BaseTabComponent implements AfterViewInit, OnDestroy {
-    @ViewChild('replayTerminal', { static: false }) terminalRef: ElementRef
+    @ViewChild('replayTerminal', { 'static': false }) terminalRef: ElementRef
 
     filePath = ''
     profileName = 'Recording'
     isPlaying = false
-    playbackSpeed: number = 1
+    playbackSpeed = 1
     currentTime = 0
     totalDuration = 0
     progressPercent = 0
@@ -101,9 +103,9 @@ export class SessionReplayTabComponent extends BaseTabComponent implements After
                 try {
                     const event: RecordingEvent = JSON.parse(line)
                     if (event.type === 'header') {
-                        header = event as RecordingHeader
+                        header = event
                     } else if (event.type === 'output') {
-                        this.events.push(event as RecordingEntry)
+                        this.events.push(event)
                     }
                 } catch {
                     // Skip malformed lines

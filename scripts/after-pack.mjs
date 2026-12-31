@@ -1,12 +1,18 @@
 import * as path from 'node:path'
+import { Arch } from 'electron-builder'
 import signMacApp from './adhoc-sign-macos.mjs'
+import { checkArchitecture } from './check-architecture.mjs'
 import { checkPackage } from './check-package-contents.mjs'
 
 /** electron-builder runs this for every package, on every system. */
 export default async function afterPack (context) {
-    const resources = context.electronPlatformName === 'darwin'
-        ? path.join(context.appOutDir, `${context.packager.appInfo.productFilename}.app`, 'Contents', 'Resources')
-        : path.join(context.appOutDir, 'resources')
+    const { packager, appOutDir, electronPlatformName } = context
+    const name = packager.appInfo.productFilename
+    const mac = electronPlatformName === 'darwin'
+    const app = mac ? path.join(appOutDir, `${name}.app`, 'Contents') : appOutDir
+    const resources = path.join(app, mac ? 'Resources' : 'resources')
+    const program = mac ? path.join(app, 'MacOS', name) : path.join(app, electronPlatformName === 'win32' ? `${name}.exe` : packager.executableName)
+    checkArchitecture(program, resources, Arch[context.arch])
     checkPackage(resources)
     await signMacApp(context)
 }

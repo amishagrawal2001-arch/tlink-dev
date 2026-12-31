@@ -43,7 +43,7 @@ export class TelnetSession extends BaseSession {
     /** Not telnet but plain text or data: nothing in it is a command. */
     private rawSocket = false
     /** An IAC at the end of a packet, until the next one shows whether telnet starts there. */
-    private heldByte = Buffer.alloc(0)
+    private heldByte: Buffer = Buffer.alloc(0)
     private telnetParser = new TelnetParser({
         onOption: (command, option) => this.onTelnetOption(command, option),
         onSuboption: (option, value) => this.onTelnetSuboption(option, value),

@@ -66,6 +66,14 @@ export const bundledModules = [
 ]
 export const electronVersion = electronInfo.version
 
+/**
+ * The installed Electron runs on this computer's processor. For another one,
+ * electron-builder has to fetch the matching Electron itself (undefined).
+ */
+export function installedElectron (arch = process.env.ARCH, host = process.arch) {
+    return (arch === 'x86_64' ? 'x64' : arch) === host ? 'node_modules/electron/dist' : undefined
+}
+
 export const keygenConfig = {
     provider: 'keygen',
     account: 'a06315f2-1031-47c6-9181-e92a20ec815e',

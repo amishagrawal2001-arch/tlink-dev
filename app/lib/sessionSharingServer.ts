@@ -1,6 +1,10 @@
+import type { EventEmitter } from 'events'
 import { createServer, type Server } from 'http'
 import * as os from 'os'
 import { WebSocketServer, WebSocket } from 'ws'
+
+/** The app's own events travel on the process object. */
+const events: EventEmitter = process
 
 interface SharedSession {
     id: string
@@ -71,8 +75,6 @@ export class SessionSharingServer {
                     const address = this.httpServer!.address()
                     if (address && typeof address === 'object') {
                         this.port = address.port
-                    } else if (typeof address === 'number') {
-                        this.port = address
                     }
                     this.started = true
 
@@ -246,7 +248,7 @@ export class SessionSharingServer {
             heldSize: 0,
             timer: setTimeout(() => this.sendHeldOutput(viewer), SCREEN_TIMEOUT),
         })
-        process.emit('session-sharing:screen-wanted' as any, sessionId, id)
+        events.emit('session-sharing:screen-wanted', sessionId, id)
     }
 
     private sendHeldOutput (viewer: WebSocket): void {
@@ -269,7 +271,7 @@ export class SessionSharingServer {
      */
     forwardInput (sessionId: string, data: Buffer, viewerWs: WebSocket): void {
         const session = this.sessions.get(sessionId)
-        if (!session || session.mode !== 'interactive') {
+        if (session?.mode !== 'interactive') {
             return
         }
 
@@ -286,7 +288,7 @@ export class SessionSharingServer {
 
         // Send input event (this will be handled by IPC in the main process)
         // For now, we'll emit an event that can be listened to via IPC
-        process.emit('session-sharing:input' as any, sessionId, data)
+        events.emit('session-sharing:input', sessionId, data)
     }
 
     /**
@@ -492,7 +494,7 @@ export class SessionSharingServer {
         }))
 
         // Notify session owner via IPC (if needed)
-        process.emit('session-sharing:viewer-joined' as any, sessionId, session.viewers.size)
+        events.emit('session-sharing:viewer-joined', sessionId, session.viewers.size)
         this.waitForScreen(sessionId, ws)
 
         console.log(`Viewer joined session ${sessionId} (total viewers: ${session.viewers.size})`)
@@ -542,7 +544,7 @@ export class SessionSharingServer {
                 console.log(`Viewer disconnected from session ${sessionId} (remaining viewers: ${session.viewers.size})`)
 
                 // Notify session owner via IPC
-                process.emit('session-sharing:viewer-left' as any, sessionId, session.viewers.size)
+                events.emit('session-sharing:viewer-left', sessionId, session.viewers.size)
 
                 // If no viewers left and session is expired, clean it up
                 if (session.viewers.size === 0 && session.expiresAt && new Date() > session.expiresAt) {
@@ -586,8 +588,6 @@ export class SessionSharingServer {
 let serverInstance: SessionSharingServer | null = null
 
 export function getSessionSharingServer (): SessionSharingServer {
-    if (!serverInstance) {
-        serverInstance = new SessionSharingServer()
-    }
+    serverInstance ??= new SessionSharingServer()
     return serverInstance
 }

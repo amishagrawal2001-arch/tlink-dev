@@ -2,6 +2,7 @@ import { ChangeDetectionStrategy, Component, ElementRef, Input } from '@angular/
 
 /** A long path that wraps after a "/", not in the middle of a word. Copying it gives the plain path. */
 @Component({
+    standalone: false,
     selector: 'telemetry-path',
     template: '',
     changeDetection: ChangeDetectionStrategy.OnPush,

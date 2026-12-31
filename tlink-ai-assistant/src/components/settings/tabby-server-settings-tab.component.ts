@@ -2,6 +2,7 @@ import { AfterViewInit, Component, OnInit, ViewEncapsulation } from '@angular/co
 import { ThemeService } from '../../services/core/theme.service';
 
 @Component({
+    standalone: false,
     selector: 'app-tabby-server-settings-tab',
     templateUrl: './tabby-server-settings-tab.component.html',
     styleUrls: ['./tabby-server-settings-tab.component.scss'],
