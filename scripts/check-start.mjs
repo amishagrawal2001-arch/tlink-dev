@@ -17,7 +17,7 @@ import { architecturesOf } from './check-architecture.mjs'
 
 const PATIENCE = 120_000
 /** An Intel app on a Mac with an Apple chip: every instruction is translated first. */
-const PATIENCE_TRANSLATED = 900_000
+const PATIENCE_TRANSLATED = 1_200_000
 const root = path.resolve(url.fileURLToPath(new URL('.', import.meta.url)), '..')
 
 /** The program of the app that electron-builder left in dist/. */

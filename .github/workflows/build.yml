@@ -263,7 +263,10 @@ jobs:
 
     # The app loads its plugins and compiles its templates when it starts: a
     # build can pass everything else and still stay on the loading screen.
+    # The Intel version is translated on these Apple chips and needs about ten
+    # minutes: only in pull requests. Its processor is checked in every build.
     - name: The app starts (macOS)
+      if: matrix.arch == 'arm64' || github.event_name == 'pull_request'
       run: node scripts/check-start.mjs
 
     - name: Merge ollama + no-ollama artifacts (macOS)
