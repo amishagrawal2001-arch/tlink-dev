@@ -79,7 +79,7 @@
     "lru-cache": "^6.0.0",
     "macos-release": "^3.3.0",
     "marked": "^18.4.5",
-    "monaco-editor": "0.45.0",
+    "monaco-editor": "0.58.0",
     "ngx-colors": "^4.0.3",
     "ngx-infinite-scroll": "^21.0.0",
     "ngx-toastr": "^20.0.5",
