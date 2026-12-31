@@ -12,7 +12,7 @@ process.env.USAGE_WEBHOOK_HOSTS = 'hooks.example.com, 127.0.0.1:9';
 
 const { checkRateLimit } = await import('../src/users/rate-limit.js');
 const { recordRequest, getTelemetry } = await import('../src/providers/telemetry.js');
-const { isAllowedWebhookUrl } = await import('../src/users/webhook.js');
+const { allowedWebhookUrl, isAllowedWebhookUrl } = await import('../src/users/webhook.js');
 const { isAllowedOrigin } = await import('../src/cors-origins.js');
 const { updateProviderAdminConfig } = await import('../src/providers/config.js');
 
@@ -48,6 +48,9 @@ test('a webhook goes to listed hosts only', () => {
     for (const url of ['http://127.0.0.1/x', 'http://169.254.169.254/latest', 'https://hooks.example.com.evil.example/', 'https://hooks.example.com@evil.example/', 'file:///etc/passwd', 'hooks.example.com', '', null]) {
         assert.equal(isAllowedWebhookUrl(url), false, String(url));
     }
+    assert.equal(allowedWebhookUrl('https://HOOKS.example.com:8443/a b/c?d=1&e=%2F'), 'https://hooks.example.com:8443/a%20b/c?d=1&e=%2F');
+    assert.equal(allowedWebhookUrl('http://name:secret@hooks.example.com/usage'), 'http://name:secret@hooks.example.com/usage');
+    assert.equal(allowedWebhookUrl('http://hooks.example.com//evil.example/x'), 'http://hooks.example.com//evil.example/x');
 });
 
 test('allowed origins: "*" for a part of the name or port, the rest as written', () => {
