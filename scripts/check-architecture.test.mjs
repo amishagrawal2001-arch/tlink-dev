@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
-import { architecturesOf, checkArchitecture, wrongArchitecture } from './check-architecture.mjs'
+import { architecturesOf, checkArchitecture, dropIntelFiles, wrongArchitecture } from './check-architecture.mjs'
 import { installedElectron } from './vars.mjs'
 
 function machO (cpu) {
@@ -78,6 +78,45 @@ test('names what is for another processor, and only what the app loads', t => {
     const problems = wrongArchitecture(path.join(dir, 'MacOS/NexTerm'), path.join(dir, 'Resources'), 'x64').map(x => x.replaceAll('\\', '/'))
     assert.deepEqual(problems, ['../MacOS/NexTerm is for arm64', 'node_modules/keytar/build/Release/keytar.node is for arm64'])
     assert.throws(() => checkArchitecture(path.join(dir, 'MacOS/NexTerm'), path.join(dir, 'Resources'), 'x64'), /The package is for x64, but \(2\)/)
+})
+
+test('leaves files that only run on Intel Macs out of an app for Apple chips', t => {
+    const javaClass = Buffer.alloc(64)
+    javaClass.writeUInt32BE(0xcafebabe, 0)
+    javaClass.writeUInt32BE(52, 4)
+    const dir = scratch(t, {
+        'MacOS/NexTerm': machO(APPLE_MAC),
+        'ollama/ollama': universal(INTEL_MAC, APPLE_MAC),
+        'ollama/libllama.1.0.0.dylib': machO(INTEL_MAC),
+        'ollama/libggml-cpu-haswell.so': machO(INTEL_MAC),
+        'ollama/old': universal(INTEL_MAC),
+        'russh/russh.darwin-x64.node': machO(INTEL_MAC),
+        'russh/russh.darwin-arm64.node': machO(APPLE_MAC),
+        'bufferutil/prebuilds/darwin-x64/bufferutil.node': machO(INTEL_MAC),
+        // Not for a Mac at all, or no program.
+        'russh/russh.linux-x64-gnu.node': elf(62),
+        'russh/russh.win32-x64-msvc.node': exe(0x8664),
+        'some/Thing.class': javaClass,
+        'some/text.txt': 'text',
+        'some/empty': '',
+    })
+    const link = (to, name) => fs.symlinkSync(to, path.join(dir, name))
+    if (process.platform !== 'win32') {
+        link('libllama.1.0.0.dylib', 'ollama/libllama.1.dylib')
+        link('libllama.1.dylib', 'ollama/libllama.dylib')
+        link('ollama', 'ollama/kept-link')
+        link('nowhere', 'ollama/broken-link')
+    }
+    assert.equal(dropIntelFiles(dir), 5)
+    const left = fs.readdirSync(dir, { recursive: true, withFileTypes: true }).filter(x => !x.isDirectory())
+        .map(x => path.relative(dir, path.join(x.parentPath, x.name)).replaceAll('\\', '/')).sort()
+    assert.deepEqual(left.filter(x => !x.endsWith('-link')), [
+        'MacOS/NexTerm', 'ollama/ollama', 'russh/russh.darwin-arm64.node', 'russh/russh.linux-x64-gnu.node',
+        'russh/russh.win32-x64-msvc.node', 'some/Thing.class', 'some/empty', 'some/text.txt',
+    ])
+    assert.deepEqual(left.filter(x => x.endsWith('-link')), process.platform === 'win32' ? [] : ['ollama/broken-link', 'ollama/kept-link'])
+    assert.ok(!fs.existsSync(path.join(dir, 'bufferutil/prebuilds/darwin-x64')), 'no empty folder is left')
+    assert.equal(dropIntelFiles(dir), 0)
 })
 
 test('takes the installed Electron only for this processor', () => {

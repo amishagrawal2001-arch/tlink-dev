@@ -24,11 +24,6 @@ if (process.env.TLINK_SKIP_APP_POSTINSTALL === '1') {
 }
 cdRepo()
 
-sh.cd(path.join(repoRoot, 'web'))
-sh.exec(`yarn install --force --network-timeout 1000000`, { fatal: true })
-sh.exec(`yarn patch-package`, { fatal: true })
-cdRepo()
-
 vars.allPackages.forEach(plugin => {
     log.info('deps', plugin)
     const pluginPath = path.join(repoRoot, plugin)

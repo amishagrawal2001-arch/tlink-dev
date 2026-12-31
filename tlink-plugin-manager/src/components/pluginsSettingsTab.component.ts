@@ -8,7 +8,7 @@ import { PluginManagerService } from '../services/pluginManager.service'
 
 enum BusyState { Installing = 'Installing', Uninstalling = 'Uninstalling' }
 
-const FORCE_ENABLE = ['tlink-core', 'tlink-settings', 'tlink-electron', 'tlink-web', 'tlink-plugin-manager']
+const FORCE_ENABLE = ['tlink-core', 'tlink-settings', 'tlink-electron', 'tlink-plugin-manager']
 
 _('Search plugins')
 

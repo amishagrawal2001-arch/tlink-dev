@@ -72,8 +72,7 @@ tlink
 ├─ tlink-local                       # Plugin that provides local shells and profiles
 ├─ tlink-plugin-manager              # Plugin that installs other plugins
 ├─ tlink-settings                    # Plugin that provides the settings tab
-├─ tlink-terminal                    # Plugin that provides terminal tabs
-└─ tlink-web                         # Plugin that provides web-specific functions
+└─ tlink-terminal                    # Plugin that provides terminal tabs
 ```
 
 # Plugin layout

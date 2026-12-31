@@ -38,7 +38,7 @@ export function packagedPlugins (program) {
     for (const resources of ['resources', '../Resources']) {
         const folder = path.join(path.dirname(program), resources, 'builtin-plugins')
         if (fs.existsSync(folder)) {
-            return fs.readdirSync(folder).filter(name => name.startsWith('tlink-') && name !== 'tlink-web').length
+            return fs.readdirSync(folder).filter(name => name.startsWith('tlink-')).length
         }
     }
     return 1
