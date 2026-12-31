@@ -251,15 +251,16 @@ export interface Run { offset: number, size: number, files: FileEntry[] }
 /** Puts files (sorted by their place in the pack) that lie close together into one run. */
 export function joinNeighbours (files: FileEntry[]): Run[] {
     const runs: Run[] = []
+    let run: Run | null = null
     for (const entry of files) {
-        const run = runs.at(-1)
         const gap = run ? entry.offset - run.offset - run.size : -1
         const end = entry.offset + entry.csize
         if (run && gap >= 0 && gap <= MAX_GAP && end - run.offset <= MAX_RUN) {
             run.size = end - run.offset
             run.files.push(entry)
         } else {
-            runs.push({ offset: entry.offset, size: entry.csize, files: [entry] })
+            run = { offset: entry.offset, size: entry.csize, files: [entry] }
+            runs.push(run)
         }
     }
     return runs
