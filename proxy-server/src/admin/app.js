@@ -512,7 +512,7 @@
   async function loadProviderConfig() {
     setStatus(els.providerConfigStatus, 'Loading provider config...');
     try {
-      const data = await api('/providers/config?includeSecrets=true');
+      const data = await api('/providers/config/keys', { method: 'POST' });
       renderProviderConfigSummary(data);
       setStatus(els.providerConfigStatus, 'Provider config loaded', 'success');
     } catch (error) {

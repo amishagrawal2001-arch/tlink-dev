@@ -16,11 +16,13 @@ import { getProviderHealth } from '../providers/health.js';
 import { setProviderSuppressed } from '../providers/health.js';
 import { getProviderAdminConfig, updateProviderAdminConfig } from '../providers/config.js';
 import { getBilling } from '../users/quota.js';
+import { isAllowedWebhookUrl } from '../users/webhook.js';
 import { getRoutingSettings, saveRoutingSettings } from '../routing/settings.js';
 import { getBuiltinHeuristics } from '../router.js';
 import { getTelemetry } from '../providers/telemetry.js';
 
 const router = express.Router();
+const WEBHOOK_REFUSED = 'Webhook host not allowed: add it to USAGE_WEBHOOK_HOSTS';
 
 function buildVerificationUrl(req, token) {
     if (!token) return null;
@@ -51,6 +53,11 @@ function sanitizeUser(user, includeTokens = false) {
         })) : []),
         tokenCount: tokens?.length || (token ? 1 : 0)
     };
+}
+
+function looksLikeEmail(text) {
+    const [name, domain, ...more] = text.split('@');
+    return !!name && !!domain && !more.length && !/\s/.test(text) && domain.slice(1, -1).includes('.');
 }
 
 router.get('/users', (req, res) => {
@@ -114,6 +121,9 @@ router.post('/users', async (req, res) => {
     if (!email && !id && !name) {
         return res.status(400).json({ error: { message: 'email or id or name required', type: 'bad_request' } });
     }
+    if (billing?.webhookUrl && !isAllowedWebhookUrl(billing.webhookUrl)) {
+        return res.status(400).json({ error: { message: WEBHOOK_REFUSED, type: 'bad_request' } });
+    }
     let user;
     try {
         user = addUser({
@@ -176,6 +186,9 @@ router.patch('/users/:id', (req, res) => {
             webhookThresholdCompletionTokens: patch.billingWebhookThresholdCompletion
         });
     }
+    if (patch.billing?.webhookUrl && !isAllowedWebhookUrl(patch.billing.webhookUrl)) {
+        return res.status(400).json({ error: { message: WEBHOOK_REFUSED, type: 'bad_request' } });
+    }
     const user = updateUser(req.params.id, patch);
     if (!user) {
         return res.status(404).json({ error: { message: 'User not found', type: 'not_found' } });
@@ -213,8 +226,7 @@ router.post('/users/:id/reset-usage', (req, res) => {
 router.post('/users/:id/resend', async (req, res) => {
     const userId = req.params.id;
     const requestedEmail = (req.body?.email || '').trim();
-    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-    if (requestedEmail && !emailRegex.test(requestedEmail)) {
+    if (requestedEmail && !looksLikeEmail(requestedEmail)) {
         return res.status(400).json({ error: { message: 'Invalid email format', type: 'bad_request' } });
     }
 
@@ -306,8 +318,13 @@ router.post('/providers/health/:provider/suppress', (req, res) => {
 });
 
 router.get('/providers/config', (req, res) => {
-    const includeSecrets = req.query.includeSecrets === '1' || req.query.includeSecrets === 'true';
-    res.json(getProviderAdminConfig({ includeSecrets }));
+    res.json(getProviderAdminConfig());
+});
+
+// With the API keys in full. A POST, so that no browser or proxy keeps the answer.
+router.post('/providers/config/keys', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(getProviderAdminConfig({ includeSecrets: true }));
 });
 
 router.post('/providers/config', (req, res) => {

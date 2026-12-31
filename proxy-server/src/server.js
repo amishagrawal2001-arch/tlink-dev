@@ -15,6 +15,7 @@ import adminRouter from './routes/admin.js';
 import adminTestRouter from './routes/admin-test.js';
 import selfServiceRouter from './routes/self-service.js';
 import { requireAdmin } from './users/admin-auth.js';
+import { isAllowedOrigin } from './cors-origins.js';
 import fs from 'fs';
 
 // Load environment variables
@@ -33,18 +34,8 @@ app.use(helmet());
 const allowedOrigins = process.env.ALLOWED_ORIGINS?.split(',') || ['*'];
 app.use(cors({
     origin: (origin, callback) => {
-        if (allowedOrigins.includes('*') || !origin) {
-            callback(null, true);
-        } else {
-            const isAllowed = allowedOrigins.some(allowed => {
-                if (allowed.includes('*')) {
-                    const pattern = allowed.replace('*', '.*');
-                    return new RegExp(pattern).test(origin);
-                }
-                return allowed === origin;
-            });
-            callback(isAllowed ? null : new Error('Not allowed by CORS'), isAllowed);
-        }
+        const isAllowed = isAllowedOrigin(origin, allowedOrigins);
+        callback(isAllowed ? null : new Error('Not allowed by CORS'), isAllowed);
     },
     credentials: true
 }));
@@ -71,6 +62,16 @@ const limiter = rateLimit({
 });
 
 app.use('/v1/', limiter);
+
+// The admin pages and the documents: a limit of their own per IP, wide enough
+// for the admin page's automatic refresh, against guessing the admin token
+const pageLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    max: parseInt(process.env.ADMIN_RATE_LIMIT_MAX_REQUESTS) || 2000,
+    message: 'Too many requests from this IP, please try again later.',
+    standardHeaders: true,
+    legacyHeaders: false
+});
 
 function buildAdminUrl (req) {
     const params = new URLSearchParams();
@@ -106,10 +107,10 @@ app.get('/', (req, res) => {
 });
 app.get('/health', healthCheck);
 app.get('/metrics', metrics);
-app.get('/API-ADMIN.md', (req, res) => {
+app.get('/API-ADMIN.md', pageLimiter, (req, res) => {
     res.sendFile(path.join(process.cwd(), 'API-ADMIN.md'));
 });
-app.get('/API-ADMIN.html', (req, res) => {
+app.get('/API-ADMIN.html', pageLimiter, (req, res) => {
     res.sendFile(path.join(process.cwd(), 'API-ADMIN.html'));
 });
 app.get('/v1/verify-email', verifyEmail);
@@ -122,7 +123,7 @@ if (enableAdminUI) {
         return res.redirect(buildAdminUrl(req));
     });
     app.use('/admin', express.static(adminUiPath));
-    app.use('/admin/api', requireAdmin, adminRouter);
+    app.use('/admin/api', pageLimiter, requireAdmin, adminRouter);
     app.use('/admin/api', requireAdmin, adminTestRouter);
 }
 

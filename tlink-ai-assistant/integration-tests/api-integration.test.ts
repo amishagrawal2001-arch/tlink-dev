@@ -40,8 +40,7 @@ describe('GLM API Integration Tests', () => {
             console.log('🔄 Starting GLM API connection...');
             console.log('API configuration:', {
                 baseURL: GLM_API_CONFIG.baseURL,
-                model: GLM_API_CONFIG.model,
-                apiKeyLength: GLM_API_CONFIG.apiKey.length
+                model: GLM_API_CONFIG.model
             });
 
             const response = await axios.post(

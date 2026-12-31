@@ -1,4 +1,5 @@
 import { parseWholeReplyToolCalls, trailingTextToolCall } from './inlineToolCall'
+import { trimBothOf, trimEndOf } from './textEnds'
 
 /*
  * The notes the agent loop puts under a reply when a turn went wrong
@@ -50,7 +51,7 @@ const NOTE_STARTS: RegExp[] = [
 
 /** The note's text without the italics or bold it is shown in. */
 function unwrapped (line: string): string {
-    return line.trim().replace(/^[_*]+|[_*]+$/g, '').trim()
+    return trimBothOf(line.trim(), /[_*]/).trim()
 }
 
 export function isAgentNote (text: string): boolean {
@@ -89,7 +90,7 @@ export function pendingChangeNote (terminal: string, at: string): string {
     return `The change on ${terminal} is committed but not confirmed: it rolls back by itself at ${at} unless you click Keep change on its card.`
 }
 
-const PENDING_CHANGE_NOTE = /_?The change on [^\n]+? is committed but not confirmed: it rolls back by itself at [^\n]*? unless you click Keep change on its card\._?/g
+const PENDING_CHANGE_NOTE = ['The change on ', ' is committed but not confirmed: it rolls back by itself at ', ' unless you click Keep change on its card.']
 // A heading the app writes over a list of its own: the list goes with it.
 const NOTE_LIST_HEADINGS = /^(?:Also found by the health check:|Underlay as applied \(from the plan\):)$/
 // One-line notes the app writes from the run's results.
@@ -136,9 +137,27 @@ const DATA_NOTE_STARTS: RegExp[] = [
     /^The changes? on .+ (?:wasn't|weren't) kept in time, so the devices? rolled (?:it|them) back by (?:itself|themselves)\b/,
 ]
 
+/** A line without the app's note on a change not confirmed yet. */
+function withoutPendingNoteInLine (line: string): string {
+    const [first, middle, last] = PENDING_CHANGE_NOTE
+    let kept = '', from = 0
+    for (;;) {
+        const start = line.indexOf(first, from)
+        // At least one character of the device's name in between
+        const then = start < 0 ? -1 : line.indexOf(middle, start + first.length + 1)
+        const end = then < 0 ? -1 : line.indexOf(last, then + middle.length)
+        if (end < 0) {
+            return kept + line.slice(from)
+        }
+        kept += line.slice(from, start > from && line[start - 1] === '_' ? start - 1 : start)
+        from = end + last.length
+        from += line[from] === '_' ? 1 : 0
+    }
+}
+
 /** The model's reply without copies of the notes the app writes under answers (see above). */
 export function withoutCopiedAppNotes (text: string): string {
-    const lines = text.replace(PENDING_CHANGE_NOTE, '').split('\n')
+    const lines = text.split('\n').map(withoutPendingNoteInLine)
     const kept: string[] = []
     let inList = false
     for (const line of lines) {
@@ -156,13 +175,17 @@ export function withoutCopiedAppNotes (text: string): string {
         }
         kept.push(line)
     }
-    const out = kept.join('\n').replace(/[ \t]+$/gm, '').replace(/\n{3,}/g, '\n\n').trim()
+    const out = kept.map(line => trimEndOf(line, /[ \t]/)).join('\n').replace(/\n{3,}/g, '\n\n').trim()
     return out === text.trim() ? text : out
 }
 
 /** Text without the app's note on a change not confirmed yet: in an earlier reply it is out of date. */
 export function withoutPendingChangeNote (text: string): string {
-    const out = text.replace(PENDING_CHANGE_NOTE, '').replace(/^[ \t]*_?[ \t]*_?[ \t]*$/gm, '').replace(/\n{3,}/g, '\n\n').trim()
+    const out = text.split('\n')
+        .map(withoutPendingNoteInLine)
+        // Lines with only the italics' underscores left
+        .map(line => /[^ \t_]/.test(line) || line.split('_').length > 3 ? line : '')
+        .join('\n').replace(/\n{3,}/g, '\n\n').trim()
     return out === text.trim() ? text : out
 }
 

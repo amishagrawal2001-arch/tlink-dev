@@ -17,6 +17,7 @@
 // the ~140 individual sites belongs in a separate cleanup pass.
 import { AfterViewInit, Component, ElementRef, HostBinding, HostListener, Injector, NgZone, ViewChild } from '@angular/core'
 import { DomSanitizer, SafeHtml } from '@angular/platform-browser'
+import { randomUUID } from 'crypto'
 import { ipcRenderer, webUtils } from 'electron'
 import { existsSync, mkdirSync, promises as fs, readFileSync, statSync } from 'fs'
 import * as os from 'os'
@@ -44,7 +45,8 @@ import { heldOutputMessage, startTerminalScreen, terminalNeedsScreen, terminalNo
 import { costOf, formatUsd, rateFor } from '../utils/pricing'
 import { BAD_DEVICE_LABEL, detectDeviceInfo, detectDeviceOs, DeviceOs, isBareCliPrompt, isDeviceCliPrompt, isPromptLine, terminalDeviceOs } from '../utils/deviceDetect'
 import { stepPromptHistory } from '../utils/promptHistory'
-import { buildTerminalAskPrompt, extractLastCommand, readTerminalTail, TerminalAskKind } from '../utils/terminalAsk'
+import { afterPrompt, buildTerminalAskPrompt, extractLastCommand, readTerminalTail, TerminalAskKind } from '../utils/terminalAsk'
+import { trimBothOf, trimEndOf } from '../utils/textEnds'
 import { McpServerStatus, McpService } from '../mcp/mcp.service'
 import { formatKeyValueLines, importMcpServersJson, isMcpServerSetUp, isMcpToolOffered, parseKeyValueLines, toggleOfferedTool } from '../mcp/config'
 import { coerceMcpArgs, formatMcpResult, isMcpToolName, mcpResultHeadline } from '../mcp/tools'
@@ -1301,7 +1303,7 @@ function normalizeProvider (provider: ChatProvider | string | undefined | null):
 }
 
 function generateId (): string {
-    return Math.random().toString(36).slice(2, 10)
+    return randomUUID().replace(/-/g, '').slice(0, 12)
 }
 
 /** Time-ordered and unique enough for a file name (matches the store's id check). */
@@ -2230,8 +2232,8 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
                     const lines = output.split('\n').filter(l => l.trim())
                     let cmd = ''
                     for (let i = lines.length - 1; i >= 0; i--) {
-                        const m = /(?:[$>%#]|PS [^>]+>)\s*(.+)/.exec(lines[i])
-                        if (m && m[1]) { cmd = m[1].trim(); break }
+                        cmd = afterPrompt(lines[i])
+                        if (cmd) { break }
                     }
                     if (!cmd) {
                         empty = 'Could not detect a shell prompt in the recent output.'
@@ -3764,7 +3766,7 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
             this.ollamaInstalledModels = []
             return
         }
-        const base = (this.profileForm.baseUrl || DEFAULT_OLLAMA_BASE_URL).trim().replace(/\/+$/, '')
+        const base = trimEndOf((this.profileForm.baseUrl || DEFAULT_OLLAMA_BASE_URL).trim(), /\//)
         // A model pulled elsewhere (AI Assistant settings, a terminal) isn't in
         // the list yet: look again rather than warn it isn't installed.
         const wanted = (this.profileForm.model || '').trim()
@@ -10736,15 +10738,17 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
         let cleaned = value.trim()
         // Trailing "( description )" - only strip if the inside has a space
         // and no shell metachars that would hint at a real argument.
-        const parenMatch = /\s+\(([^()]{2,})\)\s*$/.exec(cleaned)
-        if (parenMatch && parenMatch[1].includes(' ') && !/[|&;$<>`"']/.test(parenMatch[1])) {
-            cleaned = cleaned.slice(0, parenMatch.index).trim()
+        const paren = cleaned.endsWith(')') ? cleaned.lastIndexOf('(') : -1
+        const inside = cleaned.slice(paren + 1, -1)
+        if (paren > 0 && /\s/.test(cleaned[paren - 1]) && inside.includes(' ') && inside.length > 1 && !/[)|&;$<>`"']/.test(inside)) {
+            cleaned = cleaned.slice(0, paren).trim()
         }
         // Trailing " - description" / " — description" / " – description"
         // (require space-dash-space so flags like `--foo` and `-x` survive).
-        const dashMatch = / [-—–]\s+\S.*$/.exec(cleaned)
-        if (dashMatch && !/[|&;$<>`"']/.test(dashMatch[0])) {
-            cleaned = cleaned.slice(0, dashMatch.index).trim()
+        const dash = cleaned.slice(cleaned.lastIndexOf('\n') + 1).search(/ [-—–]\s/)
+        const description = dash < 0 ? '' : cleaned.slice(cleaned.lastIndexOf('\n') + 1 + dash)
+        if (description && !/[|&;$<>`"']/.test(description)) {
+            cleaned = cleaned.slice(0, -description.length).trim()
         }
         return cleaned
     }
@@ -10754,7 +10758,7 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
         if (!normalized.length) {
             return normalized
         }
-        normalized = normalized.replace(/^`+/, '').replace(/`+$/, '').trim()
+        normalized = trimBothOf(normalized, /`/).trim()
         normalized = normalized.replace(/^(command|cmd|run|execute)\s*[:=-]?\s+/, '')
         const promptMatch = /^[^\s]+[>#]\s*/.exec(normalized)
         if (promptMatch) {
@@ -11325,7 +11329,8 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
     }
 
     private containsPlaceholder (command: string): boolean {
-        return /<[^>]+>/.test(command)
+        const open = command.search(/<[^>]/)
+        return open >= 0 && command.includes('>', open + 2)
     }
 
     private appendRunbookOutput (data: string): void {
@@ -11560,7 +11565,7 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
      * models tend to hallucinate.
      */
     private isBareConfirmation (text: string): boolean {
-        const trimmed = text.trim().toLowerCase().replace(/[.!?,;]+$/, '')
+        const trimmed = trimEndOf(text.trim().toLowerCase(), /[.!?,;]/)
         if (!trimmed || trimmed.split(/\s+/).length > 3) { return false }
         return /^(yes|yea|yeah|yep|y|ok|okay|sure|go|do it|run it|run|please|proceed|affirmative|confirmed|k)$/.test(trimmed)
     }
@@ -13238,7 +13243,7 @@ export class ChatTabComponent extends BaseTabComponent implements AfterViewInit 
         let total = 0
         let up = 0
         const down: string[] = []
-        const regex = /^\d+:\s+([^:]+):.*\bstate\s+(\w+)/i
+        const regex = /^\d+:\s+([^\s:][^:]*):.*\bstate\s+(\w+)/i
 
         for (const line of lines) {
             const match = regex.exec(line)

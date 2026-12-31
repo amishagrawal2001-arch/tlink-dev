@@ -56,6 +56,9 @@ function getPath (root: unknown, keys: string[]): { found: boolean, value?: unkn
 function setPath (root: Record<string, unknown>, keys: string[], value: unknown): void {
     let node: Record<string, unknown> = root
     for (const key of keys.slice(0, -1)) {
+        if (key === '__proto__') {
+            return
+        }
         if (!isTree(node[key])) {
             node[key] = {}
         }

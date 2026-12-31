@@ -40,9 +40,12 @@ describe('a proxy', () => {
         }, (req, res) => {
             const chunks: Buffer[] = []
             req.on('data', c => chunks.push(c))
-            req.on('end', () => res.end(JSON.stringify({
-                viaProxy: proxyPorts.includes(req.socket.remotePort!), url: req.url, body: Buffer.concat(chunks).toString(),
-            })))
+            req.on('end', () => {
+                res.setHeader('Content-Type', 'application/json')
+                res.end(JSON.stringify({
+                    viaProxy: proxyPorts.includes(req.socket.remotePort!), url: req.url, body: Buffer.concat(chunks).toString(),
+                }))
+            })
         })
         url = `https://127.0.0.1:${await listen(server)}/x?y=1`
         proxy = http.createServer()

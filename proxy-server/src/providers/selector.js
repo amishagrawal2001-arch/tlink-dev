@@ -1,3 +1,4 @@
+import { randomInt } from 'crypto';
 import { getAllProviders } from './config.js';
 
 const MODEL_HINTS = [
@@ -60,7 +61,7 @@ export function selectProvider({ model, user }) {
             return providers.find(p => p.name === 'groq') || providers[0];
 
         case 'random':
-            return providers[Math.floor(Math.random() * providers.length)];
+            return providers[randomInt(providers.length)];
 
         default:
             return providers[0];

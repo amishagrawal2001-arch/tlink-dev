@@ -789,7 +789,8 @@ export function cleanModelCommand (command: string): string {
             if (span) {
                 cleaned = span[1].trim()
             }
-            return cleaned.replace(COPIED_PROMPT, '').replace(/\s*\|\s*$/, '').trimEnd()
+            cleaned = cleaned.replace(COPIED_PROMPT, '').trimEnd()
+            return cleaned.endsWith('|') ? cleaned.slice(0, -1).trimEnd() : cleaned
         })
         .join('\n')
         .trim()
@@ -797,7 +798,7 @@ export function cleanModelCommand (command: string): string {
 
 // Two or more code spans joined by a comma, "and", "or", "then"…:
 // "`show lacp statistics interfaces ae1` and `show interfaces et-0/0/0`".
-const CODE_SPAN_LIST = /^`[^`]+`(?:\s*(?:,\s*(?:and|or|then)?|;|\/|\+|&|and|or|then|plus)\s*`[^`]+`)+/i
+const CODE_SPAN_LIST = /^`[^`]+`(?:\s*(?:,\s*(?:(?:and|or|then)\s*)?|(?:;|\/|\+|&|and|or|then|plus)\s*)`[^`]+`)+/i
 // What may follow the list: nothing, a description separator, or prose.
 const AFTER_CODE_SPAN_LIST = /^(?:\s*$|\s*[:—–(,;]|\.(?:\s|$)|\s+-\s|\s+[A-Za-z])/
 

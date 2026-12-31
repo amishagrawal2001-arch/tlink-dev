@@ -10,6 +10,7 @@ describe('downloadErrorText', () => {
 
     it('makes one line and names a missing reason', () => {
         expect(downloadErrorText('first line\n  second line. ')).toBe('first line second line')
+        expect(downloadErrorText('Stopped . . .')).toBe('stopped')
         expect(downloadErrorText('')).toBe('no reason given')
         expect(downloadErrorText(null)).toBe('no reason given')
         expect(downloadErrorText(undefined)).toBe('no reason given')
