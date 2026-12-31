@@ -28,6 +28,7 @@ export class ScreenShareService {
     private subscriptions = new Subscription()
     private badge: SharingBadge | null = null
     private input: ScreenInput | null = null
+    private unshifted: Set<string> | null = null
     private clipboard: string | null = null
     private clipboardTimer: ReturnType<typeof setInterval> | null = null
 
@@ -103,6 +104,16 @@ export class ScreenShareService {
         return require('robotjs')
     }
 
+    /** What the keys of this computer's keyboard make without Shift. */
+    private async keyboard (): Promise<Set<string> | null> {
+        try {
+            const keys: Map<string, string> = await (navigator as any).keyboard.getLayoutMap()
+            return keys.size ? new Set(keys.values()) : null
+        } catch {
+            return null
+        }
+    }
+
     async start (display: Display): Promise<void> {
         if (this.server || this.starting) {
             return
@@ -113,6 +124,8 @@ export class ScreenShareService {
             if (!password) {
                 throw new Error('Set a password first.')
             }
+            this.unshifted = await this.keyboard()
+            this.input = null
             const { port, network } = this.settings
             const server = new ScreenServer({ port, network, password, name: os.hostname() }, {
                 source: () => this.capture(display),
@@ -172,7 +185,7 @@ export class ScreenShareService {
     private getInput (): ScreenInput | null {
         if (!this.input) {
             try {
-                this.input = new ScreenInput(this.loadRobot())
+                this.input = new ScreenInput(this.loadRobot(), process.platform, this.unshifted)
             } catch (error) {
                 this.logger.warn('No keyboard and pointer control', error)
             }

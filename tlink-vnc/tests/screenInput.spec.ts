@@ -9,14 +9,17 @@ const char = (text: string) => text.charCodeAt(0)
 const SCREEN = { width: 1000, height: 500 }
 const AREA = { x: -100, y: 50, width: 2000, height: 1000 }
 
-function setup (os: string) {
+const US = new Set('abcdefghijklmnopqrstuvwxyz0123456789-=[]\\;\',./`')
+const FRENCH = new Set('abcdefghijklmnopqrstuvwxyz&é"\'(-è_çà)=^$ù*,;:!<')
+
+function setup (os: string, unshifted: Set<string> | null = null) {
     const log: string[] = []
     const note = (name: string) => (...args: unknown[]) => { log.push([name, ...args.flat()].join(' ')) }
     const robot: Robot = {
         moveMouse: note('move'), dragMouse: note('drag'), mouseToggle: note('mouse'), scrollMouse: note('wheel'),
         keyToggle: note('key'), unicodeTap: note('type'), setMouseDelay: () => undefined, setKeyboardDelay: () => undefined,
     }
-    const input = new ScreenInput(robot, os)
+    const input = new ScreenInput(robot, os, unshifted)
     const type = (...keys: number[]) => {
         keys.forEach(x => input.key(x, true))
         keys.reverse().forEach(x => input.key(x, false))
@@ -32,12 +35,38 @@ describe('keys of a viewer', () => {
         expect(setup('linux').type(SHIFT, char('A'))).toEqual(['key shift down', 'key a down', 'key a up', 'key shift up'])
     })
 
-    it('keeps Shift held after a sign that brought its own', () => {
+    it('adds Shift for viewers that only send the capital', () => {
+        for (const os of ['win32', 'linux', 'darwin']) {
+            for (const keys of [null, US]) {
+                expect(setup(os, keys).type(char('H'))).toEqual(['key h down shift', 'key shift up', 'key h up'])
+            }
+        }
+        // "He", typed so fast that "e" goes down before "H" is up
         const { input, log } = setup('win32')
-        input.key(SHIFT, true)
-        input.key(char('!'), true)
-        input.key(char('!'), false)
-        expect(log).toEqual(['key shift down', 'key ! down', 'key ! up', 'key shift down'])
+        input.key(char('H'), true)
+        input.key(char('e'), true)
+        expect(log).toEqual(['key h down shift', 'key shift up', 'key e down'])
+    })
+
+    it('types signs with the keyboard this computer has', () => {
+        // X11: with the key, and with Shift where it needs one
+        expect(setup('linux', US).type(char('_'))[0]).toBe('key _ down shift')
+        expect(setup('linux').type(char('_'))[0]).toBe('key _ down shift')
+        expect(setup('linux', US).type(char('-'))[0]).toBe('key - down')
+        expect(setup('linux', US).type(SHIFT, char('_'))[1]).toBe('key _ down')
+        expect(setup('linux', FRENCH).type(char('_'))[0]).toBe('key _ down')
+        expect(setup('linux', FRENCH).type(char('1'))[0]).toBe('key 1 down shift')
+        // Windows and macOS: as a character, unless a key makes it without Shift
+        for (const os of ['win32', 'darwin']) {
+            expect(setup(os, US).type(char('/'))[0]).toBe('key / down')
+            expect(setup(os, US).type(char('?'))).toEqual([`type ${char('?')}`])
+            expect(setup(os, US).type(SHIFT, char('?'))).toEqual(['key shift down', `type ${char('?')}`, 'key shift up'])
+            expect(setup(os, US).type(char('1'))[0]).toBe('key 1 down')
+            expect(setup(os, FRENCH).type(char('1'))).toEqual([`type ${char('1')}`])
+            expect(setup(os).type(char('1'))[0]).toBe('key 1 down')
+        }
+        // no Latin letters on it
+        expect(setup('win32', new Set('абв')).type(char('a'))).toEqual([`type ${char('a')}`])
     })
 
     it('tells macOS what is held with each key, and presses it again afterwards', () => {

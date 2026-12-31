@@ -68,7 +68,8 @@ export class ScreenInput {
     private pressed = new Map<number, { key: string, modifiers: string[] }>()
     private buttons = 0
 
-    constructor (private robot: Robot, private os: string = process.platform) {
+    /** `unshifted`: what this computer's keys make without Shift. Null when the system doesn't tell: then letters and digits are taken for that. */
+    constructor (private robot: Robot, private os: string = process.platform, private unshifted: Set<string> | null = null) {
         // Its pauses are for scripts; here they would block the window.
         robot.setMouseDelay(0)
         robot.setKeyboardDelay(0)
@@ -123,32 +124,51 @@ export class ScreenInput {
             return
         }
         const character = characterOf(keysym)
-        const key = NAMED.get(keysym) ?? (character === null ? null : this.keyFor(character))
-        if (key) {
+        const named = NAMED.get(keysym)
+        const press = named ? { key: named, shift: false } : character === null ? null : this.keyFor(character)
+        if (press) {
             // macOS takes held keys from the event itself, not from what is held.
             const held = this.os === 'darwin' ? [...new Set(this.held.values())] : []
-            this.pressed.set(keysym, { key, modifiers: held })
-            this.robot.keyToggle(key, 'down', held)
+            this.pressed.set(keysym, { key: press.key, modifiers: held })
+            if (press.shift) {
+                this.robot.keyToggle(press.key, 'down', [...held, 'shift'])
+                // Only for this key: the next one may go down before this one is up.
+                this.robot.keyToggle('shift', 'up')
+            } else {
+                this.robot.keyToggle(press.key, 'down', held)
+            }
         } else if (character !== null && this.os !== 'linux') { // X11 types only what is on the keyboard
             this.robot.unicodeTap(character)
         }
     }
 
-    /** The key for a character, or null when it has to be typed as a character. */
-    private keyFor (code: number): string | null {
+    /**
+     * The key for a character, or null when it has to be typed as a character.
+     * `shift`: it needs Shift, and the viewer doesn't hold it. Not every
+     * viewer does; some just send "A".
+     */
+    private keyFor (code: number): { key: string, shift: boolean } | null {
         if (code > 0x7e) {
             return null
         }
         const held = [...this.held.values()]
         const character = String.fromCharCode(code)
-        // "A" with Shift held is the key "a": asking for "A" would press Shift a second time.
-        const key = held.includes('shift') ? character.toLowerCase() : character
-        if (this.os !== 'darwin' || /[a-zA-Z0-9]/.test(key)) {
-            return key
+        const key = character.toLowerCase()
+        // Part of a shortcut: the key counts, not what it makes.
+        if (held.some(name => name !== 'shift')) {
+            // macOS finds only what a key makes without Shift.
+            return { key: this.os === 'darwin' && !this.unshifted?.has(key) ? UNSHIFTED[key] ?? key : key, shift: false }
         }
-        // macOS finds only what a key makes without Shift, which differs from keyboard to keyboard:
-        // a sign is typed as such, unless it is part of a shortcut.
-        return held.some(name => name !== 'shift') ? UNSHIFTED[key] ?? key : null
+        const shiftHeld = held.includes('shift')
+        const plain = this.unshifted?.has(key) ?? /[a-z0-9]/.test(key)
+        if (/[a-z]/.test(key) && plain) {
+            return { key, shift: character !== key && !shiftHeld }
+        }
+        if (this.os === 'linux') { // X11 finds the key of every sign, but not whether it needs Shift
+            return { key, shift: !shiftHeld && (this.unshifted ? !plain || character !== key : character !== key || key in UNSHIFTED) }
+        }
+        // Where a sign is differs from keyboard to keyboard, the viewer's own included.
+        return plain && !shiftHeld ? { key, shift: false } : null
     }
 
     private release (keysym: number): void {
@@ -158,10 +178,9 @@ export class ScreenInput {
         }
         this.pressed.delete(keysym)
         this.robot.keyToggle(pressed.key, 'up', pressed.modifiers)
-        // Letting go of the key also let go of the modifiers that came with it: "!" brings its Shift along.
-        const lost = this.os === 'darwin' ? pressed.modifiers : /^[^a-z0-9]$/.test(pressed.key) ? ['shift'] : []
+        // Letting go of the key also let go of the modifiers that came with it.
         for (const name of new Set(this.held.values())) {
-            if (lost.includes(name)) {
+            if (pressed.modifiers.includes(name)) {
                 this.robot.keyToggle(name, 'down')
             }
         }
