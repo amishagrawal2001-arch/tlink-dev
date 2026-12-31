@@ -129,7 +129,7 @@ export function removeTabbyModelSections(content: string): string {
     let output = String(content || '');
 
     [...Object.keys(MODEL_SECTIONS), ...HTTP_SECTIONS].forEach(section => {
-        const escaped = section.replace(/\./g, '\\.');
+        const escaped = section.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
         const blockRegex = new RegExp(`\\[${escaped}\\][\\s\\S]*?(?=\\r?\\n\\[[^\\]]+\\]|$)`, 'g');
         output = output.replace(blockRegex, '');
     });

@@ -87,9 +87,14 @@ export function parseLldpLocal (text: string | undefined): LldpLocal {
 /** The host name in a CLI prompt: "user@host>", "user@host#", "[vrf:none] root@host:~#", "host#", "RP/0/RP0/CPU0:host#". */
 export function hostnameFromPrompt (prompt: string): string | undefined {
     const text = prompt.trim()
-    const junos = /@([\w.-]+?)(?::[^#>$]*)?[>#$%]\s*$/.exec(text)
-    if (junos) {
-        return junos[1]
+    if (/[>#$%]$/.test(text)) {
+        // "user@host" or "user@host:path", up to the prompt's last character
+        const beforeEnd = text.slice(0, -1)
+        const own = beforeEnd.slice(Math.max(...[...'#>$'].map(mark => beforeEnd.lastIndexOf(mark))) + 1)
+        const junos = /@([\w.-]+)(?::|$)/.exec(own)
+        if (junos) {
+            return junos[1]
+        }
     }
     const cisco = /^(?:RP\/\d+\/\w+\/CPU\d+:)?([\w.-]+)(?:\([^)]*\))?[>#]\s*$/.exec(text)
     return cisco?.[1]
@@ -711,8 +716,9 @@ export function planRemovalLines (planned: string[]): string[] {
  */
 export function removalLinesNotCovered (removal: string[], sent: string[]): string[] {
     const deletes = sent
-        .map(line => /^delete\s+(.+)$/.exec(line.trim())?.[1].split(/\s+/))
-        .filter((words): words is string[] => !!words)
+        .map(line => line.trim().split(/\s+/))
+        .filter(words => words[0] === 'delete' && words.length > 1)
+        .map(words => words.slice(1))
     return removal.filter(line => {
         const path = line.replace(/^delete\s+/, '').split(/\s+/)
         return !deletes.some(words => words.length <= path.length && words.every((word, i) => word === path[i]))

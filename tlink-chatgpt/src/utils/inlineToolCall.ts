@@ -98,8 +98,8 @@ function onceIfRepeated (body: string): string | null {
 
 /** The text inside one ```json fence around the whole of it, or the text. */
 function withoutFence (text: string): string {
-    const fenced = /^```(?:json)?\s*([\s\S]*?)\s*```$/i.exec(text)
-    return fenced ? fenced[1].trim() : text
+    const fenced = text.length >= 6 && text.startsWith('```') && text.endsWith('```')
+    return fenced ? text.slice(3, -3).replace(/^json/i, '').trim() : text
 }
 
 /** The call one JSON object (`{"name": …, "parameters"|"arguments": {…}}`) makes, with a known tool name and object args. */
@@ -192,10 +192,10 @@ const TRAILING_CALL_MAX_CHARS = 4000
  */
 export function trailingTextToolCall (text: string, knownTools: ReadonlySet<string>): { prose: string, name: string } | null {
     const trimmed = text.trimEnd()
-    const fenced = /```(?:json)?\s*\{[\s\S]*\}\s*```$/i.exec(trimmed)
-    if (fenced) {
-        const call = parseWholeReplyToolCall(fenced[0], knownTools)
-        return call ? { prose: trimmed.slice(0, fenced.index).trim(), name: call.name } : null
+    const fence = trimmed.endsWith('```') && trimmed.slice(0, -3).trimEnd().endsWith('}') ? trimmed.search(/```(?:json)?\s*\{/i) : -1
+    if (fence >= 0) {
+        const call = parseWholeReplyToolCall(trimmed.slice(fence), knownTools)
+        return call ? { prose: trimmed.slice(0, fence).trim(), name: call.name } : null
     }
     if (!trimmed.endsWith('}')) {
         return null

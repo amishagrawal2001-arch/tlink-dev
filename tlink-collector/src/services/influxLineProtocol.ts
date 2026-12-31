@@ -224,9 +224,9 @@ export function pointsToSamples (
 }
 
 function sameSecret (given: string, expected: string): boolean {
-    const a = crypto.createHash('sha256').update(given).digest()
-    const b = crypto.createHash('sha256').update(expected).digest()
-    return crypto.timingSafeEqual(a, b)
+    const a = Buffer.from(given)
+    const b = Buffer.from(expected)
+    return a.length === b.length && crypto.timingSafeEqual(a, b)
 }
 
 /**
@@ -239,10 +239,9 @@ function sameSecret (given: string, expected: string): boolean {
 export function writeAllowed (authorization: string | undefined, query: URLSearchParams, token: string | null | undefined): boolean {
     if (!token) { return true }
     const header = authorization ?? ''
-    const scheme = /^(\w+)\s+(.+)$/.exec(header)
-    if (scheme) {
-        const kind = scheme[1].toLowerCase()
-        const value = scheme[2].trim()
+    const kind = /^\w+(?=\s)/.exec(header)?.[0].toLowerCase()
+    const value = header.slice(kind?.length ?? 0).trim()
+    if (kind && value) {
         if (kind === 'token' || kind === 'bearer') { return sameSecret(value, token) }
         if (kind === 'basic') {
             const decoded = Buffer.from(value, 'base64').toString('utf8')

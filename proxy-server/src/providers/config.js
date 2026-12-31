@@ -160,10 +160,10 @@ function normalizeEnvAssignment(value, envField) {
         normalized = normalized.slice(1).trim();
     }
 
-    const assignment = normalized.match(/^([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/);
+    const assignment = normalized.match(/^([A-Za-z_][A-Za-z0-9_]*)\s*=/);
     if (assignment) {
         const lhs = assignment[1].toUpperCase();
-        const rhs = assignment[2];
+        const rhs = normalized.slice(assignment[0].length);
         if (!envField || lhs === String(envField).toUpperCase()) {
             normalized = rhs.trim();
         }
@@ -213,7 +213,10 @@ function persistEnvUpdates(updates, envFilePath = DEFAULT_ENV_FILE) {
         }
     }
 
-    const content = `${lines.join('\n').replace(/\n+$/g, '')}\n`;
+    while (lines.length && !lines[lines.length - 1]) {
+        lines.pop();
+    }
+    const content = `${lines.join('\n')}\n`;
     fs.writeFileSync(envFilePath, content, 'utf8');
     return { persisted: true, path: envFilePath };
 }

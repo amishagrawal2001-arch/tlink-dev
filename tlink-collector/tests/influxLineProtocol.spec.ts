@@ -138,6 +138,9 @@ describe('writeAllowed', () => {
     })
 
     it('refuses a missing or wrong token', () => {
+        expect(writeAllowed('Token s3cre', none, 's3cret')).toBe(false)
+        expect(writeAllowed('Token s3cret-and-more', none, 's3cret')).toBe(false)
+        expect(writeAllowed('s3cret', none, 's3cret')).toBe(false)
         expect(writeAllowed(undefined, none, 's3cret')).toBe(false)
         expect(writeAllowed('Token nope', none, 's3cret')).toBe(false)
         expect(writeAllowed(basic('s3cret', 'nope'), none, 's3cret')).toBe(false)

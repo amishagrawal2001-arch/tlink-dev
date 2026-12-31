@@ -555,12 +555,16 @@ export class TlinkLicenseService implements OnDestroy {
      *      pasted past the API root; `/licenses` is stripped.
      */
     private apiRootFromBase (rawBase: string): string {
-        const base = rawBase.trim().replace(/\/+$/, '')
+        let base = rawBase.trim()
+        while (base.endsWith('/')) {
+            base = base.slice(0, -1)
+        }
         // Pull the path component without depending on `URL` (which
         // throws on invalid inputs). Strip scheme + authority.
         const m = /^(?:[a-z][a-z0-9+.\-]*:\/\/)?[^/]*(\/.*)?$/i.exec(base)
         const path = m?.[1] ?? ''
-        if (/\/licenses(\/.*)?$/i.test(path)) {return base.replace(/\/licenses(\/.*)?$/i, '')}
+        const licenses = path.search(/\/licenses(?:\/|$)/i)
+        if (licenses >= 0) {return base.slice(0, base.length - path.length + licenses)}
         if (!path) {return `${base}/api/v1`}
         if (/\/api$/i.test(path)) {return `${base}/v1`}
         return base

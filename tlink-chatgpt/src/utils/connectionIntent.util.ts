@@ -1,3 +1,5 @@
+import { trimBothOf, trimEndOf } from './textEnds'
+
 export type ConnectionProtocol = 'ssh' | 'telnet'
 
 export interface ParsedSshCredentials {
@@ -16,11 +18,9 @@ export function cleanConnectionTarget (value: string): string | null {
     if (!value) {
         return null
     }
-    let target = value.trim()
-    target = target.replace(/^[\"'`]+|[\"'`]+$/g, '')
-    target = target.replace(/[?.!,;:\s]+$/g, '')
-    target = target.replace(/\s+(please|pls|now)$/i, '')
-    target = target.trim()
+    let target = trimBothOf(value.trim(), /["'`]/)
+    target = trimEndOf(target, /[?.!,;:\s]/)
+    target = target.replace(/\s(?:please|pls|now)$/i, '').trim()
     return target.length ? target : null
 }
 
@@ -132,7 +132,19 @@ export function normalizeGroupTarget (value: string | null | undefined): string 
     return target
 }
 
-export function parseGroupTarget (prompt: string): string | null {
+/** Longest request the patterns below are tried on: enough for well over 100 device names. */
+const MAX_REQUEST_LENGTH = 4000
+
+/** A request with each run of spaces as one, so that the patterns below stay quick on any text. */
+function singleSpaced (prompt: string): string {
+    return prompt.trim().replace(/[^\S\r\n]+/g, ' ')
+}
+
+export function parseGroupTarget (request: string): string | null {
+    const prompt = singleSpaced(request)
+    if (prompt.length > MAX_REQUEST_LENGTH) {
+        return null
+    }
     const patterns = [
         /all\s+devices?\s+(?:in|under)\s+(?<target>.+?)\s+profile\s+group\b/i,
         /(?:in|under)\s+(?<target>.+?)\s+profile\s+group\b/i,
@@ -159,7 +171,11 @@ export function parseGroupTarget (prompt: string): string | null {
     return null
 }
 
-export function parseHostTargets (prompt: string, protocol: ConnectionProtocol): string[] {
+export function parseHostTargets (request: string, protocol: ConnectionProtocol): string[] {
+    const prompt = singleSpaced(request)
+    if (prompt.length > MAX_REQUEST_LENGTH) {
+        return []
+    }
     const patterns = protocol === 'telnet'
         ? [
             /open\s+telnet\s+connection\s+(?:with|to)\s+(?<target>.+)$/i,
@@ -205,7 +221,11 @@ export function parseHostTargets (prompt: string, protocol: ConnectionProtocol):
     return []
 }
 
-export function parseDisconnectTargets (prompt: string, protocol: ConnectionProtocol): string[] {
+export function parseDisconnectTargets (request: string, protocol: ConnectionProtocol): string[] {
+    const prompt = singleSpaced(request)
+    if (prompt.length > MAX_REQUEST_LENGTH) {
+        return []
+    }
     const action = '(?:close|disconnect|terminate|end|kill|stop)'
     const protocolToken = protocol === 'telnet' ? 'telnet' : 'ssh'
     const patterns = [
@@ -245,33 +265,33 @@ export const MASKED_PASSWORD = '••••••'
 export function parseSshCredentials (prompt: string): ParsedSshCredentials {
     const credentials: ParsedSshCredentials = {}
 
-    const slashMatch = /user\s*\/\s*pass(?:word)?\s*[:=]?\s*(?<user>[^\s/]+)\s*\/\s*(?<pass>[^\s,]+)/i.exec(prompt)
+    const slashMatch = /user\s*\/\s*pass(?:word)?\s*(?:[:=]\s*)?(?<user>[^\s/]{1,256})\s*\/\s*(?<pass>[^\s,]+)/i.exec(prompt)
     if (slashMatch?.groups) {
         credentials.user = slashMatch.groups.user
         credentials.password = slashMatch.groups.pass
     }
 
-    const combinedMatch = /user(?:name)?\s*,?\s*pass(?:word)?\s*[-:=]\s*(?<user>[^\s/]+)\s*\/\s*(?<pass>[^\s,]+)/i.exec(prompt)
+    const combinedMatch = /user(?:name)?\s*(?:,\s*)?pass(?:word)?\s*[-:=]\s*(?<user>[^\s/]{1,256})\s*\/\s*(?<pass>[^\s,]+)/i.exec(prompt)
     if (combinedMatch?.groups) {
         credentials.user = combinedMatch.groups.user
         credentials.password = combinedMatch.groups.pass
     }
 
     if (!credentials.user) {
-        const userMatch = /\buser(?:name)?\b\s*[:=,-]?\s*(?<user>[^\s,]+)/i.exec(prompt)
+        const userMatch = /\buser(?:name)?\b\s*(?:[:=,-]\s*)?(?<user>[^\s,]+)/i.exec(prompt)
         if (userMatch?.groups?.user) {
             credentials.user = userMatch.groups.user
         }
     }
 
     if (!credentials.password) {
-        const passMatch = /\bpass(?:word)?\b\s*[:=,-]?\s*(?<pass>[^\s,]+)/i.exec(prompt)
+        const passMatch = /\bpass(?:word)?\b\s*(?:[:=,-]\s*)?(?<pass>[^\s,]+)/i.exec(prompt)
         if (passMatch?.groups?.pass) {
             credentials.password = passMatch.groups.pass
         }
     }
 
-    const portMatch = /\bport\b\s*[:=,-]?\s*(?<port>\d{2,5})/i.exec(prompt)
+    const portMatch = /\bport\b\s*(?:[:=,-]\s*)?(?<port>\d{2,5})/i.exec(prompt)
     if (portMatch?.groups?.port) {
         credentials.port = Number(portMatch.groups.port)
     }
@@ -287,9 +307,9 @@ export function parseSshCredentials (prompt: string): ParsedSshCredentials {
 
 // Same shapes parseSshCredentials accepts, with the password value in group 2.
 const PASSWORD_VALUE_PATTERNS = [
-    /(user(?:name)?\s*,?\s*pass(?:word)?\s*[-:=]\s*[^\s/]+\s*\/\s*)([^\s,]+)/i,
-    /(user\s*\/\s*pass(?:word)?\s*[:=]?\s*[^\s/]+\s*\/\s*)([^\s,]+)/i,
-    /(\bpass(?:word)?\b\s*[:=,-]?\s*)([^\s,]+)/i,
+    /(user(?:name)?\s*(?:,\s*)?pass(?:word)?\s*[-:=]\s*[^\s/]{1,256}\s*\/\s*)([^\s,]+)/i,
+    /(user\s*\/\s*pass(?:word)?\s*(?:[:=]\s*)?[^\s/]{1,256}\s*\/\s*)([^\s,]+)/i,
+    /(\bpass(?:word)?\b\s*(?:[:=,-]\s*)?)([^\s,]+)/i,
 ]
 
 /**
@@ -470,7 +490,7 @@ export function toIntentCommand (prompt: string): string | null {
     if (!trimmed || /[\r\n]/.test(trimmed)) {
         return null
     }
-    return trimmed.replace(POLITE_PREFIX, '').replace(/[?.!\s]+$/, '').trim()
+    return trimEndOf(trimmed.replace(POLITE_PREFIX, ''), /[?.!\s]/).trim()
 }
 
 export function isDisconnectIntent (prompt: string): boolean {
