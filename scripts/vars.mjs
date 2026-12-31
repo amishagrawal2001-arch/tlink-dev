@@ -28,7 +28,6 @@ export const builtinPlugins = [
     'tlink-core',
     'tlink-settings',
     'tlink-terminal',
-    'tlink-web',
     'tlink-community-color-schemes',
     'tlink-ssh',
     'tlink-serial',
@@ -56,8 +55,6 @@ export const packagesWithDocs = [
 
 export const allPackages = [
     ...builtinPlugins,
-    'web',
-    'tlink-web-demo',
 ]
 
 export const bundledModules = [

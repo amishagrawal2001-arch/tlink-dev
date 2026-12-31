@@ -152,9 +152,6 @@ fs.writeFileSync(tempManifestPath, '{}')
 
 try {
     for (const plugin of vars.builtinPlugins) {
-        if (plugin === 'tlink-web') {
-            continue
-        }
         log.info('install', plugin)
         const destination = stagePlugin(plugin)
         runYarn(['install', '--force', '--production', '--ignore-scripts'], destination)

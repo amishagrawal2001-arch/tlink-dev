@@ -5454,7 +5454,6 @@ export class CodeEditorTabComponent extends BaseTabComponent implements AfterVie
         if (typeof process !== 'undefined' && (process as any).cwd) {
             const cwd = (process as any).cwd()
             addCandidate(path.join(cwd, 'app', 'dist', 'assets', 'monaco'))
-            addCandidate(path.join(cwd, 'web', 'dist', 'assets', 'monaco'))
             addCandidate(path.join(cwd, 'dist', 'assets', 'monaco'))
             addCandidate(path.join(cwd, 'assets', 'monaco'))
             addCandidate(path.join(cwd, 'node_modules', 'monaco-editor', 'min'))
@@ -5465,7 +5464,6 @@ export class CodeEditorTabComponent extends BaseTabComponent implements AfterVie
             addCandidate(path.join(resourcesPath, 'app.asar', 'dist', 'assets', 'monaco'))
             addCandidate(path.join(resourcesPath, 'app.asar.unpacked', 'dist', 'assets', 'monaco'))
             addCandidate(path.join(resourcesPath, 'app', 'dist', 'assets', 'monaco'))
-            addCandidate(path.join(resourcesPath, 'web', 'dist', 'assets', 'monaco'))
             addCandidate(path.join(resourcesPath, 'assets', 'monaco'))
             addCandidate(path.join(resourcesPath, 'app.asar', 'assets', 'monaco'))
             addCandidate(path.join(resourcesPath, 'app.asar.unpacked', 'assets', 'monaco'))

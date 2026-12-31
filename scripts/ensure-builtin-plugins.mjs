@@ -24,7 +24,6 @@ function getStagedFolderName(plugin) {
 
 function getRequiredPlugins() {
     const required = vars.builtinPlugins
-        .filter(plugin => plugin !== 'tlink-web')
         .map(plugin => ({
             sourcePlugin: plugin,
             stagedPlugin: getStagedFolderName(plugin),

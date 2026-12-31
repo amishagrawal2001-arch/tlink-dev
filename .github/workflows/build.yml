@@ -439,10 +439,6 @@ jobs:
         find staging-ollama -maxdepth 1 -type f -exec mv {} dist/ \;
         rmdir staging-ollama || true
 
-    - name: Build web resources (amd64 only)
-      run: zsh -c 'tar czf tlink-web.tar.gz (tlink-*|web)/dist'
-      if: matrix.build-arch == 'x64'
-
     # build-linux.mjs defaults to appimage only now (deb/rpm/pacman/tar.gz
     # opt-in via TLINK_LINUX_ARTIFACTS). Each format uploader tolerates
     # an empty glob so the leg stays green when a format isn't built.
@@ -485,15 +481,6 @@ jobs:
         path: dist/*.tar.gz
         retention-days: 7
         if-no-files-found: ignore
-
-    - uses: actions/upload-artifact@v7
-      name: Upload web tarball (amd64 only)
-      with:
-        name: Web tarball
-        path: tlink-web.tar.gz
-        retention-days: 7
-        if-no-files-found: ignore
-      if: matrix.build-arch == 'x64'
 
     - name: Collect the release files
       if: env.RELEASE_FILES == 'true'

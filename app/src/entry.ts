@@ -72,7 +72,6 @@ ipcRenderer.once('start', async (_$event, bootstrapData: BootstrapData) => {
     if (bootstrapData.config.pluginBlacklist) {
         plugins = plugins.filter(x => !bootstrapData.config.pluginBlacklist.includes(x.name))
     }
-    plugins = plugins.filter(x => x.name !== 'web')
 
     console.log('Starting with plugins:', plugins)
     try {
