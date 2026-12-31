@@ -1,6 +1,5 @@
 // "Use current working directory for logs", with real directories.
 jest.mock('@ng-bootstrap/ng-bootstrap', () => ({}))
-jest.mock('uuid', () => ({}), { virtual: true })
 jest.mock('slugify', () => ({}), { virtual: true })
 jest.mock('../src/api/baseTerminalTab.component', () => require('./stubs/baseTab'))
 jest.mock('../src/api/connectableTerminalTab.component', () => ({ ConnectableTerminalTabComponent: class {} }))

@@ -1,6 +1,6 @@
 import { Injectable } from '@angular/core'
 import { Observable, Subject } from 'rxjs'
-import { v4 as uuidv4 } from 'uuid'
+import { randomId } from '../utils/randomId'
 import { Logger, LogService } from './log.service'
 import { PlatformService } from '../api/platform'
 
@@ -144,8 +144,8 @@ export class SessionSharingService {
         }
 
         try {
-            const sessionId = uuidv4()
-            const token = uuidv4()
+            const sessionId = randomId()
+            const token = randomId()
 
             const sharedSession: SharedSession = {
                 id: sessionId,

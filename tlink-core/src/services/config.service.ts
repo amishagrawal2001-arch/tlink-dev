@@ -1,4 +1,4 @@
-import { v4 as uuidv4 } from 'uuid'
+import { randomId } from '../utils/randomId'
 import * as yaml from 'js-yaml'
 import { Observable, Subject, AsyncSubject, lastValueFrom } from 'rxjs'
 import { Injectable, Inject } from '@angular/core'
@@ -295,7 +295,7 @@ export class ConfigService {
                     delete profile.sessionOptions
                 }
                 profile.type = 'local'
-                profile.id = `local:custom:${uuidv4()}`
+                profile.id = `local:custom:${randomId()}`
             }
             if (config.terminal?.profiles) {
                 config.profiles = config.terminal.profiles
@@ -309,7 +309,7 @@ export class ConfigService {
             delete config.ssh?.recentConnections
             for (const c of config.ssh?.connections ?? []) {
                 const p = {
-                    id: `ssh:${uuidv4()}`,
+                    id: `ssh:${randomId()}`,
                     type: 'ssh',
                     icon: 'fas fa-desktop',
                     name: c.name,
@@ -329,7 +329,7 @@ export class ConfigService {
             }
             for (const c of config.serial?.connections ?? []) {
                 const p = {
-                    id: `serial:${uuidv4()}`,
+                    id: `serial:${randomId()}`,
                     type: 'serial',
                     icon: 'fas fa-microchip',
                     name: c.name,
@@ -347,7 +347,7 @@ export class ConfigService {
         if (config.version < 4) {
             for (const p of config.profiles ?? []) {
                 if (!p.id) {
-                    p.id = `${p.type}:custom:${uuidv4()}`
+                    p.id = `${p.type}:custom:${randomId()}`
                 }
             }
             config.version = 4
@@ -362,7 +362,7 @@ export class ConfigService {
                 let group = groups.find(x => x.name === p.group)
                 if (!group) {
                     group = {
-                        id: uuidv4(),
+                        id: randomId(),
                         name: `${p.group}`,
                     }
                     groups.push(group)

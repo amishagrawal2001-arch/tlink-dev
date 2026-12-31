@@ -1,6 +1,6 @@
 import { marker as _ } from '@biesbjerg/ngx-translate-extract-marker'
 import slugify from 'slugify'
-import { v4 as uuidv4 } from 'uuid'
+import { randomId } from './utils/randomId'
 import { Injectable } from '@angular/core'
 import { ConfigService, NewTabParameters, PartialProfile, Profile, ProfileProvider } from './api'
 import { SplitTabComponent, SplitTabRecoveryProvider } from './components/splitTab.component'
@@ -47,7 +47,7 @@ export class SplitLayoutProfilesService extends ProfileProvider<SplitLayoutProfi
         // Connection secrets stay with each profile, not in the layout (see TabRecoveryService).
         const token = withoutProfileSecrets(await tab.getRecoveryToken({ includeState: false }), this.config.secretProfileOptionKeys)
         const profile: PartialProfile<SplitLayoutProfile> = {
-            id: `${this.id}:custom:${slugify(name)}:${uuidv4()}`,
+            id: `${this.id}:custom:${slugify(name)}:${randomId()}`,
             type: this.id,
             name,
             options: {

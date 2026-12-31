@@ -84,7 +84,11 @@ export class ReleaseNotesComponent extends BaseTabComponent {
     }
 
     private describeError (error: any): string {
-        const status = error?.response?.status
+        if (!axios.isAxiosError(error)) {
+            console.error('Could not show the release notes', error)
+            return this.translate.instant(_('Could not show the release notes.'))
+        }
+        const status = error.response?.status
         if (status === 403 || status === 429) {
             return this.translate.instant(_('GitHub is limiting requests right now. Try again in a few minutes.'))
         }
