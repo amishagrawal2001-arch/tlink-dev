@@ -71,9 +71,12 @@ async function main (program, args) {
     fs.mkdirSync(path.join(folder, 'profile'))
     fs.writeFileSync(path.join(folder, 'profile', 'config.yaml'), 'version: 7\nenableAnalytics: false\nenableAutomaticUpdates: false\n')
     const linux = process.platform === 'linux' ? ['--no-sandbox'] : [] // GitHub's Ubuntu doesn't allow Chromium's
+    // Without the build's own variables, which a user doesn't have: russh, for
+    // one, reads RUST_TARGET_TRIPLE to find its compiled file.
+    const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^(RUST_TARGET_TRIPLE|ARCH|CC|CXX|NODE_OPTIONS|TLINK_BUNDLE_OLLAMA|npm_.*)$/i.test(name)))
     const app = spawn(program, [...args, ...linux, '--inspect=127.0.0.1:0', '--host-resolver-rules=MAP * ~NOTFOUND'], {
         cwd: folder,
-        env: { ...process.env, TLINK_CONFIG_DIRECTORY: path.join(folder, 'profile'), ELECTRON_ENABLE_LOGGING: '1' },
+        env: { ...env, TLINK_CONFIG_DIRECTORY: path.join(folder, 'profile'), ELECTRON_ENABLE_LOGGING: '1' },
         stdio: ['ignore', 'pipe', 'pipe'],
     })
     let output = ''
