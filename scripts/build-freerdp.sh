@@ -60,7 +60,7 @@ step () {
     if [ $result != 0 ]; then
         tail -40 "$WORK/$name.log" >&2
         echo "--- $name failed; its errors:" >&2
-        grep -E 'error:|Error |FAILED|Undefined symbols|ld: ' "$WORK/$name.log" | head -40 >&2 || true
+        grep -E -A3 'error:|Error |FAILED|Undefined symbols' "$WORK/$name.log" | head -40 >&2 || true
         exit 1
     fi
     touch "$WORK/$name.done"
@@ -113,7 +113,8 @@ build_freerdp () {
 step openssl   build_openssl
 step libusb    build_libusb
 step ffmpeg    build_ffmpeg
-step freetype  with_cmake freetype -DFT_DISABLE_HARFBUZZ=ON -DFT_DISABLE_BROTLI=ON -DFT_DISABLE_BZIP2=ON -DFT_DISABLE_PNG=ON
+# HVF: a part of macOS that 13 doesn't have.
+step freetype  with_cmake freetype -DFT_DISABLE_HVF=ON -DFT_DISABLE_HARFBUZZ=ON -DFT_DISABLE_BROTLI=ON -DFT_DISABLE_BZIP2=ON -DFT_DISABLE_PNG=ON
 step sdl       with_cmake sdl -DSDL_SHARED=OFF -DSDL_STATIC=ON -DSDL_TESTS=OFF -DSDL_EXAMPLES=OFF
 step sdl_ttf   with_cmake sdl_ttf -DSDLTTF_VENDORED=OFF -DSDLTTF_HARFBUZZ=OFF -DSDLTTF_PLUTOSVG=OFF -DSDLTTF_SAMPLES=OFF
 step uriparser with_cmake uriparser -DURIPARSER_BUILD_TESTS=OFF -DURIPARSER_BUILD_DOCS=OFF -DURIPARSER_BUILD_TOOLS=OFF
