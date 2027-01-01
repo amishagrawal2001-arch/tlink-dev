@@ -7196,7 +7196,7 @@ zmodem.js@^0.1.10:
   dependencies:
     crc-32 "^1.1.1"
 
-zone.js@~0.15.1:
-  version "0.15.1"
-  resolved "https://registry.yarnpkg.com/zone.js/-/zone.js-0.15.1.tgz#1e109adb75f80e9e004ee8e0d4a0a52e0a336481"
-  integrity sha512-XE96n56IQpJM7NAoXswY3XRLcWFW83xe0BiAOeMD7K5k5xecOeul3Qcpx6GqEeeHNkW5DWL5zOyTbEfB4eti8w==
+zone.js@~0.16.4:
+  version "0.16.4"
+  resolved "https://registry.yarnpkg.com/zone.js/-/zone.js-0.16.4.tgz#57cfb25cf5fbd43d7dc45e2e8cefe5c3b686f554"
+  integrity sha512-mLuujaXilpBVQYb6iN9NuSZLlvsOKNdYmrB5KK24TIhqoHekRHGSWmzn0UQUxgRJekwyqt+0SJSjYAwk7g4ARQ==
