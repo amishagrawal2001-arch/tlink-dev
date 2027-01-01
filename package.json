@@ -114,7 +114,7 @@
     "typedoc": "^0.28.0",
     "typescript": "~5.9.3",
     "untildify": "^6.0.0",
-    "utils-decorators": "^2.0.6",
+    "utils-decorators": "^3.0.1",
     "val-loader": "5.0.1",
     "webpack": "^5.86.0",
     "webpack-bundle-analyzer": "^5.4.3",
