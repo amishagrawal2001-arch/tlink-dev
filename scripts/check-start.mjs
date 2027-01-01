@@ -107,9 +107,10 @@ async function connect (port) {
     }
 }
 
-// The loading screen is gone once the app's own page is drawn.
-const STATE = `({
-    started: !!document.querySelector('app-root') && !document.querySelector('.preload-logo'),
+// The loading screen is gone once the app's own page is drawn. While the page is
+// still being read it isn't there yet, which a slow machine can show for a moment.
+export const STATE = `({
+    started: document.readyState !== 'loading' && !!document.querySelector('app-root') && !document.querySelector('.preload-logo'),
     plugins: (window.pluginModules || []).length,
     text: document.body.innerText.replace(/\\s+/g, ' ').slice(0, 200),
 })`
