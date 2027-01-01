@@ -66,7 +66,7 @@
     "electron-builder": "^26.18.1",
     "electron-installer-snap": "^5.1.0",
     "eslint": "^8.57.1",
-    "eslint-import-resolver-typescript": "^3.6.0",
+    "eslint-import-resolver-typescript": "^4.4.6",
     "eslint-plugin-import": "^2.28.1",
     "fuzzy-search": "^3.3.0",
     "gettext-extractor": "^3.8.0",
