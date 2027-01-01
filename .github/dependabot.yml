@@ -1,88 +1,42 @@
+# Once a month, small updates together in one pull request. Security updates
+# don't wait for the schedule and aren't held back by the rules here.
+#
+# Big version jumps aren't proposed: each needs work of its own. Known reasons:
+# - js-yaml 5 refuses an empty config file and reads merge keys (<<) as text.
+# - @anthropic-ai/sdk 1 refuses `temperature` and sends the key in another
+#   header; the GLM and MiniMax providers use their own servers with it.
+# - @stylistic/eslint-plugin 6 needs ESLint 9.
+# - @electron/asar 4 brings a glob with known problems (GHSA-w4g8-mp59-hhc3).
 version: 2
 updates:
 - package-ecosystem: npm
-  directory: "/"
+  directories:
+  - "/"
+  - "/app"
+  - "/tlink-core"
+  - "/tlink-settings"
+  - "/tlink-terminal"
+  - "/tlink-local"
+  - "/tlink-community-color-schemes"
+  - "/tlink-electron"
+  - "/tlink-plugin-manager"
+  - "/tlink-ssh"
   schedule:
-    interval: daily
+    interval: monthly
     time: "04:00"
-  open-pull-requests-limit: 20
-  # Big version jumps that need work of their own. Security updates still come.
+  groups:
+    small-updates:
+      applies-to: version-updates
+      update-types: ["minor", "patch"]
   ignore:
-  # 4 brings a glob with known security problems (GHSA-w4g8-mp59-hhc3).
-  - dependency-name: "@electron/asar"
+  - dependency-name: "*"
     update-types: ["version-update:semver-major"]
-  # 6 needs ESLint 9.
-  - dependency-name: "@stylistic/eslint-plugin"
-    update-types: ["version-update:semver-major"]
-  # 1.x refuses `temperature` and sends the key in another header: the GLM and
-  # MiniMax providers use their own servers with it.
-  - dependency-name: "@anthropic-ai/sdk"
-    update-types: ["version-update:semver-major"]
-- package-ecosystem: npm
-  directory: "/app"
-  schedule:
-    interval: daily
-    time: "04:00"
-  open-pull-requests-limit: 20
-  ignore:
-  # 5 refuses an empty config file and reads merge keys (<<) as plain text.
-  - dependency-name: "js-yaml"
-    update-types: ["version-update:semver-major"]
-- package-ecosystem: npm
-  directory: "/tlink-core"
-  schedule:
-    interval: daily
-    time: "04:00"
-  open-pull-requests-limit: 20
-  ignore:
-  # 5 refuses an empty config file and reads merge keys (<<) as plain text.
-  - dependency-name: "js-yaml"
-    update-types: ["version-update:semver-major"]
-- package-ecosystem: npm
-  directory: "/tlink-settings"
-  schedule:
-    interval: daily
-    time: "04:00"
-  open-pull-requests-limit: 20
-- package-ecosystem: npm
-  directory: "/tlink-terminal"
-  schedule:
-    interval: daily
-    time: "04:00"
-  open-pull-requests-limit: 20
-- package-ecosystem: npm
-  directory: "/tlink-local"
-  schedule:
-    interval: daily
-    time: "04:00"
-  open-pull-requests-limit: 20
-- package-ecosystem: npm
-  directory: "/tlink-community-color-schemes"
-  schedule:
-    interval: daily
-    time: "04:00"
-  open-pull-requests-limit: 20
-- package-ecosystem: npm
-  directory: "/tlink-electron"
-  schedule:
-    interval: daily
-    time: "04:00"
-  open-pull-requests-limit: 20
-- package-ecosystem: npm
-  directory: "/tlink-plugin-manager"
-  schedule:
-    interval: daily
-    time: "04:00"
-  open-pull-requests-limit: 20
-- package-ecosystem: npm
-  directory: "/tlink-ssh"
-  schedule:
-    interval: daily
-    time: "04:00"
-  open-pull-requests-limit: 20
 - package-ecosystem: github-actions
   directory: "/"
   schedule:
-    interval: daily
+    interval: monthly
     time: "04:00"
-  open-pull-requests-limit: 20
+  groups:
+    actions:
+      applies-to: version-updates
+      patterns: ["*"]
