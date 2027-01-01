@@ -94,6 +94,7 @@ import {
     tabbyModelRemovalBlocker,
     tabbyServerMemoryGb,
 } from '../../utils/tabby-model-guide.utils';
+import { connectionTestHeaders, speaksAnthropic } from '../../utils/connection-test.utils';
 
 interface TabbyInstalledModel {
     id: string;
@@ -3461,21 +3462,7 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
      * 获取测试请求头
      */
     private getTestHeaders(providerName: string, apiKey: string, baseURL: string): Record<string, string> {
-        const headers: Record<string, string> = {
-            'Content-Type': 'application/json'
-        };
-
-        // 检查是否使用 Anthropic 兼容接口
-        const isAnthropicCompatible = baseURL.includes('/anthropic') || providerName === 'anthropic';
-
-        if (isAnthropicCompatible) {
-            headers['x-api-key'] = apiKey;
-            headers['anthropic-version'] = '2023-06-01';
-        } else {
-            headers['Authorization'] = `Bearer ${apiKey}`;
-        }
-
-        return headers;
+        return connectionTestHeaders(providerName, apiKey, baseURL);
     }
 
     /**
@@ -3483,11 +3470,11 @@ export class ProviderConfigComponent implements OnInit, OnDestroy {
      */
     private getTestBody(providerName: string, baseURL: string): any {
         // 检查是否使用 Anthropic 兼容接口
-        const isAnthropicCompatible = baseURL.includes('/anthropic') || providerName === 'anthropic';
+        const isAnthropicCompatible = speaksAnthropic(providerName, baseURL);
 
         if (isAnthropicCompatible) {
             return {
-                model: this.configs[providerName]?.model || 'claude-3-sonnet-20240229',
+                model: this.configs[providerName]?.model || 'claude-opus-5-5',
                 max_tokens: 10,
                 messages: [{ role: 'user', content: 'Hi' }]
             };
