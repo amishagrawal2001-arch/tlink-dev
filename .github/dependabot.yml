@@ -8,6 +8,9 @@ updates:
   open-pull-requests-limit: 20
   # Big version jumps that need work of their own. Security updates still come.
   ignore:
+  # 4 brings a glob with known security problems (GHSA-w4g8-mp59-hhc3).
+  - dependency-name: "@electron/asar"
+    update-types: ["version-update:semver-major"]
   # 6 needs ESLint 9.
   - dependency-name: "@stylistic/eslint-plugin"
     update-types: ["version-update:semver-major"]
