@@ -7,6 +7,10 @@
 #   header; the GLM and MiniMax providers use their own servers with it.
 # - @stylistic/eslint-plugin 6 needs ESLint 9.
 # - @electron/asar 4 brings a glob with known problems (GHSA-w4g8-mp59-hhc3).
+# Below 1.0 every version can be such a jump, so these two are named below:
+# - monaco-editor is loaded through its AMD build, which 0.53 stopped
+#   supporting (its worker file is gone); newer ones need the ESM build.
+# - @anthropic-ai/sdk, see above.
 version: 2
 updates:
 - package-ecosystem: npm
@@ -31,6 +35,10 @@ updates:
   ignore:
   - dependency-name: "*"
     update-types: ["version-update:semver-major"]
+  - dependency-name: "monaco-editor"
+    update-types: ["version-update:semver-minor"]
+  - dependency-name: "@anthropic-ai/sdk"
+    update-types: ["version-update:semver-minor"]
 - package-ecosystem: github-actions
   directory: "/"
   schedule:
