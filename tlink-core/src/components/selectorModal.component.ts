@@ -85,8 +85,8 @@ export class SelectorModalComponent<T> {
                 .filter(x => !x.hiddenWithoutFilter)
                 .sort(
                     firstBy<SelectorOption<T>, number>(x => x.weight ?? 0)
-                        .thenBy<SelectorOption<T>, string>(x => x.group ?? '')
-                        .thenBy<SelectorOption<T>, string>(x => x.name),
+                        .thenBy<string>(x => x.group ?? '')
+                        .thenBy<string>(x => x.name),
                 )
         } else {
             // eslint-disable-next-line @typescript-eslint/restrict-plus-operands
